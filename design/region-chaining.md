@@ -70,3 +70,14 @@ Kumiori 0.9.0 の束 X2 で作るもの。この覚え書きは、リリース�
 3. 向きの違う領域をつないだとき: 最初の領域の向きで組み、知らせる (`fo/note`)。2 つ目からの region-body の書字方向・reference-orientation は、
    本文の向きにしない (`foPageMaster.ts`)。行き先が 1 つの回した領域は、回して組む。
 4. `axf:spread-page-master` は束 R の範囲なので触らない。
+
+## 7. region-body でない領域へのつなぎ (D-147 の残した簡略。束 X2 の続き)
+
+- region-body を含むつなぎ: `chainRectsOf` (`xslfoImport.ts`) が、region-body (段の数・間隔) と region-before など (1 段) の矩形を並べ、
+  案 A のとおり囲む矩形を本文の領域にする。本文の流れのつなぎは 1 つだけ。
+- region-body でない領域だけのつなぎ: `PageMaster.regions` の最初の領域に `chain` (領域ごとの矩形) を付け、`addRegionFlows` の仮のページマスターを、
+  囲む矩形を本文にした `bodyChain` にする。
+- 脚注 (調整役に尋ねた点。案 a で作った): region-body でない領域には脚注の領域が無い (§6.4.14〜§6.4.18) ので、仕様に定めが無い。
+  参照を置いた領域の下に置き (段ごとの脚注の組み方のまま)、知らせる (`fo/note`)。
+- 回した (reference-orientation が 0 でない) region-body でない領域のつなぎは、回さずに組み、知らせる (段の矩形を回した向きに置き換えないため)。
+- 試験: `test/foRegionChain.test.ts` の「region-body でない領域へのつなぎ」。

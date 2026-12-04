@@ -214,3 +214,20 @@ describe('XSL-FO: fo:inline の背景も padding の矩形まで (XSL 1.1 §4.9.
     near([dashed[0] - solid[0], dashed[1] - solid[1], solid[2] - dashed[2], solid[3] - dashed[3]], [3, 3, 6, 6]);
   });
 });
+
+describe('XSL-FO: fo:external-graphic の背景も padding の矩形まで (XSL 1.1 §4.9.4)', () => {
+  // 10×10 の SVG の画像を、罫線と余白と背景の色を付けて置く
+  const img = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
+  const fo = (border: string) =>
+    '<?xml version="1.0"?><fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format"><fo:layout-master-set><fo:simple-page-master master-name="m" page-width="200pt" page-height="200pt"><fo:region-body margin="15pt"/></fo:simple-page-master></fo:layout-master-set>' +
+    `<fo:page-sequence master-reference="m"><fo:flow flow-name="xsl-region-body"><fo:block font-size="8pt"><fo:external-graphic src="url('data:image/svg+xml,${img}')" border="${border}" padding="2pt" background-color="#00ff00"/></fo:block></fo:flow></fo:page-sequence></fo:root>`;
+  const fillOf = async (border: string) => {
+    const r = await typesetFo(fo(border), { name: 't.fo', loadFont, files });
+    return paintOf(r.areaTree).find((l) => l[0] === 'fillRect' && l[5] === '#00ff00')!.slice(1, 5) as number[];
+  };
+  it('罫線の下が見える線種 (点線) の画像は、背景の色を罫線の内側までに塗る。不透明の実線は、これまでどおり', async () => {
+    const dotted = await fillOf('3pt dotted #000000');
+    const solid = await fillOf('3pt solid #000000');
+    near([dotted[0] - solid[0], dotted[1] - solid[1], solid[2] - dotted[2], solid[3] - dotted[3]], [3, 3, 6, 6]);
+  });
+});

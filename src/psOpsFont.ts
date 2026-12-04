@@ -13,6 +13,7 @@ import {
   arr,
   arrItems,
   bytesSource,
+  decodeNumString,
   dictObj,
   int,
   name,
@@ -820,11 +821,9 @@ export function installFontStubs(I: Interp, G: Graphics) {
   const xyshow = (mode: 'x' | 'y' | 'xy') => (I: Interp) => {
     const na = I.pop();
     const s = I.popString();
-    if (na.t !== 'array') {
-      I.warn(msg('xshow の符号化した数の並び', 'encoded number strings of xshow'));
-      return showStr(s);
-    }
-    const v = numsOf(na);
+    // 数の配列か、符号化した数の並び (numstring。PLRM §8.2 xshow・§3.14.5)
+    const v = na.t === 'array' ? numsOf(na) : na.t === 'string' ? decodeNumString(na) : undefined;
+    if (!v) throw new PSError('typecheck');
     G.needCP();
     const gl = glyphsOf(G.g.font, s);
     // 字の送りを、与えた送りに置き換える: 字の送りを打ち消してから足す

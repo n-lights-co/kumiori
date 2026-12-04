@@ -507,6 +507,19 @@ describe('PostScript: 画像 (PLRM §4.10)', () => {
     expect([a.px(0)[0], a.px(2)[0]]).toEqual([0x10, 0x30]);
   });
 
+  it('Type 3 の画像: InterleaveType 2 でマスクの行が画像の整数倍なら、画素をマスクの行の細かさで作る (表 4.23)', () => {
+    // 画像は 2×1 (灰色)、マスクは 2×2: マスクの 2 行 (01・10) のあとに画像の 1 行
+    const a = imageOf(`/DeviceGray setcolorspace << /ImageType 3 /InterleaveType 2
+      /DataDict << /ImageType 1 /Width 2 /Height 1 /BitsPerComponent 8 /ImageMatrix [2 0 0 1 0 0] /Decode [0 1] /DataSource <40 80 1020> >>
+      /MaskDict << /ImageType 1 /Width 2 /Height 2 /BitsPerComponent 1 /ImageMatrix [2 0 0 2 0 0] /Decode [0 1] >> >> image`);
+    expect([a.it.width, a.it.height]).toEqual([2, 2]);
+    // 1 行目のマスク 01 (左を描く)、2 行目 10 (右を描く)。色は画像の 1 行のまま
+    expect(a.alpha).toEqual([255, 0, 0, 255]);
+    expect([a.px(0)[0], a.px(3)[0]]).toEqual([0x10, 0x20]);
+    // 行の数が倍になるので、画像の空間の行の高さを半分にする (置く所は同じ)
+    expect(a.it.mat.map((v) => +v.toFixed(9))).toEqual([0.5, 0, 0, 0.5, 0, 0]);
+  });
+
   it('Type 3 の画像: 別の元 (InterleaveType 3) のマスクは、画像と違う寸法でも同じ所に重なる。色は成分ごとの元でもよい (表 4.22)', () => {
     // 画像は 4×2 の RGB (成分ごとの元)、マスクは 2×1 (左半分を隠し、右半分を描く)
     const a = imageOf(`/DeviceRGB setcolorspace << /ImageType 3 /InterleaveType 3
@@ -730,5 +743,35 @@ describe('PostScript: 矩形と資源の演算子 (PLRM §4.6.5・§3.9)', () =>
     expect(nums('/abc 1 dict /Pattern defineresource pop /abc /Pattern resourcestatus exch pop')).toEqual([0, true]);
     expect(nums('/nothere /Pattern resourcestatus')).toEqual([false]);
     expect(errorName('/abc /NoSuchCategory resourcestatus')).toBe('undefined');
+  });
+
+  it('global の割り当てでは、findresource・resourcestatus・resourceforall は global の定義だけを見る (PLRM §3.9.2・§8.2)', () => {
+    const def = 'false setglobal /loc 1 dict /Pattern defineresource pop true setglobal /glo 1 dict /Pattern defineresource pop ';
+    expect(nums(def + 'false setglobal /loc /Pattern resourcestatus { pop pop true } { false } ifelse')).toEqual([true]);
+    expect(nums(def + 'true setglobal /loc /Pattern resourcestatus { pop pop true } { false } ifelse')).toEqual([false]);
+    expect(nums(def + 'true setglobal /glo /Pattern resourcestatus { pop pop true } { false } ifelse')).toEqual([true]);
+    expect(errorName(def + 'true setglobal /loc /Pattern findresource')).toBe('undefinedresource');
+    expect(nums(def + 'false setglobal 0 (*) { pop 1 add } 20 string /Pattern resourceforall')).toEqual([2]);
+    expect(nums(def + 'true setglobal 0 (*) { pop 1 add } 20 string /Pattern resourceforall')).toEqual([1]);
+  });
+
+  it('実例が暗に決まっている分類の中身は、描ける種類 (FontType 0・1・2・3、FMapType 9、CIDFontType 0。表 3.8)', () => {
+    const has = (k: string, c: string) => nums(`${k} /${c} resourcestatus { pop pop true } { false } ifelse`)[0];
+    expect([0, 1, 2, 3].map((k) => has(String(k), 'FontType'))).toEqual([true, true, true, true]);
+    expect([has('42', 'FontType'), has('9', 'FMapType'), has('2', 'FMapType'), has('0', 'CIDFontType'), has('2', 'CIDFontType')]).toEqual([false, true, false, true, false]);
+  });
+
+  it('rectfill・rectstroke・xshow の符号化した数の並び (numstring。PLRM §3.14.5)', () => {
+    // 149 のあと、表し方 32 (16 ビットの整数・上位のバイトが先)、個数 4、数 10 20 30 40
+    const s = segsOf('<95 20 0004 000A 0014 001E 0028> rectfill', 'fill');
+    expect(s.slice(0, 4).map((p) => ('x' in p ? [p.x, p.y] : []))).toEqual([[10, 20], [40, 20], [40, 60], [10, 60]]);
+    // 表し方 128 + 1 (32 ビットの固定小数点・小数点の右に 1 ビット・下位のバイトが先): 20 40 60 80 → 10 20 30 40
+    const t = segsOf('<95 81 0400 14000000 28000000 3C000000 50000000> rectstroke', 'stroke');
+    expect(t.slice(0, 4).map((p) => ('x' in p ? [p.x, p.y] : []))).toEqual([[10, 20], [40, 20], [40, 60], [10, 60]]);
+    // 表し方 48 (32 ビットの IEEE の実数): 1.5
+    expect(segsOf('<95 30 0004 3FC00000 3FC00000 3FC00000 3FC00000> rectfill', 'fill')[0]).toMatchObject({ x: 1.5, y: 1.5 });
+    // 形の合わない文字列は typecheck
+    expect(errorName('(abcd) rectfill')).toBe('typecheck');
+    expect(errorName('<95 20 0008 000A> rectfill')).toBe('typecheck');
   });
 });

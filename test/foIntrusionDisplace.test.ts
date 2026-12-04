@@ -111,3 +111,166 @@ describe('intrusion-displace の auto と参照領域 (XSL 1.1 §7.19.3)', () =>
     expect(xs[xs.length - 1]).toBeCloseTo(0, 1);
   });
 });
+
+describe('表とセルの intrusion-displace (XSL 1.1 §7.19.3・§6.7.3・§6.7.10)', () => {
+  // 2 列 (30mm ずつ) の表。最初のセルの中身は、回り込み (20mm) の横の 3 行より長い
+  const cellText = 'あいうえおかきくけこさしすせそたちつてと';
+  const table = (cellAttrs: string, compat: 'spec' | 'antenna' = 'spec') => {
+    const tbl = `<fo:table width="60mm" table-layout="fixed"><fo:table-column column-width="30mm"/><fo:table-column column-width="30mm"/><fo:table-body><fo:table-row>` +
+      `<fo:table-cell ${cellAttrs}><fo:block>${cellText}</fo:block></fo:table-cell><fo:table-cell><fo:block>${cellText.slice(0, 4)}</fo:block></fo:table-cell></fo:table-row></fo:table-body></fo:table>`;
+    const r = importXslFo(fo(`${float}${tbl}`), parse, { compat });
+    const t = E.engine.layout(r.document);
+    const rb = t.sheets[0].page.regionBody;
+    const out: { tableX?: number; lines: Array<{ x: number; w: number }> } = { lines: [] };
+    const walk = (a: Area, x0: number) => {
+      const g = a as unknown as { type: string; x: number; width: number; children?: Area[] };
+      const x = x0 + (g.x ?? 0);
+      if (g.type === 'table') out.tableX = x;
+      if (g.type === 'line' && out.tableX !== undefined) out.lines.push({ x: Math.round(x * 100) / 100, w: g.width });
+      for (const c of g.children ?? []) walk(c, x);
+    };
+    walk(rb, -rb.x);
+    return out;
+  };
+  const CW = (30 * 72) / 25.4;
+  it('表のボックス (参照領域でない block-area) は動かさない。auto のセル (参照領域) は block: 内容のすべての行を、回り込みに重ならない幅にする', () => {
+    const r = table('');
+    expect(r.tableX).toBeCloseTo(0, 1);
+    const first = r.lines.filter((l) => l.x < CW);
+    expect(first.length).toBeGreaterThan(3);
+    for (const l of first) {
+      expect(l.x).toBeCloseTo(W, 1);
+      expect(l.w).toBeCloseTo(CW - W, 1);
+    }
+    // 回り込みに重ならない 2 つ目のセルは、そのまま
+    expect(r.lines.find((l) => l.x >= CW)!.x).toBeCloseTo(CW, 1);
+    // 互換モードも同じ
+    expect(table('', 'antenna').lines[0].x).toBeCloseTo(W, 1);
+  });
+  it('line を書いたセル: 回り込みの横の行だけずらし、下の行はずらさない', () => {
+    const first = table('intrusion-displace="line"').lines.filter((l) => l.x < CW || Math.abs(l.x - W) < 0.01);
+    expect(first[0].x).toBeCloseTo(W, 1);
+    expect(first[first.length - 1].x).toBeCloseTo(0, 1);
+  });
+  it('fo:table-caption (参照領域: §6.7.5) の auto は block: 見出しのすべての行を、回り込みに重ならない幅にする', () => {
+    const cap = (attrs: string) => {
+      const tac = `<fo:table-and-caption><fo:table-caption ${attrs}><fo:block>${text}</fo:block></fo:table-caption><fo:table width="30mm" table-layout="fixed"><fo:table-column column-width="30mm"/><fo:table-body><fo:table-row><fo:table-cell><fo:block>T</fo:block></fo:table-cell></fo:table-row></fo:table-body></fo:table></fo:table-and-caption>`;
+      const r = importXslFo(fo(`${float}${tac}`), parse, { compat: 'spec' });
+      const t = E.engine.layout(r.document);
+      const rb = t.sheets[0].page.regionBody;
+      return lineXs(rb, -rb.x).filter((_, k) => k > 0);
+    };
+    const xs = cap('');
+    expect(xs.length).toBeGreaterThan(3);
+    // 見出しの行 (表の T の行を除く) は、どれも回り込みの右
+    for (const x of xs.slice(0, -1)) expect(x).toBeCloseTo(W, 1);
+    // line を書けば、回り込みの下の行はずらさない
+    const ln = cap('intrusion-displace="line"');
+    expect(ln[0]).toBeCloseTo(W, 1);
+    expect(ln[ln.length - 2]).toBeCloseTo(0, 1);
+  });
+  it('none を書いたセル: 回り込みに重ねたまま組む', () => {
+    for (const l of table('intrusion-displace="none"').lines.filter((l) => l.x < CW)) expect(l.x).toBeCloseTo(0, 1);
+  });
+});
+
+describe('表のセルの intrusion-displace: 行を置く位置の回り込み', () => {
+  // ページの本文は 80mm × 80mm。回り込みは 20mm × 60mm
+  const tall = '<fo:float float="start"><fo:block-container width="20mm" height="60mm"><fo:block>F</fo:block></fo:block-container></fo:float>';
+  const cellText = 'あいうえおかきくけこさしすせそたちつてと';
+  /** ページごとの、表の行の左端 (pt、本文の領域の左から) */
+  const run = (rowAttrs: string, cellBody: string, before = '') => {
+    const tbl = `<fo:table width="60mm" table-layout="fixed"><fo:table-column column-width="60mm"/><fo:table-body><fo:table-row ${rowAttrs}><fo:table-cell><fo:block>${cellBody}</fo:block></fo:table-cell></fo:table-row></fo:table-body></fo:table>`;
+    const r = importXslFo(fo(`${tall}${before}${tbl}`), parse, { compat: 'spec' });
+    const t = E.engine.layout(r.document);
+    return t.sheets.map((sh) => {
+      const out: number[] = [];
+      let inTable = false;
+      const walk = (a: Area, x0: number) => {
+        const g = a as unknown as { type: string; x: number; children?: Area[] };
+        const x = x0 + (g.x ?? 0);
+        const was = inTable;
+        if (g.type === 'table') inTable = true;
+        if (g.type === 'line' && inTable) out.push(Math.round(x * 100) / 100);
+        for (const c of g.children ?? []) walk(c, x);
+        inTable = was;
+      };
+      const rb = sh.page.regionBody;
+      walk(rb, -rb.x);
+      return out;
+    });
+  };
+  it('次のページへ送った行は、送った先のページ (回り込みの無いページ) の幅で組む', () => {
+    // 前のブロック (10 行 = 120pt) の後ろは、回り込み (上から 170pt) の横。keep-together の行 (10 行 = 120pt) は残り (106pt) に入らないので、次のページへ送る
+    const before = Array.from({ length: 10 }, () => `<fo:block>前</fo:block>`).join('');
+    const pages = run('keep-together.within-page="always"', Array.from({ length: 10 }, (_, k) => `<fo:block>行${k}</fo:block>`).join(''), before);
+    expect(pages.length).toBe(2);
+    expect(pages[0]).toEqual([]);
+    expect(pages[1].length).toBeGreaterThan(0);
+    for (const x of pages[1]) expect(x).toBeCloseTo(0, 1);
+  });
+  it('ページをまたいで分けた行: 最初の断片は回り込みを避け (auto は block)、続きの断片はセルの幅で組む', () => {
+    const pages = run('', cellText.repeat(12));
+    expect(pages.length).toBe(2);
+    expect(pages[0].length).toBeGreaterThan(3);
+    for (const x of pages[0]) expect(x).toBeCloseTo(W, 1);
+    for (const x of pages[1]) expect(x).toBeCloseTo(0, 1);
+  });
+});
+
+describe('表のセルの intrusion-displace: 組み直しの後の確かめ', () => {
+  // ページの本文は 80mm × 80mm (226.8pt)
+  const H = (80 * 72) / 25.4;
+  type L = { page: number; x: number; y: number; text: string };
+  const layout = (body: string) => {
+    const r = importXslFo(fo(body), parse, { compat: 'spec' });
+    const t = E.engine.layout(r.document);
+    const lines: L[] = [];
+    const absTexts: string[] = [];
+    const textOf = (a: Area): string => {
+      const g = a as unknown as { type: string; text?: string; children?: Area[] };
+      return g.type === 'glyph' ? (g.text ?? '') : (g.children ?? []).map(textOf).join('');
+    };
+    t.sheets.forEach((sh, page) => {
+      let inTable = false;
+      const walk = (a: Area, x0: number, y0: number) => {
+        const g = a as unknown as { type: string; x: number; y: number; children?: Area[] };
+        const x = x0 + (g.x ?? 0);
+        const y = y0 + (g.y ?? 0);
+        const was = inTable;
+        if (g.type === 'table') inTable = true;
+        if (g.type === 'line' && inTable) lines.push({ page, x, y, text: textOf(a) });
+        for (const c of g.children ?? []) walk(c, x, y);
+        inTable = was;
+      };
+      const rb = sh.page.regionBody;
+      walk(rb, -rb.x, -rb.y);
+      for (const ab of sh.page.absoluteAreas) absTexts.push(textOf(ab));
+    });
+    return { lines, absTexts, warnings: t.warnings ?? [], pages: t.sheets.length };
+  };
+  const row = (cell: string) =>
+    `<fo:table width="60mm" table-layout="fixed"><fo:table-column column-width="60mm"/><fo:table-body><fo:table-row keep-together.within-page="always"><fo:table-cell>${cell}</fo:table-cell></fo:table-row></fo:table-body></fo:table>`;
+  it('組み直して入らなくなった行は、次のページへ送る (はみ出さない)', () => {
+    // 1 ページ目: 10 行 (120pt) の後ろの 2 つ目の回り込み (60mm) は入らないので、2 ページ目の頭へ送る。
+    // 行 (60mm 幅で 10 行 = 120pt) は 1 ページ目の残りに入らないので 2 ページ目へ送る。2 ページ目の回り込みの横 (40mm 幅) では 20 行 (240pt) になり、
+    // ページに入らないので、さらに次のページへ送る
+    const before = Array.from({ length: 10 }, () => '<fo:block>前</fo:block>').join('');
+    const fl = '<fo:float float="start"><fo:block-container width="20mm" height="60mm"><fo:block>F</fo:block></fo:block-container></fo:float>';
+    const cell = Array.from({ length: 10 }, (_, k) => `<fo:block>${'あいうえおかきくけこさしすせそ'.slice(0, 14)}${k % 10}</fo:block>`).join('');
+    // 1 ページ目の頭には短い回り込み (10mm) を置く (行を組む見込みの位置は、その下なので、行はセルの幅で組む)
+    const short = '<fo:float float="start"><fo:block-container width="20mm" height="10mm"><fo:block>S</fo:block></fo:block-container></fo:float>';
+    const r = layout(`${short}${before}<fo:block>${fl}後</fo:block>${row(cell)}`);
+    expect(r.lines.length).toBeGreaterThan(0);
+    for (const l of r.lines) expect(l.y + 12).toBeLessThanOrEqual(H + 0.5);
+    expect(r.warnings.filter((w) => JSON.stringify(w).includes('table-row-overflow'))).toEqual([]);
+  });
+  it('組み直した行のセルの中の絶対配置のボックスは、1 つだけ置く', () => {
+    const tall = '<fo:float float="start"><fo:block-container width="20mm" height="60mm"><fo:block>F</fo:block></fo:block-container></fo:float>';
+    const before = Array.from({ length: 10 }, () => '<fo:block>前</fo:block>').join('');
+    const abs = '<fo:block-container absolute-position="absolute" top="5mm" left="5mm" width="10mm" height="10mm"><fo:block>ABS</fo:block></fo:block-container>';
+    const cell = abs + Array.from({ length: 10 }, (_, k) => `<fo:block>行${k}</fo:block>`).join('');
+    const r = layout(`${tall}${before}${row(cell)}`);
+    expect(r.absTexts.filter((t) => t.includes('ABS')).length).toBe(1);
+  });
+});

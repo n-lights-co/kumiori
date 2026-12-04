@@ -3,7 +3,7 @@
  * ユーザパス (§4.6: uappend・ufill・ustroke・inufill など)
  */
 import { apply, applyVector, invert, mul, type Seg } from './matrix';
-import { type Interp, PSError, arr, arrItems, real, FALSE } from './psInterp';
+import { type Interp, PSError, arr, arrItems, decodeNumString, real, FALSE } from './psInterp';
 import type { Graphics, Mat } from './psGraphics';
 import { isMatrix, popMatrix } from './psOpsMatrix';
 import { shfill } from './psShading';
@@ -266,15 +266,14 @@ export function installPathOperators(I: Interp, G: Graphics) {
   });
   const rects = (I: Interp): Array<[number, number, number, number]> => {
     const top = I.pop();
-    if (top.t === 'array') {
-      const v = arrItems(top).map((o) => (o.t === 'int' || o.t === 'real' ? o.v : 0));
+    // 数の配列か、符号化した数の並び (numstring。PLRM §8.2 rectfill・§3.14.5)。4 つずつが 1 つの矩形
+    if (top.t === 'array' || top.t === 'string') {
+      const v = top.t === 'array' ? arrItems(top).map((o) => (o.t === 'int' || o.t === 'real' ? o.v : 0)) : decodeNumString(top);
+      if (!v) throw new PSError('typecheck');
+      I.work(v.length);
       const out: Array<[number, number, number, number]> = [];
       for (let k = 0; k + 3 < v.length; k += 4) out.push([v[k], v[k + 1], v[k + 2], v[k + 3]]);
       return out;
-    }
-    if (top.t === 'string') {
-      I.warn(msg('rect の文字列の形', 'the string form of rect operators'));
-      return [];
     }
     if (top.t !== 'int' && top.t !== 'real') throw new PSError('typecheck');
     const h = top.v;

@@ -3133,6 +3133,8 @@ class HtmlImporter {
       const jw = alignKeyword(c('justify-content'));
       const j = jw === 'center' ? 'center' : /^(end|flex-end|right)$/.test(jw) ? 'end' : /^space-(between|around|evenly)$/.test(jw) ? (jw as 'space-between' | 'space-around' | 'space-evenly') : undefined;
       if (j) spec.justify = j;
+      // auto の列を伸ばすのは normal・stretch のときだけ (CSS Grid 1 §11.8)
+      if (jw !== 'normal' && jw !== 'stretch') spec.noStretch = true;
     }
     const built = buildGrid(spec, W);
     this.report.counts.tables += built.tables.length;

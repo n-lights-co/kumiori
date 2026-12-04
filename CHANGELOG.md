@@ -6,9 +6,38 @@
 
 ## 未公開
 
-- **`fo:flow-map` で 2 つ以上の `fo:region-body` をつないで流し、回した領域へ流す**: 1 つの `fo:simple-page-master` に `region-name` の違う `fo:region-body` を
+- **アンテナハウスのフロートの拡張 (`axf:float` と `axf:float-x`・`-y`・`-reference`・`-move`・`-wrap` など) を組む** (**組版の結果が変わる** のは、それを書いた文書):
+  どのモードでも読みます。アンカーの高さの横の回り込み、段・ページの上と下、段の角 (上端・中央・下端の左右) に置きます。段の途中に現れた上端・中央の float は、
+  次の段・ページの同じ位置へ送ります。`axf:float-move="next"`・`axf:float-wrap="skip"`・`axf:float-margin-*`・`axf:float-offset-*`・`axf:float-min-wrap-x`・
+  `axf:float-centering-x` も組みます。`float="alternate"` は最初の段では end、最後の段では start、ほかは中央に置き、`axf:float-x="column-outside"` は最後の段では end、ほかは start に置きます。
+  まだ組まない値 (page・multicol の領域の全体の角、gr の単位、`axf:float-move` の keep・after-edge・ページ番号など) は、名前と値で未対応として数えます。
+- **行をまたぐセルの中身を、ページの終わりで分ける** (**組版の結果が変わる** のは、1 ページに入らない、行をまたぐセルを含む表): ページに入る最後の行の境目で表を分け、
+  境目をまたぐセルの中身もページの終わりで分けて、続きを次のページの行に置きます (いままでは、またぐセルを行ごとのセルに分け、中身は最初の行に置いていました)。
+- **段組の段の高さをそろえるとき、`break-after`・`break-before` の `avoid`・`avoid-column` で結んだ並びを分けない** (**組版の結果が変わる**): 分けずに済む高さの段にします
+  (CSS Multi-column 1 §7.1・CSS Fragmentation 3 §4.4。Chromium と同じ)。
+- **CSS Grid の subgrid の端の仮の項目を組む** (**組版の結果が変わる** のは、端に接する項目の無い subgrid): 端に接する項目が無ければ、端に近い項目の大きさに subgrid の
+  margin・border・padding を足して、外の grid のトラックの大きさを決めます (CSS Grid 2 §9)。`justify-content` が `normal`・`stretch` でない grid では、`auto` のトラックを伸ばしません (CSS Grid 1 §11.8)。
+- **XSL-FO の幅を決めた自動の列幅の表で、列の最小と最大の長さの間を比べて配る** (**組版の結果が変わる**): 文字の途中で分ける行の折り返しを、XSL-FO でも最小の長さに数えなくなりました。
+  幅の決まった `fo:block-container` は、中身の長さを測るときも、その幅にします。
+- **リーダー (`fo:leader`) を、行を折り返すときに最小の長さで数える** (**組版の結果が変わる**): 行に入るかは `leader-length.minimum` で決め、残りの幅で伸ばします (XSL 1.1 §7.22.4)。
+- **`--style ah` で、和文の同じ字種 (ひらがな・カタカナ・漢字) の続きにカーニングをかける** (**組版の結果が変わる** のは、`--style ah` の HTML): アンテナハウスのサンプルに合わせ、
+  詰めた分は、字種の続きの終わりで戻します。
+- **トンボの中心のマークの線の長さを、その辺のトンボの長さに合わせる** (**組版の結果が変わる** のは、トンボを付けた文書)。
+- **`fo:external-graphic` の背景を、パディングの範囲に塗る** (XSL 1.1 §4.9.4。いままでは枠の下まで塗っていました)。
+- **ページの頭の `fo:block-container` の `space-before.conditionality="retain"` を残す**。
+- **SVG の光源のフィルター (`feDiffuseLighting`・`feSpecularLighting`) と `feConvolveMatrix` の `kernelUnitLength` を組む**: 既定は利用者の単位の 1 つ分にし、組む解像度で結果が変わらなくなりました
+  (Filter Effects 1 §9.9・§9.10・§9.19)。
+- **PostScript の読み込みで、グローバルの VM のリソース、暗黙のリソースの種類 (FMapType・FontType・CIDFontType)、符号化した数の文字列 (`rectfill`・`xyshow` など)、
+  画像よりマスクの行が多い `InterleaveType` 2 を組む** (PLRM §3.9.2・§3.14.5・§4.10.6)。
+- **`fo:flow-map` で 2 つ以上の領域をつないで流し、回した領域へ流す**: 1 つの `fo:simple-page-master` に `region-name` の違う `fo:region-body` を
   2 つ以上書き、`fo:flow-target-list` でつなぐと、1 ページの中で並びの順に領域 (と、その段) を埋め、次のページへ進みます。
+  region-body と region-before などを混ぜたつなぎと、region-body でない領域どうしのつなぎも組みます (region-body でない領域の中の脚注は、その領域の下に置いて知らせます)。
   region-body でない領域へ割り当てた流れは、領域の `reference-orientation` で回して組みます。
+- **画像の `alignment-adjust` の基線の名前を、画像のボックスから作る基線の表で組む** (**組版の結果が変わる** のは、それを書いた文書): `before-edge`・`hanging` などは上端、
+  `central`・`middle`・`mathematical` は上下の中ほど、ほかは下端をそろえる点にします。百分率は、画像の高さに対する比にしました (いままでは `line-height` に対する比)。
+- **表のセルと `fo:table-caption` の `intrusion-displace` を組む** (**組版の結果が変わる** のは、回り込み (`fo:float` の start・end) の横の表): セルと見出しは参照領域なので、`auto` は `block` と同じにし、
+  行の上端で回り込みに重なるセルの内容を、回り込みに重ならない幅にします (`line`・`indent` を書いたセルは、行ごとにずらします)。回り込みは行を置く位置で見ます (次のページへ送った行は組み直し、ページをまたいで分けた行は最初の断片だけが避けます)。表のボックスは、いままでどおり回り込みに重ねます。
+- **互換モードでも `word-spacing.minimum`・`.maximum` を読む**: 両端揃えの行で、語間を詰める・広げる幅にします (書かなければ、いままでどおり語間を詰めません)。
 - **XSL-FO の残りの未対応のプロパティを組む** (**組版の結果が変わる** のは、それを書いた文書):
   `fo:character` の `suppress-at-line-break` (suppress の字は行の始め・終わりで捨て、retain の空白は捨てない)・`treat-as-word-space` (`word-spacing` を足すか)、
   `glyph-orientation-horizontal` (横書きの字を 90・180・270 度回す。90・270 度の字の送りは 1 em) と `glyph-orientation-vertical` の 180・270 度、

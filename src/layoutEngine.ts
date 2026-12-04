@@ -301,6 +301,11 @@ export interface LayoutOptions {
    */
   kernAh?: boolean;
   /**
+   * アンテナハウス互換 (HTML の --style ah) の、全角の仮名・漢字の組のカーニング: フォントのカーニングの組 (GPOS・kern の表) を、仮名・漢字の
+   * 字どうしにも当てる (アンテナハウスの組版結果。既定は CSS Fonts 4 §6.3 のとおり、字幅の固定の字形には当てない)
+   */
+  kanaKernAh?: boolean;
+  /**
    * アンテナハウス互換の、行がページ (段) に入るかの判定の許容 (lineFitTolerance)。行の下端 (脚注の領域を引いた本文の下端と比べる) が
    * これだけはみ出しても、その行を置く。既定は 0.01pt (計算の誤差だけ)。見本の PDF: CSS-Print 第 4 版の 75 ページの図のキャプションは、
    * 脚注の分を引いた本文の下端を約 0.03pt 越えるが、そのページに置かれる (位置は Kumiori と 0.001pt まで同じ)
@@ -1254,6 +1259,8 @@ interface FlowHost {
   parseXml?: (xml: string) => XmlNode;
   hyphenate?: LayoutOptions['hyphenate'];
   kernAh?: boolean;
+  /** LayoutOptions.kanaKernAh */
+  kanaKernAh?: boolean;
   /** 行がページ (段) に入るかの判定の許容 (pt。LayoutOptions.lineFitToleranceAh)。無ければ EPS */
   lineFitTolerance?: number;
   warn(d: Diagnostic): void;
@@ -1393,6 +1400,8 @@ interface RowGroupPlaced {
   stretch?: boolean;
   stretchMax?: number;
   stretchBonus?: number;
+  /** LTableCell.gridEdgeSpans */
+  edgeSpans?: LTableCell['gridEdgeSpans'];
 }
 
 /** Flow.layoutCell が組むときの記録 (Flow.cellMemoOpen) */
@@ -1598,6 +1607,13 @@ interface PlacedFloat {
   shape?: { step: number; size: Float32Array };
 }
 
+/** セルの intrusion-displace の回り込みの避け方 (Flow.cellIntrusion)。s・e は内容の start・end の側を狭める量、floats はセルの流れに置く回り込み */
+interface CellIntrusion {
+  s?: number;
+  e?: number;
+  floats?: PlacedFloat[];
+}
+
 /** 置いた float の索引 (Flow.floatIndex) */
 interface FloatIndex {
   arr: PlacedFloat[];
@@ -1621,6 +1637,12 @@ interface FloatBox {
   m: LEdges;
   /** inside / outside の float: 次ページへ送られたら、そのページの偶奇で組み直す */
   redo?: { node: LFloat; st: ResolvedStyle };
+  /** 前方 float を、段組のページでも、いまの段の上に置く (LFloat.beforeInColumn) */
+  inColumn?: boolean;
+  /** 段 (段組でなければページ) の上端・中央・下端に置く横の回り込み (LFloat.atY) */
+  atY?: 'top' | 'center' | 'bottom';
+  /** アンテナハウスのフロートの拡張の置き方の細かい指定 (LFloat.ahPlace) */
+  ah?: NonNullable<LFloat['ahPlace']>;
   /** CSS の置き方: 包含ブロックの inline 始端 (本文領域の端から) と幅 */
   cb?: { off: number; width: number };
   /** XSL-FO の start・end の float を寄せる、包含ブロックの内容の範囲 (inline 方向の始まりと幅) */
@@ -1745,6 +1767,8 @@ interface PageHost {
    * XSL-FO の keep-*.within-page だけの指定 (LBlock.keepPageOnly) が、段の区切りを許すかを決めるのに使う
    */
   columnsLeft?(): number;
+  /** いまの段の後ろに、中身を送れる段もページも無い (1 つの箱に組む段組の最後の段)。段の角の float を送らずに置くのに使う (cornerY) */
+  lastColumn?(): boolean;
   /**
    * k 個先の段の block 方向の上限 (段組の段の流れだけ。1 は次の段)。段の中の段組 (入れ子) が、続く段の行を置く外の段の高さを知るのに使う
    * (layoutColumnsPaged)。無ければ、次のページ (nextLimit) と同じとみなす
@@ -1797,6 +1821,8 @@ interface FlowInit {
   holdFootnotes?: boolean;
   /** keep-with-next の試し組みの Flow (中では、さらに試し組みをしない。入れ子の見出しで手間が指数的に増えない) */
   keepTrial?: boolean;
+  /** 段組の釣り合わせの試し組み: つながりで結んだ並びを分けた数を chainBreaks に数える (段の頭でも、新しい段に入るかを確かめる) */
+  countChainBreaks?: boolean;
   /** 行・表の行・葉の箱をページに置いた直後に呼ぶ (試し組みの打ち切りに使う。例外を投げてよい) */
   onPlaced?: () => void;
   /** 下端の float (after) で段の上限を下げず、段の内容の後ろに足す (段の高さを釣り合わせた後で、float の分だけ段を伸ばす) */
@@ -2312,6 +2338,19 @@ class Flow {
   private footnoteOnlyPage = false;
   /** 現ページの回り込み・ページ先頭の float */
   private floats: PlacedFloat[] = [];
+  /**
+   * 表の行の塊を組むときの、行の上端の見込みの位置 (この流れの block の座標。layoutTableRows が、置いた回り込みがあるときだけ付ける)。
+   * セルの intrusion-displace (XSL 1.1 §7.19.3) の回り込みを、この位置で見る (rowGroupCells・cellIntrusion)
+   */
+  private cellFloatY?: number;
+  /** rowGroupCells が決めた、セルの回り込みの避け方 (layoutCell が使う。セルのキャッシュは使わない) */
+  private cellIntr?: Map<LTableCell, CellIntrusion>;
+  /** rowGroupCells が回り込みを避けたセルの数 (行の塊の組みで、避けたセルがあったかを見る) */
+  private cellIntrHits = 0;
+  /** 行の塊を組む間に、セルの中の絶対配置の箱を渡した先と物 (handOffAbs が控える。noteCellRelay・relayCellRows) */
+  private absLog?: Array<{ arr: unknown[]; el: unknown }>;
+  /** 見込みの位置で回り込みを見て組んだ行の塊の、最初の行の箱の組み直し (noteCellRelay・placeRowsPut) */
+  private cellRelay = new WeakMap<LNode, { y: number; serial: number; n: number; hit: boolean; abs: Array<{ arr: unknown[]; el: unknown }>; relay: (y: number) => LNode[] }>();
   /** 次の行内の並びの、最初の行の字下げを掛けない (段落の最初の字 (initial-letter) の箱に移した) */
   private skipIndent = false;
   private floatSeq = 0;
@@ -2347,6 +2386,12 @@ class Flow {
    * 釣り合わせで段を低くして分けるのは、避けられる区切り)
    */
   splitKeepTogether = 0;
+  /**
+   * 段組の釣り合わせの試し組み (FlowInit.countChainBreaks) で、つながり (keep-with-next・keep-with-previous。CSS の break-*: avoid・avoid-column) で
+   * 結んだ並びを、新しい段にも入らずに分けた数。釣り合わせは、分けずに済む高さを選ぶ (CSS Multi-column 1 §7.1・CSS Fragmentation 3 §4.4)
+   */
+  chainBreaks = 0;
+  private countChainBreaks = false;
   /** 空のページ (段) の先頭でも入らない行 (CSS では箱も) を、はみ出させて置いた (段組の釣り合わせで、その高さを収まるとみなさない) */
   overflowedLine = false;
   /**
@@ -2369,6 +2414,8 @@ class Flow {
   private pageLevel?: PageLevelHost;
   /** 現ページに入らず、次ページの先頭へ送る float */
   private deferredFloats: FloatBox[] = [];
+  /** 送られてきた float を、新しいページ・段の頭に置いているところ (段の角の float は、もう送らない。cornerY) */
+  private placingDeferred = false;
   cursor = 0;
   private pendPos = 0;
   private pendNeg = 0;
@@ -2430,6 +2477,7 @@ class Flow {
     this.ownFoot = !init.holdFootnotes;
     this.heldCost = init.heldFootnoteCost;
     this.keepTrial = !!init.keepTrial;
+    this.countChainBreaks = !!init.countChainBreaks;
     this.onPlaced = init.onPlaced;
     this.afterBelow = !!init.afterBelowContent;
     this.afterAt = init.afterAt;
@@ -2796,8 +2844,15 @@ class Flow {
       const side = this.wm === 'horizontal-tb' ? (left ? 'start' : 'end') : (left === (this.wm === 'vertical-lr')) ? 'before' : 'after';
       node = withRef(node, { ...node, float: side });
     } else if (node.float === 'alternate') {
-      // 最初の段では end、ほかの段では start (段の間に寄せる)
-      node = withRef(node, { ...node, float: (this.pages?.columnIndex?.() ?? 0) === 0 ? 'end' : 'start' });
+      // 最初の段では end、最後の段では start (段の間に寄せる)、間の段と、段組でないところでは center (アンテナハウスの公開の説明書の
+      // axf:float-x="alternate"。見本 axf-float-x-alternate-1 の 3 段の段組と、段組でない例)
+      const k = this.pages?.columnIndex?.() ?? 0;
+      const left = this.pages?.columnsLeft?.() ?? 0;
+      node = withRef(node, { ...node, float: k === 0 && left === 0 ? 'center' : k === 0 ? 'end' : left === 0 ? 'start' : 'center' });
+    } else if (node.float === 'column-outside') {
+      // 最後の段では end、ほかの段 (段組でなければ、その 1 つの段) では start (アンテナハウスの axf:float-x="column-outside")
+      const last = (this.pages?.columnIndex?.() ?? 0) > 0 && (this.pages?.columnsLeft?.() ?? 0) === 0;
+      node = withRef(node, { ...node, float: last ? 'end' : 'start' });
     }
     // 段落の最初の字 (initial-letter。CSS Inline 3 §7): 字の大きさと箱の大きさを、行の数と書体の値から決めて、回り込みの箱として置く
     // (XSL-FO のアンテナハウスの拡張 axf:initial-letters も、同じ受け皿で組む)
@@ -2895,12 +2950,15 @@ class Flow {
       outerI: inl + desc.m.is + desc.m.ie,
       outerB: blk + desc.m.bs + desc.m.be,
       m: desc.m,
+      ...(node.beforeInColumn ? { inColumn: true } : {}),
+      ...(node.atY && this.paginating ? { atY: node.atY } : {}),
+      ...(node.ahPlace ? { ah: node.ahPlace } : {}),
       // 箱の末尾に枠・パディング・margin があれば、余白は箱の中で終わる (続く float の余白と隣り合わない)
       ...(node.float === 'before' && trailing.after > EPS && desc.bpEnd <= EPS && desc.m.be <= EPS ? { trail: trailing.after, ...(node.keepTrailingSpace ? { keepTrail: true } : {}) } : {}),
-      ...(original.float === 'inside' || original.float === 'outside' || original.float === 'alternate' ? { redo: { node: original, st: ps } } : {}),
+      ...(original.float === 'inside' || original.float === 'outside' || original.float === 'alternate' || original.float === 'column-outside' ? { redo: { node: original, st: ps } } : {}),
       ...(node.cssPlacement && (node.float === 'start' || node.float === 'end') ? { cb: { off: this.contentIOffset(), width: this.contentI() } } : {}),
       // XSL-FO の start・end の float も、包含ブロック (アンカーのあるブロック) の内容の端に寄せる (XSL 1.1 §6.12.2 は CSS 2.1 §9.5 の規則を使う)
-      ...(!node.cssPlacement && (node.float === 'start' || node.float === 'end') ? { edge: { off: this.contentIOffset(), width: this.contentI() } } : {}),
+      ...(!node.cssPlacement && !node.atY && (node.float === 'start' || node.float === 'end') ? { edge: { off: this.contentIOffset(), width: this.contentI() } } : {}),
       // clear: CSS の float (CSS 2.1 §9.5.2) と XSL-FO の fo:float (XSL 1.1 §7.19.1) の、その側の先の float の下に置く指定
       ...(node.clear ? { clear: node.clear } : {}),
       ...(this.host.pcsIds ? anchorIdsOf(this.stack, this.host.pcsIds) : {}),
@@ -3096,7 +3154,7 @@ class Flow {
     // conditionality="discard"。CSS Fragmentation 3 §5.2 の、区切りに接して切り詰める margin) は数えない。pendingValue で数えると、
     // 頭の段落の頭字 (axf:initial-letters・initial-letter) の箱だけが、捨てた余白の分だけ行より下にずれる。頭でないときは同じ値
     const pv = this.flushValue();
-    if (f.side === 'before' && this.pageLevel) {
+    if (f.side === 'before' && this.pageLevel && !f.inColumn) {
       // 段組のページ全体の領域 (全段を貫く上端) に置く前方 float は、いまのページに置く (layoutColumnPass が上端に並べる)。
       // float の中の行が持つ脚注と id も、1 段のページで置くとき (下) と同じく、いまのページのものにする。
       // XSL 1.1 §6.12.3: 脚注の本体は、参照 (fo:footnote の inline) を含む領域と同じページに置く。fo:float の中も同じ (§6.12.2)。
@@ -3180,7 +3238,12 @@ class Flow {
     }
     // center (と、ページを持たない Flow の after): 段の中央に置き、その高さの範囲には本文を置かない
     if (f.side === 'center' || f.side === 'after') {
-      const y = Math.max(this.cursor + pv, this.floatBottom('both'));
+      const at = f.side === 'center' ? this.cornerY(f, pv, 'both') : undefined;
+      if (at === null) {
+        this.deferredFloats.push(f);
+        return;
+      }
+      const y = at ?? Math.max(this.cursor + pv, this.floatBottom('both'));
       if (this.paginating && this.pageHasContent && y + f.outerB + this.footReserve > this.room + this.footReserve + EPS) {
         this.deferredFloats.push(f);
         return;
@@ -3233,7 +3296,20 @@ class Flow {
       return;
     }
     // start / end: 同じ側の float と重ならないよう、直前の float の下へ積む。clear (XSL 1.1 §7.19.1) の側の float の下にも置く
-    const y = Math.max(this.cursor + pv, this.floatBottom(f.side), f.clear ? this.floatBottom(f.clear) : 0);
+    // axf:float-move="next": いつも次の段・ページへ送る (送られた先では、そこに置く)
+    if (f.ah?.next && this.paginating && !this.placingDeferred) {
+      this.deferredFloats.push(f);
+      return;
+    }
+    const at = this.cornerY(f, pv, f.side);
+    if (at === null) {
+      this.deferredFloats.push(f);
+      return;
+    }
+    const y = at ?? Math.max(this.cursor + pv, this.floatBottom(f.side), f.clear ? this.floatBottom(f.clear) : 0);
+    // axf:float-margin-y: 本文との間 (float の上下。段の上端・下端に接する側は空けない)。axf:float-margin-x は横の本文との間
+    const gx = f.ah?.marginX ?? 0;
+    const ox = f.ah?.offsetX ?? 0;
     if (this.paginating && this.pageHasContent && y + f.outerB + this.footReserve > this.limit + EPS) {
       this.deferredFloats.push(f);
       return;
@@ -3244,12 +3320,43 @@ class Flow {
     // 寄せる端: 包含ブロックの内容の端 (無ければ領域の端)
     const e0 = f.edge?.off ?? 0;
     const e1 = f.edge ? f.edge.off + f.edge.width : this.rootI;
-    f.box.i = f.side === 'start' ? e0 + f.m.is : e1 - f.m.ie - (f.outerI - f.m.is - f.m.ie);
+    // axf:float-offset-x: 寄せる端から内側へずらす
+    f.box.i = f.side === 'start' ? e0 + ox + f.m.is : e1 - ox - f.m.ie - (f.outerI - f.m.is - f.m.ie);
     f.box.b = y + f.m.bs;
+    // 横に回り込む本文の幅 (axf:float-min-wrap-x より狭ければ、横に本文を置かない。axf:float-centering-x より狭ければ、段の中央に置く)
+    let size = (f.side === 'start' ? e0 + f.outerI : this.rootI - e1 + f.outerI) + ox + gx;
+    const wrapW = this.rootI - size;
+    let skip = !!f.ah?.skip || (f.ah?.minWrapX !== undefined && wrapW < f.ah.minWrapX - EPS);
+    if (f.ah?.centerX !== undefined && wrapW < f.ah.centerX - EPS) {
+      f.box.i = (this.rootI - f.outerI) / 2 + f.m.is;
+      skip = true;
+    }
     this.root.children.push(f.box);
     this.noteIds(f.box);
     this.placeHeldFootnotes(f.box);
-    this.floats.push({ seq: ++this.floatSeq, side: f.side, b0: y, b1: y + f.outerB, size: f.side === 'start' ? e0 + f.outerI : this.rootI - e1 + f.outerI, ...this.placedShape(f, f.side === 'start' ? e0 : e1 - f.outerI) });
+    // axf:float-wrap="skip": float の高さの範囲には、横に本文を置かない (領域の幅いっぱいを避ける)
+    if (skip) size = this.rootI;
+    // axf:float-margin-y: 前後の本文との間 (段の上端・下端に接する側は空けない)
+    const b0 = f.atY === 'top' ? y : y - (f.ah?.marginB ?? 0);
+    const b1 = f.atY === 'bottom' ? y + f.outerB : y + f.outerB + (f.ah?.marginA ?? 0);
+    this.floats.push({ seq: ++this.floatSeq, side: f.side, b0, b1, size, ...(skip || gx || ox ? {} : this.placedShape(f, f.side === 'start' ? e0 : e1 - f.outerI)) });
+  }
+
+  /**
+   * 段 (段組でなければページ) の上端・中央・下端に置く横の回り込み (FloatBox.atY) の上端。atY が無ければ undefined。
+   * もう本文を置いた高さ (いまの位置) か、同じ側の先の float の下端より上に来るなら、組み直さずに次の段・ページへ送る (null。
+   * 段の頭なら、いまの位置に置く)。上端は、前方 float の領域の下 (アンテナハウスの axf:float-y の top・center・bottom を、
+   * 段の中の決まった高さの回り込みとして組む。design/ah-float-extensions.md の 3.2.1)
+   */
+  private cornerY(f: FloatBox, pv: number, side: 'start' | 'end' | 'both'): number | null | undefined {
+    if (!f.atY || !this.paginating) return undefined;
+    const top = this.beforeUsed;
+    const bottom = this.limit - this.footReserve;
+    const oy = f.ah?.offsetY ?? 0;
+    const y = f.atY === 'top' ? top + oy : f.atY === 'bottom' ? bottom - f.outerB - oy : (top + bottom - f.outerB) / 2 + oy;
+    const low = Math.max(this.cursor + pv, this.floatBottom(side));
+    if (y >= low - EPS) return y;
+    return this.pageHasContent && !this.placingDeferred && !this.pages?.lastColumn?.() ? null : low;
   }
 
   /** 置いた float の形の帯の表を、region の端からの占有量にする (x0 は margin box の inline 始端。region の始端から) */
@@ -4103,10 +4210,17 @@ class Flow {
     this.cursor = cur;
     // 前ページに入らなかった float を、新ページの先頭に置く
     // 送られてきた float を置く。綴じ側・小口側の float は、このページの偶奇で組み直す (白ページには置かない)
-    if (level !== 'blank') for (const d of this.deferredFloats.splice(0)) {
-      if (d.redo) this.placeFloat(d.redo.node, d.redo.st);
-      else this.anchorFloat(d);
-      if (d.anchorIds) this.pages?.notePcs?.(d.anchorIds, 'both');
+    if (level !== 'blank') {
+      this.placingDeferred = true;
+      try {
+        for (const d of this.deferredFloats.splice(0)) {
+          if (d.redo) this.placeFloat(d.redo.node, d.redo.st);
+          else this.anchorFloat(d);
+          if (d.anchorIds) this.pages?.notePcs?.(d.anchorIds, 'both');
+        }
+      } finally {
+        this.placingDeferred = false;
+      }
     }
   }
 
@@ -4577,7 +4691,9 @@ class Flow {
 
   private keepWithNextBreak(children: Array<LBlockLevel | LInlineLevel>, i: number, ps: ResolvedStyle): boolean {
     // ページの先頭 (セルなどの中の流れでは、外側のページにも何も無いとき) なら、改ページしても入る場所は増えない
-    if (!this.paginating || (!this.pageHasContent && (this.pages?.atPageStart?.() ?? true)) || this.keepTrial) return false;
+    // (段組の釣り合わせの試し組みでは、並びが新しい段に入るかだけを確かめて数える: chainBreaks)
+    const atStart = !this.pageHasContent && (this.pages?.atPageStart?.() ?? true);
+    if (!this.paginating || this.keepTrial || (atStart && !this.countChainBreaks)) return false;
     const blockAt = (k: number): LBlock | LTable | LBlockContainer | undefined => {
       const c = children[k];
       // 先の子の keep を見たら、その子まで読んだとする (design/resumable-flow.md の 5.1。前の文書の境目から続けるかを決める読んだ先に入れる)
@@ -4866,8 +4982,14 @@ class Flow {
     const r = relaxedEnd(i);
     end = r.e;
     if (end <= i || !nextOf(end)) return false;
+    if (atStart) {
+      // 段組の釣り合わせの試し組みの、段の頭の並び: 新しい段にも入らなければ、分けることになるので数える
+      if (!keptM(fresh, false, i, end, r.loose)) this.chainBreaks++;
+      return false;
+    }
     if (keptM(here, true, i, end, r.loose)) return false;
     const brk = keptM(fresh, false, i, end, r.loose); // 新しいページなら一緒に入る場合だけ、改ページする
+    if (!brk && this.countChainBreaks) this.chainBreaks++;
     // 改ページの説明: 並びの先頭の箱が keep-with-next を持てばそれ、無ければ次の箱の keep-with-previous
     if (brk && this.pages?.explain) {
       const a = blockAt(i);
@@ -5637,21 +5759,27 @@ class Flow {
   }
 
   private handOffAbs(items: CbItem[], cell: LNode) {
+    // 渡した先と物を控える (absLog。組み直す行のセルの箱を、組み直す前に取り除く: relayCellRows)
+    const log = this.absLog;
+    const put = <T,>(arr: T[], el: T) => {
+      arr.push(el);
+      log?.push({ arr: arr as unknown[], el });
+    };
     for (const it of items) {
       const item: CbItem = it.anchor ? it : { ...it, anchor: cell };
       const cbx = this.cbFor(it.node);
-      if (cbx) cbx.items.push(item);
-      else if (this.collectAbs && !this.localAbs) this.foreignAbs.push(item);
+      if (cbx) put(cbx.items, item);
+      else if (this.collectAbs && !this.localAbs) put(this.foreignAbs, item);
       else {
         const page = this.pageSize();
         const la = this.localAbs;
         if (la && la.h == null && cbPercentB(it.node)) {
-          (la.late ??= []).push({ node: it.node, st: it.st });
+          put((la.late ??= []), { node: it.node, st: it.st });
           continue;
         }
         const n = this.buildContainer(la ? withCbPercent(it.node, la.h ?? page.height, la.w) : atPageArea(it.node, page), it.st, la ? la.w : page.width, la ? (la.h ?? page.height) : page.height);
-        if (la) la.list.push({ n, node: it.node });
-        else this.abs().push(n);
+        if (la) put(la.list, { n, node: it.node });
+        else put(this.abs(), n);
         this.noteIds(n);
       }
     }
@@ -6174,6 +6302,7 @@ class Flow {
             }
           : undefined,
         kernAh,
+        !!this.host.kanaKernAh,
       );
       // ハングルの語の間の空白は、書体が文脈で決める幅にする (ハングルの字が無ければ何もしない)
       adjustHangulWordSpaces(atoms, (p, n, s) => ms.contextSpaceDelta(p, n, { fontFamily: s.fontFamily, fontWeight: s.fontWeight }));
@@ -7163,7 +7292,7 @@ class Flow {
       // 罫線の箱の角丸 (boxRadius) も、この箱に付ける
       const d = describeBox({ border: c.border, padding: c.padding, backgroundColor: c.backgroundColor, ...(c.boxRadius ? { borderRadius: c.boxRadius } : {}) } as LBlock, st.wm);
       const bpB = d.bpStart + d.bpEnd;
-      node = newNode('block', st.wm, { isize: node.isize + d.bpI, bsize: node.bsize + bpB, padding: { ...d.paddingP }, border: { ...d.borderP }, bg: d.bg, ...(d.radius ? { radius: d.radius } : {}), children: [node] });
+      node = newNode('block', st.wm, { isize: node.isize + d.bpI, bsize: node.bsize + bpB, padding: { ...d.paddingP }, border: { ...d.borderP }, bg: d.bg, ...(c.backgroundClip ? { bgClip: c.backgroundClip } : {}), ...(d.radius ? { radius: d.radius } : {}), children: [node] });
       w = horizontal ? w + d.bpI : w + bpB;
       h = horizontal ? h! + bpB : h! + d.bpI;
     }
@@ -7348,9 +7477,12 @@ class Flow {
   // ── 原子的ボックス (直交する書字方向 / ブロックコンテナ) の配置 ──
 
   /** ブロック方向に extent を消費する葉ボックスを現在位置に置く */
-  private placeBox(node: LNode, mbs: number, mbe: number, mis: number, extent: number, precBs: number | 'force' = 0, precBe: number | 'force' = 0, retainBe = false) {
+  private placeBox(node: LNode, mbs: number, mbe: number, mis: number, extent: number, precBs: number | 'force' = 0, precBe: number | 'force' = 0, retainBe = false, retainBs = false) {
     this.applyPendingBreak();
     this.addMargin(mbs, precBs);
+    // space-before.conditionality="retain" (margin-top から来る余白も: XSL 1.1 §5.3.2) の箱は、領域 (ページ・段・セル) の頭でも余白を残す
+    // (ブロックは、組むブロックの段 (stack) の retainBs で残す: flushValue。箱として置くコンテナは段に積まないので、ここで残す)
+    if (retainBs && this.discardLeading) this.pendMin = Math.max(this.pendMin, this.pendingValue());
     if (this.paginating && this.pageHasContent && this.cursor + this.pendingValue() + extent + this.heldFootCost([node]) > this.room + EPS) {
       if (this.pages?.explain) this.why = { rule: 'unbreakable', ref: refOf(node) };
       this.breakPage();
@@ -7974,7 +8106,7 @@ class Flow {
       const free = this.contentI() - outer.m.is - outer.m.ie - n.bsize;
       if (free > EPS) mis += node.autoMargins === 'center' ? free / 2 : node.autoMargins === 'start' ? free : 0;
     }
-    this.placeBox(n, outer.m.bs, outer.m.be, mis, this.extentAlongBlock(n), outer.precBs, outer.precBe, outer.retainBe);
+    this.placeBox(n, outer.m.bs, outer.m.be, mis, this.extentAlongBlock(n), outer.precBs, outer.precBe, outer.retainBe, outer.retainBs);
     if (breakAfter && this.breakDistanceAllows(node)) this.setBreakNext(breakAfter, refOf(node));
   }
 
@@ -8810,6 +8942,9 @@ class Flow {
       ...(desc.shadow ? { shadow: desc.shadow } : {}),
       children: kids,
     });
+    // 中身の幅を測る組版: 行の進む向きの大きさを書いた箱は、中身によらず、その大きさ (と余白) を数える (CSS Sizing 3 §5.1。ブロックの
+    // openFrame の fixedI と同じ。XSL-FO の表のセルの中の、幅を書いた fo:block-container で、列の幅を中身の字の幅にしていた)
+    if (this.intrinsic && desc.isizeExplicit != null && !rotOdd) out.fixedI = true;
     if (node.layer === 'behind') out.behind = true;
     if (node.zIndex) out.z = node.zIndex;
     // 中の絶対配置の箱の重なりの順 (z-index): 背面の箱 (負の値) を中身の前 (先に描く)、正の値の箱を中身の後ろに、値の順に並べる
@@ -8920,6 +9055,7 @@ class Flow {
         rootI: colI,
         root: roots[0],
         limit,
+        countChainBreaks: true,
         pages: {
           addMarkers: (list) => {
             if (final) pushAll(this.markerSink, list);
@@ -8930,6 +9066,7 @@ class Flow {
           limitAhead: () => limit,
           // 同じページに残る段の数 (1 つの箱の段は、みな同じページにある。最後の段の後ろは、箱に入らない)
           columnsLeft: () => Math.max(n - roots.length, 0),
+          lastColumn: () => roots.length >= n,
           // 1 つの箱に組む段組 (ページをまたがない) の中のページの区切りは、段の区切りにする (残りの段を飛ばすと、中身が箱に入らない)。
           // 左右のページの指定の白ページ (外の流れのページ番号で数える) も、段には挟まない。XSL-FO の、高さを決めた段組のコンテナも同じ
           // (中身はコンテナの外へ出ない。白ページの分の段を空けると、後ろの中身が箱からはみ出して消えていた)
@@ -8962,7 +9099,7 @@ class Flow {
       } else flow.layoutChildren(columnChildren(node), st);
       flow.finishPaginated();
       if (final && colThrough) colForeign = flow.foreignAbs;
-      return { roots, used, after: flow.afterBelowUsed, broke: flow.brokeKeep, deferred: flow.deferredBefore, over: flow.overflowedLine, split: flow.splitKeepTogether };
+      return { roots, used, after: flow.afterBelowUsed, broke: flow.brokeKeep, deferred: flow.deferredBefore, over: flow.overflowedLine, split: flow.splitKeepTogether, chains: flow.chainBreaks };
     };
     /** 釣り合わせた段の高さ (試し組みで探す) */
     const balanced = (room?: number): { limit: number; raised: boolean } => {
@@ -8989,6 +9126,12 @@ class Flow {
       // 高さでも分かれる数までは数えない)
       const fits = (r: ReturnType<typeof run>) => {
         if (r.roots.length > n || r.broke || r.deferred || r.over) return false;
+        // つながりで結んだ並びを段の境目で分けた高さも、収まるとみなさない (基準 (ref) の高さでも分かれる数までは数えない)。CSS の
+        // break-after: avoid・avoid-column の並びは、分けずに済む高さの段に置く (Chromium も同じ)
+        if (r.chains > ref.chains) {
+          raised = true;
+          return false;
+        }
         if (r.split <= ref.split) return true;
         raised = true;
         return false;
@@ -9613,8 +9756,8 @@ class Flow {
     // 最小の幅のまま (はみ出す): 表の min-content の寄与は、列の最小の幅の和 (CSS 2.1 §17.5.2.2・CSS Sizing 3 §5.1)
     if (sumMn >= avail) return sumMn > 0 && !this.gridItemMin && !this.minContent ? mn.map((w) => (w * avail) / sumMn) : mn;
     // 中身の短い列 (最大の長さが均等割りの半分以下) は最大の長さのまま (短い列を折り返さない)。
-    // 残りの列に、最小と最大の間を比例で配る
-    const fixed = mx.map((w) => w <= avail / n / 2);
+    // 残りの列に、最小と最大の間を比例で配る ('interpolate-all' は、短い列も含めて、どの列も同じ比で配る)
+    const fixed = mx.map((w) => table.fitContentRule !== 'interpolate-all' && w <= avail / n / 2);
     const rest = avail - sum(mx.filter((_, k) => fixed[k]));
     if (table.fitContentRule === 'max-ratio') {
       // 最大の長さ (使える幅で頭打ち) の比で配る。最小の長さを割る列は最小にし、残りをほかの列で配り直す
@@ -9754,7 +9897,8 @@ class Flow {
         for (let k = a; k < b; k++) if (fns[k].min.k !== 'fixed' || fns[k].max.k !== 'fixed') intrinsic = true;
         if (!intrinsic || b <= a) continue;
         if (it.size !== undefined) {
-          out.push({ a, b, minimum: it.size, minc: it.size, maxc: it.size });
+          const sz = it.size + (it.extra ?? 0);
+          out.push({ a, b, minimum: sz, minc: sz, maxc: sz });
           continue;
         }
         const cst = resolveStyle(st, it.cell);
@@ -9774,7 +9918,9 @@ class Flow {
         const minc = Math.max(Math.min(mn, hi), lo);
         // (max-content も、cellContentI の 0.01pt の余裕を除く: gridItemMinContent と同じ)
         const maxc = needMax ? Math.max(Math.min(Math.max(this.cellContentI(it.cell, cst, false) - 0.01, mn), hi), lo) : minc;
-        out.push({ a, b, minimum: lo, ...(it.floor === undefined ? { autoMin: Math.min(mn, hi) } : {}), minc, maxc });
+        // subgrid の端の仮の項目は、端の余白 (extra) を足す (CSS Grid 2 §9 の subgrid-edge-placeholders)
+        const x = it.extra ?? 0;
+        out.push({ a, b, minimum: lo + x, ...(it.floor === undefined ? { autoMin: Math.min(mn, hi) + x } : {}), minc: minc + x, maxc: maxc + x });
       }
       return out;
     });
@@ -9818,7 +9964,7 @@ class Flow {
       }
     }
     if (!hit || (hit.sizes !== sizes && !inh)) {
-      const tracks = gridTracks(g.tracks, W, gap, undefined, { times: g.repeat }, { ...(sizes ? { items: sizes } : {}), ...(constraint ? { indefinite: constraint } : {}), ...(g.collapse ? { collapse: g.collapse } : {}) });
+      const tracks = gridTracks(g.tracks, W, gap, undefined, { times: g.repeat }, { ...(sizes ? { items: sizes } : {}), ...(constraint ? { indefinite: constraint } : {}), ...(g.collapse ? { collapse: g.collapse } : {}), ...(g.noStretch ? { stretch: false } : {}) });
       const live = tracks.length - (g.collapse?.length ?? 0);
       hit = { sizes, tracks, spans: new Map(), whole: tracks.reduce((a, b) => a + b, 0) + gap * Math.max(live - 1, 0) };
       // (覚える幅の組は、容器ごとに少し: 測る組版の min・max と、組む幅)
@@ -10355,12 +10501,29 @@ class Flow {
         return l;
       };
       let grp: LNode[];
+      // 置いた回り込み (XSL-FO の fo:float の start・end) があれば、行の上端の見込みの位置 (いまの位置の後ろに、まだ置いていない並びを足した所)
+      // で、セルの intrusion-displace を当てる (rowGroupCells)。行が次のページへ送られても組み直さない
+      const prevFloatY = this.cellFloatY;
+      const floatY = this.host.xslSpace && this.floats.length && this.wm === 'horizontal-tb' ? this.cursor + this.pendingValue() + height(pending) : undefined;
+      this.cellFloatY = floatY;
+      const hits = this.cellIntrHits;
+      const prevLog = this.absLog;
+      const absLog: Array<{ arr: unknown[]; el: unknown }> = [];
+      this.absLog = absLog;
       try {
-        grp = end === i && !tm && this.inCell ? this.rowHeightRecord(rows[i], sizes, bst, holdCondenseWarnings(this.host, held)) : this.layoutRowGroup(rows.slice(i, end + 1), sizes, bst, holdCondenseWarnings(this.host, held));
+        grp = end === i && !tm && this.inCell && this.cellFloatY === undefined ? this.rowHeightRecord(rows[i], sizes, bst, holdCondenseWarnings(this.host, held)) : this.layoutRowGroup(rows.slice(i, end + 1), sizes, bst, holdCondenseWarnings(this.host, held));
       } finally {
         this.abs = origAbs;
+        this.cellFloatY = prevFloatY;
+        this.absLog = prevLog;
+        if (prevLog) prevLog.push(...absLog);
       }
+      // 見込みの位置で回り込みを見た行の塊: 置く所 (placeRowsPut) が、置く位置かページが違えば、置く位置の回り込みで組み直す (cellRelay)
+      // (いまの所に回り込みが無くても覚える: 送った先のページの頭に、送った回り込みがありうる)
+      if (this.host.xslSpace && this.wm === 'horizontal-tb' && !tm && grp.length) this.noteCellRelay(grp, rows.slice(i, end + 1), sizes, bst, floatY ?? this.cursor + this.pendingValue() + height(pending), this.cellIntrHits !== hits, absLog);
       const grpAbs = absList ? absList.slice(absAt) : [];
+      // セルの中の流れが置き場へ直に置いた絶対配置の箱も控える (組み直す前に取り除く: relayCellRows)
+      for (const a of grpAbs) absLog.push({ arr: absList!, el: a });
       const dropGrp = () => {
         for (const a of grpAbs) {
           const k = absList!.indexOf(a);
@@ -10400,10 +10563,19 @@ class Flow {
       }
       // 行をまたぐセルを含む塊が 1 ページに入らないときは、またぐセルを行ごとのセルに分け (中身は最初の行、間の罫線は消す)、
       // 行の境目で改ページできるようにする
-      if (this.paginating && end > i) {
+      // 後ろのページへ続く断片を持つ、行をまたぐセル (presplit の rest) のある塊も、ここで分ける (塊がページに入っても、続きを置くため)
+      const carries = rows.slice(i, end + 1).some((r) => r.cells.some((c) => c.presplit?.rest.length));
+      if (this.paginating && (end > i || carries)) {
         const fullPage = this.nextLimit - repeatedHeaderH(grp) - closeBorder() - (tm ? tm.nextReserve(grp) : reserve);
-        if (height(grp) > fullPage + EPS) {
-          rows = [...rows.slice(0, i), ...unspanRows(rows.slice(i, end + 1), this.wm), ...rows.slice(end + 1)];
+        if (height(grp) > fullPage + EPS || carries) {
+          // 行の境目のうち、いまのページに入る最後の所で分け、行をまたぐセルの中身は、その所のページの終わりで分けて、続きを次のページの
+          // 行へ渡す (CSS Fragmentation 3 §2: 行をまたぐセルの中身も、ページで区切って続ける。XSL 1.1 §7.20.3)。分けられなければ、
+          // またぐセルを行ごとのセルに分ける (中身は最初の行、間の罫線は消す)
+          const avail = this.room - this.cursor - this.pendingValue() - height(pending) - closeBorder() - (tm ? tm.reserveNow(grp) : reserve);
+          const split = this.splitSpanGroup(rows.slice(i, end + 1), sizes, bst, avail, fullPage, carries);
+          // (続きの断片を持つ塊を分けられないときは、続きを捨てて置く: 同じ塊を分け直し続けない)
+          const fallback = () => unspanRows(rows.slice(i, end + 1), this.wm).map((r) => ({ ...r, cells: r.cells.map((c) => (c.presplit?.rest.length ? { ...c, presplit: { ...c.presplit, rest: [] } } : c)) }));
+          rows = [...rows.slice(0, i), ...(split ?? fallback()), ...rows.slice(end + 1)];
           continue;
         }
       }
@@ -11171,7 +11343,9 @@ class Flow {
     // 行の前の余白 (list-item の space-before): 保留中の余白と重ね合わせる (ページの先頭では捨てる)
     const sbRow = group[0]?.rowSpace?.before ?? 0;
     if (sbRow) this.addMargin(sbRow);
-    const extent = group.reduce((a, r) => a + r.bsize, 0);
+    // 見込みの位置で回り込みを見て組んだ行 (noteCellRelay): 入るかを見る前に、いまの位置で組み直す (高さが変わりうる)
+    if (!isHeader) this.relayCellRows(group);
+    let extent = group.reduce((a, r) => a + r.bsize, 0);
     if (this.paginating) {
       // 断片の終端で表の外枠を閉じる分と、各ページ末尾の表フッターの分も確保する
       const need = this.rowsNeed(group, extent, opts.reserve ?? 0);
@@ -11210,6 +11384,19 @@ class Flow {
           if (!isHeader) {
             afterBreak();
             this.reborderAfterHeader(group[0]);
+            // 送った先の位置で組み直し (送った先の回り込みを避ける)、入らなくなったら (送った先のページの頭の回り込みの横で、行が高くなった)、
+            // もう 1 度次のページへ送って組み直す (XSL 1.1 §7.19.3。回り込みの無いページでは、もとの高さに戻る)
+            if (this.relayCellRows(group)) {
+              extent = group.reduce((a, r) => a + r.bsize, 0);
+              if (this.paginating && this.floats.length && this.rowsNeed(group, extent, opts.reserve ?? 0) > this.room + EPS) {
+                if (this.pages?.explain) this.why = { rule: 'unbreakable', ref: refOf(group[0]) };
+                this.breakPage();
+                afterBreak();
+                this.reborderAfterHeader(group[0]);
+                this.relayCellRows(group);
+                extent = group.reduce((a, r) => a + r.bsize, 0);
+              }
+            }
             // 改ページの後 (繰り返す見出しを置いた後) にも入らない行は、そのまま置いてはみ出す
             this.warnRowsOverflow(group, extent, opts.reserve ?? 0);
           }
@@ -11268,7 +11455,78 @@ class Flow {
   }
 
   /** placeRows の後半: 行をいまの位置に置く */
+  /**
+   * 見込みの位置 y で回り込みを見て組んだ行の塊 (grp。rows を組んだもの) を、置く所 (placeRowsPut) で組み直せるようにする。
+   * hit は、回り込みを避けたセルがあったか
+   */
+  private noteCellRelay(grp: LNode[], rows: LTableRow[], sizes: number[], st: ResolvedStyle, y: number, hit: boolean, abs: Array<{ arr: unknown[]; el: unknown }>) {
+    const host = holdCondenseWarnings({ ...this.host, warn: () => {} }, []);
+    const relay = (y2: number) => {
+      const prev = this.cellFloatY;
+      this.cellFloatY = this.floats.length ? y2 : undefined;
+      try {
+        return this.layoutRowGroup(rows, sizes, st, host);
+      } finally {
+        this.cellFloatY = prev;
+      }
+    };
+    this.cellRelay.set(grp[0], { y, serial: this.pageSerial, n: grp.length, hit, abs, relay });
+  }
+
+  /**
+   * 置く行の中の、見込みの位置で回り込みを見て組んだ塊 (noteCellRelay) を、置く位置で組み直す (XSL 1.1 §7.19.3。行が次のページ・段へ送られたとき、
+   * 前の行の高さが変わったとき)。置く位置とページが同じなら、そのまま。回り込みを避けず、置く所にも回り込みが無ければ、そのまま
+   */
+  private relayCellRows(group: LNode[]): boolean {
+    let y = this.cursor + this.pendingValue();
+    let changed = false;
+    for (let k = 0; k < group.length; k++) {
+      const info = this.cellRelay.get(group[k]);
+      if (info && (info.serial !== this.pageSerial || Math.abs(info.y - y) > EPS) && (info.hit || this.floats.length)) {
+        const hits0 = this.cellIntrHits;
+        // 前の組みで渡した絶対配置の箱を取り除き、組み直しで渡す箱を控える (二重に置かない)
+        for (const { arr, el } of info.abs) {
+          const at = arr.indexOf(el);
+          if (at >= 0) arr.splice(at, 1);
+        }
+        const prevLog = this.absLog;
+        const abs: Array<{ arr: unknown[]; el: unknown }> = [];
+        this.absLog = abs;
+        let fresh: LNode[];
+        // セルの中の流れが置き場へ直に置く箱も控える (layoutTableRows と同じ)
+        const origAbs = this.abs;
+        let list: LNode[] | undefined;
+        let at = 0;
+        this.abs = () => {
+          const l = origAbs();
+          if (!list) {
+            list = l;
+            at = l.length;
+          }
+          return l;
+        };
+        try {
+          fresh = info.relay(y);
+        } finally {
+          this.absLog = prevLog;
+          this.abs = origAbs;
+        }
+        if (list) for (const a of list.slice(at)) abs.push({ arr: list, el: a });
+        if (fresh.length === info.n) {
+          this.cellRelay.delete(group[k]);
+          group.splice(k, info.n, ...fresh);
+          // 組み直した塊も、また送られたら組み直す (置いた位置とページを覚え直す)
+          this.cellRelay.set(fresh[0], { ...info, y, serial: this.pageSerial, hit: this.cellIntrHits !== hits0, abs });
+          changed = true;
+        }
+      }
+      y += group[k].bsize;
+    }
+    return changed;
+  }
+
   private placeRowsPut(group: LNode[], isHeader: boolean) {
+    if (!isHeader) this.relayCellRows(group);
     this.flush();
     this.commitMarkers();
     for (const row of group) {
@@ -11412,6 +11670,147 @@ class Flow {
   }
 
   /**
+   * 行をまたぐセルを含む行の塊 (group) を、ページに入る最後の行の境目で 2 つに分ける。
+   * 行の高さは、またぐセルの中身を空にして組んだもの。境目をまたぐセルは、中身を splitRow と同じ組み方でページの終わり (avail。いまのページの残り。
+   * 続きは nextAvail ずつ) で分け、最初の断片を前の部分のセル (行の終わりまで。ページの終わりまで伸ばす) に、続きを後ろの部分の最初の行から
+   * またぐセル (presplit) に渡す。全部の行がいまのページに入るなら、後ろの部分は続きの断片だけを置く行 1 つ。分けられなければ undefined
+   * (行ごとのセルに分ける前の作りに戻る)。carries は、塊に続きの断片を持つセルがあること (いまのページに入っても分ける)
+   */
+  private splitSpanGroup(group: LTableRow[], sizes: number[], st: ResolvedStyle, avail: number, nextAvail: number, carries: boolean): LTableRow[] | undefined {
+    if (!(nextAvail > EPS)) return undefined;
+    // 続きの断片を持つ塊の、最初の断片が入らないページの残り (前の部分がページの終わりまで伸ばしてある): 次のページの頭から置くものとして分ける
+    // (分けた前の部分は、いまのページに入らないので、ふだんのとおり次のページへ送られる)
+    if (carries) {
+      const need = Math.max(0, ...group.flatMap((r) => r.cells.map((c) => (c.presplit ? (c.presplit.node as LNode).bsize : 0))));
+      if (need > avail + EPS) avail = nextAvail;
+    }
+    if (!(avail > EPS)) return undefined;
+    const n = group.length;
+    const placed = placeCells([group]).placed.map((p) => ({ ...p, rs: Math.min(Math.max(p.rs, 1), n - p.r) }));
+    const spans = placed.filter((p) => p.rs > 1 || p.cell.presplit);
+    if (!spans.length) return undefined;
+    // 行の高さ: またぐセルの中身を空にして組む (警告は出さない。測るだけ)
+    const empty = new Map<LTableCell, LTableCell>();
+    for (const p of spans) empty.set(p.cell, { ...p.cell, children: [], presplit: undefined, id: undefined });
+    const skel = group.map((r) => ({ ...r, cells: r.cells.map((c) => empty.get(c) ?? c) }));
+    const marks = this.markerSink.length;
+    const rowNodes = this.layoutRowGroup(skel, sizes, st, { ...this.host, warn: () => {} });
+    this.markerSink.length = marks;
+    const hs = rowNodes.map((r) => r.bsize);
+    // いまのページに入る最後の行 m (行の高さの和が avail 以内)。続きの断片を持つ塊は、ページの頭なので、最初の行は入るものとする
+    let m = -1;
+    let acc = 0;
+    for (let j = 0; j < n; j++) {
+      if (acc + hs[j] > avail + EPS) break;
+      acc += hs[j];
+      m = j;
+    }
+    if (m < 0) {
+      if (!carries) return undefined;
+      m = 0;
+    }
+    // 境目 (行 m の後ろ) をまたぐセルの断片
+    const before = (r: number) => hs.slice(0, r).reduce((a, b) => a + b, 0);
+    const crossing = spans.filter((p) => p.r <= m && (p.r + p.rs - 1 > m || (m === n - 1 && p.cell.presplit?.rest.length) || m === n - 1));
+    if (!crossing.length) return undefined;
+    const frags = new Map<LTableCell, LNode[]>();
+    // セルの高さは、またぐ行の高さと間の間隔の和 (行の前の間隔 sb は、行の箱にだけ入る)
+    const sb = this.spacing?.b ?? 0;
+    for (const p of crossing) {
+      const room = Math.max(avail - before(p.r) - sb, 1);
+      if (p.cell.presplit) {
+        const pre = p.cell.presplit;
+        const node = pre.node as LNode;
+        if (node.bsize > room + EPS && !carries) return undefined;
+        frags.set(p.cell, [node, ...(pre.rest as LNode[])]);
+        continue;
+      }
+      // セルの列の位置に、セルだけを置いた 1 行 (ほかの列は空のセル) を作り、splitRow で分ける
+      const cells: LTableCell[] = [];
+      if (p.c > 0) cells.push({ type: 'table-cell', colSpan: p.c, children: [] });
+      cells.push({ ...p.cell, rowSpan: undefined });
+      const after = sizes.length - p.c - p.cs;
+      if (after > 0) cells.push({ type: 'table-cell', colSpan: after, children: [] });
+      const fr = this.splitRow({ ...group[p.r], cells, keepTogether: undefined, keepWithNext: undefined, keepWithPrevious: undefined }, sizes, st, room, nextAvail);
+      if (!fr) return undefined;
+      const nodes = fr.map((row) => row.children.find((cn) => this.cellCols.get(cn)?.c === p.c)).filter((x): x is LNode => !!x);
+      if (nodes.length !== fr.length) return undefined;
+      frags.set(p.cell, nodes);
+    }
+    // 前の部分 (行 0〜m) と後ろの部分 (行 m + 1〜)
+    const head = group.slice(0, m + 1).map((r) => withRef(r, { ...r, cells: [...r.cells] }));
+    const tail = group.slice(m + 1).map((r) => withRef(r, { ...r, cells: [...r.cells] }));
+    const tailFirst: Array<{ c: number; cell: LTableCell }> = [];
+    for (const p of crossing) {
+      const fs = frags.get(p.cell)!;
+      const row = head[p.r];
+      const k = row.cells.indexOf(p.cell);
+      const span = m - p.r + 1;
+      const room = Math.max(avail - before(p.r) - sb, 1);
+      // 続きがあれば、前の部分のセルはページの終わりまで伸ばす (後ろの部分は、次のページの頭から置く)。行の高さを決める所 (rowGroupFinish) は、
+      // 行の高さの和 (間の間隔を除く) をセルの高さと比べるので、間の間隔を除いた高さにする
+      const more = fs.length > 1 || p.r + p.rs - 1 > m;
+      const headCell: LTableCell = withRef(p.cell, { ...p.cell, rowSpan: span > 1 ? span : undefined, children: [], presplit: { node: fs[0], rest: [], ...(more ? { fill: room - (span - 1) * sb - 0.01 } : {}) } });
+      if (k >= 0) row.cells[k] = headCell;
+      if (!more) continue;
+      // 続きの断片 (無ければ、中身の無い断片: 最初の断片の箱から、中身と前側の罫線を除いたもの)
+      const rest = fs.length > 1 ? fs.slice(1) : [{ ...fs[0], children: [], border: { ...fs[0].border, top: undefined } } as LNode];
+      const left = p.r + p.rs - 1 - m;
+      const { id: _id, ...base } = p.cell;
+      tailFirst.push({ c: p.c, cell: withRef(p.cell, { ...base, rowSpan: left > 1 ? left : undefined, children: [], presplit: { node: rest[0], rest: rest.slice(1) } } as LTableCell) });
+    }
+    if (!tailFirst.length) return undefined;
+    if (!tail.length) {
+      // 全部の行がいまのページに入った: 最後の行がまたぐセルの中身の分だけ伸びて、次のページへ続く (CSS 2.1 §17.5.3: またぐセルの高さは、
+      // またぐ最後の行が受け持つ)。続きの行は、最後の行で終わるほかのセルの、中身の無い続き (罫線・背景・余白を写し、前側の罫線は除く)
+      const bs = startSide(this.wm);
+      const conts = placed
+        .filter((p) => p.r <= m && p.r + p.rs - 1 === m && !crossing.includes(p))
+        .map((p) => {
+          const b = p.cell.border;
+          const sides = !b ? {} : 'width' in b ? { top: b, right: b, bottom: b, left: b } : { ...(b as Partial<Record<keyof Edges, BorderSide>>) };
+          delete (sides as Partial<Record<keyof Edges, BorderSide>>)[bs];
+          const cont: LTableCell = {
+            type: 'table-cell',
+            ...(p.cell.colSpan ? { colSpan: p.cell.colSpan } : {}),
+            ...(p.cell.backgroundColor ? { backgroundColor: p.cell.backgroundColor } : {}),
+            ...(p.cell.padding !== undefined ? { padding: p.cell.padding } : {}),
+            border: sides,
+            children: [],
+          };
+          return { c: p.c, cell: cont };
+        });
+      const cells: LTableCell[] = [];
+      let col = 0;
+      for (const t of [...tailFirst, ...conts].sort((a, b) => a.c - b.c)) {
+        if (t.c > col) cells.push({ type: 'table-cell', colSpan: t.c - col, children: [] });
+        cells.push(withRef(t.cell, { ...t.cell, rowSpan: undefined }));
+        col = t.c + Math.max(t.cell.colSpan ?? 1, 1);
+      }
+      if (col < sizes.length) cells.push({ type: 'table-cell', colSpan: sizes.length - col, children: [] });
+      const last = group[m];
+      tail.push({ type: 'table-row', cells, ...(last.gridRow !== undefined ? { gridRow: last.gridRow } : {}) });
+      // 最後の行の、ほかのセルの後ろ側の罫線は、ページの区切りの所で閉じる (続きの行のセルが閉じる)
+      const be = endSide(this.wm);
+      for (const pc of conts) {
+        const orig = placed.find((p) => p.c === pc.c && p.r + p.rs - 1 === m)!;
+        const row = head[orig.r];
+        const k = row.cells.indexOf(orig.cell);
+        if (k < 0) continue;
+        const b = orig.cell.border;
+        const sides = !b ? {} : 'width' in b ? { top: b, right: b, bottom: b, left: b } : { ...(b as Partial<Record<keyof Edges, BorderSide>>) };
+        delete (sides as Partial<Record<keyof Edges, BorderSide>>)[be];
+        row.cells[k] = withRef(orig.cell, { ...orig.cell, border: sides });
+      }
+    } else {
+      // 後ろの部分の最初の行に、続きのセルを列の順に入れる
+      const firstCols = placed.filter((p) => p.r === m + 1).map((p) => ({ c: p.c, cell: p.cell }));
+      tail[0].cells = [...firstCols, ...tailFirst].sort((a, b) => a.c - b.c).map((x) => x.cell);
+    }
+    return [...head, ...tail];
+  }
+
+  /**
    * ページに入らない 1 行を、セルごとにページを持つ Flow で組み直して、ページごとの断片 (行) に分ける。
    * 最初の断片は avail、以降は nextAvail の高さに収める。最初の断片に何も入らなければ null (行ごと次ページへ送る)
    */
@@ -11462,6 +11861,9 @@ class Flow {
     // セルの中で持たせる脚注を、行を置くページ (atPageStart なら次のページの頭) に積む高さ
     const heldCostAt = this.heldFootnoteCostFor();
     const heldCost = heldCostAt && forced?.atPageStart ? (fns: LFootnote[], _fresh: boolean) => heldCostAt(fns, true) : heldCostAt;
+    // セルの intrusion-displace (XSL 1.1 §7.19.3): 最初の断片は、いまの位置 (行を置く所) の回り込みを避ける (cellIntrusion)。
+    // 続きの断片は次のページの頭に置くので、避けない (ページの頭に回り込みは無い)
+    const floatY = this.host.xslSpace && this.floats.length && this.wm === 'horizontal-tb' && !forced?.atPageStart ? this.cursor + this.pendingValue() : undefined;
     for (const cell of row.cells) {
       const cs = Math.max(1, cell.colSpan ?? 1);
       const w = sizes.slice(col, col + cs).reduce((a, b) => a + b, 0) + si * (Math.min(cs, nCols - col) - 1);
@@ -11470,7 +11872,10 @@ class Flow {
       const desc = describeBox(cell, this.wm);
       const bp = desc.bpStart + desc.bpEnd;
       const contentI = Math.max(w - desc.bpI, 0);
-      const roots: LNode[] = [newNode('block', this.wm, { isize: contentI })];
+      const intr = floatY !== undefined ? this.cellIntrusion(cell, rst, i, w, floatY) : undefined;
+      // block (auto を含む): 最初の断片だけを狭める (続きの断片は、ページの頭なのでセルの幅のまま)
+      const firstI = Math.max(contentI - (intr?.s ?? 0) - (intr?.e ?? 0), 0);
+      const roots: LNode[] = [newNode('block', this.wm, { isize: firstI })];
       const used: number[] = [];
       // セルの中のマーカーの、親の始まる断片と終わる断片 (fo:retrieve-table-marker のある表でだけ控える)
       const cellMk: Array<{ pm: PendingMarker; start: number; end?: number }> = [];
@@ -11485,7 +11890,7 @@ class Flow {
       const itemCap = this.flexItemCaps.get(cell);
       const flow = new Flow({ ...holdCondenseWarnings({ ...this.host, warn: () => {} }, held ?? []), ...(forced ? { pageNumber: undefined } : {}) }, {
         wm: this.wm,
-        rootI: contentI,
+        rootI: firstI,
         root: roots[0],
         ...(itemCap !== undefined ? { itemAtMaxWidth: w >= itemCap - EPS } : {}),
         ...(minBelow !== undefined ? { firstLineMinBelow: minBelow } : {}),
@@ -11526,8 +11931,12 @@ class Flow {
         collectAbs: true,
         inCell: true,
       });
+      // line・indent: 回り込みをセルの流れに置く (改ページで流れの回り込みは空になるので、最初の断片だけに効く)
+      if (intr?.floats) flow.floats.push(...intr.floats);
       flow.layoutChildren(cell.children, resolveStyle(rst, cell));
       flow.finishPaginated();
+      if (intr?.s) roots[0].isize = contentI;
+      if (intr?.s) for (const k of roots[0].children) k.i += intr.s;
       // 親の箱の無いマーカー (セルの子) は、セルの最後の断片で終わる
       if (mk) for (const e of cellMk) mk.push({ marker: e.pm.marker, start: e.start, end: e.end ?? roots.length - 1 });
       if (flow.brokeKeepPage === 0) brokeFirst = true;
@@ -11686,11 +12095,25 @@ class Flow {
       const w = sizes.slice(col, col + cs).reduce((a, b) => a + b, 0) + si * (Math.min(cs, nCols - col) - 1);
       // リストの項目の行 (listMarkerRow): 本文のセル (2 つ目) の最初の行を、記号のセル (1 つ目) の最初の行の基線より下の深さまで伸ばす
       const markerNode = rows[j].listMarkerRow && rowNodes[j].children.length === 1 ? rowNodes[j].children[0] : undefined;
-      const cn = this.layoutCell(cell, w, rowStyles[j], markerNode ? markerBelow(markerNode) : undefined, host);
-      cn.i = colStart[Math.min(col, sizes.length)] + si * (col + 1);
+      const cx = colStart[Math.min(col, sizes.length)] + si * (col + 1);
+      const intr = this.cellFloatY !== undefined ? this.cellIntrusion(cell, rowStyles[j], cx, w, this.cellFloatY) : undefined;
+      if (intr) {
+        (this.cellIntr ??= new Map()).set(cell, intr);
+        this.cellIntrHits++;
+      }
+      // ページをまたぐ行をまたぐセルの断片 (splitSpanGroup が組んだもの): 組み直さずに、その箱を置く
+      const pre = cell.presplit ? (cell.presplit.node as LNode) : undefined;
+      // (置いた後に罫線・中身の位置を書き換えるので、上の段は写す: キャッシュしたセルの再利用 (shareCopy) と同じ)
+      const cn = pre ? { ...shareCopy(pre), bsize: cell.presplit!.fill ?? pre.bsize } : this.layoutCell(cell, w, rowStyles[j], markerNode ? markerBelow(markerNode) : undefined, host);
+      if (pre) {
+        const info = this.cellCols.get(pre);
+        if (info) this.cellCols.set(cn, info);
+      }
+      if (intr) this.cellIntr!.delete(cell);
+      cn.i = cx;
       this.cellCols.set(cn, { c: col, cs, ...cell.breakEdges });
       rowNodes[j].children.push(cn);
-      placed.push({ node: cn, row: j, span: rs, align: cell.blockAlign, ...(cell.stretchContent ? { stretch: true } : {}), ...(cell.stretchMax !== undefined ? { stretchMax: cell.stretchMax } : {}), ...(cell.stretchBonus ? { stretchBonus: cell.stretchBonus } : {}) });
+      placed.push({ node: cn, row: j, span: rs, align: cell.blockAlign, ...(cell.stretchContent ? { stretch: true } : {}), ...(cell.stretchMax !== undefined ? { stretchMax: cell.stretchMax } : {}), ...(cell.stretchBonus ? { stretchBonus: cell.stretchBonus } : {}), ...(cell.gridEdgeSpans ? { edgeSpans: cell.gridEdgeSpans } : {}) });
       if (cell.blockAlign) cn.cellAlign = cell.blockAlign;
       if (cell.stretchContent) cn.cellStretch = true;
       if (cell.stretchMax !== undefined) cn.cellStretchMax = cell.stretchMax;
@@ -11729,13 +12152,23 @@ class Flow {
     for (const p of placed) if (p.span === 1) heights[p.row] = Math.max(heights[p.row], p.node.bsize);
     // 行の高さの最大値 (block-progression-dimension.maximum): 中身が多くても、行はそれより高くしない
     rows.forEach((r, j) => r.maxHeight !== undefined && (heights[j] = Math.min(heights[j], Math.max(r.maxHeight, r.minHeight ?? 0))));
-    for (const p of [...placed].filter((q) => q.span > 1).sort((a, b) => a.span - b.span)) {
+    // 行をまたぐセルと、subgrid の端の仮の項目 (CSS Grid 2 §9 の subgrid-edge-placeholders。項目の無い端の行までまたぎ、高さに端の余白を足す)
+    const spans: Array<{ row: number; span: number; need: number }> = [];
+    for (const p of placed) {
+      if (p.span > 1) spans.push({ row: p.row, span: p.span, need: p.node.bsize });
+      for (const e of p.edgeSpans ?? []) {
+        const r0 = Math.max(0, p.row + e.start);
+        const r1 = Math.min(rows.length, p.row + e.start + e.span);
+        if (r1 - r0 > 0) spans.push({ row: r0, span: r1 - r0, need: p.node.bsize + e.extra });
+      }
+    }
+    for (const p of spans.sort((a, b) => a.span - b.span)) {
       const have = heights.slice(p.row, p.row + p.span).reduce((a, b) => a + b, 0);
-      if (!(p.node.bsize > have)) continue;
+      if (!(p.need > have)) continue;
       // grid の行の帯の表: 余りを、またぐ行のうち高さの決まっていない行に等しく配る (CSS Grid 1 §11.5.1)。無ければ最後の行
       const grow = this.gridRows ? Array.from({ length: p.span }, (_v, k) => p.row + k).filter((j) => !(rows[j].maxHeight !== undefined && rows[j].maxHeight === rows[j].minHeight)) : [];
-      if (grow.length) for (const j of grow) heights[j] += (p.node.bsize - have) / grow.length;
-      else heights[p.row + p.span - 1] += p.node.bsize - have;
+      if (grow.length) for (const j of grow) heights[j] += (p.need - have) / grow.length;
+      else heights[p.row + p.span - 1] += p.need - have;
     }
     // 行の前の間隔 (noSpacingBefore の行は空けない: empty-cells: hide の高さ 0 の行の縦の間隔は片側だけ。CSS 2.1 §17.6.1.1)
     const sbOf = (j: number) => (rows[j]?.noSpacingBefore ? 0 : sb);
@@ -11836,8 +12269,10 @@ class Flow {
   }
 
   /** layoutCell の、セルの中身を組んだ後: 末尾の余白を決め、セルの箱を作る。trail は表の外へ出す末尾の余白 (tableTrailOut に足した値) */
-  private cellNode(cell: LTableCell, width: number, sub: Flow, desc: BoxDesc): { node: LNode; trail?: number } {
+  private cellNode(cell: LTableCell, width: number, sub: Flow, desc: BoxDesc, shift?: number): { node: LNode; trail?: number } {
     let trail: number | undefined;
+    // セルの intrusion-displace が block (auto を含む): 狭めた内容を、start 側の回り込みの分だけずらす (cellIntrusion)
+    if (shift) for (const k of sub.root.children) k.i += shift;
     // 直交する grid の項目を、容器の行の向きに伸ばす (LTableCell.orthoStretch): 包む節 (セルの書字方向) の inline と、中の箱の block の大きさを足す
     if (cell.orthoStretch) {
       const room = Math.max(width - desc.bpI, 0);
@@ -11894,13 +12329,56 @@ class Flow {
     return { node: cn, ...(trail !== undefined ? { trail } : {}) };
   }
 
+  /**
+   * セルの intrusion-displace (XSL 1.1 §7.19.3) の、回り込み (この流れに置いた fo:float の start・end) の避け方。i0・w はセルの位置と幅 (表の内容の
+   * 箱の中)、y0 は行の上端の見込みの位置。避けなければ undefined
+   * - block (auto を含む。セルは参照領域: §6.7.10): セルの内容の上端で重なる回り込みに、内容の端が重ならないだけ狭める (s・e。内容のすべての行が、その幅になる)
+   * - line・indent: 回り込みを、セルの内容の座標に移してセルの流れに置き、行ごとにずらす (floats)
+   * - none と、XSL-FO でない表 (intrusionDisplace の無いセル): 避けない
+   */
+  private cellIntrusion(cell: LTableCell, rst: ResolvedStyle, i0: number, w: number, y0: number): CellIntrusion | undefined {
+    const cst = resolveStyle(rst, cell);
+    const mode = cell.displaceAsBlock || cst.intrusionDisplace === 'block' ? 'block' : cst.intrusionDisplace === 'line' || cst.intrusionDisplace === 'indent' ? 'line' : undefined;
+    if (!mode) return undefined;
+    const desc = describeBox(cell, this.wm);
+    const off = this.contentIOffset();
+    const x0 = off + i0 + desc.bw.is + desc.p.is;
+    const x1 = off + i0 + w - desc.bw.ie - desc.p.ie;
+    const top = y0 + desc.bw.bs + desc.p.bs;
+    const inS = (f: PlacedFloat) => (f.side === 'start' ? f.size - x0 : x1 - (this.rootI - f.size));
+    if (mode === 'block') {
+      let s = 0;
+      let e = 0;
+      for (const f of this.floats) {
+        if (f.b0 > top + EPS || f.b1 <= top + EPS) continue;
+        const d = inS(f);
+        if (d <= EPS) continue;
+        if (f.side === 'start') s = Math.max(s, d);
+        else e = Math.max(e, d);
+      }
+      if (!s && !e) return undefined;
+      const room = Math.max(x1 - x0, 0);
+      s = Math.min(s, room);
+      return { s, e: Math.min(e, room - s) };
+    }
+    const floats: PlacedFloat[] = [];
+    for (const f of this.floats) {
+      if (f.b1 <= top + EPS) continue;
+      const d = Math.min(inS(f), Math.max(x1 - x0, 0));
+      if (d <= EPS) continue;
+      floats.push({ side: f.side, b0: f.b0 - top, b1: f.b1 - top, size: d });
+    }
+    return floats.length ? { floats } : undefined;
+  }
+
   /** host は、セルの中身を組む流れの host (既定はこの流れの host。layoutRowGroup) */
   private layoutCell(cell: LTableCell, width: number, rst: ResolvedStyle, firstLineMinBelow?: number, host: FlowHost = this.host): LNode {
     // 組んだセルの箱の木をキャッシュし、同じセルを同じ条件でもう一度組むとき (入れ子の表を、祖先の段の計測・行の高さを測る組み・本番の組みで
     // 組み直すとき) は、組まずに、キャッシュした木のコピーを使う (cellMemoOpen・cellMemoClose)。キャッシュしないと、入れ子の表の中の段を、
     // 外の段の数だけ組み直す (段の数 × 中身の手間)。
     // 入れ子の段ごとに呼ばれるので、この関数のスタックフレームを小さく保つ (キャッシュを引く・記録する所は別の関数にし、中身を組む間に積まない)
-    const kept = this.cellMemoOpen(cell, width, rst, firstLineMinBelow, host);
+    const intr = this.cellIntr?.get(cell);
+    const kept = intr ? undefined : this.cellMemoOpen(cell, width, rst, firstLineMinBelow, host);
     if (kept && 'kind' in kept) return kept;
     const rec = kept;
     if (rec) host = rec.host;
@@ -11911,13 +12389,14 @@ class Flow {
       const cst = resolveStyle(rst, cell);
       // 自分の列を持つ subgrid の中の項目: 自分の列の位置を、セルの左右の内側の余白にする (中身は自分の列の幅で組む)
       const desc = cell.subTrack ? this.subTrackDesc(cell, width, cst) : describeBox(cell, this.wm);
-      const contentI = Math.max(width - desc.bpI, 0);
+      const contentI = Math.max(width - desc.bpI - (intr?.s ?? 0) - (intr?.e ?? 0), 0);
       const abs = rec ? rec.abs : this.abs;
       // セルは参照領域: 先頭の余白 (space-before) は捨てる (XSL §4.3.1)。CSS のセル (keepEdgeSpace) は残す
       const sub = new Flow(host, { wm: this.wm, rootI: contentI, abs, pageSize: this.pageSize, markerSink: this.markerSink, footnotes: this.foot, ...(cell.keepEdgeSpace ? {} : { discardLeading: true }), referenceArea: true, inCell: true, collectAbs: true, ...(firstLineMinBelow !== undefined ? { firstLineMinBelow } : {}), ...(itemCap !== undefined ? { itemAtMaxWidth: width >= itemCap - EPS } : {}) });
+      if (intr?.floats) sub.floats.push(...intr.floats);
       sub.layoutChildren(cell.children, cst);
       // 中身を組んだ後の所は別の関数にする (この関数のスタックフレームを小さく保つため)
-      const done = this.cellNode(cell, width, sub, desc);
+      const done = this.cellNode(cell, width, sub, desc, intr?.s);
       node = done.node;
       trail = done.trail;
     } finally {
@@ -12502,11 +12981,38 @@ function firstBaseline(n: LNode): number | undefined {
   return undefined;
 }
 
+/** 表の行の、subgrid の端の仮の項目 (LTableCell.gridEdgeSpans) とセルがまたぐ行の区間 [lo, hi] (行の番号。無ければ undefined) */
+const gridEdgeRangeMemo = new WeakMap<LTableRow[], { n: number; r: Array<[number, number]> | null }>();
+function gridEdgeRanges(rows: LTableRow[]): Array<[number, number]> | undefined {
+  const m = gridEdgeRangeMemo.get(rows);
+  let r = m && m.n === rows.length ? m.r : undefined;
+  if (r === undefined) {
+    const out: Array<[number, number]> = [];
+    rows.forEach((row, k) => {
+      for (const c of row.cells) for (const e of c.gridEdgeSpans ?? []) out.push([Math.min(k, k + e.start), Math.max(k + (c.rowSpan ?? 1) - 1, k + e.start + e.span - 1)]);
+    });
+    r = out.length ? out : null;
+    gridEdgeRangeMemo.set(rows, { n: rows.length, r });
+  }
+  return r ?? undefined;
+}
+
 /** rows[i] から始まる rowSpan 連鎖の最終行インデックス */
 function groupEnd(rows: LTableRow[], i: number): number {
   let end = i;
   for (let j = i; j <= end && j < rows.length; j++) {
     for (const c of rows[j].cells) if ((c.rowSpan ?? 1) > 1) end = Math.max(end, j + (c.rowSpan as number) - 1);
+  }
+  // grid の行の帯の表の、subgrid の端の仮の項目 (LTableCell.gridEdgeSpans) がまたぐ行も、同じ塊にする (セルの行より前の行からまたぐものもある)
+  const hyp = gridEdgeRanges(rows);
+  if (hyp) {
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [lo, hi] of hyp) if (lo <= end && hi > end && hi >= i) {
+        end = hi;
+        grew = true;
+      }
+    }
   }
   return Math.min(end, rows.length - 1);
 }
@@ -12818,6 +13324,19 @@ function plainGlyph(n: LNode, rot: number): boolean {
     !g.hyphen && g.breakSpace === undefined
   );
 }
+/**
+ * 罫線の辺を、上・右・下・左の順の物にする (並びが違えば写す)。改ページの境目のために辺を消して戻すと、並びの終わりに付く。
+ * 組み直した組みと初めから組んだ組みで、領域の木の写しの字面が同じになるように
+ */
+function sidesInOrder<T extends Partial<Record<keyof Edges, unknown>>>(b: T): T {
+  const keys = Object.keys(b);
+  const order = ['top', 'right', 'bottom', 'left'].filter((k) => k in b);
+  if (keys.length === order.length && keys.every((k, i) => k === order[i])) return b;
+  const out: Partial<Record<keyof Edges, unknown>> = {};
+  for (const k of order) out[k as keyof Edges] = b[k as keyof Edges];
+  for (const k of keys) if (!(k in out)) (out as Record<string, unknown>)[k] = (b as Record<string, unknown>)[k];
+  return out as T;
+}
 function plainGlyphArea(n: LNode, g: GlyphPayload, pos: { x: number; y: number }, width: number, height: number): GlyphArea {
   return {
     x: pos.x,
@@ -12955,7 +13474,7 @@ export function toArea(n: LNode, parentWm: WritingMode, PW: number): Area {
     height,
     margin: n.margin,
     padding: n.padding,
-    border: n.border,
+    border: sidesInOrder(n.border),
     backgroundColor: n.bg,
     ...(n.bgImage ? { backgroundImage: areaBackground(n.bgImage, slice?.width ?? width, slice?.height ?? height, sbw, n.padding) } : {}),
     ...(n.bgClip ? { backgroundClip: n.bgClip } : {}),
@@ -15674,6 +16193,7 @@ export class LayoutEngine {
       ...(this.options.parseXml ? { parseXml: this.options.parseXml } : {}),
       hyphenate: this.options.hyphenate,
       ...(this.options.kernAh ? { kernAh: true } : {}),
+      ...(this.options.kanaKernAh ? { kanaKernAh: true } : {}),
       ...(this.options.lineFitToleranceAh ? { lineFitTolerance: LINE_FIT_TOLERANCE_AH } : {}),
       warn: (m) => this.warnings.push(m),
       ...(this.indexKeys ? { index: (run: InlineChild[]) => this.expandIndex(run, (m) => this.warnings.push(m)) } : {}),
@@ -16176,9 +16696,18 @@ export class LayoutEngine {
       // 領域を本文にしたページマスター: 余白を領域の外まで (段組・傍注は使わない)。回転は、領域の reference-orientation (XSL 1.1 §7.21.3)
       const conv = (m: PageMaster): PageMaster => {
         const r = m.regions![rf.region];
-        const { columns: _c, sideNotes: _s, bodyRotation: _b, ...rest } = m;
-        void _c, void _s, void _b;
-        return { ...rest, margins: { top: r.y, left: r.x, right: m.width - r.x - r.width, bottom: m.height - r.y - r.height }, ...(r.rotation ? { bodyRotation: r.rotation } : {}) };
+        const { columns: _c, sideNotes: _s, bodyRotation: _b, bodyChain: _bc, ...rest } = m;
+        void _c, void _s, void _b, void _bc;
+        // 2 つ以上の領域へつなぐ流れ (regions の chain): 囲む矩形を本文にし、領域ごとの矩形を段にする (本文の流れのつなぎと同じ。
+        // 脚注は、参照を置いた領域の下)
+        const chain = r.chain && r.chain.length > 1 ? r.chain : undefined;
+        const total = chain ? chain.reduce((t, c) => t + Math.max(1, Math.floor(c.columns ?? 1)), 0) : 0;
+        return {
+          ...rest,
+          margins: { top: r.y, left: r.x, right: m.width - r.x - r.width, bottom: m.height - r.y - r.height },
+          ...(r.rotation ? { bodyRotation: r.rotation } : {}),
+          ...(chain ? { columns: { count: total, footnotePosition: 'column' as const }, bodyChain: chain } : {}),
+        };
       };
       const syn: LPageSequence = {
         ...seq,
@@ -18151,6 +18680,7 @@ interface LineMemoEntry extends LineMemo {
   measurer: Measurer;
   hyphenate: FlowHost['hyphenate'];
   kernAh?: boolean;
+  kanaKernAh?: boolean;
   version: string;
 }
 const lineMemos = new WeakMap<object, Map<string, LineMemoEntry>>();
@@ -18188,7 +18718,7 @@ function lineMemoGet(arr: object, at: number, run: InlineChild[], st: ResolvedSt
   const m = lineMemos.get(arr);
   const key = lineMemoKey(at, L, first, wm, intrinsic, minContent, blockRef);
   const e = m?.get(key);
-  if (!e || e.measurer !== host.measurer || e.hyphenate !== host.hyphenate || e.kernAh !== !!host.kernAh || e.version !== host.measurer.version()) return undefined;
+  if (!e || e.measurer !== host.measurer || e.hyphenate !== host.hyphenate || e.kernAh !== !!host.kernAh || e.kanaKernAh !== !!host.kanaKernAh || e.version !== host.measurer.version()) return undefined;
   if (e.run.length !== run.length || e.run.some((c, k) => c !== run[k])) return undefined;
   if (!sameStyle(e.st, st)) return undefined;
   if (host.lineMemoLru) {
@@ -18204,7 +18734,7 @@ function lineMemoSet(arr: object, at: number, run: InlineChild[], st: ResolvedSt
   let m = lineMemos.get(arr);
   if (!m) lineMemos.set(arr, (m = new Map()));
   const key = lineMemoKey(at, L, first, wm, intrinsic, minContent, blockRef);
-  const e: LineMemoEntry = { ...memo, run: run.slice(), st, measurer: host.measurer, hyphenate: host.hyphenate, kernAh: !!host.kernAh, version: host.measurer.version() };
+  const e: LineMemoEntry = { ...memo, run: run.slice(), st, measurer: host.measurer, hyphenate: host.hyphenate, kernAh: !!host.kernAh, kanaKernAh: !!host.kanaKernAh, version: host.measurer.version() };
   const prev = m.get(key);
   if (prev) host.lineMemoLru?.forget(prev);
   m.set(key, e);
@@ -18599,9 +19129,10 @@ function arrayOwners(nodes: readonly object[]): ArrayOwners {
 
 /**
  * 境目の流れの欄のうち、続きの組みが読む前に openPage が書き換えるもの (前の組版と揃ったかの比べに入れない)。閉じたページの本文の木・
- * 保留の余白 (resetPending)・ページごとに戻す欄
+ * 保留の余白 (resetPending)・ページごとに戻す欄。セルの intrusion-displace の、行を置くまでの一時的な覚え (cellRelay・cellIntr・cellIntrHits。
+ * 繋いだ後に置く行の組み直しは無くなるが、組み直しの要るのは、回り込みの横の表の行が境目をまたぐときだけ)
  */
-const SPLICE_IGNORED = new Set(['root', 'limit', 'cursor', 'pendPos', 'pendNeg', 'pendAny', 'pendPrec', 'pendForce', 'pendMin', 'pendAdjust', 'pendSpill', 'pendKeep', 'adjacent', 'areaTop', 'pageHasContent', 'pageItems', 'refStartItems', 'edgeBlocked', 'headerOnly', 'floats', 'beforeNodes', 'beforeUsed', 'beforeLast', 'afterFloats', 'afterUsed', 'afterBase', 'beforeSepNode', 'beforeSepH', 'marginalBottom']);
+const SPLICE_IGNORED = new Set(['cellRelay', 'cellIntr', 'cellIntrHits', 'root', 'limit', 'cursor', 'pendPos', 'pendNeg', 'pendAny', 'pendPrec', 'pendForce', 'pendMin', 'pendAdjust', 'pendSpill', 'pendKeep', 'adjacent', 'areaTop', 'pageHasContent', 'pageItems', 'refStartItems', 'edgeBlocked', 'headerOnly', 'floats', 'beforeNodes', 'beforeUsed', 'beforeLast', 'afterFloats', 'afterUsed', 'afterBase', 'beforeSepNode', 'beforeSepH', 'marginalBottom']);
 
 /**
  * 境目の流れの欄のうち、組んだ箱・セルを鍵にする覚え (WeakMap。中を並べられない)。前の組版と比べるときは、比べる物の組 (前の組版の物と

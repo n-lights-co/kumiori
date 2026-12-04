@@ -6,9 +6,38 @@ Version numbers follow [Semantic Versioning](https://semver.org/). During 0.x, i
 
 ## Unreleased
 
-- **Chains two or more `fo:region-body` with `fo:flow-map`, and flows into rotated regions**: when a `fo:simple-page-master` has two or more `fo:region-body` with different
+- **Typesets the AH Formatter float extensions (`axf:float` and `axf:float-x`, `-y`, `-reference`, `-move`, `-wrap` and so on)** (**layout changes** for documents that use them):
+  they are read in every mode. Floats are placed as side floats at the anchor height, at the top or bottom of the column or page, or at a corner of the column (top, center or bottom, left or right). A top or center float that appears mid-column
+  moves to the same position in the next column or page. `axf:float-move="next"`, `axf:float-wrap="skip"`, `axf:float-margin-*`, `axf:float-offset-*`, `axf:float-min-wrap-x` and
+  `axf:float-centering-x` are typeset too. `float="alternate"` goes to the end in the first column, to the start in the last column and to the center elsewhere; `axf:float-x="column-outside"` goes to the end in the last column and to the start elsewhere.
+  Values not yet typeset (corners of the whole page or multicol area, the gr unit, `axf:float-move` keep, after-edge and page numbers, and so on) are counted as unsupported by name and value.
+- **Splits the contents of a row-spanning cell at the end of the page** (**layout changes** for tables with row-spanning cells that do not fit on one page): the table is split at the last row boundary that fits on the page,
+  the contents of the cells spanning that boundary are split at the end of the page too, and the rest goes in the rows on the next page (previously the spanning cells were divided into per-row cells with the contents in the first row).
+- **Column balancing does not split a run joined by `avoid` or `avoid-column` of `break-after` and `break-before`** (**layout changes**): the columns are made tall enough not to split it
+  (CSS Multi-column 1 §7.1, CSS Fragmentation 3 §4.4; the same as Chromium).
+- **Typesets the hypothetical items at the edges of a CSS Grid subgrid** (**layout changes** for subgrids with no item touching an edge): when no item touches an edge, the items nearest that edge, plus the margin, border and padding
+  of the subgrid, size the tracks of the outer grid (CSS Grid 2 §9). In a grid whose `justify-content` is not `normal` or `stretch`, `auto` tracks are not stretched (CSS Grid 1 §11.8).
+- **Distributes the automatic column widths of an XSL-FO table with a set width between the minimum and maximum lengths of the columns** (**layout changes**): breaks within words no longer count toward the minimum length in XSL-FO either.
+  A `fo:block-container` with a set width also uses that width when its content length is measured.
+- **Counts leaders (`fo:leader`) at their minimum length when breaking lines** (**layout changes**): whether a line fits is decided by `leader-length.minimum`, and the leader stretches into the remaining width (XSL 1.1 §7.22.4).
+- **With `--style ah`, kerns runs of the same Japanese script (hiragana, katakana, kanji)** (**layout changes** for HTML with `--style ah`): following the Antenna House samples,
+  the space taken away is given back at the end of the run.
+- **The center marks of the crop marks get the length of the crop marks on that side** (**layout changes** for documents with crop marks).
+- **The background of `fo:external-graphic` is painted over the padding area** (XSL 1.1 §4.9.4; previously it was painted under the border too).
+- **Keeps `space-before.conditionality="retain"` of a `fo:block-container` at the top of the page**.
+- **Typesets `kernelUnitLength` of the SVG lighting filters (`feDiffuseLighting`, `feSpecularLighting`) and `feConvolveMatrix`**: the default is one user unit, and the result no longer depends on the rendering resolution
+  (Filter Effects 1 §9.9, §9.10, §9.19).
+- **The PostScript import supports resources in global VM, implicit resource categories (FMapType, FontType, CIDFontType), encoded number strings (`rectfill`, `xyshow` and so on),
+  and `InterleaveType` 2 with more mask rows than image rows** (PLRM §3.9.2, §3.14.5, §4.10.6).
+- **Chains two or more regions with `fo:flow-map`, and flows into rotated regions**: when a `fo:simple-page-master` has two or more `fo:region-body` with different
   `region-name` values chained by `fo:flow-target-list`, the regions (and their columns) are filled in the order of the list on each page before the next page.
+  Chains mixing a region-body with region-before and the like, and chains of regions other than region-body only, are also typeset (a footnote inside a region other than region-body goes at the bottom of that region, with a notice).
   A flow assigned to a region other than region-body is rotated by the `reference-orientation` of the region.
+- **Typesets baseline names in `alignment-adjust` on images with a baseline table made from the image box** (**the layout changes** only for documents that use them): `before-edge`, `hanging` and the like take the top edge,
+  `central`, `middle` and `mathematical` the middle, and the others the bottom edge as the alignment point. A percentage is now relative to the height of the image (it was relative to `line-height`).
+- **Typesets `intrusion-displace` on table cells and `fo:table-caption`** (**the layout changes** only for tables beside floats (start and end of `fo:float`)): cells and captions are reference areas, so `auto` is the same as `block`, and
+  the content of a cell that overlaps a float at the top of its row gets a width that does not overlap the float (cells with `line` or `indent` displace line by line). Floats are looked at where the row is placed (a row moved to the next page is laid out again, and only the first fragment of a row split across pages avoids floats). The table box still overlays floats, as before.
+- **Reads `word-spacing.minimum` and `.maximum` in compatibility mode too**: they set how much word spaces may shrink or stretch on justified lines (without them, word spaces are not shrunk, as before).
 - **Typesets the remaining unsupported XSL-FO properties** (**the layout changes** only for documents that use them):
   `suppress-at-line-break` of `fo:character` (suppress characters are dropped at the start and end of a line; retain keeps spaces) and `treat-as-word-space` (whether `word-spacing` is added),
   `glyph-orientation-horizontal` (rotates horizontal glyphs by 90, 180 or 270 degrees; 90 and 270 degree glyphs advance by 1 em) and 180 and 270 degrees of `glyph-orientation-vertical`,

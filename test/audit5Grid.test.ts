@@ -8,6 +8,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_FONTS, childrenOf, typesetHtml, type AreaNode } from '../src/index';
 import { gridTrackPlan, gridTracks } from '../src/gridTracks';
 import { ensureFonts, loadCachedFont } from './helpers';
+import { expectRatio } from './timing';
 
 beforeAll(async () => {
   await ensureFonts([...DEFAULT_FONTS.base]);
@@ -33,21 +34,25 @@ async function widths(html: string) {
 }
 
 describe('列の数が上限まである grid', () => {
-  it('repeat(10000, minmax(1px, 1fr)) の grid の容器を 500 個並べても、すぐに組み終わる', async () => {
+  // 時間の上限でなく、同じ数の容器・項目の、列が 1 つの grid と比べた CPU の時間の比で見る (機械の速さと負荷が比に出ない)。
+  // 列の計画を展開した列ごとに読み直す・行ごとに全部の列をなめる戻りでは、比が 60〜140 倍ほどになる (いまは 3〜6 倍ほど)
+  it('repeat(10000, minmax(1px, 1fr)) の grid の容器を 500 個並べても、列が 1 つの grid の容器の 20 倍の内に組み終わる', async () => {
     const body = Array.from({ length: 500 }, (_, j) => `<div class="g"><div>x${j}</div></div>`).join('');
-    const t0 = Date.now();
-    const r = await typesetHtml(doc(body, '.g{display:grid;grid-template-columns:repeat(10000, minmax(1px, 1fr))}'), { loadFont: loadCachedFont });
-    expect(r.pageCount).toBeGreaterThan(1);
-    expect(Date.now() - t0).toBeLessThan(10_000);
-  }, 120_000);
+    const go = async (cols: string) => {
+      const r = await typesetHtml(doc(body, `.g{display:grid;grid-template-columns:${cols}}`), { loadFont: loadCachedFont });
+      expect(r.pageCount).toBeGreaterThan(1);
+    };
+    await expectRatio(20, () => go('repeat(10000, minmax(1px, 1fr))'), () => go('repeat(1, minmax(1px, 1fr))'), { label: '10000 列の grid の容器 500 個' });
+  }, 300_000);
 
-  it('float の中の grid (中身の幅を測る組版) に、列を全部占める項目を 1600 個並べても、すぐに組み終わる', async () => {
-    const items = Array.from({ length: 1600 }, (_, j) => `<div style="grid-column:span 10000">x${j}</div>`).join('');
-    const t0 = Date.now();
-    const r = await typesetHtml(doc(`<div style="float:left"><div style="display:grid;grid-template-columns:repeat(10000, 1px)">${items}</div></div>`), { loadFont: loadCachedFont });
-    expect(r.pageCount).toBeGreaterThan(0);
-    expect(Date.now() - t0).toBeLessThan(10_000);
-  }, 120_000);
+  it('float の中の grid (中身の幅を測る組版) に、列を全部占める項目を 1600 個並べても、列が 1 つの grid の 20 倍の内に組み終わる', async () => {
+    const go = async (cols: string, span: number) => {
+      const items = Array.from({ length: 1600 }, (_, j) => `<div style="grid-column:span ${span}">x${j}</div>`).join('');
+      const r = await typesetHtml(doc(`<div style="float:left"><div style="display:grid;grid-template-columns:${cols}">${items}</div></div>`), { loadFont: loadCachedFont });
+      expect(r.pageCount).toBeGreaterThan(0);
+    };
+    await expectRatio(20, () => go('repeat(10000, 1px)', 10000), () => go('repeat(1, 1px)', 1), { label: '10000 列の grid の項目 1600 個' });
+  }, 300_000);
 
   it('覚えた計画は、作り直した計画と同じで、auto-fill の回数も受け渡す', () => {
     const v = 'repeat(auto-fill, minmax(30px, 1fr)) 10px';
@@ -75,3 +80,4 @@ describe('列の数が上限まである grid', () => {
     expect(w.get('#ff0000')?.[0]).toBeCloseTo(20 * 0.75, 5);
   });
 });
+

@@ -2052,7 +2052,7 @@ async function typesetDocumentBody(
     : undefined;
   // アンテナハウス互換の幅の照合 (font-stretch で近い幅の書体を選び、残りを字形の拡縮で埋める。FontManager.widthMatchAh)
   fonts.widthMatchAh = ah;
-  let engine = new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, parseXml: svgParse, hyphenate: withHyphenationExceptions(hyphenPositions, hyphenationExceptionTable(options.hyphenationExceptions, res.document.hyphenationExceptions)), ...compatLayoutOptions(ah), ...(ignore.size ? { ignoreDiagnostics: ignore } : {}), ...(sharedLines ? { sharedLineMemo: sharedLines, layoutReuse: sharedLines.layout } : {}), ...(control ? { control } : {}), ...(options.maxPages !== undefined ? { maxPages: options.maxPages } : {}), ...(options.explainBreaks ? { explainBreaks: true } : {}) });
+  let engine = new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, parseXml: svgParse, hyphenate: withHyphenationExceptions(hyphenPositions, hyphenationExceptionTable(options.hyphenationExceptions, res.document.hyphenationExceptions)), ...compatLayoutOptions(ah, isFo ? 'fo' : 'html'), ...(ignore.size ? { ignoreDiagnostics: ignore } : {}), ...(sharedLines ? { sharedLineMemo: sharedLines, layoutReuse: sharedLines.layout } : {}), ...(control ? { control } : {}), ...(options.maxPages !== undefined ? { maxPages: options.maxPages } : {}), ...(options.explainBreaks ? { explainBreaks: true } : {}) });
   /**
    * SVG の foreignObject の中身 (HTML・MathML) を、本文と同じ HTML の組版で、幅 width・高さ height (CSS px) の余白の無いページとして組む
    * (SVG 2 の foreignObject: 中身は CSS の組版で、foreignObject の枠を初めの包含ブロックとして組む)。中身の文書の警告は出さない。
@@ -2069,7 +2069,7 @@ async function typesetDocumentBody(
     const r = rejoin(thisCall(), await importHtmlText(html, { ...options, unreferencedCss: 'ignore' }, 'browser', files, mapping, assets, measurer, math, false));
     // 中身の画像 (数式を描いた SVG の data: の URI など) を登録する (本文と同じ手順)
     rejoin(thisCall(), await fetchReportedImages(assets, r.report.images, allowFetch, timeout));
-    return new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, parseXml: svgParse, hyphenate: hyphenPositions, ...compatLayoutOptions(ah) }).layout(r.document).sheets[0];
+    return new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, parseXml: svgParse, hyphenate: hyphenPositions, ...compatLayoutOptions(ah, isFo ? 'fo' : 'html') }).layout(r.document).sheets[0];
   };
   /**
    * ページの SVG・PNG の書き出しで SVG の画像を図形にするときも、PDF と同じく、systemLanguage を svgLanguages で照合し、

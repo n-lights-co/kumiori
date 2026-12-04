@@ -645,14 +645,21 @@ describe('Node のコマンド', () => {
     const check = async (sig: 'SIGINT' | 'SIGTERM') => {
       const out = path.join(dir, `big-${sig}.pdf`);
       const child = spawn(process.execPath, [cli, path.join(dir, 'big.html'), '-o', out, '--font-dir', fontDir], { stdio: 'ignore', env: JA_ENV });
-      const exited = new Promise<{ code: number | null; signal: string | null }>((r) => child.on('exit', (code, signal) => r({ code, signal })));
+      let done = false;
+      const exited = new Promise<{ code: number | null; signal: string | null }>((r) =>
+        child.on('exit', (code, signal) => {
+          done = true;
+          r({ code, signal });
+        }),
+      );
       const parts = () => fs.readdirSync(dir).filter((n) => n.startsWith(`big-${sig}.pdf.part-`));
+      // 一時のファイルが出来るか、子のプロセスが終わるまで待つ (時間で切らない: 組む間は機械の負荷で延びる。試験の上限の 300 秒で止まる)
       let seen = false;
-      for (let i = 0; i < 3000 && !seen; i++) {
+      while (!seen && !done) {
         seen = parts().length > 0;
         if (!seen) await new Promise((r) => setTimeout(r, 20));
       }
-      expect(seen, `${sig}: 一時のファイルが出来なかった`).toBe(true);
+      expect(seen, `${sig}: 一時のファイルが出来ないうちに終わった`).toBe(true);
       child.kill(sig);
       const r = await exited;
       expect(r.signal, `${sig}: ${JSON.stringify(r)}`).toBe(sig);

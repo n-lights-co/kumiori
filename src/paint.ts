@@ -1147,7 +1147,7 @@ function paintDiagonals(a: Area, x0: number, y0: number, p: Painter) {
  * トンボ (日本式二重トンボ) とセンタートンボ。
  *   コーナー: 仕上がり線と塗り足し線を、塗り足しの端から外へ 10mm (紙の端まで) 伸ばす。塗り足し線は、内側の仕上がり線の位置まで
  *   伸ばして、仕上がり線と L 字につなぐ。
- *   センター: 各辺中央に、塗り足しの端から外へ 10mm の中心線と、塗り足しの幅だけ外に長さ 20mm の十字の棒。
+ *   センター: 各辺中央に、塗り足しの端から外へ 10mm の中心線と、塗り足しの幅だけ外に、中心線の長さの 2 倍 (20mm) の十字の棒。
  */
 export function trimMarkLines(sheet: SheetArea): Line[] {
   const t = sheet.trimBox;
@@ -1188,9 +1188,11 @@ export function trimMarkLines(sheet: SheetArea): Line[] {
     }
   }
   if (sheet.centerMarks === false) return lines;
-  // センタートンボ: 十字の棒は塗り足しの幅だけ外 (塗り足しが無ければ 3mm。塗り足しの無い辺のマージンを指定したときは、その位置)、長さ 20mm (紙の中に収める)
+  // センタートンボ: 十字の棒は塗り足しの幅だけ外 (塗り足しが無ければ 3mm。塗り足しの無い辺のマージンを指定したときは、その位置)。
+  // 棒の長さは、その辺の外へ伸ばす線の長さ (axf:printer-marks-line-length。紙の端までに収めたもの) の 2 倍 (既定 10mm で 20mm)。
+  // アンテナハウスの見本 (axf-printer-marks-1 は 10mm で 20mm、axf-printer-marks-over-content-1 は 35mm を紙の端の 25mm に収めて 50mm、
+  // axf-printer-marks-2 の上下は紙の端までの 7mm で 14mm) と合う。CSS の marks (CSS Paged Media 3 §7.2) は、トンボの形を決めていない
   const barOff = (raw: number) => (raw > 0 ? raw : sheet.trimMarkZeroMargin !== undefined ? 0 : 3 * MM);
-  const half = 10 * MM;
   const mx = t.x + t.width / 2;
   const my = t.y + t.height / 2;
   // 上下。背表紙の幅 (axf:printer-marks-spine-width) があれば、背幅トンボ: 中央の縦線を、背の両端 (中央 ± 幅の半分) の 2 本にし、
@@ -1202,7 +1204,7 @@ export function trimMarkLines(sheet: SheetArea): Line[] {
     const yIn = yEdge - sy * ex(sy < 0 ? B.top : B.bottom);
     for (const x of spine ? [mx - spine / 2, mx + spine / 2] : [mx]) lines.push({ x1: x, y1: yIn, x2: x, y2: yEdge + sy * L });
     const yb = yEdge + sy * Math.min(barOff(sy < 0 ? B.top : B.bottom), L);
-    lines.push({ x1: mx - half - spine / 2, y1: yb, x2: mx + half + spine / 2, y2: yb });
+    lines.push({ x1: mx - L - spine / 2, y1: yb, x2: mx + L + spine / 2, y2: yb });
   }
   // 左右
   for (const sx of [-1, 1]) {
@@ -1210,7 +1212,7 @@ export function trimMarkLines(sheet: SheetArea): Line[] {
     const xEdge = sx < 0 ? t.x - bx(sx) : t.x + t.width + bx(sx);
     lines.push({ x1: xEdge - sx * ex(sx < 0 ? B.left : B.right), y1: my, x2: xEdge + sx * L, y2: my });
     const xb = xEdge + sx * Math.min(barOff(sx < 0 ? B.left : B.right), L);
-    lines.push({ x1: xb, y1: my - half, x2: xb, y2: my + half });
+    lines.push({ x1: xb, y1: my - L, x2: xb, y2: my + L });
   }
   return lines;
 }

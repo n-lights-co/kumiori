@@ -346,7 +346,7 @@ let currentName = 'kumiori-sample';
 /** 画面に出している文書の種類と互換モード (PDF の設定に使う。サンプルは null)。組版・PDF の互換の設定は compat.ts (API と同じ) */
 let currentCompat: { kind: DocKind; ah: boolean } | null = null;
 /** 今の engine がアンテナハウス互換の設定 (kernAh) で作られているか */
-let engineAh = false;
+let engineAh = '';
 
 /** 左の一覧の縮小画像の幅 (CSS px) */
 const THUMB_WIDTH = 120;
@@ -409,9 +409,10 @@ function showDocument(doc: LDocument, name: string, compat?: { kind: DocKind; ah
   if (compat !== undefined) currentCompat = compat;
   // 互換モードの組版の設定が今の engine と違えば作り直す (アンテナハウス互換では字の組の詰め方が変わる)
   const ah = !!currentCompat?.ah;
-  if (!engine || engineAh !== ah) {
-    engine = new LayoutEngine(fonts, measurerRef, { defaultFontFamily: SERIF, assets, hyphenate: hyphenPositions, ...compatLayoutOptions(ah) });
-    engineAh = ah;
+  const engineKey = `${ah}|${currentCompat?.kind ?? ''}`;
+  if (!engine || engineAh !== engineKey) {
+    engine = new LayoutEngine(fonts, measurerRef, { defaultFontFamily: SERIF, assets, hyphenate: hyphenPositions, ...compatLayoutOptions(ah, currentCompat?.kind === 'fo' ? 'fo' : 'html') });
+    engineAh = engineKey;
   }
   currentDoc = doc;
   currentName = name;

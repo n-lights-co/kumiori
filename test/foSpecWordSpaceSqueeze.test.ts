@@ -163,11 +163,14 @@ describe('XSL-FO 仕様モード: 両端揃えで組まない行は、語間を�
     expect(run(block(latin, AXF), latinLen - 2)).toEqual(latinCut);
   });
 
-  it('互換モード (antenna) は、word-spacing.minimum・.maximum を読まない (今までどおり: 語間を詰めず、未対応の指定として報告する)', () => {
-    const attrs = `text-align="justify" ${MIN} word-spacing.maximum="1pt"`;
-    expect(run(block(`${latin} ${latin}`, attrs), latinLen - 2, 'antenna')[0]).toBe('aaaa bbbb cccc dddd eeee');
-    const r = importXslFo(fo(block(latin, attrs), 200), parse, { compat: 'antenna' });
-    expect(JSON.stringify(r.document)).not.toMatch(/wordSpace(Shrink|Stretch)Limit/);
+  it('互換モード (antenna) も、word-spacing.minimum・.maximum を書けば、その限りを使う (書かなければ今までどおり: 語間を詰めず、広げて埋める)', () => {
+    expect(run(block(`${latin} ${latin}`, `text-align="justify" ${MIN}`), latinLen - 2, 'antenna')[0]).toBe(latin);
+    expect(run(block(`${latin} ${latin}`, 'text-align="justify"'), latinLen - 2, 'antenna')[0]).toBe('aaaa bbbb cccc dddd eeee');
+    const r = importXslFo(fo(block(latin, `text-align="justify" ${MIN} word-spacing.maximum="1pt"`), 200), parse, { compat: 'antenna' });
+    expect(r.report.unsupported).toEqual({});
+    expect(JSON.stringify(r.document)).toMatch(/wordSpaceStretchLimit/);
+    // 一括の値・.optimum だけなら、限りは互換モードの既定のまま
+    expect(JSON.stringify(importXslFo(fo(block(latin, 'word-spacing="1pt"'), 200), parse, { compat: 'antenna' }).document)).not.toMatch(/wordSpace(Shrink|Stretch)Limit/);
   });
 
   it('両端揃えでない行でも、行中の読点の後ろのアキは、今までどおり詰めて収める', () => {

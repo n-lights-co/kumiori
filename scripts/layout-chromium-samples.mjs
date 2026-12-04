@@ -497,4 +497,12 @@ SAMPLES.push(
     name: 'subgrid: 自分の行・自分の列の線で指定した、subgrid の中の絶対配置の箱',
     body: '<div style="display:grid;grid-template-columns:60px 1fr 80px;column-gap:6px;width:300px;background:#c0c0c0"><div style="grid-column:1 / 4;position:relative;display:grid;grid-template-columns:subgrid;grid-template-rows:20px 30px;padding:3px;background:#c0c000"><div style="background:#c00000"></div><div style="position:absolute;grid-column:2;grid-row:2;inset:2px;background:#00c000"></div></div></div><div style="display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto auto;width:300px;background:#c0c0c1"><div style="grid-row:span 2;position:relative;display:grid;grid-template-rows:subgrid;grid-template-columns:40px 1fr 30px;column-gap:4px;padding:3px;background:#c0c001"><div style="height:20px;background:#c00001"></div><div style="grid-row:span 2;height:30px;background:#00c001"></div><div style="position:absolute;grid-column:2 / 3;grid-row:1;top:0;bottom:0;left:2px;right:2px;background:#0000c1"></div><div style="position:absolute;grid-column:3;top:5px;width:5px;height:5px;background:#c000c1"></div></div></div>',
   },
+  {
+    name: 'subgrid: 項目の無い端の行・列にも、subgrid の padding・border を数える (CSS Grid 2 §9 の subgrid-edge-placeholders)',
+    body: '<div style="display:grid;grid-template-columns:auto auto 40px;grid-template-rows:24px auto;justify-content:start;width:300px;background:#c0c0c0"><div style="grid-column:1 / 3;grid-row:1 / 3;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;padding:4px 9px 6px 3px;border-bottom:2px solid #000;background:#c0c000"><div style="background:#c00000;height:20px;width:30px"></div></div><div style="grid-column:3;grid-row:2;background:#0000c0;height:5px"></div><div style="grid-column:3;grid-row:1;background:#00c000;height:12px"></div></div>',
+  },
+  {
+    name: 'subgrid: 項目の無い始めの側の行・列にも、subgrid の padding・border を数える (CSS Grid 2 §9 の subgrid-edge-placeholders)',
+    body: '<div style="display:grid;grid-template-columns:auto auto 40px;grid-template-rows:auto 24px;justify-content:start;width:300px;background:#c0c0c0"><div style="grid-column:1 / 3;grid-row:1 / 3;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;padding:7px 4px 4px 10px;border-top:3px solid #000;background:#c0c000"><div style="grid-column:2;grid-row:2;background:#c00000;height:20px;width:30px"></div></div><div style="grid-column:3;grid-row:1;background:#0000c0;height:5px"></div></div>',
+  },
 );

@@ -171,8 +171,9 @@ export function htmlImportCompatOptions(style: HtmlDefaults): Readonly<Partial<H
  * 組版 (LayoutEngine) の互換の設定: アンテナハウス互換では、字の組の詰め方 (kernAh) と、行がページに入るかの判定の許容 (lineFitToleranceAh) と、
  * 列の幅の指定の無い固定の列幅の表の列の配り方 (fixedColumnBordersAh。XSL-FO はモードに関わらずこの配り方なので、効くのは HTML の --style ah)
  */
-export function compatLayoutOptions(ah: boolean): Pick<LayoutOptions, 'kernAh' | 'lineFitToleranceAh' | 'fixedColumnBordersAh'> {
-  return ah ? { kernAh: true, lineFitToleranceAh: true, fixedColumnBordersAh: true } : {};
+export function compatLayoutOptions(ah: boolean, kind?: 'fo' | 'html'): Pick<LayoutOptions, 'kernAh' | 'kanaKernAh' | 'lineFitToleranceAh' | 'fixedColumnBordersAh'> {
+  // HTML の --style ah では、全角の仮名・漢字にもフォントのカーニングを当てる (kanaKernAh。XSL-FO の互換モードでは当てない)
+  return ah ? { kernAh: true, ...(kind === 'html' ? { kanaKernAh: true } : {}), lineFitToleranceAh: true, fixedColumnBordersAh: true } : {};
 }
 
 /**

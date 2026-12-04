@@ -76,12 +76,20 @@ function categories(I: Interp): PSDict {
   return (v!.v as { d: PSDict }).d;
 }
 
+/**
+ * いまの VM の割り当てで見える実例 (PLRM §3.9.2・§8.2 findresource): local の割り当てでは local と global の定義の両方 (local が先)、
+ * global の割り当てでは global の定義だけ (local の定義は見えない)
+ */
+function visibleInstance(I: Interp, ins: { local: PSDict; global: PSDict }, key: PSObj): PSObj | undefined {
+  return (I.globalAlloc ? undefined : ins.local.get(key)) ?? ins.global.get(key);
+}
+
 /** 分類の実例の辞書を探す (Generic の実装のもの)。無ければ undefined */
 export function findResource(I: Interp, key: PSObj, cat: string): PSObj | undefined {
   const impl = categories(I).get(cat);
   if (!impl || impl.t !== 'dict') return undefined;
   const ins = instancesOf(I, impl.d);
-  const v = ins.local.get(key) ?? ins.global.get(key);
+  const v = visibleInstance(I, ins, key);
   if (v) return v;
   if (cat === 'Font') return (I.systemdict.get('FontDirectory') as { d: PSDict } | undefined)?.d.get(key);
   return undefined;
@@ -134,7 +142,7 @@ export function installResources(I: Interp, fontProcSets: FontProcSets) {
         const key = I.pop();
         const d = impl();
         const ins = instancesOf(I, d);
-        const v = ins.local.get(key) ?? ins.global.get(key);
+        const v = visibleInstance(I, ins, key);
         if (v) return I.push(v);
         const cn = catName(d);
         if (cn === 'Font') {
@@ -150,7 +158,8 @@ export function installResources(I: Interp, fontProcSets: FontProcSets) {
       op('ResourceStatus', (I) => {
         const key = I.pop();
         const ins = instancesOf(I, impl());
-        const local = ins.local.has(key);
+        // global の割り当てでは、local の定義は見えない (PLRM §8.2 resourcestatus)
+        const local = !I.globalAlloc && ins.local.has(key);
         if (local || ins.global.has(key)) {
           // status は 0 (defineresource で VM に定義したもの。PLRM §8.2 resourcestatus)。大きさは分からないが、
           // 実例が暗に決まっている分類 (VM を使わない) と同じ 0 を返す
@@ -172,8 +181,9 @@ export function installResources(I: Interp, fontProcSets: FontProcSets) {
         I.work(template.n);
         const pat = parseTemplate(strText(template));
         const work = () => I.charge(64);
-        // 同じ実例は 1 度だけ渡す (local と global の両方に定義があれば local のもの。PLRM §8.2 resourceforall)
-        const keys = [...ins.local.map.values(), ...[...ins.global.map.values()].filter((e) => !ins.local.has(e.k))].map((e) => e.k);
+        // 同じ実例は 1 度だけ渡す (local と global の両方に定義があれば local のもの。global の割り当てでは global の定義だけ。PLRM §8.2 resourceforall)
+        const locals = I.globalAlloc ? [] : [...ins.local.map.values()];
+        const keys = [...locals, ...[...ins.global.map.values()].filter((e) => I.globalAlloc || !ins.local.has(e.k))].map((e) => e.k);
         const starOnly = pat.length === 1 && pat[0] === T_STAR;
         // 実装の辞書を辞書スタックから外して、手続きを呼ぶ (表 3.11 ResourceForAll)
         const top = I.dstack.pop()!;
@@ -240,8 +250,10 @@ export function installResources(I: Interp, fontProcSets: FontProcSets) {
     Emulator: [],
     IODevice: [],
     ColorRenderingType: [int(1)],
-    FMapType: [],
-    FontType: [int(1), int(3)],
+    // FMapType は 9 (CMap の複合書体) だけを描く。FontType は 0 (複合書体)・1・2 (CFF。FontSetInit の StartData)・3、CIDFontType は 0 (psOpsFont)
+    FMapType: [int(9)],
+    FontType: [int(0), int(1), int(2), int(3)],
+    CIDFontType: [int(0)],
     FormType: [int(1)],
     HalftoneType: [int(1), int(3), int(5), int(6), int(10), int(16)],
     ImageType: [int(1), int(3), int(4)],
