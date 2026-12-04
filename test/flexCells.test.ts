@@ -118,6 +118,14 @@ describe('flex の向き・縮め方・揃え (Flexbox 1)', () => {
     const e = load(`<div style="display: flex; flex-direction: row-reverse; justify-content: flex-end">${p}</div>`, PAGE);
     expect([at(e, 'a').x, at(e, 'b').x].map(Math.round)).toEqual([100, 0]);
   });
+  it('row-reverse の入りきらない項目は、主軸の始め (右) にそろえ、終わりの側 (左) へはみ出す (§8.2)。start に寄せるなら右へはみ出す', () => {
+    const p = '<p style="margin: 0; width: 100pt; flex-shrink: 0">a</p><p style="margin: 0; width: 100pt; flex-shrink: 0">b</p>';
+    const r = load(`<div style="display: flex; flex-direction: row-reverse; width: 150pt; margin-left: 100pt">${p}</div>`, PAGE);
+    // 容器は 100〜250pt。a は右の端 (150〜250pt)、b は 50〜150pt (左へ 50pt はみ出す)
+    expect([at(r, 'a').x, at(r, 'b').x].map(Math.round)).toEqual([150, 50]);
+    const s = load(`<div style="display: flex; flex-direction: row-reverse; justify-content: start; width: 150pt; margin-left: 100pt">${p}</div>`, PAGE);
+    expect([at(s, 'a').x, at(s, 'b').x].map(Math.round)).toEqual([200, 100]);
+  });
   it('column-reverse は項目を逆の順に積み、高さが決まっていれば下端に寄せる (§5.1)', () => {
     const r = load('<div style="display: flex; flex-direction: column-reverse; height: 200pt"><p style="margin: 0">a</p><p style="margin: 0">b</p></div>', PAGE);
     const a = at(r, 'a');

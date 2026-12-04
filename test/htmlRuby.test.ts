@@ -51,6 +51,18 @@ describe('HTML: ルビの配置 (CSS Ruby 1 §4・§5.1)', () => {
   /** 字の、ルビの領域の始めの端からの位置 (横書き) */
   const offs = (r: { x: number }, gs: GlyphArea[]) => gs.map((g) => +(g.x - r.x).toFixed(2));
 
+  it('ruby の要素の書式 (style 属性・文書の CSS の規則) は、親文字と注釈に継承する (§2)', () => {
+    for (const [body, css] of [
+      ['<p><ruby style="font-size: 20pt">漢字<rt>かんじ</rt></ruby>あ</p>', ''],
+      ['<p><ruby>漢字<rt>かんじ</rt></ruby>あ</p>', 'ruby { font-size: 20pt }'],
+    ]) {
+      const [r] = laid(body, css);
+      // 親文字は 20pt (2 字で 40pt)。注釈は親文字の半分 (10pt)
+      expect(r.base.map((g) => +g.fontSize.toFixed(2))).toEqual([20, 20]);
+      expect(r.ruby.map((g) => +g.fontSize.toFixed(2))).toEqual([10, 10, 10]);
+    }
+  });
+
   describe('ruby-position (§4.1)', () => {
     it('指定が無ければ、LRuby に新しい項目を付けない (これまでの組み方のまま)', () => {
       expect(rubiesOf('<p><ruby>漢字<rt>かんじ</rt></ruby></p>')).toEqual([{ type: 'ruby', baseText: '漢字', rubyText: 'かんじ' }]);

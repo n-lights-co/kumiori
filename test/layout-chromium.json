@@ -3837,6 +3837,747 @@
      [39.25, 0, 78.5, 29.25]
     ]
    }
+  },
+  {
+   "name": "書字方向: 大きさの決まった箱だけを持つ縦書きのブロックの高さは、その箱の高さ (CSS Writing Modes 3 §7.3 の fit-content)",
+   "body": "<div style=\"background:#c00000;writing-mode:vertical-rl\"><div style=\"width:37px;height:28px\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 27.75, 21]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 右から左の包含ブロックの中の、縦書きのブロックは右の端に寄せる (CSS 2.1 §10.3.3)",
+   "body": "<div style=\"direction:rtl\"><div style=\"writing-mode:vertical-lr\"><div style=\"background:#c00000;width:111px;height:29px\"></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [276.75, 0, 83.25, 21.75]
+    ]
+   }
+  },
+  {
+   "name": "縦に並べる flex の容器は独立した整形文脈: 中身の無い項目の margin は、容器の外へ重ならない (Flexbox 1 §3)",
+   "body": "<div style=\"background:#c00000;display:flex;flex-direction:column\"><div style=\"margin:9px\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 13.5]
+    ]
+   }
+  },
+  {
+   "name": "中身の幅: 幅を書いた空のブロック・padding だけの空のブロックも、float・inline-block・flex の項目の幅に数える (CSS Sizing 3 §5.1)",
+   "body": "<div style=\"float:left;background:#c00000\"><div style=\"width:119px\"></div></div><div style=\"clear:both\"></div><div style=\"display:inline-block;background:#00c000\"><div style=\"width:60px\"></div></div><div style=\"display:flex\"><div style=\"background:#0000c0\"><div style=\"width:80px;height:0\"></div><div style=\"padding-left:20px\"></div></div><div style=\"background:#c0c000;padding:6px\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 89.25, 0]
+    ],
+    "#00c000": [
+     [0, 11.25, 45, 0]
+    ],
+    "#0000c0": [
+     [0, 15, 60, 9]
+    ],
+    "#c0c000": [
+     [60, 15, 9, 9]
+    ]
+   }
+  },
+  {
+   "name": "表: 罫線を重ねる表の 1 行目の、罫線の無いセルも、辺のいちばん太い罫線の半分の内側から始まる (CSS 2.1 §17.6.2)",
+   "body": "<table style=\"border-collapse:collapse\"><tr><td style=\"border:4px solid #222\"></td><td><div style=\"background:#c00000;width:100px;height:57px\"></div></td></tr></table>",
+   "boxes": {
+    "#c00000": [
+     [6, 1.5, 75, 42.75]
+    ]
+   }
+  },
+  {
+   "name": "表: 行の無い表の高さに、border-spacing を足さない (CSS Tables 3)",
+   "body": "<div style=\"background:#c00000\"><table style=\"padding:6px;border-collapse:separate\"></table></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 9]
+    ]
+   }
+  },
+  {
+   "name": "中身の幅: 段組の中身の幅は、段の数 × 段の中身の幅 + 段の間 (CSS Multi-column 1)",
+   "body": "<div style=\"float:left;background:#c00000\"><div style=\"column-count:2\">xx</div></div><div style=\"clear:both\"></div><div style=\"display:inline-block;background:#00c000\"><div style=\"column-count:3;column-gap:5px\">xx yy</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 36, 15]
+    ],
+    "#00c000": [
+     [0, 15, 89.52, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex の中身の幅: 縮められる項目の寄与は、flex-basis より狭い中身の幅か、書いた width (Flexbox 1 §9.9.1)",
+   "body": "<div style=\"float:left\"><div style=\"background:#c00000;display:flex\"><div style=\"margin:4px;flex:2 1 40px\"></div></div></div><div style=\"clear:both\"></div><div style=\"float:left\"><div style=\"background:#00c000;display:flex\"><div style=\"flex:0 1 100px\">xx</div></div></div><div style=\"float:left\"><div style=\"background:#0000c0;display:flex\"><div style=\"flex:1 1 10px;width:80px\">xx</div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 6, 6]
+    ],
+    "#00c000": [
+     [0, 6, 12, 15]
+    ],
+    "#0000c0": [
+     [12, 6, 60, 15]
+    ]
+   }
+  },
+  {
+   "name": "行の高さ: vertical-align: top の高い箱と bottom の箱のある行は、高い箱の高さ (CSS 2.1 §10.8)",
+   "body": "<div style=\"line-height:0\"><div style=\"background:#c00000;padding:1px;display:inline-block;vertical-align:bottom\"></div><div style=\"height:16px;display:inline-block;vertical-align:top\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 10.5, 1.5, 1.5]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 直交する箱の中の float は箱の中に置き、行の向きの大きさに数える (CSS Writing Modes 3 §7.3・CSS 2.1 §9.4.1)",
+   "body": "<div style=\"border:3px solid #444;writing-mode:vertical-lr\"><div style=\"background:#c00000;width:43px;height:49px;float:right\"></div></div><div style=\"background:#00c000;padding:3px;writing-mode:vertical-lr\"><div style=\"float:left;width:32px\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [2.25, 2.25, 32.25, 36.75]
+    ],
+    "#00c000": [
+     [0, 41.25, 28.5, 4.5]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 横書きの中の、width を書いた縦書きの flex・grid の行の向きの大きさは fit-content (CSS Writing Modes 3 §7.3)",
+   "body": "<div style=\"background:#c00000;writing-mode:vertical-lr;width:100px;display:grid;grid-template-columns:32px 20px\"><div>x</div></div><div style=\"background:#00c000;writing-mode:vertical-lr;width:100px;display:flex\"><div>xx</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 75, 39]
+    ],
+    "#00c000": [
+     [0, 39, 75, 12]
+    ]
+   }
+  },
+  {
+   "name": "flex: 高さの決まらない縦に並べる flex の項目は、flex-basis を下限にし、中身の高さを下回らない (Flexbox 1 §4.5・§9.2)",
+   "body": "<div style=\"display:flex;flex-direction:column\"><div style=\"background:#c00000;flex:1 1 40px\">x</div><div style=\"background:#00c000;flex:1 1 0\">y<br>z<br>w</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 30]
+    ],
+    "#00c000": [
+     [0, 30, 360, 45]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置: 中身の無い箱の shrink-to-fit の幅は、枠と余白だけ (CSS 2.1 §10.3.7)",
+   "body": "<div style=\"background:#c00000;border:4px solid #888;position:absolute\"></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 6, 6]
+    ]
+   }
+  },
+  {
+   "name": "flex: 伸ばした項目の中の flex の容器は、伸ばした高さで組み、align-items で揃える (Flexbox 1 §9.4 の 11・§9.8)",
+   "body": "<div style=\"display:grid;grid-template-columns:100px 100px\"><div style=\"height:43px\"></div><div style=\"display:flex;align-items:center\"><div style=\"background:#c00000;height:18px;width:10px\"></div></div></div><div style=\"display:flex\"><div style=\"height:43px;width:10px\"></div><div style=\"display:flex;align-items:flex-end\"><div style=\"background:#00c000;height:18px;width:10px\"></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [75, 9.38, 7.5, 13.5]
+    ],
+    "#00c000": [
+     [7.5, 51, 7.5, 13.5]
+    ]
+   }
+  },
+  {
+   "name": "flex: flex の項目には float が効かず、display: inline-block の項目はブロックにする (Flexbox 1 §3・CSS Display 3 §2.7)",
+   "body": "<div style=\"display:flex;flex-direction:column\"><div style=\"margin:7px;float:right\"></div><div style=\"background:#c00000;padding:8px\"></div></div><div style=\"display:flex\"><div style=\"background:#00c000;border:2px solid #444;display:inline-block\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 10.5, 360, 12]
+    ],
+    "#00c000": [
+     [0, 22.5, 3, 3]
+    ]
+   }
+  },
+  {
+   "name": "中身の幅: 枠のあるブロックの中の float、高さの重なる 2 つの float (CSS Sizing 3 §5.1・CSS 2.1 §9.5.1)",
+   "body": "<div style=\"float:left\"><div style=\"background:#c00000;border:3px solid #444\"><div style=\"width:150px;height:5px;float:left\"></div></div></div><div style=\"clear:both\"></div><div style=\"display:inline-block\"><div style=\"background:#00c000;padding:1px;float:right\"></div><div style=\"float:left;width:89px;height:3px\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 117, 4.5]
+    ],
+    "#00c000": [
+     [66.75, 15, 1.5, 1.5]
+    ]
+   }
+  },
+  {
+   "name": "表: 幅を決めた自動の配置の表の float は、余りを列の中身の幅の比で配る (CSS 2.1 §17.5.2.2)",
+   "body": "<table style=\"float:right;width:123px;border-spacing:0\"><tbody><tr><td></td><td><div style=\"background:#c00000;border:6px solid #888\"></div></td></tr></tbody></table>",
+   "boxes": {
+    "#c00000": [
+     [267.75, 0, 92.25, 9]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: flex の項目の、大きさの決まった箱だけを持つ縦書きの箱 (CSS Writing Modes 3 §7.3)",
+   "body": "<div style=\"display:flex\"><div style=\"background:#c00000;writing-mode:vertical-rl\"><div style=\"width:60px;height:27px\"></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 45, 20.25]
+    ]
+   }
+  },
+  {
+   "name": "表: 罫線をつぶす表には padding が無い (CSS 2.1 §17.6.2)",
+   "body": "<div style=\"background:#c00000\"><table style=\"padding:6px;border-collapse:collapse\"><tbody><tr><td style=\"background:#00c000;padding:0\">x</td></tr></tbody></table></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 15]
+    ],
+    "#00c000": [
+     [0, 0, 6, 15]
+    ]
+   }
+  },
+  {
+   "name": "表: 行の無い空の表には、セルの間隔を数えない (CSS 2.1 §17.6.1)",
+   "body": "<div><table style=\"background:#c00000;border:5px solid #444;border-collapse:separate;border-spacing:10px\"></table></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 7.5, 7.5]
+    ]
+   }
+  },
+  {
+   "name": "flex: 縦に並べる flex の容器より広い項目の align-items: flex-end・center は、揃えた位置を保って始めの側へもはみ出す (CSS Box Alignment 3 §4.4)",
+   "body": "<div style=\"width:104px;display:flex;flex-direction:column;align-items:flex-end\"><div style=\"background:#c00000;width:118px;height:54px\"></div></div><div style=\"width:104px;display:flex;flex-direction:column;align-items:center;margin-left:40px\"><div style=\"background:#00c000;width:118px;height:20px\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [-10.5, 0, 88.5, 40.5]
+    ],
+    "#00c000": [
+     [24.75, 40.5, 88.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "段組: 中身の幅は、段の数 × 段の中身の幅 + 段の間。段の中の、幅を書いた箱はその幅で数える (CSS Multi-column 1 §3.4)",
+   "body": "<div style=\"display:flex\"><div style=\"background:#c00000;column-count:3\"><div style=\"width:22px;border:6px solid #888\"></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 100.5, 9]
+    ]
+   }
+  },
+  {
+   "name": "grid: 項目の無い grid の列は、決まった大きさ・minmax() の最小の大きさ・fr で決まる (CSS Grid 1 §11.7.1)",
+   "body": "<div style=\"display:flex\"><div style=\"min-height:40px\"></div><div style=\"background:#c00000;display:grid;grid-template-columns:1fr minmax(20px, 1fr) 2fr minmax(20px, 1fr)\"></div></div><div style=\"display:flex\"><div style=\"display:grid;grid-template-columns:minmax(20px, 1fr) auto minmax(20px, 1fr)\"></div><div style=\"background:#00c000;border:4px solid #888\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 75, 30]
+    ],
+    "#00c000": [
+     [30, 30, 6, 6]
+    ]
+   }
+  },
+  {
+   "name": "flex: 伸ばす項目 (flex: 1) も、自動の最小の大きさ (中身の min-content) より狭くしない (Flexbox 1 §4.5・§9.7 の 4)",
+   "body": "<div style=\"width:212px\"><div style=\"display:flex\"><div style=\"flex:1;background:#c00000\">xxxxxxxxxxx</div><div style=\"background:#00c000;flex:2 1 40px\">x</div></div><div style=\"display:flex\"><div style=\"flex:1;background:#0000c0\"><div style=\"width:54px;padding:5px\"></div></div><div style=\"background:#c0c000;flex:2 1 40px\">x</div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 66, 15]
+    ],
+    "#00c000": [
+     [66, 0, 93, 15]
+    ],
+    "#0000c0": [
+     [0, 15, 48, 15]
+    ],
+    "#c0c000": [
+     [48, 15, 111, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex: 高さの決まらない縦に並べる flex の百分率の flex-basis (flex: 1) は content。書いた高さは使わない (Flexbox 1 §7.2.3・§9.2 の 3 の E)",
+   "body": "<div style=\"display:flex;flex-direction:column\"><div style=\"background:#c00000;height:5px;flex:1\">x</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex: justify-content: center の入りきらない項目は、両側へはみ出す。space-around は始めにそろえる (CSS Box Alignment 3 §4.4・§5.3)",
+   "body": "<div style=\"width:64px;display:flex;justify-content:center\"><div style=\"background:#c00000;flex:0 0 auto;width:120px\">x</div></div><div style=\"width:64px;display:flex;justify-content:space-around\"><div style=\"background:#00c000;flex:0 0 auto;width:120px\">x</div></div>",
+   "boxes": {
+    "#c00000": [
+     [-21, 0, 90, 15]
+    ],
+    "#00c000": [
+     [0, 15, 90, 15]
+    ]
+   }
+  },
+  {
+   "name": "inline-block: min-height は高さの下限 (CSS 2.1 §10.7)",
+   "body": "<div style=\"background:#c00000\"><div style=\"min-height:81px;display:inline-block;background:#00c000;width:20px\">x</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 60.75]
+    ],
+    "#00c000": [
+     [0, 0, 15, 60.75]
+    ]
+   }
+  },
+  {
+   "name": "flex: 中身の幅を測るとき、折り返す flex の項目の寄与は、項目の中身の幅 (Flexbox 1 §9.9.1)",
+   "body": "<table style=\"border-spacing:0\"><tbody><tr><td><div style=\"display:flex;flex-wrap:wrap\"><div style=\"background:#c00000;flex:1 1 0\">x</div></div></td></tr></tbody></table><table style=\"border-spacing:0\"><tbody><tr><td><div style=\"background:#00c000;display:flex;flex-wrap:wrap\"><div style=\"margin:4px;flex:2 1 40px\"></div></div></td></tr></tbody></table>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 6, 15]
+    ],
+    "#00c000": [
+     [0, 15, 6, 6]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 横書きの中の、中身の行の長さが 0 の縦書きの箱の高さは 0 (fit-content。CSS Writing Modes 3 §7.3.2)",
+   "body": "<div style=\"background:#c00000\"><div style=\"height:36px\"></div><div style=\"writing-mode:vertical-rl\"><div></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 27]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 縦に並べる flex の、縦書きの伸ばす項目は、容器の幅いっぱい (Flexbox 1 §9.4 の 11)",
+   "body": "<div style=\"display:flex;flex-direction:column\"><div style=\"background:#c00000;border:3px solid #444;writing-mode:vertical-lr\"></div><div style=\"writing-mode:vertical-rl\"><div style=\"background:#00c000;width:60px;height:27px\"></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 4.5]
+    ],
+    "#00c000": [
+     [315, 4.5, 45, 20.25]
+    ]
+   }
+  },
+  {
+   "name": "flex: justify-content: space-between の行の中身の幅に、項目の間の gap を数える (CSS Box Alignment 3 §8)",
+   "body": "<div style=\"writing-mode:vertical-lr;width:294px\"><div style=\"display:grid;grid-template-columns:auto auto\"><div style=\"background:#c00000;padding:10px;display:flex;justify-content:space-between;gap:8px\"><div style=\"width:51px;height:60px;flex:0 0 auto\"></div><div style=\"background:#00c000;width:68px;height:34px;flex:0 0 auto\"></div></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 66, 91.5]
+    ],
+    "#00c000": [
+     [7.5, 58.5, 51, 25.5]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 横書きの中の縦書きの段組の高さは fit-content (段の数 × 段の中身の大きさ + 段の間。CSS Writing Modes 3 §7.3.2)",
+   "body": "<div style=\"background:#c00000\"><div style=\"writing-mode:vertical-rl;column-count:3\"></div></div><div style=\"background:#00c000;margin-top:10px\"><div style=\"writing-mode:vertical-lr;column-count:2\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 24]
+    ],
+    "#00c000": [
+     [0, 31.5, 360, 12]
+    ]
+   }
+  },
+  {
+   "name": "flex: 縦に並べる flex の、背景・枠の無い項目も、align-items で箱ごと寄せる (Flexbox 1 §8.3・§9.4 の 11)",
+   "body": "<div style=\"display:flex;flex-direction:column;align-items:flex-end\"><div><div style=\"background:#c00000;width:60px;height:27px\"></div></div></div><div style=\"display:flex;flex-direction:column;align-items:center\"><div><div style=\"background:#00c000;width:40px;height:10px\"></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [315, 0, 45, 20.25]
+    ],
+    "#00c000": [
+     [165, 20.25, 30, 7.5]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 横書きの中の、width を書いた縦書きの箱は、親より広くても書いた幅 (CSS 2.1 §10.3.3・CSS Writing Modes 3 §7.3)",
+   "body": "<div style=\"width:260px\"><div style=\"background:#c00000;border:3px solid #444;writing-mode:vertical-lr;width:339px\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 258.75, 4.5]
+    ]
+   }
+  },
+  {
+   "name": "flex: flex の中の flex の min-content は、width を書いた項目の幅の和を下回らない (CSS Sizing 3 §5.1・Flexbox 1 §9.9.1)",
+   "body": "<div style=\"width:250px;display:flex\"><div style=\"display:flex;background:#c00000\"><div style=\"width:38px;height:5px\"></div><div style=\"width:119px;height:5px;background:#00c000\"></div></div><div style=\"background:#0000c0;width:95px;padding:6px\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 117.75, 9]
+    ],
+    "#00c000": [
+     [28.5, 0, 89.25, 3.75]
+    ],
+    "#0000c0": [
+     [117.75, 0, 69.75, 9]
+    ]
+   }
+  },
+  {
+   "name": "grid: 縦書きの段組の項目も、grid の容器の行の向きに伸ばす (CSS Grid 1 §6.2・CSS Writing Modes 3 §7.3)",
+   "body": "<div style=\"display:grid\"><div style=\"background:#c00000;writing-mode:vertical-rl;column-count:2\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 12]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 縦書きの流れの、独立した整形文脈の箱 (flow-root) は、float に重ならない (CSS 2.1 §9.5・CSS Writing Modes 3 §7.1)",
+   "body": "<div style=\"writing-mode:vertical-rl;height:200px\"><div style=\"float:left;width:30px;height:50px;background:#c00000\"></div><div style=\"display:flow-root;background:#00c000\">あいう</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 22.5, 37.5]
+    ],
+    "#00c000": [
+     [7.5, 37.5, 15, 112.5]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 縦に並べる flex で伸ばした縦書きの flex の容器は、伸ばした大きさで align-items を当てる (Flexbox 1 §9.4 の 11・§9.8)",
+   "body": "<div style=\"display:flex;flex-direction:column-reverse\"><div style=\"writing-mode:vertical-lr;display:flex;align-items:flex-end\"><div style=\"background:#c00000;width:92px;height:10px\"></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [291, 0, 69, 7.5]
+    ]
+   }
+  },
+  {
+   "name": "flex: float だけを持つ項目も、行の高さまで伸ばす (Flexbox 1 §9.4 の 11)",
+   "body": "<div style=\"display:flex\"><div style=\"height:30px\"></div><div style=\"background:#c00000\"><div style=\"width:40px;height:10px;float:left;background:#00c000\"></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 30, 22.5]
+    ],
+    "#00c000": [
+     [0, 0, 30, 7.5]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置: flex・grid の項目の中の、位置を書かない箱は、項目の padding の内側の static position (CSS 2.1 §10.3.7・§10.6.4)",
+   "body": "<div style=\"display:flex\"><div style=\"padding:10px\"><div style=\"background:#c00000;position:absolute\">x</div></div></div><div style=\"display:grid;margin-top:40px\"><div style=\"padding:10px\"><div style=\"background:#00c000;position:absolute\">x</div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [7.5, 7.5, 6, 15]
+    ],
+    "#00c000": [
+     [7.5, 52.5, 6, 15]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 横書きの中の縦書きの箱は float に重ならない。横に入れば横に、入らなければ下に (CSS 2.1 §9.5・CSS Writing Modes 3 §7.3)",
+   "body": "<div style=\"width:300px\"><div style=\"float:left;width:100px;height:30px;background:#c00000\"></div><div style=\"writing-mode:vertical-lr\"><div style=\"background:#00c000;width:50px;height:34px\"></div></div></div><div style=\"clear:both\"></div><div><div style=\"width:399px;float:right\"><div style=\"height:30px\"></div></div><div style=\"writing-mode:vertical-lr\"><div style=\"background:#0000c0;width:99px;height:34px\"></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 75, 22.5]
+    ],
+    "#00c000": [
+     [75, 0, 37.5, 25.5]
+    ],
+    "#0000c0": [
+     [0, 48, 74.25, 25.5]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 縦書きの表の width は block の向きの大きさで、行の向きの大きさ (高さ) は中身で決まる (CSS Writing Modes 3 §6.2・CSS 2.1 §17.5.2)",
+   "body": "<div style=\"width:207px\"><table style=\"writing-mode:vertical-lr;width:150px;background:#c00000;border-collapse:collapse\"><tr><td style=\"padding:0\">xx</td></tr></table></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 112.5, 12]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 縦書きの中の、width (block の向きの大きさ) を書いた grid の容器の高さは、中身で決まる (CSS Writing Modes 3 §7.3・CSS Sizing 3 §5.1)",
+   "body": "<div style=\"width:300px\"><div style=\"writing-mode:vertical-lr;background:#c00000\"><div style=\"width:120px;display:grid;background:#00c000\">xx</div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 90, 12]
+    ],
+    "#00c000": [
+     [0, 0, 90, 12]
+    ]
+   }
+  },
+  {
+   "name": "grid: 高さを書いた grid・flex の容器の項目も、書いた幅のまま。justify-items で寄せる (CSS Grid 1 §10.3・§6.2)",
+   "body": "<div style=\"display:grid\"><div style=\"display:grid;width:100px;height:50px;background:#c00000\"></div></div><div style=\"display:grid;justify-items:center\"><div style=\"display:flex;width:100px;height:50px;background:#00c000\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 75, 37.5]
+    ],
+    "#00c000": [
+     [142.5, 37.5, 75, 37.5]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: grid・flex の項目の、width を書いた縦書きの grid の容器の高さは fit-content (CSS Writing Modes 3 §7.3・CSS Grid 1 §11)",
+   "body": "<div style=\"display:grid\"><div style=\"background:#c00000;writing-mode:vertical-lr;width:200px;display:grid;grid-template-columns:32px minmax(20px, 1fr) auto\"></div></div><div style=\"display:flex\"><div style=\"background:#00c000;writing-mode:vertical-lr;width:150px;display:grid;grid-template-columns:32px 1fr\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 150, 39]
+    ],
+    "#00c000": [
+     [0, 39, 112.5, 24]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: width を書いた縦書きの grid の auto の行は、容器の幅まで伸びる (CSS Grid 1 §11.8・CSS Writing Modes 3 §7.3)",
+   "body": "<div style=\"writing-mode:vertical-rl;width:167px;display:grid\"><div style=\"background:#c00000\"><div style=\"height:43px\"></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 125.25, 32.25]
+    ]
+   }
+  },
+  {
+   "name": "float: 中身の幅は、float と、その横の新しいブロック整形文脈の箱を並べた幅。幅が auto の箱は、狭い空きでも横に置く (CSS 2.1 §9.5・CSS Sizing 3 §5.1)",
+   "body": "<div style=\"float:left;background:#0000c0\"><div style=\"padding:8px;float:left;background:#c00000\"></div><div style=\"display:flow-root;background:#00c000\"><div style=\"padding:4px\"></div></div></div><div style=\"clear:both;writing-mode:vertical-rl\"><div style=\"padding:8px;float:left;background:#c0c000\"></div><div style=\"display:grid;background:#00c0c0\"><div style=\"padding:4px\"></div></div></div>",
+   "boxes": {
+    "#0000c0": [
+     [0, 0, 18, 12]
+    ],
+    "#c00000": [
+     [0, 0, 12, 12]
+    ],
+    "#00c000": [
+     [12, 0, 6, 6]
+    ],
+    "#c0c000": [
+     [0, 12, 12, 12]
+    ],
+    "#00c0c0": [
+     [6, 24, 6, 6]
+    ]
+   }
+  },
+  {
+   "name": "flex: 高さの決まらない、折り返す縦並びの flex の列は、容器より広い項目の幅まで広がり、伸ばす項目もその幅 (Flexbox 1 §9.4 の 8・11・15)",
+   "body": "<div style=\"width:73px;display:flex;flex-direction:column;flex-wrap:wrap\"><div style=\"width:104px;height:5px\"></div><div style=\"background:#c00000\">x</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 3.75, 78, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex: row-reverse の折り返しは、元の順で行に分け、行の中を逆に並べる (Flexbox 1 §9.3)。折り返す縦並びの列の中の center は、列の幅の中で寄せる (§8.3)",
+   "body": "<div style=\"width:288px;display:flex;flex-direction:row-reverse;flex-wrap:wrap\"><div style=\"width:66px;margin:5px;background:#0000c0;height:5px\"></div><div style=\"width:119px;height:5px;background:#00c000\"></div><div style=\"background:#c00000;width:100px;height:20px\"></div></div><div style=\"width:200px;display:flex;flex-direction:column;flex-wrap:wrap;align-items:center\"><div style=\"background:#c0c000;width:50px;height:5px\"></div><div style=\"width:300px\"></div></div>",
+   "boxes": {
+    "#0000c0": [
+     [162.75, 3.75, 49.5, 3.75]
+    ],
+    "#00c000": [
+     [69.75, 0, 89.25, 3.75]
+    ],
+    "#c00000": [
+     [141, 11.25, 75, 15]
+    ],
+    "#c0c000": [
+     [93.75, 26.25, 37.5, 3.75]
+    ]
+   }
+  },
+  {
+   "name": "grid: 表の項目は、領域の幅まで伸ばし (justify-self: normal)、center・end で寄せる。空の表の項目も伸ばす (CSS Grid 1 §10.3・CSS Tables 3 §3.2)",
+   "body": "<div style=\"display:grid;grid-template-columns:100px 1fr\"><table style=\"background:#c00000;border-spacing:0\"><tr><td style=\"padding:0\">x</td></tr></table><table style=\"background:#00c000;justify-self:center;border-spacing:0\"><tr><td style=\"padding:0\">x</td></tr></table><table style=\"background:#0000c0;justify-self:end;border-spacing:0\"><tr><td style=\"padding:0\">x</td></tr></table></div><div style=\"display:grid;grid-auto-rows:minmax(10px, auto)\"><table style=\"background:#c0c000\"></table></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 75, 15]
+    ],
+    "#00c000": [
+     [214.5, 0, 6, 15]
+    ],
+    "#0000c0": [
+     [69, 15, 6, 15]
+    ],
+    "#c0c000": [
+     [0, 30, 360, 7.5]
+    ]
+   }
+  },
+  {
+   "name": "ブロック: 幅が auto で枠が置く場所より太い箱は、内容の幅 0 で、rtl では右に寄る (CSS 2.1 §10.3.3)。セルの最小の幅は、float を包む箱の両側の枠を数える (CSS Sizing 3 §5.1)",
+   "body": "<div style=\"width:10px\"><div style=\"background:#c00000;border:3px solid #444;margin:0 4px\">x</div></div><div style=\"width:10px;direction:rtl\"><div style=\"background:#00c000;border:3px solid #444;margin:0 4px\">x</div></div><table style=\"width:140px;border-spacing:0\"><tr><td style=\"padding:0\"><div style=\"background:#0000c0;border:3px solid #444\"><div style=\"width:329px;float:left\"></div></div></td></tr></table>",
+   "boxes": {
+    "#c00000": [
+     [3, 0, 4.5, 19.5]
+    ],
+    "#00c000": [
+     [0, 19.5, 4.5, 19.5]
+    ],
+    "#0000c0": [
+     [0, 39, 251.25, 4.5]
+    ]
+   }
+  },
+  {
+   "name": "float: float で短くした行は、中身が入らないときだけ float の下へ下げる (箱の上端はそのまま)。中身に合わせた箱の中の float の横の字 (CSS 2.1 §9.5)",
+   "body": "<div style=\"width:16px;background:#c00000\"><div style=\"width:8px;height:8px;float:left\"></div>x</div><div style=\"width:15px;background:#00c000\"><div style=\"width:8px;height:8px;float:left\"></div>x</div><div style=\"display:flex\"><div style=\"background:#0000c0\"><div style=\"border:4px solid #888;float:left\"></div>xx</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 12, 15]
+    ],
+    "#00c000": [
+     [0, 15, 11.25, 21]
+    ],
+    "#0000c0": [
+     [0, 36, 18, 15]
+    ]
+   }
+  },
+  {
+   "name": "float: float の高さは、最後の子の下の margin も含む (CSS 2.1 §10.6.7)",
+   "body": "<div style=\"float:left;background:#c00000\"><div style=\"margin:3px\">x</div></div><div style=\"float:left;background:#00c000\"><div style=\"margin:3px\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 10.5, 19.5]
+    ],
+    "#00c000": [
+     [10.5, 0, 4.5, 2.25]
+    ]
+   }
+  },
+  {
+   "name": "grid・flex: 大きさを決めた grid の行の伸ばす項目は行の高さ (中身ははみ出す)。min-height・flex-basis で伸びた flex の容器の項目も伸ばす (CSS Grid 1 §6.6・Flexbox 1 §9.8)",
+   "body": "<div style=\"display:grid;grid-auto-rows:30px\"><div style=\"background:#c00000\"><div style=\"height:44px\"></div></div></div><div style=\"display:flex;min-height:40px\"><div style=\"background:#00c000\">x</div></div><div style=\"display:flex;flex-direction:column\"><div style=\"display:flex;flex:0 0 40px\"><div style=\"background:#0000c0\">x</div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 22.5]
+    ],
+    "#00c000": [
+     [0, 22.5, 6, 30]
+    ],
+    "#0000c0": [
+     [0, 52.5, 6, 30]
+    ]
+   }
+  },
+  {
+   "name": "rtl: flex・grid の、はみ出す行・列は右にそろえて左へ出す。rtl の表のセルの縦書きの箱は右に寄る (Flexbox 1 §8.2・CSS Grid 1 §10.5・CSS 2.1 §10.3.3)",
+   "body": "<div style=\"direction:rtl;width:100px;display:flex\"><div style=\"background:#c00000;width:150px;height:5px;flex-shrink:0\"></div></div><div style=\"direction:rtl;width:131px;display:grid;grid-template-columns:auto 2fr\"><div style=\"width:54px;background:#00c000;height:5px\"></div><div style=\"background:#0000c0;width:75px;border:6px solid #888\"></div></div><table style=\"direction:rtl;border-spacing:0\"><tr><td style=\"padding:0\"><div style=\"background:#c0c000;writing-mode:vertical-rl;width:100px;min-height:43px\"></div></td></tr><tr><td style=\"padding:0\"><div style=\"width:312px\"></div></td></tr></table>",
+   "boxes": {
+    "#c00000": [
+     [-37.5, 0, 112.5, 3.75]
+    ],
+    "#00c000": [
+     [57.75, 3.75, 40.5, 3.75]
+    ],
+    "#0000c0": [
+     [-7.5, 3.75, 65.25, 9]
+    ],
+    "#c0c000": [
+     [159, 12.75, 75, 32.25]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 縦書きの rtl は、行・grid の列・表のセルが下から上へ並ぶ (CSS Writing Modes 3 §2.1)",
+   "body": "<div style=\"writing-mode:vertical-rl;direction:rtl;height:100px\"><div style=\"display:inline-block;width:10px;height:20px;background:#c00000\"></div><div style=\"display:inline-block;width:5px;height:30px;background:#0000c0\"></div></div><div style=\"direction:rtl\"><div style=\"writing-mode:vertical-lr;display:grid;grid-template-columns:minmax(20px, 1fr) 43px 2fr\"><div style=\"background:#00c000;border:1px solid #888\"></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [3.75, 60, 7.5, 15]
+    ],
+    "#0000c0": [
+     [5.63, 37.5, 3.75, 22.5]
+    ],
+    "#00c000": [
+     [358.5, 137.25, 1.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 縦書きの流れの float の行の向きの上限・下限は min-height・max-height。書いた大きさの箱 (inline-block も) からはみ出す中身・float は vertical-rl では左へ出る (CSS Writing Modes 3 §7.2・CSS 2.1 §10.6)",
+   "body": "<div style=\"writing-mode:vertical-lr\"><div style=\"background:#c00000;min-height:31px;float:left;width:122px\"></div></div><div style=\"writing-mode:vertical-rl;width:94px;display:inline-block\"><div style=\"width:62px\"></div><div style=\"background:#00c000;width:68px;height:4px\"></div></div><div style=\"writing-mode:vertical-rl\"><div style=\"width:82px;display:flow-root\"><div style=\"background:#0000c0;padding:10px;float:right;width:71px\"></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 91.5, 23.25]
+    ],
+    "#00c000": [
+     [-27, 31.5, 51, 3]
+    ],
+    "#0000c0": [
+     [-6.75, 38.25, 68.25, 15]
+    ]
+   }
+  },
+  {
+   "name": "書字方向: 横書きの中の、幅を書いた縦書きの縦並びの flex の最初の項目の margin は箱の中 (CSS 2.1 §8.3.1・Flexbox 1 §4)",
+   "body": "<div style=\"writing-mode:vertical-lr;width:76px;display:flex;flex-direction:column\"><div style=\"background:#c00000;margin:8px 8px 8px 20px;border:3px solid #888\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [15, 6, 4.5, 4.5]
+    ]
+   }
+  },
+  {
+   "name": "表: flex の項目の表は主軸の大きさまで広がる。float の表は、書いた幅より広がった表を包む (Flexbox 1 §9.7・CSS 2.1 §17.5.2.2)",
+   "body": "<div style=\"display:flex\"><table style=\"background:#c00000;flex:1 1 0;border-spacing:0\"><tr><td style=\"padding:0\">x</td></tr></table></div><table style=\"float:right;width:123px;background:#00c000;border-spacing:0\"><tr><td style=\"padding:0\"><div style=\"width:29px;height:4px\"></div></td><td style=\"padding:0\"><div style=\"width:108px\"></div></td></tr></table>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 15]
+    ],
+    "#00c000": [
+     [257.25, 15, 102.75, 3]
+    ]
+   }
+  },
+  {
+   "name": "grid: 伸ばされた grid・flex の項目の grid の auto の行も伸び、中の align-items を当て直す (CSS Grid 1 §11.8・§10.4)",
+   "body": "<div style=\"display:grid;grid-template-columns:auto auto\"><div style=\"height:40px\"></div><div style=\"display:grid;align-items:center\"><div style=\"background:#c00000;width:54px;height:17px\"></div></div></div><div style=\"display:flex\"><div style=\"height:40px\"></div><div style=\"display:grid\"><div style=\"background:#00c000;width:54px\">x</div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [159.75, 8.63, 40.5, 12.75]
+    ],
+    "#00c000": [
+     [0, 30, 40.5, 30]
+    ]
+   }
+  },
+  {
+   "name": "flex: 縦並びの flex の表の項目は交差軸に伸び、center で寄る。折り返す flex の容器の項目も flex-grow で伸びる。折り返す縦並びの列の start の項目の fit-content は列の幅で (Flexbox 1 §9.4・§9.7)",
+   "body": "<div style=\"display:flex;flex-direction:column\"><table style=\"background:#c00000;border-spacing:0\"><tr><td style=\"padding:0\">x</td></tr></table></div><div style=\"display:flex;flex-direction:column;align-items:center\"><table style=\"background:#00c000;border-spacing:0\"><tr><td style=\"padding:0\">x</td></tr></table></div><div style=\"display:flex\"><div style=\"background:#0000c0;width:277px;display:flex;flex-wrap:wrap;flex:2 1 40px\"><div style=\"height:14px;width:5px\"></div></div></div><div style=\"width:73px;display:flex;flex-direction:column;flex-wrap:wrap;align-items:flex-start\"><div style=\"width:104px\"></div><div style=\"background:#c0c000\">x xx xxx xxxx xxxx</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 15]
+    ],
+    "#00c000": [
+     [177, 15, 6, 15]
+    ],
+    "#0000c0": [
+     [0, 30, 360, 10.5]
+    ],
+    "#c0c000": [
+     [0, 40.5, 78, 30]
+    ]
+   }
   }
  ]
 }

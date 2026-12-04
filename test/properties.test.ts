@@ -12,7 +12,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createTypesetter, DEFAULT_FONTS, serializeAreaTree, typeset, type TypesetOptions } from '../src/index';
+import { createTypesetter, DEFAULT_FONTS, serializeAreaTree, typeset, walkAreaTree, type TypesetOptions } from '../src/index';
 import { ensureFonts, loadCachedFont } from './helpers';
 import { foDoc, hasRole, htmlDoc, seedOf, textOf, type GeneratedDoc } from '../scripts/docgen.mjs';
 import { ALLOWED_UA_RULES, compareText, firstDifference, negativeBoxes, pdfText, pdfWordBoxes, wordsOutsidePage } from '../scripts/properties-lib.mjs';
@@ -51,9 +51,7 @@ beforeAll(async () => {
 /**
  * まだ直していない誤りで落ちる文書 (文書 → 理由)。it.fails にするので、直れば落ちて知らせる (そのときは、ここから消す)
  */
-const KNOWN: Record<string, string> = {
-  'html/flow/1': 'LAY-108: 段組の中のリストの項目の最後に中身の無いブロックがあると、段組の箱を分けずに溢れさせ、字が失われる',
-};
+const KNOWN: Record<string, string> = {};
 
 describe('組版の性質 (生成した文書)', () => {
   for (const d of DOCS)
@@ -65,8 +63,14 @@ describe('組版の性質 (生成した文書)', () => {
       if (hasPoppler) {
         const { all, flow } = textOf(d.tree);
         const got = pdfText(file)!;
-        const lost = compareText(all, got, { order: false });
-        problems.push(...lost, ...(lost.length ? [] : compareText(flow, got, { order: true })));
+        // 組版で失われた字 (エリアツリーにも無い字) と、PDF に無い字を分ける
+        const glyphs: string[] = [];
+        walkAreaTree(r.areaTree, (a) => {
+          if (a.type === 'glyph') glyphs.push(a.text);
+        });
+        const inTree = compareText(all, glyphs.join(''), { order: false }).map((p) => `エリアツリーに無い字: ${p}`);
+        const lost = inTree.length ? [] : compareText(all, got, { order: false });
+        problems.push(...inTree, ...lost, ...(inTree.length || lost.length ? [] : compareText(flow, got, { order: true })));
         if (d.profile === 'flow' && !hasRole(d.tree, 'overflow')) problems.push(...wordsOutsidePage(pdfWordBoxes(file)!));
       }
       expect(problems).toEqual([]);

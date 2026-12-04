@@ -7,11 +7,17 @@
  *   pdfua (PDF/UA-1 の規則を veraPDF で)・boxes (箱の大きさが負でない・字がページの外に出ない)
  * 落ちた文書は、落ちる限り要素を消して縮め (docgen の reduceTree)、--out (既定 .cache/properties) に、縮めた文書と、問題の文を置く。
  * 落ちた文書があれば、終わりの状態を 1 にする。
+ * 既知の失敗 (test/properties-known.json。まだ直していない Kumiori の誤りで落ちる、文書と問題の種類の組) は、縮めずに数えるだけにする
+ * (出来た PDF の検査の基準 test/pdf-checks.json と同じ形: 基準に無い失敗で落ち、基準の失敗が出なくなったら知らせる。直したら --update で書き直す。
+ * 基準は、種・数・量・入力の種類・形・性質が同じときだけ使う)。
  *
  * 使い方:
  *   node scripts/check-properties.mjs [--seed N] [--count N] [--size N] [--only text,bytes,relayout,pdfua,boxes] [--kinds html,fo] [--profiles flow,mixed]
- *                                     [--jobs N] [--timeout <ミリ秒>] [--out <dir>] [--no-minimize] [--no-build]
+ *                                     [--jobs N] [--timeout <ミリ秒>] [--out <dir>] [--no-minimize] [--no-build] [--update] [--no-known] [--ids <名前,…>] [--budget N]
  *   --count: 入力の種類と形の組ごとの文書の数 (既定 40。組は html・fo × flow・mixed の 4 つなので、既定で 160 文書)。--size: 文書の量の目安 (既定 8)
+ *   --budget: 縮めるときに試す回数 (既定 300。字の縮めはその半分)
+ *   --ids: 確かめる文書の名前 (html/flow/6 など。コンマで区切る。既知の失敗を縮めて見るときに --no-known と使う)
+ *   --update: 落ちたもの (文書と問題の種類の組) を、縮めずに、既知の失敗の基準に書き直す。--no-known: 基準を使わない
  *   test/properties.test.ts の文書は、--seed 1001 --size 5 の初めの数個 (落ちたら、同じ引数で走らせると、縮めた文書が出る)
  *   pdftotext (Poppler) が要る (text・boxes)。pdfua は、.cache/verapdf (KUMIORI_VERAPDF_DIR) の veraPDF と Java が要る (無ければ飛ばす)
  */
@@ -25,7 +31,7 @@ import { runVerapdf, verapdfReady } from './verapdf-lib.mjs';
 import { memoryLimitBytes } from './doc-sources.mjs';
 
 const PROPS = ['text', 'bytes', 'relayout', 'pdfua', 'boxes'];
-const args = { seed: 1, size: 8, count: 40, only: PROPS, kinds: ['html', 'fo'], profiles: ['flow', 'mixed'], jobs: undefined, timeout: 60000, out: path.join(root, '.cache', 'properties'), minimize: true, build: true };
+const args = { seed: 1, size: 8, count: 40, only: PROPS, kinds: ['html', 'fo'], profiles: ['flow', 'mixed'], jobs: undefined, timeout: 60000, out: path.join(root, '.cache', 'properties'), minimize: true, build: true, known: path.join(root, 'test', 'properties-known.json'), useKnown: true, update: false };
 for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
   const v = () => {
@@ -44,9 +50,26 @@ for (let i = 2; i < process.argv.length; i++) {
   else if (a === '--out') args.out = path.resolve(v());
   else if (a === '--no-minimize') args.minimize = false;
   else if (a === '--no-build') args.build = false;
+  else if (a === '--known') args.known = path.resolve(v());
+  else if (a === '--no-known') args.useKnown = false;
+  else if (a === '--update') args.update = true;
+  else if (a === '--ids') args.ids = v().split(',');
+  else if (a === '--budget') args.budget = Number(v());
   else throw new Error(`知らない引数: ${a}`);
 }
 for (const p of args.only) if (!PROPS.includes(p)) throw new Error(`知らない性質: ${p} (${PROPS.join('・')})`);
+if (args.update && args.ids) throw new Error('--update は --ids と使えない (基準は、すべての文書で書き直す)');
+if (args.ids) args.useKnown = false;
+if (args.update) args.minimize = false;
+/** 既知の失敗の基準の、走らせ方 (同じときだけ基準を使う) */
+const runKey = { seed: args.seed, count: args.count, size: args.size, kinds: args.kinds, profiles: args.profiles, only: args.only };
+const knownFile = args.useKnown && fs.existsSync(args.known) ? JSON.parse(fs.readFileSync(args.known, 'utf8')) : undefined;
+const knownUsable = knownFile && JSON.stringify(knownFile.run) === JSON.stringify(runKey);
+if (knownFile && !knownUsable && !args.update) console.log(`既知の失敗の基準 (${path.relative(root, args.known)}) は、走らせ方が違うので使わない`);
+/** 既知の失敗 (「文書の名前 問題の種類」→ 最初の問題の文)・出た既知の失敗・落ちたものすべて (基準に書く) */
+const known = new Map(knownUsable && !args.update ? Object.entries(knownFile.failures) : []);
+const knownHit = new Set();
+const seenFailures = {};
 args.jobs ??= Math.max(1, Math.min(os.availableParallelism?.() ?? os.cpus().length, Math.floor(memoryLimitBytes() / (3 * 2 ** 30))));
 
 const libDir = await buildLib({ outDir: path.join(root, '.cache', 'fuzz-build'), rebuild: args.build });
@@ -81,7 +104,7 @@ const writePdf = (b64) => {
 
 /** 1 つの文書の、PDF から確かめる性質 (text・boxes)。問題の文の並び */
 async function checkOne(d) {
-  const res = await pool.run(jobOf(d, { want: ['pdf', 'tree'] }));
+  const res = await pool.run(jobOf(d, { want: ['pdf', 'tree', 'glyphs'] }));
   if (res.status !== 'ok') return { problems: [`組めなかった (${res.status}: ${res.error?.name}: ${res.error?.message?.split('\n')[0]})`], res };
   const problems = [];
   const file = writePdf(res.pdf);
@@ -89,9 +112,12 @@ async function checkOne(d) {
     // すべての字の数と、並べ替えうる要素 (role 'aside') の外の字の順
     const { all, flow } = textOf(d.tree);
     const got = pdfText(file);
-    const lost = compareText(all, got, { order: false });
+    // 組版で失われた字 (エリアツリーにも無い字) と、エリアツリーにはあるが PDF に無い字 (ページの外へ溢れた字か、PDF に書かなかった字) を分ける
+    const inTree = compareText(all, res.glyphs ?? '', { order: false });
+    problems.push(...inTree.map((p) => `text: エリアツリーに無い字: ${p}`));
+    const lost = inTree.length ? [] : compareText(all, got, { order: false });
     problems.push(...lost.map((p) => `text: ${p}`));
-    if (!lost.length) problems.push(...compareText(flow, got, { order: true }).map((p) => `text: ${p}`));
+    if (!inTree.length && !lost.length) problems.push(...compareText(flow, got, { order: true }).map((p) => `text: ${p}`));
   }
   if (want('boxes')) {
     problems.push(...negativeBoxes(res.tree).map((p) => `boxes: ${p}`));
@@ -114,8 +140,48 @@ const kindOf = (p) => {
 async function shrink(d, check, kind) {
   if (!args.minimize) return d;
   const keep = (n) => n.tag === 'body' || foSkeleton(n);
-  const { tree } = await reduceTree(d.tree, async (t) => (await check(docOf(d, t))).some((p) => kindOf(p) === kind), { keep, budget: 300 });
-  return docOf(d, tree);
+  const fails = async (t) => (await check(docOf(d, t))).some((p) => kindOf(p) === kind);
+  const { tree } = await reduceTree(d.tree, fails, { keep, budget: args.budget ?? 300 });
+  return docOf(d, await shrinkTexts(tree, fails, Math.round((args.budget ?? 300) / 2)));
+}
+
+/** 木の字の節を、落ちる限り短くする (後ろの半分・前の半分を除く。budget は試す回数) */
+async function shrinkTexts(tree, fails, budget) {
+  let cur = tree;
+  let tries = 0;
+  const texts = (n, p = [], out = []) => {
+    if (typeof n?.text === 'string' && n.text.length > 1) out.push(p);
+    (n?.children ?? []).forEach((c, i) => texts(c, [...p, i], out));
+    return out;
+  };
+  const withText = (t, p, s) => {
+    const copy = structuredClone(t);
+    let n = copy;
+    for (const i of p) n = n.children[i];
+    n.text = s;
+    return copy;
+  };
+  for (const p of texts(cur)) {
+    for (;;) {
+      let n = cur;
+      for (const i of p) n = n.children[i];
+      const s = n.text;
+      if (s.length <= 1 || tries >= budget) break;
+      const half = Math.ceil(s.length / 2);
+      let ok = false;
+      for (const cand of [s.slice(0, half), s.slice(half)]) {
+        tries++;
+        const t = withText(cur, p, cand);
+        if (await fails(t)) {
+          cur = t;
+          ok = true;
+          break;
+        }
+      }
+      if (!ok) break;
+    }
+  }
+  return cur;
 }
 
 const failures = [];
@@ -128,6 +194,12 @@ const record = async (d, problems, check) => {
     byProp.get(prop).push(p);
   }
   for (const [prop, ps] of byProp) {
+    const key = `${d.id} ${prop}`;
+    seenFailures[key] = ps[0].slice(0, 200);
+    if (known.has(key) || args.update) {
+      knownHit.add(key);
+      continue;
+    }
     const small = check ? await shrink(d, check, prop) : d;
     // 縮めた文書の問題 (縮める前の問題とは、数や場所が違う)
     const smallProblems = check && small !== d ? (await check(small)).filter((p) => kindOf(p) === prop) : [];
@@ -140,7 +212,7 @@ const record = async (d, problems, check) => {
 };
 
 const docs = [];
-for (const kind of args.kinds) for (const profile of args.profiles) for (let i = 0; i < args.count; i++) docs.push(makeDoc(kind, profile, i));
+for (const kind of args.kinds) for (const profile of args.profiles) for (let i = 0; i < args.count; i++) if (!args.ids || args.ids.includes(`${kind}/${profile}/${i}`)) docs.push(makeDoc(kind, profile, i));
 console.log(`${docs.length} 文書 (種 ${args.seed}・子 ${args.jobs})。確かめる性質: ${args.only.join('・')}${skipped.length ? `\n飛ばすもの: ${skipped.join('・')}` : ''}`);
 const t0 = Date.now();
 const uaFiles = [];
@@ -199,6 +271,26 @@ if (uaFiles.length) {
 pool.close();
 fs.rmSync(tmp, { recursive: true, force: true });
 fs.writeFileSync(path.join(args.out, 'report.json'), JSON.stringify({ seed: args.seed, docs: docs.length, failures }, null, 1));
-console.log(`\n${docs.length} 文書を確かめた (${Math.round((Date.now() - t0) / 1000)} 秒)。${failures.length ? `落ちたもの ${failures.length} (${args.out})` : '落ちたものは無い'}`);
+console.log(
+  `\n${docs.length} 文書を確かめた (${Math.round((Date.now() - t0) / 1000)} 秒)。${failures.length ? `落ちたもの ${failures.length} (${args.out})` : '新しく落ちたものは無い'}` +
+    (knownHit.size && !args.update ? `。既知の失敗 ${knownHit.size}` : ''),
+);
 for (const s of skipped) console.log(`飛ばした: ${s}`);
+// 飛ばした性質 (Poppler・veraPDF が無い) の既知の失敗は、出なくても直ったとは言わない
+const fixed = [...known.keys()].filter((k) => !knownHit.has(k) && !skipped.some((s) => s.split(' ')[0].split('・').includes(k.split(' ')[1].replace(':', ''))));
+if (fixed.length) console.log(`既知の失敗 ${fixed.length} が出なくなった (${fixed.join('・')})。--update で基準を書き直す`);
+if (args.update) {
+  const out = {
+    description:
+      'scripts/check-properties.mjs の既知の失敗の基準。まだ直していない Kumiori の誤りで落ちる、文書と問題の種類の組と、その最初の問題の文。' +
+      'この失敗は縮めずに数えるだけにし、基準に無い失敗で落とす。直したら --update で書き直す。' +
+      'reasons は、直さずに残す失敗の理由 (生成器の誤検出: 仕様どおりのはみ出しで、Chromium でも字がページの外へ出るものなど)。手で書き、--update はまだ落ちる組の理由を残す',
+    run: runKey,
+    failures: Object.fromEntries(Object.entries(seenFailures).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))),
+  };
+  const reasons = Object.entries(knownFile?.reasons ?? {}).filter(([k]) => k in seenFailures);
+  if (reasons.length) out.reasons = Object.fromEntries(reasons);
+  fs.writeFileSync(args.known, `${JSON.stringify(out, null, 1)}\n`);
+  console.log(`${path.relative(root, args.known)} に、既知の失敗 ${Object.keys(seenFailures).length} を書いた`);
+}
 process.exit(failures.length ? 1 : 0);

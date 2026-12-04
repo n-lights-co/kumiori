@@ -6857,8 +6857,16 @@ class Importer {
     if (!this.spec && tbl.borderCollapse === 'collapse') tbl.collapseToAfterCell = true;
     const tAlign = this.attr(n, 'display-align') ?? this.inheritedDisplayAlign;
     // 列の幅が長さで決まる列 (自動レイアウトの表は中身で決まるので使わない)
-    if (!tbl.fitContent && !tbl.fillContent)
-      this.grid = { cols: columns.map((c) => (typeof c.width === 'number' ? c.width + (c.widthExtra ?? 0) : undefined)), spacing: tbl.borderSpacing?.i ?? 0, collapse: tbl.borderCollapse === 'collapse', col: 0, busy: [] };
+    if (!tbl.fitContent && !tbl.fillContent) {
+      // 比例の列 (proportional-column-width。§5.10.4): 表の幅が分かり、どの列にも幅があれば、長さの列と間隔を引いた残りを比で分けた幅
+      // (中の百分率の基準にする。前は、比例の列のセルの中の百分率を、表の幅で解き、width="100%" の表がセルの外へはみ出した)
+      const spacing = tbl.borderSpacing?.i ?? 0;
+      const props = columns.reduce((a, c) => a + (typeof c.width === 'string' ? parseFloat(c.width) : 0), 0);
+      const fixed = columns.reduce((a, c) => a + (typeof c.width === 'number' ? c.width : 0) + (c.widthExtra ?? 0), 0);
+      const unit = tw !== undefined && props > 0 && columns.every((c) => c.width !== undefined) ? Math.max(tw - fixed - (tbl.borderCollapse === 'separate' ? spacing * (columns.length + 1) : 0), 0) / props : undefined;
+      const colW = (c: LTableColumn) => (typeof c.width === 'number' ? c.width + (c.widthExtra ?? 0) : typeof c.width === 'string' && unit !== undefined ? parseFloat(c.width) * unit + (c.widthExtra ?? 0) : undefined);
+      this.grid = { cols: columns.map(colW), spacing, collapse: tbl.borderCollapse === 'collapse', col: 0, busy: [] };
+    }
     const headerEl = els.find((e) => this.name(e) === 'table-header');
     const footerEl = els.find((e) => this.name(e) === 'table-footer');
     const bodies = els.filter((e) => this.name(e) === 'table-body');
@@ -7163,7 +7171,9 @@ class Importer {
     // (§5.3.2・§7.11.7) ので、セルの内容の端からその分だけ下げる (block-container の中と同じ形)。
     // 互換モードは従来どおり、指定の無いブロックをセルの端に置く
     const [si, ei] = this.spec ? [c2.startIndent, c2.endIndent] : [0, 0];
-    const cw0 = cellW ?? tw;
+    // 列の幅が読み込みで決まらない (自動の配置の表・幅の無い列) と、セルの幅は組むまで分からない。中の百分率の基準は、表が 1 列のときだけ表の幅で代える
+    // (2 列以上の表で表の幅を基準にすると、width="100%" の中の表がセルの外 (ページの外) へはみ出した。XSL 1.1 §5.3.2・§6.7.10)
+    const cw0 = cellW ?? (this.grid === undefined || (this.grid?.cols.length ?? 0) > 1 ? undefined : tw);
     const innerW = si || ei ? (cw0 !== undefined ? Math.max(cw0 - si - ei, 0) : undefined) : cw0;
     const inner = this.children(c, { ...c2, startIndent: si, endIndent: ei, width: innerW, cbW: undefined, cbH: undefined });
     const sP = this.phys('start', c2.wm, c2.rtl);

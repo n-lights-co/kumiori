@@ -2,9 +2,29 @@
  "description": "scripts/layout-chromium-fuzz.mjs の許す一覧。Chromium と箱の位置が違うが、仕様どおりで Chromium が違うもの (か、印刷に関わらないもの)。match は、縮めた文書の組み方の名前 (scripts/docgen.mjs の caseFeatures) のうち、どれも含むときに当たる名前の並び。reason に理由、spec に根拠の仕様の節を書く",
  "allow": [
   {
-   "match": ["columns", "float"],
+   "match": [
+    "columns",
+    "float"
+   ],
    "reason": "段組の中の、段の残りに入らない float: Kumiori は、段 (ページ) の高さより高い float だけを分け、段に入る float は分けずに次の段へ送る (後ろの本文は、いまの段に続ける)。Chromium は段の残りで float を分ける。どちらも、float を分けてよい (分けなくてもよい) 所",
    "spec": "CSS Fragmentation 3 §2・§4.4、CSS 2.1 §9.5.1"
+  },
+  {
+   "match": [
+    "table"
+   ],
+   "pattern": "<table[^>]*></table>",
+   "reason": "行も列も無い空の表: 仕様では、列が無い表には横の border-spacing が無く、幅と高さは決まった大きさがあればそれ、無ければ 0。Kumiori はそのとおり。Chromium は、項目・セルの中・直交する流れの中で中身の幅を測るときだけ、横の border-spacing の 2 つ分 (既定で 4px) を空の表の幅に数える (単独の空の表は 0 にする)",
+   "spec": "CSS Tables 3 §3.2・§3.8.2"
+  },
+  {
+   "match": [
+    "writing-mode",
+    "float"
+   ],
+   "pattern": "writing-mode:vertical-(rl|lr)\"><div style=\"[^\"]*float:",
+   "reason": "横書きの中の縦書きの箱 (親と直交する箱) の最初の子が float のとき、箱の行の向きの大きさ (fit-content) の max-content: Kumiori は float と、その横の行を並べた和 (CSS Sizing 3 §5.1 の max-content)。Chromium は直交する箱だけ、float と行の大きい方にする (同じ縦書きの流れの中の float の箱では和にする)。和が小さい分、Chromium は行を float の後ろへ送る",
+   "spec": "CSS Writing Modes 3 §7.3、CSS Sizing 3 §5.1"
   }
  ]
 }

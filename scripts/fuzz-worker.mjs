@@ -57,6 +57,14 @@ process.on('message', async ({ id, job }) => {
       if (job.want?.includes('pdf')) out.pdf = Buffer.from(pdf).toString('base64');
     }
     if (job.want?.includes('tree')) out.tree = lib.serializeAreaTree(r.areaTree);
+    // エリアツリーの字 (字の領域の文字を、木の順に。性質の試験で、組版で失われた字と、PDF に書かれなかった字を分ける)
+    if (job.want?.includes('glyphs')) {
+      const g = [];
+      lib.walkAreaTree(r.areaTree, (a) => {
+        if (a.type === 'glyph') g.push(a.text);
+      });
+      out.glyphs = g.join('');
+    }
     if (job.render && out.pages) {
       await r.renderPageToSvg(0);
       await r.renderPageToPng(0, { dpi: 36 });

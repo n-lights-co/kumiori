@@ -1,0 +1,29 @@
+{
+ "description": "scripts/check-properties.mjs の既知の失敗の基準。まだ直していない Kumiori の誤りで落ちる、文書と問題の種類の組と、その最初の問題の文。この失敗は縮めずに数えるだけにし、基準に無い失敗で落とす。直したら --update で書き直す。reasons は、直さずに残す失敗の理由 (生成器の誤検出: 仕様どおりのはみ出しで、Chromium でも字がページの外へ出るものなど)。手で書き、--update はまだ落ちる組の理由を残す",
+ "run": {
+  "seed": 1,
+  "count": 40,
+  "size": 8,
+  "kinds": [
+   "html",
+   "fo"
+  ],
+  "profiles": [
+   "flow",
+   "mixed"
+  ],
+  "only": [
+   "text",
+   "bytes",
+   "relayout",
+   "pdfua",
+   "boxes"
+  ]
+ },
+ "failures": {
+  "html/flow/6 text: PDF に無い字 N 字": "text: PDF に無い字 185 字: ネ (U+30CD)×2・マ (U+30DE)×1・ソ (U+30BD)×1・カ (U+30AB)×3・脚 (U+811A)×3・は (U+306F)×4・ヒ (U+30D2)×2・り (U+308A)×4・ラ (U+30E9)×2・チ (U+30C1)×3・縦 (U+7E26)×3・規 (U+898F)×1"
+ },
+ "reasons": {
+  "html/flow/6 text: PDF に無い字 N 字": "生成器の誤検出: 幅 100% の表の見出しのセル (th) の中の、入れ子の表と blockquote の左右の余白 (40px) の和で、表の min-content が本文の幅 (A6 で 241pt) より広い。CSS 2.1 §17.5.2 の自動の配置では表は min-content より狭くならず、ページの外へはみ出してよい。Chromium でも表は 333.5pt で、右の列の字はページの外に出る"
+ }
+}

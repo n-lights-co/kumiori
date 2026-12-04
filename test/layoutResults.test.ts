@@ -340,8 +340,8 @@ describe('先頭の余白を捨てる状態での clear と、float の下へ送
     expect(tableY).toBeGreaterThanOrEqual(float.y + float.height - 0.01);
   });
   it('discardLeadingSpace のページの先頭: float の横が狭すぎる行は、float の下へ送る', () => {
-    // 本文の幅 226.77pt のうち 215pt を float が占める (残り 11.77pt は 2 字に足りない)
-    const wide = { ...fl, width: 215 };
+    // 本文の幅 226.77pt のうち 222pt を float が占める (残り 4.77pt には 1 字も入らない。CSS 2.1 §9.5: 行の中身が入らなければ、float の下へ送る)
+    const wide = { ...fl, width: 222 };
     const body = [{ type: 'block', textAlign: 'start', children: [wide, 'あいうえお'] }];
     const lineY = (seq: object) => {
       const t = E.engine.layout(doc(body as never, 'horizontal-tb', seq as never));
@@ -350,7 +350,7 @@ describe('先頭の余白を捨てる状態での clear と、float の下へ送
       let floatBottom = -1;
       const visit = (a: Area, y0: number) => {
         const b = a as unknown as BlockArea;
-        if (a.type === 'block' && Math.abs(b.width - 215) < 0.5 && floatBottom < 0) floatBottom = y0 + b.y + b.height;
+        if (a.type === 'block' && Math.abs(b.width - 222) < 0.5 && floatBottom < 0) floatBottom = y0 + b.y + b.height;
         if (a.type === 'line') {
           let s = '';
           walk(a, (g) => {

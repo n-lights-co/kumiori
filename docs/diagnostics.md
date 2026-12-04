@@ -136,7 +136,7 @@ interface Diagnostic {
 | `layout/condense-capped` | warning | 入れ子の `overflow="condense"` の測る回数の上限で、内のコンテナーを詰めなかった | — |
 | `layout/condense-height-unknown` | warning | 高さが決まらないので、`overflow="condense"` で詰めなかった | — |
 | `layout/marker-misplaced` | warning | `fo:retrieve-marker`・`fo:retrieve-table-marker` を置けない所に書いた | — |
-| `layout/table-header-not-repeated` | warning | 表の見出しと脚がページより高いので、続きのページで繰り返さなかった | — |
+| `layout/table-header-not-repeated` | warning | 表の見出しと脚がページより高い (CSS の表では、どちらかがページの 4 分の 1 より高い) ので、続きのページで繰り返さなかった | — |
 | `layout/missing-id` | warning | ページ番号の参照・しおりのリンク先の id が無い (`warnings` では種類ごとにまとめる) | `id`・`kind` |
 | `layout/index-key-missing` | warning | 索引のキー (`ref-index-key`) の付いた所が無い | `key` |
 | `layout/not-converged` | warning | ページ番号の参照・索引・最終ページのマスターが収束しなかった | `what` |

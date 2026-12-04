@@ -38,6 +38,8 @@ export interface GlyphPayload {
 
 export interface LNode {
   kind: LKind;
+  /** 中身の幅を測る組版で、float の横に置いた新しいブロック整形文脈の箱 (max-content に、高さの重なる float の幅を足す) */
+  besideFloat?: boolean;
   wm: WritingMode;
   /** 親 content-box 内での inline-start / block-start オフセット (親の書字方向基準) */
   i: number;
@@ -81,6 +83,8 @@ export interface LNode {
    * 内容による大きさの計測 (maxLineLength) で、中身の幅をこれで抑える (CSS Sizing 3 §5.1)
    */
   intrinsicClamp?: { max?: number; min?: number };
+  /** 中身の幅を測る組版の、段組の箱 (CSS): 中身の幅は、段の中身の幅を段の数だけ並べ、段の間を足したもの (maxLineLength) */
+  multicol?: { count: number; gap: number };
   /** CSS の絶対配置の箱 (流れの外。CSS 2.1 §9.3.1)。中身の幅の計測 (maxLineLength) では、祖先の中身に数えない */
   outOfFlow?: boolean;
   // fragmentation
@@ -168,6 +172,8 @@ export interface LNode {
   z?: number;
   /** CSS の回り込みの箱 (Area.float。描く順を変える) */
   float?: boolean;
+  /** 中身の幅を測る組版の float の、包むブロックの行の向きの枠・余白・margin の和 (maxLineLength が float の幅に足す) */
+  floatEdgesI?: number;
   // table
   colSizes?: number[];
   /**
@@ -175,6 +181,13 @@ export interface LNode {
    * 数える (Flexbox 1 §9.9.1: flex の容器の max-content は項目の max-content の和)。中身の幅を測るとき (maxLineLength) に、置く場所いっぱいの表の幅の代わりに使う
    */
   flexContentI?: number;
+  /**
+   * 折り返さない flex の 1 行の表 (列が flexItem・flexLate を持つ): 中身の幅 (maxLineLength) は、組んだ箱の幅によらず flexContentI
+   * (項目の寄与の和。折り返す行は、読み込みの見積もりの行のままなので、組んだ箱の幅で抑える)
+   */
+  flexWhole?: boolean;
+  /** 高さの決まらない flex の 1 行の表 (LTable.flexLine)。伸ばした項目の中身なら、項目と一緒に伸ばす (stretchCellBlock) */
+  flexLineAuto?: boolean;
   /**
    * grid の 1 行の表 (LTable.gridTemplate) の中身の幅 (flexContentI) を、表の幅でなく、表の幅と列の幅の和の大きい方で抑える。
    * 列は下限 (項目の自動の最小の大きさ: CSS Grid 1 §6.6・§12.5) より狭くならないので、min-content を測る狭い所では、表の箱の外まで並ぶ
