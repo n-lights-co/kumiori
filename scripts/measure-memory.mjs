@@ -102,9 +102,9 @@ if (process.argv[2] === '--child') {
     const file = path.join(os.tmpdir(), `kumiori-measure-${process.pid}.pdf`);
     const fd = fs.openSync(file, 'w');
     try {
-      const r = await ts.typesetToPdfStream(d.text, options, (c) => {
+      const r = await ts.typesetToPdfStream(d.text, (c) => {
         for (let at = 0; at < c.length; ) at += fs.writeSync(fd, c, at);
-      }, pdfOpts);
+      }, options, pdfOpts);
       bytes = r.bytes;
       pages = r.pageCount;
     } finally {

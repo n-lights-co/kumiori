@@ -12,6 +12,7 @@
  */
 import { featureMap } from './featureValues';
 import { limits } from './limits';
+import { formatPageNumber } from './pageNumber';
 import { primaryLanguage } from './languageTag';
 import { fromBase64 } from './base64';
 import { gwgWarnings } from './pdfCheck';
@@ -4484,7 +4485,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
       const j = judgeExternalLink(u, links);
       if (j.kind === 'uri' && !j.allowed) countDroppedLink(droppedLinks, j);
       return j.kind !== 'uri' || j.allowed;
-    }, warn, tagger, !!opts.pdfua, (src) => images.get(src)));
+    }, warn, tagger, !!opts.pdfua, (src) => images.get(src), (k) => numbering[k]?.number));
   if (tree.bookmarks?.length) addOutline(pdf, tree.bookmarks, bookmarkAction);
   // 開いたときの表示と印刷の設定 (文書の設定に、PdfOptions.viewer を欄ごとに重ねる)
   const viewer = { ...src.info?.viewer, ...opts.viewer };
@@ -5299,7 +5300,7 @@ function glyphSegs(placed: ReadonlyArray<{ glyph: unknown; ox: number; oy: numbe
  * (ISO 32000-1 §14.8.4.5 の Form・§12.7.3.1 の TU、ISO 14289-1 §7.18.4・§7.18.1)。embedded なら、欄の文字の見た目を
  * 埋め込んだ書体で描く (PDF/UA-1 は、埋め込んでいない書体 (Helvetica) を使えない。§7.21.4.1)
  */
-async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont: (text: string) => PdfFont | undefined, submitAllowed: (url: string) => boolean = () => true, warn: (d: Diagnostic) => void = (d) => console.warn(d.message), tagger?: PdfTagger, embedded = false, imageOf: (src: string) => PdfImage | undefined = () => undefined) {
+async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont: (text: string) => PdfFont | undefined, submitAllowed: (url: string) => boolean = () => true, warn: (d: Diagnostic) => void = (d) => console.warn(d.message), tagger?: PdfTagger, embedded = false, imageOf: (src: string) => PdfImage | undefined = () => undefined, pageNumberOf: (k: number) => number | undefined = (k) => k + 1) {
   const all = painters.flatMap((p, k) => p.marks.filter((m) => m.form).map((m) => ({ ...m, page: k })));
   if (!all.length) return;
   const form = PdfForm.of(pdf);
@@ -5316,7 +5317,9 @@ async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont:
   };
   const radios = new Map<string, RadioGroup>();
   for (const m of all) {
-    const f = m.form!;
+    // 名前にページ番号を付ける欄 (axf:field-name-suffix-page-number): 置かれたページのページ番号を、その書式で書いて付ける
+    const pn = m.form!.nameSuffixPageNumber ? pageNumberOf(m.page) : undefined;
+    const f = pn !== undefined ? { ...m.form!, name: m.form!.name + formatPageNumber(pn, m.form!.nameSuffixPageNumber) } : m.form!;
     const [x1, y1, x2, y2] = m.rect;
     const page = pages[m.page];
     const text = f.kind === 'button' ? (f.caption ?? '') : f.kind === 'text' ? (f.value ?? '') : (f.options ?? []).map((o) => o.label).join('');

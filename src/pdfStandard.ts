@@ -52,7 +52,10 @@ export interface PdfXOptions {
   info?: string;
   /** 出力の CMYK の ICC プロファイル (DestOutputProfile として埋め込む。RGB の色・画像はこの表で CMYK にする) */
   profile?: Uint8Array;
-  /** 警告を足す配列 */
+  /**
+   * 警告を足す配列
+   * @deprecated 渡すと警告 api/deprecated-option。結果の diagnostics の pdfx/*・pdfa/* で見分ける。次の主なバージョンで外す
+   */
   warnings?: string[];
 }
 
@@ -60,7 +63,10 @@ export interface PdfXOptions {
 export interface PdfAOptions {
   /** 版と水準: 'A-2b' (PDF/A-2b。ISO 19005-2) か 'A-3b' (PDF/A-3b。ISO 19005-3) */
   version: 'A-2b' | 'A-3b';
-  /** 警告を足す配列 */
+  /**
+   * 警告を足す配列
+   * @deprecated 渡すと警告 api/deprecated-option。結果の diagnostics の pdfx/*・pdfa/* で見分ける。次の主なバージョンで外す
+   */
   warnings?: string[];
 }
 

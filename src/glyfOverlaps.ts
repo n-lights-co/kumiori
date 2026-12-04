@@ -1,9 +1,12 @@
 /**
  * glyfOverlaps — TrueType の単純な字形 ('glyf' の Simple Glyph) の読み書きと、輪郭の重なりの除去 (outlineUnion.ts)。
  * 可変フォントの実体 (fontInstancer.ts) は、字形の最初の点に OVERLAP_SIMPLE の印を付けて書き、PDF に埋め込む部分フォントを作るとき
- * (pdfFont.ts の _addGlyph の差し替え)、印の付いた字形だけ、重なりを取り除く (使う字形だけ。design/variable-font-instances.md の 2)
+ * (pdfFont.ts の _addGlyph の差し替え)、印の付いた字形だけ、重なりを取り除く (使う字形だけ。design/variable-font-instances.md の 2)。
+ * 複合の字形 (最初の部品に OVERLAP_COMPOUND の印) は、部品を変形して合わせた輪郭から、単純な字形にして取り除く (compositeWithoutOverlaps)。
+ * CFF2 の可変フォントの実体 (cff2Instancer.ts。CFF には重なりの印が無い) は、部分フォントの CFF (cff.ts の subsetCff) で、
+ * 使う字形の CharString を書き直す (charStringWithoutOverlaps)
  */
-import { fillDifference, removeOverlaps, reverseContours, type Contour, type Pt } from './outlineUnion';
+import { fillDifference, removeOverlaps, reverseContours, type Contour, type Edge, type Pt } from './outlineUnion';
 
 /** 仕様の丸め (0.5 は上へ) */
 const otRound = (v: number) => Math.floor(v + 0.5);
@@ -111,6 +114,15 @@ function withoutOverlaps(sg: SimpleGlyph, xs: Int32Array, ys: Int32Array): { g: 
     contours.push(c.filter((e) => e.some((p) => p[0] !== e[0][0] || p[1] !== e[0][1])));
     start = end + 1;
   }
+  const out = unionChecked(contours, true);
+  return out && simpleOf(out);
+}
+
+/**
+ * 輪郭の重なりを取り除き、点を整数に丸めた輪郭 (tt: TrueType の向き (外形は時計回り)。false なら PostScript の向き (外形は反時計回り))。
+ * 重なりが無い・取り除けない・塗りが変わる (画素で比べて、塗られた画素の 0.5% を超えて違う) ときは undefined
+ */
+function unionChecked(contours: Contour[], tt: boolean): Contour[] | undefined {
   let merged: Contour[] | undefined;
   try {
     merged = removeOverlaps(contours);
@@ -118,10 +130,14 @@ function withoutOverlaps(sg: SimpleGlyph, xs: Int32Array, ys: Int32Array): { g: 
     return undefined;
   }
   if (!merged) return undefined;
-  // TrueType の外形は時計回り。点は整数に丸める
-  const out = reverseContours(merged).map((c) => c.map((e) => e.map(([x, y]) => [otRound(x), otRound(y)] as Pt)));
+  const out = (tt ? reverseContours(merged) : merged).map((c) => c.map((e) => e.map(([x, y]) => [otRound(x), otRound(y)] as Pt)));
   const fd = fillDifference(contours, out, 64);
   if (fd.diff > Math.max(2, 0.005 * fd.filled)) return undefined;
+  return out;
+}
+
+/** 2 次の辺だけの輪郭 (TrueType の向き) から、単純な字形の点の並びを作る (点が 65535 を超えれば undefined) */
+function simpleOf(out: Contour[]): { g: SimpleGlyph; xs: Int32Array; ys: Int32Array } | undefined {
   const px: number[] = [];
   const py: number[] = [];
   const fl: number[] = [];
@@ -225,7 +241,11 @@ export function glyphWithoutOverlaps(data: Uint8Array): Uint8Array | undefined {
   const xs = Int32Array.from(sg.xs);
   const ys = Int32Array.from(sg.ys);
   const m = withoutOverlaps(sg, xs, ys);
-  if (!m) return undefined;
+  return m && writeMerged(m);
+}
+
+/** 重なりを取り除いた単純な字形を書き出す (外接矩形を付け、OVERLAP_SIMPLE の印は立てない) */
+function writeMerged(m: { g: SimpleGlyph; xs: Int32Array; ys: Int32Array }): Uint8Array {
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
@@ -238,4 +258,164 @@ export function glyphWithoutOverlaps(data: Uint8Array): Uint8Array | undefined {
     if (y > y1) y1 = y;
   });
   return writeSimple(m.g, m.xs, m.ys, [x0, y0, x1, y1], false);
+}
+
+/** fontkit の字形の輪郭の命令 (Glyph.path.commands) */
+export interface PathCommand {
+  command: string;
+  args: number[];
+}
+
+/**
+ * fontkit の字形の輪郭を、辺の並びにする (moveTo で始まる部分ごとに 1 つの輪郭。閉じていなければ線で閉じる)。
+ * 長さの無い辺は落とす
+ */
+export function pathContours(cmds: readonly PathCommand[]): Contour[] {
+  const out: Contour[] = [];
+  let c: Contour = [];
+  let start: Pt = [0, 0];
+  let cur: Pt = [0, 0];
+  const close = () => {
+    if (cur[0] !== start[0] || cur[1] !== start[1]) c.push([cur, start]);
+    const kept = c.filter((e) => e.some((p) => p[0] !== e[0][0] || p[1] !== e[0][1]));
+    if (kept.length) out.push(kept);
+    c = [];
+    cur = start;
+  };
+  for (const { command, args: a } of cmds) {
+    if (command === 'moveTo') {
+      if (c.length) close();
+      start = cur = [a[0], a[1]];
+    } else if (command === 'lineTo') {
+      const p: Pt = [a[0], a[1]];
+      c.push([cur, p]);
+      cur = p;
+    } else if (command === 'quadraticCurveTo') {
+      const p: Pt = [a[2], a[3]];
+      c.push([cur, [a[0], a[1]], p]);
+      cur = p;
+    } else if (command === 'bezierCurveTo') {
+      const p: Pt = [a[4], a[5]];
+      c.push([cur, [a[0], a[1]], [a[2], a[3]], p]);
+      cur = p;
+    } else if (command === 'closePath') close();
+  }
+  if (c.length) close();
+  return out;
+}
+
+/** 輪郭の辺の端と制御の点の数 (重なりを取り除く上限 MAX_UNION_POINTS と比べる) */
+const pointCount = (cs: Contour[]) => cs.reduce((n, c) => n + c.reduce((m, e) => m + e.length - 1, 0), 0);
+
+/**
+ * 複合の字形 ('glyf' の Composite glyph。data は部分フォントに書く 1 字形分) で、最初の部品に OVERLAP_COMPOUND (0x0400) の印があるものを、
+ * 部品を変形して合わせた輪郭 (fontkit の Glyph.path) から、重なりを取り除いた単純な字形にする ('glyf' の Composite glyph description:
+ * OVERLAP_COMPOUND は、部品の輪郭が重なりうる印)。重なりが無い・取り除けない・塗りが変わるときは undefined (複合の字形のまま使う)。
+ * 単純な字形にするので、部品の参照とヒントの命令は無くなる (部品の字形は、部分フォントに入ったまま)
+ */
+export function compositeWithoutOverlaps(data: Uint8Array, path: readonly PathCommand[]): Uint8Array | undefined {
+  if (data.length < 14) return undefined;
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (dv.getInt16(0) >= 0 || !(dv.getUint16(10) & 0x0400)) return undefined;
+  const contours = pathContours(path);
+  // 2 次の辺だけ (TrueType の部品)。3 次の辺があれば扱わない
+  if (!contours.length || contours.some((c) => c.some((e) => e.length > 3)) || pointCount(contours) > MAX_UNION_POINTS) return undefined;
+  const out = unionChecked(contours, true);
+  const m = out && simpleOf(out);
+  return m && writeMerged(m);
+}
+
+/** Type 2 の CharString の数 (Adobe Technical Note #5177 の 3.2: -107〜107 は 1 バイト、-1131〜1131 は 2 バイト、ほかは 28 と 16 ビット) */
+function csNumber(out: number[], v: number) {
+  if (v >= -107 && v <= 107) out.push(v + 139);
+  else if (v >= 108 && v <= 1131) {
+    const w = v - 108;
+    out.push((w >> 8) + 247, w & 0xff);
+  } else if (v >= -1131 && v <= -108) {
+    const w = -v - 108;
+    out.push((w >> 8) + 251, w & 0xff);
+  } else out.push(28, (v >> 8) & 0xff, v & 0xff);
+}
+
+/**
+ * CharString の頭の送り (width) の数の、元のバイト列 (無ければ空。Adobe Technical Note #5177 の 3.1: 送りは、最初のスタックを空にする命令の
+ * 前の、余分な 1 つ目の数)。最初の命令が部品の呼び出し (callsubr・callgsubr) なら、送りを見分けられないので undefined
+ */
+function widthBytes(cs: Uint8Array): Uint8Array | undefined {
+  const starts: number[] = [];
+  let o = 0;
+  while (o < cs.length) {
+    const b = cs[o];
+    if (b === 28) {
+      starts.push(o);
+      o += 3;
+    } else if (b >= 32 && b <= 246) {
+      starts.push(o);
+      o += 1;
+    } else if (b >= 247 && b <= 254) {
+      starts.push(o);
+      o += 2;
+    } else if (b === 255) {
+      starts.push(o);
+      o += 5;
+    } else break;
+  }
+  if (o >= cs.length) return undefined;
+  const op = cs[o];
+  const n = starts.length;
+  // 引数の数: hstem・vstem・hstemhm・vstemhm・hintmask・cntrmask は偶数、rmoveto は 2、hmoveto・vmoveto は 1、endchar は 0 か 4
+  let has: boolean;
+  if (op === 1 || op === 3 || op === 18 || op === 23 || op === 19 || op === 20) has = n % 2 === 1;
+  else if (op === 21) has = n === 3;
+  else if (op === 22 || op === 4) has = n === 2;
+  else if (op === 14) has = n === 1 || n === 5;
+  else return undefined;
+  return has ? cs.subarray(0, n > 1 ? starts[1] : o) : new Uint8Array(0);
+}
+
+/** CharString の長さの上限 (Adobe Technical Note #5177 の Appendix B) */
+const MAX_CHARSTRING = 65535;
+
+/**
+ * CFF の字形の CharString (cs) の輪郭 (fontkit の Glyph.path) の重なりを取り除いて、書き直した CharString (送りは元の数のまま。ヒントは捨てる)。
+ * 重なりが無い・取り除けない・塗りが変わるときは undefined (元のまま使う)
+ */
+export function charStringWithoutOverlaps(cs: Uint8Array, path: readonly PathCommand[]): Uint8Array | undefined {
+  const width = widthBytes(cs);
+  if (!width) return undefined;
+  const contours = pathContours(path).map((c) =>
+    // 2 次の辺は 3 次にする (CFF の輪郭は 3 次だけ)
+    c.map((e): Edge => (e.length === 3 ? [e[0], [e[0][0] + (2 / 3) * (e[1][0] - e[0][0]), e[0][1] + (2 / 3) * (e[1][1] - e[0][1])], [e[2][0] + (2 / 3) * (e[1][0] - e[2][0]), e[2][1] + (2 / 3) * (e[1][1] - e[2][1])], e[2]] : e)),
+  );
+  if (!contours.length || pointCount(contours) > MAX_UNION_POINTS) return undefined;
+  const out = unionChecked(contours, false);
+  if (!out) return undefined;
+  const b: number[] = [...width];
+  let x = 0;
+  let y = 0;
+  const to = (p: Pt) => {
+    csNumber(b, p[0] - x);
+    csNumber(b, p[1] - y);
+    x = p[0];
+    y = p[1];
+  };
+  for (const c of out) {
+    if (!c.length) continue;
+    to(c[0][0]);
+    b.push(21); // rmoveto
+    for (const e of c) {
+      if (e.length === 2) {
+        to(e[1]);
+        b.push(5); // rlineto
+      } else {
+        const q: Edge = e.length === 3 ? [e[0], e[1], e[1], e[2]] : e;
+        to(q[1]);
+        to(q[2]);
+        to(q[3]);
+        b.push(8); // rrcurveto
+      }
+    }
+  }
+  b.push(14); // endchar
+  return b.length > MAX_CHARSTRING ? undefined : Uint8Array.from(b);
 }

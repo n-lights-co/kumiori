@@ -259,6 +259,45 @@ export interface ImportResult {
 }
 
 /** 前の読み込みの、page-sequence ごとの記録 (読み始めの状態と、読んだことで変わった状態の差) */
+/**
+ * root の中の targets (書き換える物) と、その祖先 (ふつうのオブジェクトと配列) だけを写した木を返す (ほかの物は分け合う)。
+ * 写した物は memo に入れる (前の物 → 写し。同じ物は 1 度だけ写す)。入力の場所 (nodeSource) は写しにも付ける。
+ * クラスの物の中は写さない (targets が、その中にあれば写せない)
+ */
+function copyPaths<T>(root: T, targets: ReadonlySet<object>, memo: Map<object, object>): T {
+  const need = new Map<object, boolean>();
+  const plain = (v: object) => Array.isArray(v) || Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null;
+  const find = (v: unknown): boolean => {
+    if (!v || typeof v !== 'object') return false;
+    const hit = need.get(v);
+    if (hit !== undefined) return hit;
+    need.set(v, false);
+    let r = targets.has(v) || memo.has(v);
+    if (plain(v)) for (const x of Array.isArray(v) ? v : Object.values(v)) if (find(x)) r = true;
+    need.set(v, r);
+    return r;
+  };
+  const copy = (v: unknown): unknown => {
+    if (!v || typeof v !== 'object' || !need.get(v) || !plain(v)) return v;
+    const done = memo.get(v);
+    if (done) return done;
+    if (Array.isArray(v)) {
+      const out: unknown[] = [];
+      memo.set(v, out);
+      for (const x of v) out.push(copy(x));
+      return out;
+    }
+    const out: Record<string, unknown> = Object.create(Object.getPrototypeOf(v));
+    memo.set(v, out);
+    for (const k of Object.keys(v)) out[k] = copy((v as Record<string, unknown>)[k]);
+    const src = nodeSource(v);
+    if (src) tagNodeSource(out, src);
+    return out;
+  };
+  find(root);
+  return copy(root) as T;
+}
+
 interface SeqRecord {
   el: XEl;
   seq: LPageSequence | undefined;
@@ -2783,6 +2822,8 @@ class Importer {
    */
   /** 番号をずらして写した物 (前の物 → 写し。page-sequence の間で分け合う物 (ページマスターの領域の背景など) は 1 度だけ写す) */
   private tagCopies?: Map<object, object>;
+  /** 書き換える物とその祖先だけを写した物 (reuseSeq。前の物 → 写し) */
+  private pathCopies?: Map<object, object>;
   private replayStruct(rec: SeqRecord, ps: XEl, elMap: Map<XNode, XNode>): { struct: SeqStruct; seq: LPageSequence | undefined; copies?: Map<object, object> } {
     const sb = this.sb!;
     const st = rec.struct!;
@@ -2917,8 +2958,19 @@ class Importer {
     if (rec.seq && dLine) shiftNodeSources(rec.seq, dLine);
     const replay = rec.struct && this.sb ? this.replayStruct(rec, ps, map) : undefined;
     const struct = replay?.struct;
-    const seq = replay ? replay.seq : rec.seq;
-    const copies = replay?.copies;
+    let seq = replay ? replay.seq : rec.seq;
+    let copies = replay?.copies;
+    // 番号をずらさないときも、この読み込みが書き換える物 (fo:retrieve-marker の variants・索引の項目の endId) とその祖先は写す
+    // (前の読み込みの木の物は、前の文書の組版も持っているので、その場で書き換えない)
+    const targets = new Set<object>([...rec.retrieves.map((x) => x.r), ...rec.indexEls.map((x) => x[1]), ...rec.rangeOps.flatMap((op) => (op[0] === 'open' ? [op[2]] : []))]);
+    if (targets.size) {
+      if (!copies) {
+        copies = this.pathCopies ??= new Map<object, object>();
+        if (seq) seq = copyPaths(seq, targets, copies);
+      }
+      // 木の中に無い物 (索引の項目は、文書の indexEntries と読み込みの状態から指す) は、それだけを写す
+      for (const t of targets) if (!copies.has(t)) copies.set(t, { ...t });
+    }
     const cp = <T>(v: T): T => ((copies && v && typeof v === 'object' ? copies.get(v) : undefined) as T | undefined) ?? v;
     const indexEls: SeqRecord['indexEls'] = rec.indexEls.map(([o, e0, st]) => {
       const e = cp(e0);
@@ -5606,6 +5658,10 @@ class Importer {
     const kind = kinds[type] ?? 'text';
     if (!kinds[type]) this.miss(`axf:field-type="${type}"`);
     const field: FormField = { kind, name: a('name') ?? `${kind}-${++this.fieldSeq}` };
+    // 名前に付けるページ番号の書式 (axf:field-name-suffix-page-number。<string> の format の書式。空の文字列と、axf:field-name の無い欄では効かない。
+    // アンテナハウスの公開の説明の「フォーム」と、見本 axf-form-field-2 の欄の名前 (InputText-Page1・InputText-Page2))
+    const suffix = a('name-suffix-page-number');
+    if (suffix && a('name') !== undefined) field.nameSuffixPageNumber = suffix;
     const desc = a('description');
     if (desc) field.description = desc;
     const def = a('default-text');

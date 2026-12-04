@@ -396,7 +396,7 @@ export interface CollectOptions {
   /** 利用者の関数 (TypesetOptions.resolveResource) */
   resolve?: (url: string) => unknown;
   /** http(s) の CSS と、その @font-face の書体を取るか (TypesetOptions.fetchStyles)。転送 (redirect) の先の URL にも聞く */
-  fetchStyle: (url: string) => boolean;
+  fetchStyle: (url: string) => boolean | Promise<boolean>;
   timeoutMs: number;
   /**
    * 文書に出てくる字の番号 (documentChars)。@font-face の書体のうち、unicode-range がこれと重ならないものは取らない (Google Fonts の分けた書体など)。
@@ -464,7 +464,7 @@ export async function collectResources(text: string, o: CollectOptions): Promise
         warnings.push(`css-fetch-failed\t${url}`);
         return;
       }
-      if (o.fetchStyle(url)) {
+      if (rejoin(thisCall(), await o.fetchStyle(url))) {
         // 転送の先も fetchStyle に聞く。大きさの上限は種類ごと (fetchLimits)。CSS は、CSS の長さの合計の残りまで
         const got = rejoin(thisCall(), await fetchGuarded(url, { timeoutMs: o.timeoutMs, maxBytes: it.kind === 'css' ? Math.min(fetchLimits.cssBytes, cssLeft) : fetchLimits.fontBytes, allow: o.fetchStyle }));
         data = got?.bytes;
@@ -540,7 +540,7 @@ export interface GuardedFetchOptions {
   /** 本体の大きさの上限 (バイト)。超えたら読むのをやめる */
   maxBytes: number;
   /** 取ってよい URL か (TypesetOptions.fetchImages・fetchStyles の関数)。転送の先の URL にも聞く。省けば、すべて許す */
-  allow?: (url: string) => boolean;
+  allow?: (url: string) => boolean | Promise<boolean>;
 }
 
 /** 転送の応答の状態コード (Fetch Standard §2.2.3 の redirect status: 301・302・303・307・308。2026-11 の版で確かめた) */
@@ -610,14 +610,14 @@ export async function fetchGuarded(url: string, o: GuardedFetchOptions): Promise
         const next = new URL(loc, cur);
         if (!/^https?:$/.test(next.protocol)) return undefined;
         if (next.protocol === 'http:' && /^https:/i.test(cur)) return undefined;
-        if (o.allow && !o.allow(next.href)) return undefined;
+        if (o.allow && !rejoin(thisCall(), await o.allow(next.href))) return undefined;
         cur = next.href;
         finalUrl = cur;
       }
     }
     // 転送の先を前もって確かめられなかったとき: 最後の URL を確かめて、許されないものは使わない
     if (res.redirected) {
-      const ok = /^https?:/i.test(res.url) && !(/^http:/i.test(res.url) && /^https:/i.test(url)) && (!o.allow || o.allow(res.url));
+      const ok = /^https?:/i.test(res.url) && !(/^http:/i.test(res.url) && /^https:/i.test(url)) && (!o.allow || rejoin(thisCall(), await o.allow(res.url)));
       if (!ok) {
         rejoin(thisCall(), await res.body?.cancel().catch(() => undefined));
         return undefined;

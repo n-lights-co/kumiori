@@ -382,7 +382,7 @@ const WORKER_PNG_SOURCE = `
 self.onmessage = async (ev) => {
   try {
     const kumiori = await import('/dist-browser/kumiori.js');
-    const res = await kumiori.typesetHtml(ev.data.html, { name: 'p.html', style: 'browser' });
+    const res = await kumiori.typesetHtml(ev.data.html, { name: 'p.html', style: 'browser', lang: 'ja' });
     const pdf = await res.toPdf({ date: new Date(0) });
     self.postMessage({ pdf: Array.from(pdf), warnings: res.warnings });
   } catch (e) {
@@ -414,7 +414,7 @@ test('dist-browser/kumiori.js: Web Worker と画面の中で、α 付きの PNG 
   const inPage: { pdf?: number[]; warnings?: string[]; error?: string } = await page.evaluate(async (html) => {
     const url = '/dist-browser/kumiori.js';
     const mod = (await import(/* @vite-ignore */ url)) as typeof import('../src/index');
-    const res = await mod.typesetHtml(html, { name: 'p.html', style: 'browser' });
+    const res = await mod.typesetHtml(html, { name: 'p.html', style: 'browser', lang: 'ja' });
     return { pdf: Array.from(await res.toPdf({ date: new Date(0) })), warnings: res.warnings };
   }, html);
   for (const r of [inWorker, inPage]) {

@@ -13,7 +13,7 @@
   - 3: `paintWidth` が `width` より小さい辺 (線をボックスの縁から内へずらして描画する) を追加しました (表の太さの違う罫線の中心をそろえるため)。
 - `parseAreaTree` はバージョン 1 の木も読み、今のバージョンの形に直して返します。バージョン 2 の木は、そのまま今のバージョンの木として読みます。
 - `warnings` (組版の警告の文) と同じイベントを、名前・重大度で持つ `diagnostics` ([diagnostics.md](diagnostics.md)) は、診断のある木にだけ付きます (無くてもよいフィールドなので、バージョンは変えていません。診断の無い木の形は前と同じです)。
-- (実験的) 改ページの説明 `pageBreaks` は、組むときに `explainBreaks` を頼んだ木にだけ付きます (区切りごとに `sheet`・`level`・`column`・`rule`・`kind`・`violated`・`source`。[library.md](library.md) の「改ページの説明と組版の検品の報告」)。無くてもよいフィールドなので、バージョンは変えていません。
+- (実験的) 改ページの説明 `pageBreaks` は、組むときに `explainBreaks` を頼んだ木にだけ付きます (区切りごとに `pageIndex` (非推奨の `sheet` も同じ値)・`level`・`column`・`rule`・`kind`・`violated`・`source`。[library.md](library.md) の「改ページの説明と組版の検品の報告」)。無くてもよいフィールドなので、バージョンは変えていません。
 
 ## 単位と座標
 
@@ -83,7 +83,7 @@
 
 ## 元の入力への参照
 
-- `sourceRef` は、その Area を作った入力 (`LDocument`) の節の番号です。`documentNodes(doc)` (`src/areaTree.ts`。中身は `src/sourceRef.ts`) が返す並びの位置で、`documentNodes(doc)[area.sourceRef]` が元の節です。
+- `sourceRef` は、その Area を作った入力 (`LDocument`) の節の番号です。`documentNodes(doc)` (`src/areaTree.ts`。中身は `src/sourceRef.ts`) が返す並びの位置で、`documentNodes(doc)[area.sourceRef]` が元の節です (`kumiori` から出している `documentNodes` は、公開の API から `LDocument` を得る方法が無いので非推奨で、次の主なバージョンで公開から外します。入力の場所は、診断・`pageBreaks` の `source` (ファイル・行・列・要素) で読めます)。
 - 並びは、`type` のフィールド (文字列) を持つ物を、深さ優先・前順 (フィールドの並びは入力の物のまま) に並べたものです。
 - 付く Area: block・表・行・セル・画像・ルビ・縦中横、と文字。文字は、それを含む inline の番号 (inline の外の文字は、それを含む block の番号) です。
 - 静的な内容 (柱など) は、ページごとにコピーした節から組みますが、コピーした節にも元の節の番号を引き継ぎます。

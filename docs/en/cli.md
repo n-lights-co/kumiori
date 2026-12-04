@@ -179,7 +179,7 @@ Options marked "(experimental)" (draw.io diagrams, plugins, `--spacing-actual-te
 | Option | Argument / type | Default | Description |
 | --- | --- | --- | --- |
 | `--style` | `kumiori` \| `browser` \| `browser-margin` \| `ah` \| `vivliostyle` \| `weasyprint` | `kumiori` | the default style for HTML (the same as "Default style" under "Settings" in the web app); `ah`, `vivliostyle` and `weasyprint` are compatibility styles that follow other formatters |
-| `--compat` | `spec` \| `antenna` | `spec` | the XSL-FO default-value convention (`spec`: XSL-FO 1.1 initial values / `antenna`: AH Formatter compatible defaults); other values are an error |
+| `--compat` | `spec` \| `antenna` \| `ah` | `spec` | the XSL-FO default-value convention (`spec`: XSL-FO 1.1 initial values / `antenna`: AH Formatter compatible defaults; `ah` is an alias of `antenna`, matching the HTML `--style ah`); other values are an error |
 | `--page-size` | paper (`A5`, `"A5 landscape"`, `148mm,210mm`) | `A4` | the default paper for HTML (the paper of a document that does not specify `size` in `@page`); not used for XSL-FO |
 | `--css` | CSS files (`a.css,b.css`) | only the CSS referenced by the HTML | selects the CSS to use (comma-separated for several) |
 | `--svg-lang` | language tags (`ja,en`) | the environment language | languages to match SVG `systemLanguage` against |

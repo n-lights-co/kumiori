@@ -24,6 +24,8 @@ export type { SystemFontSource, SystemFontRequest, SystemFontMatch, SystemFontKi
 export type { PageBreakInfo, PageBreakRule, TypesetInspection, TypesetIssue, TypesetIssueKind } from './types';
 // オプションの値の型 (TypesetOptions の compat・lang、PdfOptions の pdfx・pdfa)
 export type { FoCompat } from './compat';
+// TypesetOptions.genericFonts の鍵
+export type { GenericFontKey } from './fontMapping';
 export type { MessageLang } from './messages';
 export type { PdfXOptions, PdfAOptions } from './pdfStandard';
 export type { PdfEncryptOptions, PdfPermissions } from './pdfEncrypt';
@@ -34,7 +36,7 @@ export type { TextStyle, MeasuredText, MeasuredLine } from './textMeasure';
 // 診断 (TypesetResult.diagnostics。名前・重大度・文に埋めた値・入力の場所) と、Kumiori が投げるエラーの型 (どれも code を持つ)。名前の一覧は docs/diagnostics.md
 export { DIAGNOSTIC_CODES, ERROR_CODES } from './diagnostics';
 export type { Diagnostic, DiagnosticCode, DiagnosticSeverity, DiagnosticSource, DiagnosticArgs, ErrorCode } from './diagnostics';
-export { KumioriError, KumioriInputError, KumioriLimitError, KumioriFontError, KumioriPdfError, KumioriOptionError, isKumioriError } from './errors';
+export { KumioriError, KumioriInputError, KumioriLimitError, KumioriFontError, KumioriPdfError, KumioriOptionError, KumioriRangeError, isKumioriError } from './errors';
 export type { KumioriErrorDetails } from './errors';
 
 // プラグイン (TypesetOptions.plugins。いまは画像の形式を追加するものだけ。imageFormats.ts)
@@ -51,10 +53,15 @@ export type { DrawioOptions, DrawioFile, DrawioFileData, DrawioStencilFetcher, D
 
 import { EMOJI_SPEC, FONT_SPECS, LATIN_ITALIC_SPECS, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, REGIONAL_FONT_SPECS, SYMBOL_SPEC } from './fontMapping';
 import type { FontSpec } from './types';
+/** 内部の表のフォントの指定の、凍結した写し (使う側が DEFAULT_FONTS を書き換えても、内部の既定のフォントは変わらない) */
+function frozenSpec(spec: FontSpec): FontSpec {
+  return Object.freeze({ ...spec, urls: Object.freeze([...spec.urls]) as string[] });
+}
+const frozenSpecs = (specs: readonly FontSpec[]): readonly FontSpec[] => Object.freeze(specs.map(frozenSpec));
 /**
  * 既定で使うフォント (TypesetOptions.loadFont に渡される spec)。base は毎回使う本文のフォント、ほかは文書に必要なときだけ読む
  * (math: MathML、mono: 等幅の指定、italic: 斜体の文字 (mono の斜体は、等幅の指定もあるとき)、symbol: 本文のフォントに無い記号、emoji: 記号のフォントにも無い絵文字、
- * regional: フォントを指定していない (総称だけの) 中国語・韓国語の文字)
+ * regional: フォントを指定していない (総称だけの) 中国語・韓国語の文字)。どれも凍結した写し (書き換えても、組版の既定のフォントは変わらない)
  */
 export const DEFAULT_FONTS: {
   /** 本文のフォント (和文と欧文。毎回使う) */
@@ -75,15 +82,15 @@ export const DEFAULT_FONTS: {
    * 明朝・ゴシックの分を読む。読めなければ、和文のフォントで組む
    */
   regional: readonly FontSpec[];
-} = {
-  base: [...FONT_SPECS, ...LATIN_SPECS],
-  math: MATH_SPEC,
-  mono: [...MONO_SPECS],
-  italic: [...LATIN_ITALIC_SPECS, ...MONO_ITALIC_SPECS],
-  symbol: SYMBOL_SPEC,
-  emoji: EMOJI_SPEC,
-  regional: Object.values(REGIONAL_FONT_SPECS).flatMap((r) => [...r.serif, ...r.sans]),
-};
+} = Object.freeze({
+  base: frozenSpecs([...FONT_SPECS, ...LATIN_SPECS]),
+  math: frozenSpec(MATH_SPEC),
+  mono: frozenSpecs(MONO_SPECS),
+  italic: frozenSpecs([...LATIN_ITALIC_SPECS, ...MONO_ITALIC_SPECS]),
+  symbol: frozenSpec(SYMBOL_SPEC),
+  emoji: frozenSpec(EMOJI_SPEC),
+  regional: frozenSpecs(Object.values(REGIONAL_FONT_SPECS).flatMap((r) => [...r.serif, ...r.sans])),
+});
 
 // Area Tree (組んだ結果) をたどる・読み書きする
 export { AREA_TREE_SCHEMA_VERSION, childrenOf, walkAreas, walkAreaTree, serializeAreaTree, parseAreaTree, AreaTreeFormatError, documentNodes } from './areaTree';
@@ -91,6 +98,9 @@ export type { AreaNode } from './areaTree';
 export type {
   AreaTree,
   Area,
+  AreaType,
+  AreaBase,
+  BlockLikeArea,
   SheetArea,
   PageArea,
   RegionBodyArea,

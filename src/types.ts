@@ -2065,6 +2065,11 @@ export interface FormField {
   kind: 'text' | 'checkbox' | 'radio' | 'listbox' | 'combobox' | 'button' | 'signature';
   /** 欄の名前。radio は同じ名前のものが 1 つの組になる */
   name: string;
+  /**
+   * 名前の後ろに付けるページ番号の書式 (axf:field-name-suffix-page-number。fo:page-sequence の format と同じ書式。
+   * 置かれたページのページ番号をこの書式で書いて、名前の後ろに付ける。fo:static-content の欄を、ページごとに別の欄にする)
+   */
+  nameSuffixPageNumber?: string;
   description?: string;
   /** text: 初期値 / checkbox・radio: 選んだときの値 */
   value?: string;
@@ -3731,7 +3736,12 @@ export type PageBreakRule = 'forced' | 'keep-with-next' | 'keep-with-previous' |
  * @experimental
  */
 export interface PageBreakInfo {
-  /** 区切りの前のページ (シートの番号。0 から) */
+  /** 区切りの前のページ (シートの番号。0 から)。pageIndex と同じ値 */
+  pageIndex: number;
+  /**
+   * pageIndex と同じ値
+   * @deprecated pageIndex を使ってください (次の minor のバージョンで外す)
+   */
   sheet: number;
   /** page: ページの区切り。column: 同じページの中の段の区切り */
   level: 'page' | 'column';
@@ -3912,7 +3922,12 @@ export type TypesetIssueKind = 'short-last-line' | 'stranded-heading' | 'stacked
 export interface TypesetIssue {
   /** 傷の種類 */
   kind: TypesetIssueKind;
-  /** 傷のあるページ (シートの番号。0 から) */
+  /** 傷のあるページ (シートの番号。0 から)。pageIndex と同じ値 */
+  pageIndex: number;
+  /**
+   * pageIndex と同じ値
+   * @deprecated pageIndex を使ってください (次の minor のバージョンで外す)
+   */
   sheet: number;
   /** 傷の行の箱 (シートの座標。pt)。続く行の傷は、最初の行から最後の行までを囲む */
   rect: Rect;

@@ -538,14 +538,15 @@ test('公開 API: typeset した結果を renderPage で canvas に描く (書�
     try {
       await r.renderPage(canvas, 5);
     } catch (e) {
-      bad = (e as Error).name;
+      // 無いページは、RangeError を継ぐ KumioriRangeError (code は api/page-out-of-range)
+      bad = e instanceof RangeError ? `${(e as Error).name}:${(e as { code?: string }).code}` : String(e);
     }
     return { pages: r.pageCount, w: canvas.width, h: canvas.height, sheetW: r.areaTree.sheets[0].width, dark, bad };
   });
   expect(info.pages).toBe(2);
   expect(info.w).toBe(Math.ceil(info.sheetW * 2));
   expect(info.dark).toBeGreaterThan(500);
-  expect(info.bad).toBe('RangeError');
+  expect(info.bad).toBe('KumioriRangeError:api/page-out-of-range');
   await page.locator('#api-preview').screenshot({ path: test.info().outputPath('api-preview.png') });
   expect(errors).toEqual([]);
 });

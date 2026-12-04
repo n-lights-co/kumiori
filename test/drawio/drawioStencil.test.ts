@@ -241,7 +241,7 @@ describe('draw.io の図形ライブラリ (ステンシル)', () => {
     const a = await assets.addBlob('a.drawio', new Blob([model(cell('a', 'shape=mxgraph.test.box_arrow;', 0, 0, 100, 50))]));
     expect(new TextDecoder().decode(a!.bytes)).toContain('M0 0L100 0L100 50Z');
     const r = await createDrawioStencilRegistry([{ name: 'lib/test.xml', data: LIBRARY }]);
-    expect(r.get('mxgraph.test.box_arrow')).toBeDefined();
+    expect((r as unknown as StencilRegistry).get('mxgraph.test.box_arrow')).toBeDefined();
     await expect(createDrawioStencilRegistry([{ name: 'x.txt', data: 'hello' }])).rejects.toThrow('draw.io の図形ライブラリとして読めません: x.txt');
     await expect(createDrawioStencilRegistry([{ name: 'x.txt', data: 'hello' }], { lang: 'en' })).rejects.toThrow('not a draw.io shape library: x.txt');
   });

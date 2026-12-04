@@ -179,7 +179,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 | オプション | 引数 / 型 | 既定 | 説明 |
 | --- | --- | --- | --- |
 | `--style` | `kumiori` \| `browser` \| `browser-margin` \| `ah` \| `vivliostyle` \| `weasyprint` | `kumiori` | HTML の既定のスタイル (画面の「設定」の「既定のスタイル」と同じ)。`ah`・`vivliostyle`・`weasyprint` は、他の組版ソフトに合わせる互換のスタイル |
-| `--compat` | `spec` \| `antenna` | `spec` | XSL-FO の既定値の流儀 (`spec`: XSL-FO 1.1 の初期値 / `antenna`: AH Formatter 互換の既定値)。ほかの値はエラー |
+| `--compat` | `spec` \| `antenna` \| `ah` | `spec` | XSL-FO の既定値の流儀 (`spec`: XSL-FO 1.1 の初期値 / `antenna`: AH Formatter 互換の既定値。`ah` は `antenna` の別名で、HTML の `--style ah` とそろえた名前)。ほかの値はエラー |
 | `--page-size` | 用紙 (`A5`・`"A5 landscape"`・`148mm,210mm`) | `A4` | HTML の既定の用紙 (`@page` で `size` を指定していない文書の用紙)。XSL-FO では使わない |
 | `--css` | CSS のファイル (`a.css,b.css`) | HTML が参照する CSS だけ | 使う CSS を選ぶ (カンマ区切りで複数) |
 | `--svg-lang` | 言語タグ (`ja,en`) | 実行環境の言語 | SVG の `systemLanguage` を照合する言語 |

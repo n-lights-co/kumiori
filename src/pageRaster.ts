@@ -16,6 +16,7 @@
  * 描かないもの: リンク・注釈・フォームの欄 (PDF の注釈)、CMYK の JPEG・インターレースの PNG (画素に戻せない。警告に出す)。
  * 上限: 1 ページを画素にする手間 (PNG_RASTER_WORK_PER_PIXEL)・1 ページで画素に戻す画像 (PNG_PAGE_DECODE_PIXELS)・覚える画像 (PNG_IMAGE_CACHE_PIXELS)
  */
+import { KumioriRangeError } from './errors';
 import { limits } from './limits';
 import type { FontManager } from './fontManager';
 import { parseColor } from './color';
@@ -2139,11 +2140,11 @@ export function pngSize(sheet: SheetArea, dpi: number): { width: number; height:
 /** ページ (SheetArea) を画素 (RGBA 8 ビット。紙は白) にする */
 export async function renderSheetToPixels(sheet: SheetArea, fonts: FontManager, opts: PngRenderOptions = {}): Promise<Pixels> {
   const dpi = opts.dpi ?? 96;
-  if (!(dpi > 0) || !Number.isFinite(dpi)) throw new RangeError(msg(`解像度 (dpi) は正の数にしてください: ${dpi}`, `the resolution (dpi) must be a positive number: ${dpi}`));
+  if (!(dpi > 0) || !Number.isFinite(dpi)) throw new KumioriRangeError('api/invalid-option', msg(`解像度 (dpi) は正の数にしてください: ${dpi}`, `the resolution (dpi) must be a positive number: ${dpi}`), { option: 'dpi' });
   const { width, height } = pngSize(sheet, dpi);
   const lim = limits();
   if (width * height > lim.pngPixels)
-    throw new RangeError(msg(`画像が大きすぎます (${width} × ${height} ピクセル。${lim.pngPixels.toLocaleString('en')} ピクセルまで)。dpi を下げてください`, `the image is too large (${width} × ${height} pixels; up to ${lim.pngPixels.toLocaleString('en')} pixels). Lower the dpi`));
+    throw new KumioriRangeError('limit/png-pixels', msg(`画像が大きすぎます (${width} × ${height} ピクセル。${lim.pngPixels.toLocaleString('en')} ピクセルまで)。dpi を下げてください`, `the image is too large (${width} × ${height} pixels; up to ${lim.pngPixels.toLocaleString('en')} pixels). Lower the dpi`), { args: { width, height, limit: lim.pngPixels } });
   const warn = opts.warn ?? (() => {});
   const images = rejoin(thisCall(), await prepareImages(sheet, fonts, opts));
   const page = new Layer(0, 0, width, height);

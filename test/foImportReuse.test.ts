@@ -13,6 +13,14 @@ import { expand, extractSamples } from '../scripts/conformance-lib.mjs';
 const parse = (t: string) => xmlParse(t, 'doc.fo');
 const base: ImportOptions = { sourceName: 'doc.fo', mapFont: (f, bold, lang) => `${f.join(',')}|${bold}|${lang ?? ''}` };
 
+/** 木を凍結する (型付きの配列は凍結できないので除く) */
+function deepFreeze(v: unknown, seen = new Set<object>()): void {
+  if (!v || typeof v !== 'object' || seen.has(v) || ArrayBuffer.isView(v)) return;
+  seen.add(v);
+  Object.freeze(v);
+  for (const k of Object.keys(v)) deepFreeze((v as Record<string, unknown>)[k], seen);
+}
+
 /** a を読んでから b を読む (a の結果を再利用して)。初めから読んだ b と同じことを確かめ、再利用の数を返す */
 function check(a: string, b: string, opts: ImportOptions = {}): FoImportReuseStats {
   // タグ付き PDF の構造の木 (既定) でも同じ
@@ -23,6 +31,8 @@ function check(a: string, b: string, opts: ImportOptions = {}): FoImportReuseSta
     return t;
   }
   const first = importXslFo(a, parse, { ...base, ...opts, reuse: {} });
+  // 前の読み込みの木は、前の文書の組版も持っているので、再利用しても書き換えない (凍結して、書き換えれば TypeError)
+  deepFreeze(first.document);
   const stats: FoImportReuseStats = { reused: 0, read: 0 };
   const again = importXslFo(b, parse, { ...base, ...opts, reuse: { prev: first.reuseState, stats } });
   const fresh = importXslFo(b, parse, { ...base, ...opts });
@@ -63,12 +73,6 @@ describe('XSL-FO の読み込みの、page-sequence の単位の再利用', () =
   }, 120_000);
 
   it('構造の木の番号をずらして再利用しても、前の読み込みの木を書き換えない (写しの番号をずらす。前の木は、前の文書の組版が持っている)', () => {
-    const deepFreeze = (v: unknown, seen = new Set<object>()): void => {
-      if (!v || typeof v !== 'object' || seen.has(v) || ArrayBuffer.isView(v)) return;
-      seen.add(v);
-      Object.freeze(v);
-      for (const k of Object.keys(v)) deepFreeze((v as Record<string, unknown>)[k], seen);
-    };
     const first = importXslFo(foSpec, parse, { ...base, tagged: true, reuse: {} });
     deepFreeze(first.document);
     const b = editSeq(foSpec, 0, '<fo:block>足した</fo:block>');

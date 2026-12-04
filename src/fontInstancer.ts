@@ -989,6 +989,16 @@ export interface InstanceResult {
  *  - 'cvt ': cvar の差分
  *  - 可変フォントの表 (fvar・avar・gvar・cvar・HVAR・VVAR・MVAR・STAT) と、実体では値の合わなくなる表 (hdmx・LTSH・VDMX・DSIG) は入れない
  */
+/**
+ * CFF2 の可変フォントから作った実体 (CFF の表の書体) の ArrayBuffer。CFF には輪郭の重なりの印が無いので、PDF に埋め込む部分フォントで、
+ * この書体だけ、使う字形の輪郭の重なりを取り除く (pdfFont.ts。glyfOverlaps.ts の charStringWithoutOverlaps)
+ */
+const cffInstances = new WeakSet<ArrayBufferLike>();
+/** CFF2 の可変フォントから作った実体か */
+export function isCffInstance(buffer: ArrayBufferLike): boolean {
+  return cffInstances.has(buffer);
+}
+
 export function instantiateFont(buffer: ArrayBuffer, info: VariationInfo, user: readonly number[]): InstanceResult {
   const src = new Uint8Array(buffer);
   const dv = new DataView(buffer);
@@ -1553,7 +1563,9 @@ function instantiateCff2Font(buffer: ArrayBuffer, dir: Map<string, TableRec>, in
 
   applyFontWideVariations(out, dv, dir, info, user, coords);
   applyLayoutVariations(out, coords, notes);
-  return { buffer: assembleSfnt(out, 0x4f54544f), notes };
+  const made2 = assembleSfnt(out, 0x4f54544f);
+  cffInstances.add(made2);
+  return { buffer: made2, notes };
 }
 
 /**

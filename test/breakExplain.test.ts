@@ -44,7 +44,7 @@ describe('改ページの説明', () => {
 
   it('強制の区切りは forced と種類 (break-before: page)', async () => {
     const r = await run('<p>a</p><p class="b">b</p>', '.b { break-before: page }');
-    expect(r.areaTree.pageBreaks).toEqual([{ sheet: 0, level: 'page', rule: 'forced', kind: 'page', source: expect.objectContaining({ element: 'p.b' }) }]);
+    expect(r.areaTree.pageBreaks).toEqual([{ pageIndex: 0, sheet: 0, level: 'page', rule: 'forced', kind: 'page', source: expect.objectContaining({ element: 'p.b' }) }]);
   });
 
   it('見出しの後ろの区切りを避けて見出しの前で区切ったときは keep-with-next (見出しの場所)', async () => {

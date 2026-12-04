@@ -10,19 +10,13 @@
 
 import type { ImageFormat } from '../imageFormats';
 import type { DrawioFile, DrawioOptions } from './options';
-import type { StencilRegistry as DrawioStencilRegistry } from './drawioStencil';
+import type { DrawioStencilRegistry } from './options';
 import { DRAWIO_MIME, isDrawio } from './sniff';
 import type { DrawioState } from './load';
 import { rejoin, thisCall } from '../callContext';
 
-export type { DrawioFile, DrawioFileData, DrawioOptions, DrawioStencilFetcher } from './options';
+export type { DrawioFile, DrawioFileData, DrawioOptions, DrawioStencilFetcher, DrawioStencilRegistry } from './options';
 export { DRAWIO_MIME, isDrawio } from './sniff';
-/**
- * 図形ライブラリの登録所 (DrawioOptions.provideStencils が返すもの。createDrawioStencilRegistry で作る)。
- * 作った後に足すときは add (ライブラリの XML・stencils.min.js・.svg の画像の文字列。2 つ目の引数はファイルの名前) と
- * addImage (配布物の中の道 img/lib/… かファイルの名前と、PNG・JPEG・SVG の中身) を使う。ほかのメソッドは版の間で変わることがある
- */
-export type { StencilRegistry as DrawioStencilRegistry } from './drawioStencil';
 
 /**
  * 図形ライブラリの登録所を作る (DrawioOptions.provideStencils で返すため)。files は DrawioOptions.stencils と同じ形

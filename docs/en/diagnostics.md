@@ -39,7 +39,7 @@ A diagnostic has a location `source` when it is known. Every field is absent whe
   - Unsupported and unknown CSS properties: when the element is known, the location of that element. Those counted from CSS declarations get the line and column of the first place they are written, searched textually in the stylesheet files, `<style>` and `style` attributes (it may hit text in comments)
 - `element`: a hint for the element (such as `p#intro`, `img.photo`, `fo:block#a`: the name and `id`, or the first `class` when there is no `id`)
 - `sourceRef`: for layout diagnostics, the `sourceRef` (the number of the input node) of the box of the event in the Area Tree. For line diagnostics (a line does not fit), the number of the box that contains the line
-- `page`: for diagnostics while writing the PDF, the number of the page being drawn (from 0)
+- `pageIndex`, `page`: for diagnostics while writing the PDF, the number of the page being drawn (from 0; both hold the same value, and reading it as `pageIndex`, the name other types use for 0-based page numbers, is recommended)
 
 Diagnostics with the same code and text but different locations are separate diagnostics (up to 200 per code; the rest are gathered into one, as described under "Commitments" above).
 
@@ -67,6 +67,9 @@ Diagnostics with the same code and text but different locations are separate dia
 | Code | Severity | Meaning | args |
 |---|---|---|---|
 | `api/setup-option-ignored` | warning | a `createTypesetter` option (fonts, `reuse`) was passed in the per-document options (it is not used) | `option` |
+| `api/unknown-option` | warning | an option had an unknown name (a misspelling and so on; it is ignored). The typesetting options (including the nested `links` and `drawio`) and the PDF options (including the nested `viewer`) are checked | `option` |
+| `api/deprecated-option` | warning | a deprecated way of writing an option was used (it still works as before; the next major version will not accept it). The message gives the new form | `option` |
+| `api/deprecated-call` | warning | a deprecated way of calling a function (such as the argument order) was used (it still works as before; the next major version will not accept it). The message gives the new form | — |
 | `api/unknown-diagnostic-code` | warning | `diagnostics.ignore` or `--ignore-warning` names something that is not a diagnostic code (nothing is suppressed for it) | `code` |
 | `resource/not-fetched` | info | an image, stylesheet or font was not fetched because of `fetchImages` or `fetchStyles` | `url`, `kind` |
 | `resource/fetch-failed` | warning | a stylesheet or font could not be fetched | `url`, `kind` |
@@ -208,24 +211,29 @@ Errors are thrown with the following types, all carrying `code` (table below). `
 - `KumioriFontError`: fonts cannot be read, or there are none
 - `KumioriPdfError`: the PDF does not or cannot meet PDF/X, PDF/A or PDF/UA
 - `KumioriOptionError`: an invalid option. It extends `TypeError` as before (it is not a subclass of `KumioriError`), and carries the name of the option in `option`
+- `KumioriRangeError`: an error in the range of a value (a page number that does not exist, a resolution that is not positive, the pixel limit of PNG output and so on). It extends `RangeError`, as before (it is not under `KumioriError`). For an invalid option value, `option` holds the name of the option
 - `AreaTreeFormatError` (the error of `parseAreaTree`) is a subclass of `KumioriInputError`
 - When stopped with a stop signal (`signal`), `signal.reason` is thrown as is, not one of Kumiori's error types (a `DOMException` named `AbortError` when `abort()` was called without a reason; tell it apart with `e.name === 'AbortError'`). It has no `code`, and `isKumioriError(e)` is false. An error thrown by `onProgress` is also passed on as is
 
 | Code | Type | Meaning |
 |---|---|---|
-| `api/invalid-option` | `KumioriOptionError` | the value of an option cannot be used |
+| `api/invalid-option` | `KumioriOptionError` | the value of an option cannot be used (for the range of `dpi` of `renderPageToPng` and `idPrefix` of `renderPageToSvg`, a `KumioriRangeError` with the same code) |
 | `api/result-disposed` | `KumioriError` | a typeset result (`TypesetResult`) released with `dispose()` was used (`toPdf`, `toPdfStream`, `renderPage`, `renderPageToSvg`, `renderPageToPng`; calls started before `dispose()` run to the end) |
+| `api/page-out-of-range` | `KumioriRangeError` | a page number that does not exist was passed to `renderPage`, `renderPageToSvg` or `renderPageToPng` (`pageIndex`, `pages`) |
+| `api/typesetter-disposed` | `KumioriError` | a typesetter (`Typesetter`) released with `dispose()` was used to typeset (`typeset`, `typesetToPdf`, `typesetToPdfStream`, `measureText`, `breakLines`) |
 | `input/xml-parse` | `KumioriInputError` | parsing XML (XSL-FO, XHTML) failed |
 | `input/not-xsl-fo` | `KumioriInputError` | no `fo:root` (not XSL-FO) |
 | `input/not-zip` | `KumioriInputError` | not a zip, or a ZIP64 archive |
 | `input/zip-entry` | `KumioriInputError` | a zip entry cannot be read |
 | `input/not-epub` | `KumioriInputError` | not an EPUB, or its OPF cannot be read |
+| `input/not-drawio-library` | `KumioriInputError` | a file passed to `createDrawioStencilRegistry` cannot be read as a draw.io shape library (`file`) |
 | `area-tree/format` | `KumioriInputError` | the shape of an Area Tree (JSON) is wrong |
 | `limit/nesting-depth` | `KumioriLimitError` | XSL-FO elements are nested too deeply. The call stack ran out (the runtime stack is too small for deep nesting; nesting up to the default limits fits in a 512KB stack; lower `limits.nestingDepth`) |
 | `limit/entity-expansion` | `KumioriLimitError` | the expansion of XML internal entities is too large or too deep |
 | `limit/transform-nesting` | `KumioriLimitError` | rotated or transformed areas are nested too deeply |
 | `limit/zip-size` | `KumioriLimitError` | the uncompressed size of a zip exceeds the limit |
 | `limit/zip-entries` | `KumioriLimitError` | too many zip entries or EPUB spine items |
+| `limit/png-pixels` | `KumioriRangeError` | the number of pixels of the `renderPageToPng` image exceeds the limit (`limits.pngPixels`) (`width`, `height`, `limit`) |
 | `font/load-failed` | `KumioriFontError` | a default font cannot be read or fetched |
 | `font/none-registered` | `KumioriFontError` | no font is registered |
 | `font/broken-file` | `KumioriFontError` | a font file is broken (the caller usually makes it a warning) |

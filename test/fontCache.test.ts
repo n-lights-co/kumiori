@@ -77,7 +77,15 @@ describe('kumiori/node の部品', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kumiori-res-'));
     fs.writeFileSync(path.join(dir, 'a.css'), 'h1{}');
     const url = (p: string) => pathToFileURL(p).href;
+    const warned: Array<{ code?: string }> = [];
+    const onWarn = (w: Error & { code?: string }) => void warned.push(w);
+    process.on('warning', onWarn);
     const any = createFileResolver();
+    createFileResolver();
+    await new Promise((r) => setTimeout(r, 0));
+    process.off('warning', onWarn);
+    // root を省くのは非推奨 (プロセスの中で 1 度だけ知らせる)
+    expect(warned.filter((w) => w.code === 'KUMIORI_FILE_RESOLVER_ROOT')).toHaveLength(1);
     expect(new TextDecoder().decode(any(url(path.join(dir, 'a.css'))))).toBe('h1{}');
     expect(any(url(path.join(dir, 'none.css')))).toBeUndefined();
     expect(any('https://example.com/a.css')).toBeUndefined();

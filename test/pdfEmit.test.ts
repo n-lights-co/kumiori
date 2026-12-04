@@ -177,7 +177,7 @@ describe('組みながら確定したページを描く (typesetToPdf・typesetT
       }
       expect(Buffer.from(r.pdf).equals(Buffer.from(whole)), font).toBe(true);
       const chunks: Uint8Array[] = [];
-      await typesetToPdfStream(text, options, (c) => void chunks.push(c.slice()), { date });
+      await typesetToPdfStream(text, (c) => void chunks.push(c.slice()), options, { date });
       expect(Buffer.concat(chunks).equals(Buffer.from(r.pdf)), `stream ${font}`).toBe(true);
       const low = await typesetToPdf(text, options, { date, lowMemory: true });
       expect(Buffer.from(low.pdf).equals(Buffer.from(r.pdf)), `lowMemory ${font}`).toBe(true);
@@ -207,7 +207,7 @@ describe('組みながら確定したページを描く (typesetToPdf・typesetT
         // 組み終えてから描画した PDF と同じバイト列 (フォントを、初めて使うページの前で埋め込む並びが、どちらの道でも同じ)
         expect(Buffer.from(r.pdf).equals(Buffer.from(whole)), `tagged=${tagged}`).toBe(true);
         const chunks: Uint8Array[] = [];
-        const s = await typesetToPdfStream(d.text, options, (c) => void chunks.push(c.slice()), pdfOptions);
+        const s = await typesetToPdfStream(d.text, (c) => void chunks.push(c.slice()), options, pdfOptions);
         expect(s.pageCount).toBe(r.pageCount);
         expect(Buffer.concat(chunks).equals(Buffer.from(r.pdf)), `stream tagged=${tagged}`).toBe(true);
         // メモリ節約 (組み直しの回を、もう 1 度組んで描画する) も同じバイト列
@@ -289,7 +289,7 @@ describe('組みながら確定したページを描く (typesetToPdf・typesetT
       emitProbe.keep = false;
       expect(Buffer.from(r.pdf).equals(Buffer.from(whole)), `tagged=${tagged}`).toBe(true);
       const chunks: Uint8Array[] = [];
-      await typesetToPdfStream(text, options, (c) => void chunks.push(c.slice()), pdfOptions);
+      await typesetToPdfStream(text, (c) => void chunks.push(c.slice()), options, pdfOptions);
       expect(Buffer.concat(chunks).equals(Buffer.from(r.pdf)), `stream tagged=${tagged}`).toBe(true);
       const low = await typesetToPdf(text, options, { ...pdfOptions, lowMemory: true });
       expect(Buffer.from(low.pdf).equals(Buffer.from(r.pdf)), `lowMemory tagged=${tagged}`).toBe(true);

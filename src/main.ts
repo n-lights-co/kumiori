@@ -30,8 +30,11 @@ import { fetchLimits } from './imageLimits';
 import { formatsOf } from './imageFormats';
 import type { DrawioOptions } from './drawio/index';
 import { XML_COMMENT } from './drawio/sniff';
-import { messageLang } from './messages';
+import { messageLang, setMessageLang } from './messages';
 import { clearUserStencils, loadUserStencils, saveUserStencil, type UserStencilFile } from './userStencils';
+
+// 画面の文言は日本語なので、警告・エラーの文も日本語にする (ライブラリーの既定は実行環境のロケール)
+setMessageLang('ja');
 
 let symbolsTried = false;
 let emojiTried = false;

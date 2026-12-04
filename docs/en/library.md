@@ -66,7 +66,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // page 1 as PNG 
 | `typeset(text, options)` | Typesets a document and returns the typeset result (`TypesetResult`). The kind comes from `options.kind`, or from `name` and the content |
 | `typesetHtml`, `typesetFo` | `typeset` with the kind fixed |
 | `typesetToPdf(text, options, pdfOptions)` | Makes only the PDF ([below](#making-only-the-pdf-typesettopdf)) |
-| `typesetToPdfStream(text, options, output, pdfOptions)` | Writes the PDF to an output page by page, as a stream ([below](#writing-the-pdf-as-a-stream-typesettopdfstream)) |
+| `typesetToPdfStream(text, output, options, pdfOptions)` | Writes the PDF to an output page by page, as a stream ([below](#writing-the-pdf-as-a-stream-typesettopdfstream)) |
 | `await createTypesetter(setup)` | Creates a container that loads the fonts only once. Typeset with `typesetter.typeset(...)`, `typesetter.typesetToPdf(...)` and `typesetter.typesetToPdfStream(...)`. `typesetter.measureText(...)` and `typesetter.breakLines(...)` measure text without making a document ([below](#measuring-text-without-a-document-measuretext-breaklines)). `typesetter.memoryUsage()` and `typesetter.releaseCaches()` estimate the Typesetter's memory and release its caches (images for drawing and the reuse caches) ([Memory estimate and releasing](#memory-estimate-and-releasing-memoryusage-dispose-releasecaches)) |
 | `decodeDocumentText(bytes)` | Turns the bytes of a file into a string according to the BOM, the XML declaration's `encoding` and `<meta charset>` |
 | `walkAreaTree(tree, fn)` | Walks the typeset result (Area Tree) ([`docs/en/area-tree.md`](area-tree.md)) |
@@ -80,14 +80,14 @@ Also exported:
 | --- | --- |
 | `KumioriError`, `KumioriInputError`, `KumioriLimitError`, `KumioriFontError`, `KumioriPdfError`, `KumioriOptionError`, `ERROR_CODES` | The types of the errors thrown, and the list of error names ([Errors and diagnostics](#errors-and-diagnostics)) |
 | `DIAGNOSTIC_CODES` | The list of diagnostic names ([`docs/en/diagnostics.md`](diagnostics.md)) |
-| `walkAreas`, `childrenOf`, `documentNodes`, `serializeAreaTree`, `parseAreaTree`, `AreaTreeFormatError`, `AREA_TREE_SCHEMA_VERSION` | Functions to walk the Area Tree, write it as JSON and read it back, and the version of its shape ([`docs/en/area-tree.md`](area-tree.md)) |
+| `walkAreas`, `childrenOf`, `serializeAreaTree`, `parseAreaTree`, `AreaTreeFormatError`, `AREA_TREE_SCHEMA_VERSION` | Functions to walk the Area Tree, write it as JSON and read it back, and the version of its shape ([`docs/en/area-tree.md`](area-tree.md)) |
 | `PLUGIN_API_VERSION` | The version of the plugin interface ([Plugins](#plugins)) |
 | `DRAWIO_MIME`, `isDrawio`, `createDrawioStencilRegistry` | The MIME type of draw.io diagrams, a function that tells whether a file is a diagram, and a function that creates a shape library registry ([draw.io diagrams](#drawio-diagrams)) |
 
 - `typeset` does not touch the file system. It uses the network only to fetch the default fonts (replaceable with `loadFont`) and the images and stylesheets the document references via `http(s):` (can be stopped with `fetchImages` and `fetchStyles`). So it runs both in the browser and in Node.
 - `text` is a string. When reading from a file, convert it with `decodeDocumentText(bytes)` (reading as fixed UTF-8 garbles Shift_JIS FO and the like).
 - When typesetting repeatedly (e.g. for an editor preview), create a container with `await createTypesetter(setup)`. It is faster because the fonts are not fetched and parsed every time (the math, monospace and symbol fonts are loaded the first time a document that uses them is typeset).
-- The options that stay the same however many times you typeset, mostly about fonts (`fonts`, `genericFonts`, `loadFont`, `systemFonts`, `fetchTimeoutMs`, `deflate`, `reuse`, `imageCache`; type `TypesetterOptions`) are passed in `setup` when the container is created. `limits` can be given both to the container and per document (the container's `limits` apply to loading its fonts and become the default for each document; a document's `limits` are laid over them name by name). They are not part of the per-document options of `typesetter.typeset` and `typesetter.typesetToPdf` (type `DocumentOptions`); `fonts`, `genericFonts`, `loadFont`, `systemFonts` and `reuse` passed there are not used, and an `api/setup-option-ignored` warning is given. `signal` and `onProgress` in `setup` apply only while the container is created; the per-document `signal` and `onProgress` apply while that document is typeset ([Stopping and progress](#stopping-and-progress-signal-onprogress)).
+- The options that stay the same however many times you typeset, mostly about fonts (`fonts`, `genericFonts`, `loadFont`, `systemFonts`, `fetchTimeoutMs`, `deflate`, `reuse`, `imageCache`; type `TypesetterOptions`) are passed in `setup` when the container is created. `fetchTimeoutMs` and `deflate` can also be given per document; they are used for that document's fetches (images, CSS and so on) and PDF compression (the time limit for fetching the container's default fonts is the `setup` value). `limits` can be given both to the container and per document (the container's `limits` apply to loading its fonts and become the default for each document; a document's `limits` are laid over them name by name). They are not part of the per-document options of `typesetter.typeset` and `typesetter.typesetToPdf` (type `DocumentOptions`); `fonts`, `genericFonts`, `loadFont`, `systemFonts` and `reuse` passed there are not used, and an `api/setup-option-ignored` warning is given. `signal` and `onProgress` in `setup` apply only while the container is created; the per-document `signal` and `onProgress` apply while that document is typeset ([Stopping and progress](#stopping-and-progress-signal-onprogress)).
 - Internal entities declared in the internal subset of the FO's DOCTYPE (such as `<!ENTITY nbsp "&#160;">`) are expanded before import (external entities are not read).
 
 ## Typesetting options
@@ -104,7 +104,8 @@ The tables below list all the options. Their types and the finer rules are in th
 | `files` | An array of `{ name, data }` for CSS, images and fonts. `data` is the content or a function that reads it only when used. Fonts may be TTF, OTF, TTC, WOFF or WOFF2 | |
 | `unreferencedCss` | What to do with CSS files (`files`) that the document (HTML) does not reference. `'user-stylesheet'` (default) adds them as user style sheets; `'ignore'` does not add them and reports a warning | (the command uses `'ignore'`; use `--css` to add one) |
 | `resolveResource` | A function that returns the content of files not in `files` ([Files and external resources](#files-and-external-resources)) | |
-| `lang` | Language of `warnings` and error messages: `ja` or `en`. Japanese by default. Calls with different `lang` values that run at the same time (without awaiting each other) each keep their own language | `--lang` |
+| `lang` | Language of `warnings` and error messages: `ja` or `en`. By default decided by the locale of the runtime environment (Japanese if it starts with `ja`, otherwise English; `navigator.language` in browsers, the default `Intl` locale in Node; for the command line, see `--lang`). Calls with different `lang` values that run at the same time (without awaiting each other) each keep their own language. Not the language of the document (`documentLang`) | `--lang` |
+| `messageLang` | An alias of `lang` (the same option, with a name that cannot be mistaken for the language of the document). If both are given they must have the same value (otherwise a `KumioriOptionError`) | |
 | `diagnostics` | How diagnostics are handled. List in `{ ignore: [...] }` the names of diagnostics not to report (`css/unknown-property` and so on; [`docs/en/diagnostics.md`](diagnostics.md)). Warnings with those names go into neither `warnings` nor `diagnostics` (including warnings while writing the PDF). An unknown name does not stop typesetting and is reported with the warning `api/unknown-diagnostic-code` | `--ignore-warning` |
 | `maxPages` | How many pages to lay out from the start (an integer of 1 or more; the whole document by default; [Laying out only the first pages](#laying-out-only-the-first-pages-maxpages)) | `--max-pages` |
 | `explainBreaks` | (Experimental) collect explanations of page breaks (`areaTree.pageBreaks`; [Explaining page breaks and inspecting the typesetting](#explaining-page-breaks-and-inspecting-the-typesetting-explainbreaks-inspect)) | `--explain-breaks` |
@@ -122,7 +123,7 @@ The tables below list all the options. Their types and the finer rules are in th
 | `fonts` | Fonts to add | `--font` |
 | `genericFonts` | Fonts for the generic font families. The names are `serif`, `sans-serif`, `monospace`, `serif-cjk`, `sans-serif-cjk` | `--generic-font` |
 | `systemFonts` | A finder that sets characters no loaded font has a glyph for in OS fonts. Not used by default. In Node, pass `createSystemFonts()` from `kumiori/node` ([Node helpers](#node-helpers-kumiorinode)). Only characters that neither the default fonts nor the symbol and emoji fonts have are set in an OS font, limited to those characters (the fonts of other characters do not change), and each OS font used for typesetting is reported with `font/system-fallback`, with the characters set in it (after typesetting, one per font used). Characters in a serif (Mincho) context prefer a serif OS font, and characters in a sans-serif (Gothic) context prefer a sans-serif one (the kind comes from the OS/2 PANOSE and sFamilyClass and from the name; a specified font of unknown kind counts as serif); characters no font of the matching kind has are filled in from fonts of unknown or the other kind. Only the kinds of font the document needs are loaded (a sans-serif font is not loaded for characters that appear only in a serif context). A document's `font-family` cannot name an OS font. The result depends on the fonts of the machine, and the PDF reveals which fonts the machine has, so do not pass it when typesetting documents written by others. A `createTypesetter` option (implementing `SystemFontSource` yourself is experimental) | `--system-fonts` |
-| `loadFont` | How to load the default fonts. If omitted, they are fetched from Google Fonts (only `https:` URLs are tried) | |
+| `loadFont` | How to load the default fonts. If omitted, they are fetched from Google Fonts (only `https:` URLs are tried). If the function returns `undefined`, that font goes on to the default fetch (Google Fonts); if it returns `null`, the font is not fetched (no network access; for the body fonts this is a `KumioriFontError`, and fonts loaded only when needed, such as the math and symbol fonts, are left out with a warning) | |
 | `svgLanguages` | An array of language tags to match SVG `systemLanguage` against | `--svg-lang` |
 | `perspectiveDpi` | (experimental) The resolution (dpi) at which boxes with perspective transforms are drawn as images (300 by default; when writing PNG, the larger of this and the PNG resolution) | `--perspective-dpi` |
 
@@ -149,7 +150,7 @@ The tables below list all the options. Their types and the finer rules are in th
 
 | Option | Contents | Command |
 | --- | --- | --- |
-| `fetchImages` | Whether to fetch the images the document references via `http(s):` (including those referenced by `image` in SVG images and inline `svg`). `true` by default; `false`, or a function that takes a URL and returns a boolean | `--no-fetch-images` |
+| `fetchImages` | Whether to fetch the images the document references via `http(s):` (including those referenced by `image` in SVG images and inline `svg`). `true` by default; `false`, or a function that takes a URL and returns a boolean (or a `Promise` that resolves to a boolean) | `--no-fetch-images` |
 | `fetchStyles` | Whether to fetch the stylesheets the document references via `http(s):` and the fonts of their `@font-face` rules. The same form as `fetchImages` | `--no-fetch-styles` |
 | `fetchTimeoutMs` | Timeout for fetching fonts and images (milliseconds). 30 seconds by default. It applies until the body has been read completely. It is also passed to a plugin's `load` ([Plugins](#plugins)) | |
 | `limits` | Change the input limits (image pixels, file sizes, nesting depths and so on; [Input limits](#input-limits-limits)) | `--limit` |
@@ -201,6 +202,8 @@ Pages are counted from 0.
 | `signal` | A signal to stop writing the PDF (the signal used for typesetting is not inherited; [Stopping and progress](#stopping-and-progress-signal-onprogress)) |
 | `onProgress` | Progress of writing the PDF (`phase` is `pdf`) |
 
+A `pages` that is not an array of integers of 1 or more, an `imageMaxDpi` that is not a positive number, or a `title` that is not a string is a `KumioriOptionError` before the PDF is written (before typesetting, for `typesetToPdf`).
+
 Warnings raised while writing the PDF (characters that cannot be drawn, color glyphs that cannot be drawn in color, etc.) are added to `result.warnings`.
 
 The PDF gets page labels (the page numbers a viewer shows) from the page number formats (XSL-FO `format` and `initial-page-number`, CSS `counter(page, <type>)` and `counter-reset: page`): front matter as i, ii and the body from 1, for example. Documents numbered in decimal from 1 throughout get none. Formats that PDF cannot express (kanji numerals, circled numbers and so on) are written page by page with the same characters as on the page.
@@ -232,9 +235,12 @@ The PDF gets page labels (the page numbers a viewer shows) from the page number 
 | `scale` | The scale. At 1, 1pt = 1 CSS px (actual size is 96 / 72) |
 | `devicePixelRatio` | The device pixel density |
 | `guides` | Guide lines for the trim box and bleed |
+| `signal` | An `AbortSignal`. If aborted while the images are being prepared, nothing is drawn (the same as `renderPageToSvg` and `renderPageToPng`; the signal used when typesetting is not carried over) |
+
+A `scale` or `devicePixelRatio` that is not a positive number, or a `guides` that is not a boolean, is a `KumioriOptionError`.
 
 Glyphs are drawn from the outlines in the font files, so the page's CSS and `@font-face` have no effect on them.
-It returns a `Promise<void>` that resolves when the page is drawn (since 0.8.0; before, `void`). A nonexistent page number fails with a `RangeError`.
+It returns a `Promise<void>` that resolves when the page is drawn (since 0.8.0; before, `void`). A nonexistent page number fails with a `KumioriRangeError` (extends `RangeError`; code `api/page-out-of-range`).
 
 - Images (PNG, JPEG, GIF, WebP, BMP) hold no pixels while typesetting (they are decoded once to check that they can be read and their size, and closed at once) and are decoded when drawing.
   `renderPage` takes the page's images from the Typesetter-wide image cache (decoding and adding the missing ones) and draws the page in one go once they are all ready (the canvas never shows a partly drawn page).
@@ -269,20 +275,20 @@ It returns a `Promise<void>` that resolves when the page is drawn (since 0.8.0; 
 
 An id is the prefix followed by a number and names clip paths, gradients, images and so on.
 When putting several SVGs directly into one HTML page, give each page a prefix that is not the start of another page's prefix: end it with a non-digit, such as `p1-`, `p2-` (with `k` and `k1`, `k10` and `k1` + `0` collide).
-`idPrefix` must be an XML name: the Name of XML 1.0 §2.3 without `:`. It starts with a letter, `_` or another name-start character such as kana, followed by name characters such as digits, `-` and `.`. Otherwise a `RangeError` is thrown.
-For a nonexistent page number, the returned Promise is rejected with a `RangeError`.
+`idPrefix` must be an XML name: the Name of XML 1.0 §2.3 without `:`. It starts with a letter, `_` or another name-start character such as kana, followed by name characters such as digits, `-` and `.`. Otherwise a `KumioriRangeError` (extends `RangeError`; code `api/invalid-option`) is thrown.
+For a nonexistent page number, the returned Promise is rejected with a `KumioriRangeError` (extends `RangeError`; code `api/page-out-of-range`).
 
 ### PNG (renderPageToPng)
 
 `result.renderPageToPng(i, { dpi, guides })` turns a page into PNG bytes (a `Uint8Array`; 8-bit RGB on white paper). It works in the browser and in Node, and is rasterized by Kumiori itself with no added dependencies.
 
-- `dpi` is the resolution. 96 by default. Up to 40 million pixels per image, otherwise a `RangeError`.
+- `dpi` is the resolution. 96 by default. Up to 40 million pixels per image, otherwise a `KumioriRangeError` (extends `RangeError`; code `limit/png-pixels`).
 - `signal` is a stop signal (the signal used for typesetting is not inherited; [Stopping and progress](#stopping-and-progress-signal-onprogress)).
 - It draws the same way as `renderPageToSvg` (glyphs from the font outlines, SVG images as the same shapes as in the PDF), with anti-aliasing; images placed smaller are reduced by averaging pixels.
 - Images that cannot be decoded to pixels (CMYK JPEG, interlaced PNG) are not drawn and are added to `result.warnings`.
 - Decoded images are kept and limited (the rasterizing work and the layer pixels held at once too) as for PNG output of the command ("Limits and memory" in [`docs/en/cli.md`](cli.md)).
 - Speed: a text-heavy A4 page at 150dpi takes about 0.5 seconds (Node 22 on a 2026 x86 machine).
-- For a nonexistent page number, the returned Promise is rejected with a `RangeError`.
+- For a nonexistent page number, the returned Promise is rejected with a `KumioriRangeError` (extends `RangeError`; code `api/page-out-of-range`).
 
 ### Memory estimate and releasing (memoryUsage, dispose, releaseCaches)
 
@@ -329,6 +335,7 @@ if (used() > budget) typesetter.releaseCaches();
   Without it, everything is released. The next `typeset` has nothing to reuse and takes as long as the first one. After the images are released, `renderPage` decodes them again.
   The typeset result does not change. It may be called while a document is being typeset, and while a page is being drawn (while `renderPage` is being awaited): the images of the page being drawn are not dropped until that page is drawn.
   The caches of line breaking, the previous document's pages and font preparation are used only by typesetting, and do not affect drawing (which reads the area tree of the typeset result).
+- `typesetter.dispose()` releases the typesetter (it releases the caches and drops its references to the loaded fonts; they are garbage-collected if nothing else uses them). Calling `typeset`, `typesetToPdf`, `typesetToPdfStream`, `measureText` or `breakLines` afterwards fails with a `KumioriError` (code `api/typesetter-disposed`). Typesetting already running finishes, and typeset results (`TypesetResult`) can be used until their own `dispose()`. To change the set of fonts, dispose of the old typesetter and create a new one.
 - **Image cache for drawing** (since 0.8.0): the images that `renderPage` decodes are held in one cache for the whole Typesetter. The key is the image contents, so results that use the same image
   (a document typeset again, chapters with common images and so on) share one decoded image.
   - Set the limit with `createTypesetter({ imageCache: { maxBytes } })` (bytes: the total of width × height × 4 of the decoded images; default 256MB).
@@ -409,13 +416,14 @@ if (used() > budget) typesetter.releaseCaches();
 
 ## Writing the PDF as a stream (typesetToPdfStream)
 
-`typesetToPdfStream(text, options, output, pdfOptions)` typesets the same way as `typesetToPdf` and writes the PDF page by page to the output `output`.
+`typesetToPdfStream(text, output, options, pdfOptions)` typesets the same way as `typesetToPdf` and writes the PDF page by page to the output `output`.
 It never holds the whole PDF in one `Uint8Array`, so documents with many images use less memory while the PDF is written.
+The argument order up to 0.8, `typesetToPdfStream(text, options, output, pdfOptions)`, is still accepted but deprecated (it reports the warning `api/deprecated-call` and the next major version will not accept it).
 
 - The output (type `PdfOutput`) is a `WritableStream` or a function that takes chunks of bytes (`Uint8Array`). If the function returns a `Promise`, it is awaited before the next chunk is passed;
   if it returns nothing, it is not awaited. A chunk is not changed after it is passed.
 - The result is `{ bytes, pageCount, warnings, diagnostics, layoutMs, truncated }` (type `TypesetPdfStreamResult`; instead of `pdf` in the result of `typesetToPdf`, it has `bytes`, the number of bytes written).
-- From a typeset result, `result.toPdfStream(output, pdfOptions)` writes the same way, and from a container, `typesetter.typesetToPdfStream(text, options, output, pdfOptions)`.
+- From a typeset result, `result.toPdfStream(output, pdfOptions)` writes the same way, and from a container, `typesetter.typesetToPdfStream(text, output, options, pdfOptions)`.
   `toPdfStream` keeps the typeset result, so only the memory on the PDF side goes down.
 - Streams that are finished (images, page contents, drawings such as SVG) are written to the output where they are embedded or where a page has been drawn. Fonts (a subset is made after seeing the characters of every page), annotations, form fields, bookmarks, the structure tree and so on are written at the end.
   Up to 64KB is gathered before it is passed to the output.
@@ -442,15 +450,15 @@ import { Writable } from 'node:stream';
 import { typesetToPdfStream } from 'kumiori';
 
 // Pass it as a WritableStream (a Node Writable is not taken directly)
-await typesetToPdfStream(html, { name: 'book.html' }, Writable.toWeb(fs.createWriteStream('book.pdf')));
+await typesetToPdfStream(html, Writable.toWeb(fs.createWriteStream('book.pdf')), { name: 'book.html' });
 
 // Pass a function that writes synchronously
 const fd = fs.openSync('book.pdf', 'w');
 try {
-  await typesetToPdfStream(html, { name: 'book.html' }, (chunk) => {
+  await typesetToPdfStream(html, (chunk) => {
     // writeSync returns the number of bytes written (for a regular file, normally all of them)
     for (let at = 0; at < chunk.length; ) at += fs.writeSync(fd, chunk, at);
-  });
+  }, { name: 'book.html' });
 } finally {
   fs.closeSync(fd);
 }
@@ -462,7 +470,7 @@ When you want a `ReadableStream`, put a `TransformStream` in between. A typesett
 
 ```ts
 const { readable, writable } = new TransformStream();
-typesetToPdfStream(html, {}, writable).catch((e) => console.error(e)); // the error also shows up on readable
+typesetToPdfStream(html, writable).catch((e) => console.error(e)); // the error also shows up on readable
 return new Response(readable);
 ```
 
@@ -509,15 +517,16 @@ The password used is the first 127 bytes of its UTF-8 after SASLprep (RFC 4013) 
 
 ## Measuring text without a document (measureText, breakLines)
 
-`measureText(text, style)` and `breakLines(text, style, width)` of the `Typesetter` from `createTypesetter` measure the length of a string, how it breaks into lines and the number of lines, without making a document
+`measureText(text, style)` and `breakLines(text, width, style)` of the `Typesetter` from `createTypesetter` measure the length of a string, how it breaks into lines and the number of lines, without making a document
 (for example, to know beforehand whether a name or a heading fits in a box in a template or an editor). They use the fonts the Typesetter loaded (the default fonts, `fonts`, `systemFonts`).
 (Experimental) may change in a minor version even after 1.0.
+The `breakLines` argument order up to 0.8, `(text, style, width)`, is still accepted but deprecated (the next minor version will not accept it).
 
 ```ts
 const t = await createTypesetter({ loadFont });
 const one = await t.measureText('A typeset heading', { fontSize: 18, fontWeight: 700, fontFamily: 'sans-serif' });
 one.inlineSize; // the length set on one line (pt)
-const lines = await t.breakLines(text, { fontSize: 10.5, lang: 'ja' }, 120);
+const lines = await t.breakLines(text, 120, { fontSize: 10.5, lang: 'ja' });
 lines.lineCount; // the number of lines at a width of 120pt
 lines.blockSize; // the total height (pt)
 lines.lines.map((l) => l.text); // the characters of each line
@@ -655,22 +664,22 @@ With `explainBreaks: true`, the rule behind each page (column) break is put in `
 
 ```js
 const r = await typeset(html, { explainBreaks: true, inspect: true });
-for (const b of r.areaTree.pageBreaks) console.log(b.sheet, b.level, b.rule, b.source?.line);
-for (const i of r.inspection.issues) console.log(i.kind, i.sheet, i.text, i.source?.line);
+for (const b of r.areaTree.pageBreaks) console.log(b.pageIndex, b.level, b.rule, b.source?.line);
+for (const i of r.inspection.issues) console.log(i.kind, i.pageIndex, i.text, i.source?.line);
 ```
 
 Each page break explanation (`PageBreakInfo`) is one break.
 
 | Field | Meaning |
 | --- | --- |
-| `sheet` | the page before the break (from 0) |
+| `pageIndex` | the page before the break (from 0; the name up to 0.8, `sheet`, holds the same value but is deprecated and will be removed in the next minor version) |
 | `level` | `page` (a page break) or `column` (a column break within the same page) |
 | `column` | on a multi-column page, the column before the break (from 0) |
 | `rule` | the rule that decided the break: `forced` (a forced break such as `break-before` and `break-after`; the kind is in `kind`), `keep-with-next`, `keep-with-previous`, `keep-together` (also `break-inside: avoid`), `orphans`, `widows`, `footnote` (a line and the footnote it refers to do not fit together), `float` (a float or an initial letter box does not fit), `unbreakable` (a box that cannot be split does not fit in the rest of the page), `fill` (an ordinary break) |
 | `violated` | `true` only on breaks where `keep-together`, `orphans` or `widows` could not be kept (the box or the lines do not fit even on a new page, so the rule was relaxed) |
 | `source` | the input location of the element with the rule (for `fill`, the content moved to the next page), in the same form as the `source` of diagnostics (`file`, `line`, `column`, `element`, `sourceRef`) |
 
-Each typesetting flaw (`TypesetIssue`) has `kind`, `sheet`, `rect` (the box of the lines, in pt in sheet coordinates), `text` (the text of the lines), `lines` (the number of consecutive lines) and `source` (the input location of the paragraph). The kinds to look for can be narrowed, as in `inspect: { kinds: ['river', 'loose-line'] }`.
+Each typesetting flaw (`TypesetIssue`) has `kind`, `pageIndex` (from 0; the deprecated `sheet` holds the same value), `rect` (the box of the lines, in pt in sheet coordinates), `text` (the text of the lines), `lines` (the number of consecutive lines) and `source` (the input location of the paragraph). The kinds to look for can be narrowed, as in `inspect: { kinds: ['river', 'loose-line'] }`.
 
 | `kind` | Flaw | Basis |
 | --- | --- | --- |
@@ -699,16 +708,16 @@ The command's `--explain-breaks` and `--inspect` write them to `.breaks.json` an
 - An image is recognized from the leading bytes of the returned content, even when its URL has no extension (such as `https://example.com/img?id=1`).
 - It receives `{ signal }` as a second argument (the call's stop signal combined with the `fetchTimeoutMs` timeout). Pass it to your own fetch so that it stops when typesetting is stopped ([Stopping and progress](#stopping-and-progress-signal-onprogress)).
 
-In Node, `createFileResolver()` from `kumiori/node` makes a `resolveResource` that reads files referenced with `file:` URLs ([Node helpers](#node-helpers-kumiorinode)).
+In Node, `createFileResolver({ root })` from `kumiori/node` makes a `resolveResource` that reads files referenced with `file:` URLs ([Node helpers](#node-helpers-kumiorinode)).
 
 ### fetchImages, fetchStyles and redirects
 
-The function passed to `fetchImages` / `fetchStyles` is asked not only about the URL written in the document but also about every redirect target.
+The function passed to `fetchImages` / `fetchStyles` is asked not only about the URL written in the document but also about every redirect target. The function returns a boolean or a `Promise` that resolves to a boolean (so that it can, for example, look up the name before deciding).
 
 - On Node, redirects are followed one hop at a time (up to 20), and no request is sent to a target the function refuses.
 - Redirects from `https:` to `http:` and redirects to non-`http(s):` targets are refused without asking the function (also when the option is `true`).
 - In browsers, scripts cannot read a redirect target in advance, so the function is asked about the final URL after the browser has followed the redirects, and the response is discarded if it is refused (the request itself has already reached the redirect target).
-- The function only sees the URL string: a host name that resolves to an internal address (including DNS rebinding) cannot be stopped by it. To protect an internal network when typesetting documents written by others on a server, also restrict the runtime itself (egress rules, an outbound proxy).
+- Kumiori passes only the URL string to the function. To refuse a host name that resolves to an internal address, look up the name inside the function (returning a `Promise`). A name whose resolution changes after the check (DNS rebinding) cannot be stopped by the function. To protect an internal network when typesetting documents written by others on a server, also restrict the runtime itself (egress rules, an outbound proxy).
 
 Resources fetched from the network have size limits.
 
@@ -720,6 +729,26 @@ Resources fetched from the network have size limits.
 
 Anything larger is abandoned mid-read and treated as an unreadable resource, even when the response has no `Content-Length`.
 How to limit time and memory when typesetting on a server is in the "External fetching and file access" and "Limits and memory" sections of [`docs/en/cli.md`](cli.md).
+
+### Typesetting without the network
+
+By default, to be easy to use in a browser, Kumiori fetches the default fonts from Google Fonts (`loadFont`) and fetches the images and CSS a document references with `http(s):` (`fetchImages`, `fetchStyles`).
+These defaults stay in 1.0. When typesetting documents written by others, or where there is no network, write the options as below and Kumiori does not go to the network.
+
+```ts
+import { typeset } from 'kumiori';
+const result = await typeset(html, {
+  fetchImages: false, // do not fetch http(s): images
+  fetchStyles: false, // do not fetch http(s): CSS or the fonts of its @font-face
+  loadFont: async () => null, // do not fetch the default fonts (null means "do not fetch"; undefined goes on to the default fetching)
+  fonts: [{ name: 'MySerif.otf', data: serifBytes }], // pass the fonts to use as contents
+  genericFonts: { serif: 'My Serif', 'serif-cjk': 'My Serif' }, // map the generic families to the family name of the font passed
+});
+```
+
+- In Node, `createFontLoader({ fontDir })` from `kumiori/node` reads the default fonts from a local directory (and the font cache). It goes to the network only when a font is not found, so to be sure Kumiori stays off the network, pass a `loadFont` that returns `null`, as above.
+- The shape libraries of draw.io diagrams are not fetched from the network by default (`drawio.fetchStencils` defaults to `false`).
+- `file:` references are read only when `resolveResource` is given (`typeset` does not touch the file system).
 
 ## Input limits (limits)
 
@@ -840,7 +869,7 @@ The limits (also printed by `kumiori --list-limits`). A default shown as "(see t
 | The FO's XML cannot be parsed | `typeset` throws (`XML の解析に失敗しました: …`, "failed to parse XML: …") |
 | The default fonts cannot be read | `typeset` throws (`書体を読めません: …`, "cannot read font: …") |
 | A font file passed in `fonts` is corrupt | Not thrown; goes into `warnings` |
-| A nonexistent page number for `renderPage` | `RangeError` (`renderPageToSvg` and `renderPageToPng` return a Promise rejected with a `RangeError`) |
+| A nonexistent page number for `renderPage` | `KumioriRangeError` (extends `RangeError`; code `api/page-out-of-range`; the same for `renderPageToSvg` and `renderPageToPng`) |
 | Typesetting warnings (unreadable images, overflow, etc.) | Not thrown; go into `result.warnings` |
 | Stopped with `signal` | The returned Promise rejects with `signal.reason` (an `AbortError` `DOMException` by default; [Stopping and progress](#stopping-and-progress-signal-onprogress)) |
 
@@ -952,7 +981,7 @@ A plugin runs with the same rights as Kumiori. Pass only plugins you chose and t
 ```ts
 import { typeset } from 'kumiori';
 import { createFileResolver, createFontLoader } from 'kumiori/node';
-const result = await typeset(html, { loadFont: createFontLoader(), resolveResource: createFileResolver() });
+const result = await typeset(html, { loadFont: createFontLoader(), resolveResource: createFileResolver({ root: process.cwd() }) });
 ```
 
 The helpers in `kumiori/node` are these.
@@ -962,8 +991,8 @@ The helpers in `kumiori/node` are these.
 | `createFontLoader({ fontDir, cacheDir, log, timeoutMs })` | A `loadFont` that reads the default fonts the same way as the Node CLI: `fontDir` → the font cache → the network; fetched fonts are saved in the cache. `cacheDir` defaults to `defaultFontCacheDir()`; `null` disables the cache |
 | `defaultFontCacheDir(env, platform, home)` | The default location of the font cache: the environment variable `KUMIORI_FONT_CACHE` if set, otherwise `kumiori/fonts` in the OS cache directory (`%LOCALAPPDATA%` on Windows, `~/Library/Caches` on macOS, `$XDG_CACHE_HOME` or `~/.cache` elsewhere). `undefined` if the home directory is unknown. Omitted arguments default to the current environment |
 | `looksLikeFont(bytes)` | Whether the bytes look like a font file (by the first 4 bytes of TrueType, OpenType (CFF) or TrueType Collection), to detect truncated downloads and broken caches |
-| `createFileResolver({ root })` | A `resolveResource` that reads files referenced with `file:` URLs. With `root`, only files inside it are read. `root` may also be a list of directories, and containment is checked on the real paths after resolving symbolic links |
-| `createSystemFonts({ dirs, maxFiles })` | An OS font finder for `systemFonts`. It looks in the OS font locations for fonts that have the characters no loaded font has a glyph for. `dirs` is an array of the directories to search, as strings (default `systemFontDirs()`; a value that is not an array, an item that is not a string, or an empty string is a `TypeError`; relative paths are resolved against the current directory when the finder is created; an empty array searches nowhere), and `maxFiles` caps the number of files searched (default 20000). It reads only the tables it needs from each font file (the character map `cmap` and a few others), and the finder keeps the index (built once, on the first search; it is built in small steps so that it does not hold the event loop for long on a machine with many fonts, waiting for it stops on the stop signal (`signal`), and when a font file turns out to have changed after the index was built, the index is rebuilt on the next search). It picks fonts for the serif and sans-serif kinds separately, and never picks fonts that cannot be embedded in PDF (OS/2 `fsType`) |
+| `createFileResolver({ root })` | A `resolveResource` that reads files referenced with `file:` URLs. With `root`, only files inside it are read. `root` may also be a list of directories, and containment is checked on the real paths after resolving symbolic links. Without `root`, any file on the machine is read. Omitting it is deprecated: a Node deprecation warning (`DeprecationWarning`, code `KUMIORI_FILE_RESOLVER_ROOT`) is emitted once per process, and the next major version will require `root` (`root: '/'` keeps the current behavior) |
+| `createSystemFonts({ dirs, maxFiles })` | An OS font finder for `systemFonts`. It looks in the OS font locations for fonts that have the characters no loaded font has a glyph for. `dirs` is an array of the directories to search, as strings (default `systemFontDirs()`; a value that is not an array, an item that is not a string, or an empty string is a `KumioriOptionError` (extends `TypeError`); relative paths are resolved against the current directory when the finder is created; an empty array searches nowhere), and `maxFiles` caps the number of files searched (default 20000). It reads only the tables it needs from each font file (the character map `cmap` and a few others), and the finder keeps the index (built once, on the first search; it is built in small steps so that it does not hold the event loop for long on a machine with many fonts, waiting for it stops on the stop signal (`signal`), and when a font file turns out to have changed after the index was built, the index is rebuilt on the next search). It picks fonts for the serif and sans-serif kinds separately, and never picks fonts that cannot be embedded in PDF (OS/2 `fsType`) |
 | `systemFontDirs(env, platform, home)` | The OS font locations. On Windows, `%WINDIR%\Fonts` and `%LOCALAPPDATA%\Microsoft\Windows\Fonts`; on macOS, `/System/Library/Fonts`, `/Library/Fonts` and `~/Library/Fonts`; elsewhere (Linux and so on), the `<dir>` entries of the fontconfig configuration (`FONTCONFIG_FILE`, `FONTCONFIG_PATH`, `/etc/fonts/fonts.conf`), or the XDG locations without a configuration. Arguments left out are taken from the current environment |
 
 ## Package entry points and requirements
@@ -1249,12 +1278,31 @@ Where possible, the old form is still read for one version, with a deprecation w
 | `PdfOptions` | `title`, `pdfx`, `pdfa`, `imageMaxDpi`, `date`, `signal`, `onProgress`, `encrypt` (`PdfEncryptOptions`, `PdfPermissions`; the encryption method is not promised), and `TypesetPdfOptions.lowMemory` (effect not promised) |
 | Memory estimates | the shape of `MemoryUsage`, `TypesetterMemoryUsage`, `TypesetterCacheDetail` and `ReleaseCacheKinds`, and the names of the kinds. How the estimates are counted and their factors are not promised |
 | Errors and diagnostics | the error types (`KumioriError` and its subtypes), the names in `ERROR_CODES` and `DIAGNOSTIC_CODES`, the shape of a diagnostic (`code`, `severity`, `message`, `args`, `source`, `count`) and the names in `args` (the "Promises" in [`docs/en/diagnostics.md`](diagnostics.md)). The severity of a diagnostic may change in a minor version (the name is then written in the changelog) |
-| Area Tree | the functions to walk, read and write it (`walkAreaTree`, `walkAreas`, `childrenOf`, `documentNodes`, `serializeAreaTree`, `parseAreaTree`), `AreaTreeFormatError`, and the main shape of the tree: the order of sheets and pages in `AreaTree.sheets`, the kind of an area (`type`), its position and size (`x`, `y`, `width`, `height`), how children are held (the children `childrenOf` walks), and the text of a `GlyphArea` (`text`). The other fields are versioned by `AREA_TREE_SCHEMA_VERSION` (below) |
+| Area Tree | the functions to walk, read and write it (`walkAreaTree`, `walkAreas`, `childrenOf`, `serializeAreaTree`, `parseAreaTree`), `AreaTreeFormatError`, and the main shape of the tree: the order of sheets and pages in `AreaTree.sheets`, the kind of an area (`type`), its position and size (`x`, `y`, `width`, `height`), how children are held (the children `childrenOf` walks), and the text of a `GlyphArea` (`text`). The other fields are versioned by `AREA_TREE_SCHEMA_VERSION` (below) |
 | `kumiori/node` | `createFontLoader`, `createFileResolver`, `createSystemFonts`, `defaultFontCacheDir`, `systemFontDirs`, `looksLikeFont`, `FontLoaderOptions`, `SystemFontOptions` |
 | `DEFAULT_FONTS` | the shape (`base`, `math`, `mono`, `italic`, `symbol`, `emoji`, `regional` and the fields of `FontSpec`). Which fonts are used may change |
 | Package | the three entry points in `exports` (`kumiori`, `kumiori/node`, `kumiori/browser`), being an ES module, the command name `kumiori` |
 | Command | options not marked "(experimental)", the exit status, the environment variables (`KUMIORI_LANG`, `KUMIORI_FONT_CACHE`, `SOURCE_DATE_EPOCH`), the keys of the one-line JSON of `--diagnostics json`, and how output file names are chosen ([`docs/en/cli.md`](cli.md)) |
 | Node | the minimum version is raised only to drop a Node version whose maintenance has ended. That may come in a minor version and is written in the changelog as "**compatibility changes**" |
+
+### Decisions toward 1.0
+
+Before making the API stable in 1.0, the following forms were reviewed and are kept as promises, with their reasons.
+
+- **Both `warnings` and `diagnostics` stay**: `warnings` is an array of messages for people to read, listing the same events as `diagnostics`. Programs should use the `code` of `diagnostics` (the messages are outside the promise).
+  It is also part of the promise that `toPdf`, `toPdfStream`, `renderPageToSvg`, `renderPageToPng` and others add the warnings raised while writing to the `warnings` and `diagnostics` arrays of the typeset result afterwards (the arrays grow after typesetting).
+- **The network is used by default**: to be easy to use in a browser, the default fonts and `http(s):` images and CSS are fetched. How to stay off the network is in [Typesetting without the network](#typesetting-without-the-network).
+- **`KumioriOptionError` extends `TypeError`**: so that wrong argument types and values can be told apart with `instanceof TypeError`, following JavaScript's convention; it is not under `KumioriError`.
+  It has `code` (`api/invalid-option`) and `option` (the name of the wrong option), but not `args` or `source`. To tell Kumiori's errors apart as a whole, use `isKumioriError(e)` (true for `KumioriError`, `KumioriOptionError` and `KumioriRangeError`).
+- **`pdfua` belongs to the typesetting options (`TypesetOptions`)**: PDF/UA affects how the document is typeset (how tags are attached, drawing of characters without glyphs), so it is set on the typesetting side (`pdfx` and `pdfa` in `PdfOptions` are decided when the typeset result is written).
+- **Two compatibility options, `compat` for XSL-FO and `style` for HTML**: for XSL-FO it chooses the default-value convention (XSL-FO 1.1 initial values or AH Formatter compatible), for HTML the default style and typesetting, and the products to choose from differ, so they stay separate.
+  Both can be written `ah` to match AH Formatter (`compat: 'ah'` is an alias of `compat: 'antenna'`).
+- **Defaults that differ between the library and the command line**: the default of `unreferencedCss` is `'user-stylesheet'` (use the files passed) in the library and `'ignore'` (do not pick up unrelated CSS in the folder) on the command line. They follow how input is given (the library passes only what is used in `files`, the command reads a folder) and stay in 1.0.
+- **The default PDF/X version is X-3**: `pdfx: {}` means X-3 (transparency is flattened and no tags are attached). X-4 needs an output ICC profile, so it cannot be the default. To keep transparency, write `version: 'X-4'` and `profile`.
+- **An Area Tree read back is for inspection**: `serializeAreaTree` and `parseAreaTree` are stable, but there is no public API that makes a PDF or SVG from a tree read back (fonts and images are kept only as SHA-256 in `resources`). To draw, typeset the original document again.
+
+What changes in 1.0 already reports a deprecation warning in 0.9: unknown option names (the warning `api/unknown-option` in 0.9, `KumioriOptionError` in 1.0), omitting `root` in `createFileResolver` (required in 1.0), and the deprecated forms listed in the changelog (`api/deprecated-option`, `api/deprecated-call`).
+Also from 0.9, the default language of warning and error messages is decided by the locale of the runtime environment (see `lang`).
 
 ### Experimental
 

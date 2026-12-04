@@ -66,7 +66,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `typeset(text, options)` | 文書を組み、組んだ結果 (`TypesetResult`) を返す。種類は `options.kind` か、`name` と中身で決める |
 | `typesetHtml`・`typesetFo` | 種類を決め打ちする `typeset` |
 | `typesetToPdf(text, options, pdfOptions)` | PDF だけを作る ([下](#pdf-だけを作る-typesettopdf)) |
-| `typesetToPdfStream(text, options, output, pdfOptions)` | PDF をページごとに書き出し先へストリームで書き出す ([下](#pdf-をストリームで書き出す-typesettopdfstream)) |
+| `typesetToPdfStream(text, output, options, pdfOptions)` | PDF をページごとに書き出し先へストリームで書き出す ([下](#pdf-をストリームで書き出す-typesettopdfstream)) |
 | `await createTypesetter(setup)` | フォントを 1 度だけ読み込んだタイプセッターを作る。`typesetter.typeset(...)`・`typesetter.typesetToPdf(...)`・`typesetter.typesetToPdfStream(...)` で組む。`typesetter.measureText(...)`・`typesetter.breakLines(...)` で、文書を作らずに文字列を測る ([下](#文書を作らずに文字列を測る-measuretextbreaklines))。`typesetter.memoryUsage()`・`typesetter.releaseCaches()` で、Typesetter のメモリを見積もる・キャッシュ (描画のための画像・再利用のキャッシュ) を手放す ([メモリの見積もりと手放す](#メモリの見積もりと手放す-memoryusagedisposereleasecaches)) |
 | `decodeDocumentText(bytes)` | ファイルのバイト列を、BOM・XML 宣言の `encoding`・`<meta charset>` に従って文字列にする |
 | `walkAreaTree(tree, fn)` | 組んだ結果 (Area Tree) をたどる ([`docs/area-tree.md`](area-tree.md)) |
@@ -80,14 +80,14 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | --- | --- |
 | `KumioriError`・`KumioriInputError`・`KumioriLimitError`・`KumioriFontError`・`KumioriPdfError`・`KumioriOptionError`・`ERROR_CODES` | 投げるエラーの型と、エラーの名前の一覧 ([エラーと診断](#エラーと診断)) |
 | `DIAGNOSTIC_CODES` | 診断の名前の一覧 ([`docs/diagnostics.md`](diagnostics.md)) |
-| `walkAreas`・`childrenOf`・`documentNodes`・`serializeAreaTree`・`parseAreaTree`・`AreaTreeFormatError`・`AREA_TREE_SCHEMA_VERSION` | Area Tree をたどる・JSON に書く・読む関数と、形のバージョン ([`docs/area-tree.md`](area-tree.md)) |
+| `walkAreas`・`childrenOf`・`serializeAreaTree`・`parseAreaTree`・`AreaTreeFormatError`・`AREA_TREE_SCHEMA_VERSION` | Area Tree をたどる・JSON に書く・読む関数と、形のバージョン ([`docs/area-tree.md`](area-tree.md)) |
 | `PLUGIN_API_VERSION` | プラグインの受け口のバージョン ([プラグイン](#プラグイン)) |
 | `DRAWIO_MIME`・`isDrawio`・`createDrawioStencilRegistry` | draw.io の図の MIME の型・図のファイルかを見分ける関数・図形ライブラリの登録所を作る関数 ([draw.io の図](#drawio-の図)) |
 
 - `typeset` はファイルシステムに触りません。ネットワークを使うのは、既定のフォントの取得 (`loadFont` で差し替えられる) と、文書が `http(s):` で参照する画像・CSS の取得 (`fetchImages`・`fetchStyles` で止められる) だけです。なので、ブラウザーでも Node でも動きます。
 - `text` は文字列です。ファイルから読むときは `decodeDocumentText(bytes)` で文字列にしてください (UTF-8 と決めて読むと、Shift_JIS の FO などが化けます)。
 - 何度も組むとき (エディタのプレビューなど) は `await createTypesetter(setup)` でタイプセッターを作ります。フォントの取得と解析を毎回しないので速くなります (数式・等幅・記号のフォントは、使う文書を初めて組むときに読み込みます)。
-- フォントまわりなど、何度組んでも同じオプション (`fonts`・`genericFonts`・`loadFont`・`systemFonts`・`fetchTimeoutMs`・`deflate`・`reuse`・`imageCache`。型は `TypesetterOptions`) は、タイプセッターを作るときに `setup` で渡します。`limits` は、タイプセッターと文書ごとの両方に書けます (タイプセッターの `limits` は、タイプセッターのフォントの読み込みに当て、文書ごとの既定になります。文書の `limits` は、名前ごとに上に重ねます)。`typesetter.typeset`・`typesetter.typesetToPdf` の文書ごとのオプション (型は `DocumentOptions`) には無く、`fonts`・`genericFonts`・`loadFont`・`systemFonts`・`reuse` を渡しても使われず、`api/setup-option-ignored` の警告が出ます。`setup` の `signal`・`onProgress` はタイプセッターを作る間だけ効き、文書ごとの `signal`・`onProgress` は、その文書を組む間に効きます ([組版を止める・進捗](#組版を止める進捗-signalonprogress))。
+- フォントまわりなど、何度組んでも同じオプション (`fonts`・`genericFonts`・`loadFont`・`systemFonts`・`fetchTimeoutMs`・`deflate`・`reuse`・`imageCache`。型は `TypesetterOptions`) は、タイプセッターを作るときに `setup` で渡します。`fetchTimeoutMs`・`deflate` は文書ごとのオプションにも書け、その文書の取得 (画像・CSS など) の時限と PDF の圧縮に使います (タイプセッターの既定のフォントの取得の時限は、`setup` の値です)。`limits` は、タイプセッターと文書ごとの両方に書けます (タイプセッターの `limits` は、タイプセッターのフォントの読み込みに当て、文書ごとの既定になります。文書の `limits` は、名前ごとに上に重ねます)。`typesetter.typeset`・`typesetter.typesetToPdf` の文書ごとのオプション (型は `DocumentOptions`) には無く、`fonts`・`genericFonts`・`loadFont`・`systemFonts`・`reuse` を渡しても使われず、`api/setup-option-ignored` の警告が出ます。`setup` の `signal`・`onProgress` はタイプセッターを作る間だけ効き、文書ごとの `signal`・`onProgress` は、その文書を組む間に効きます ([組版を止める・進捗](#組版を止める進捗-signalonprogress))。
 - FO の DOCTYPE の内部サブセットに宣言した内部実体 (`<!ENTITY nbsp "&#160;">` など) は、読み込みの前に展開します (外部実体は読みません)。
 
 ## 組み方のオプション (options)
@@ -104,7 +104,8 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `files` | CSS・画像・フォントの `{ name, data }` の配列。`data` は中身か、使うときだけ読む関数。フォントは TTF・OTF・TTC・WOFF・WOFF2 | |
 | `unreferencedCss` | 文書 (HTML) から参照されていない CSS のファイル (`files`) の扱い。`'user-stylesheet'` (既定) は利用者のスタイルシートとして追加し、`'ignore'` は追加せずに警告に出す | (コマンドは `'ignore'`。追加するには `--css`) |
 | `resolveResource` | `files` に無いファイルの中身を返す関数 ([ファイルと外部のリソース](#ファイルと外部のリソース)) | |
-| `lang` | `warnings` とエラーの文の言語。`ja` か `en`。既定は日本語。違う `lang` の呼び出しを同時に (待たずに) 走らせても、それぞれの呼び出しの言語になる | `--lang` |
+| `lang` | `warnings` とエラーの文の言語。`ja` か `en`。既定は実行環境のロケールで決める (`ja` で始まれば日本語、ほかは英語。ブラウザーは `navigator.language`、Node は `Intl` の既定のロケール。コマンドは `--lang` の説明のとおり)。違う `lang` の呼び出しを同時に (待たずに) 走らせても、それぞれの呼び出しの言語になる。文書の言語 (`documentLang`) ではない | `--lang` |
+| `messageLang` | `lang` の別名 (同じ設定。文書の言語と読み違えない名前)。両方を書くなら同じ値にする (違えば `KumioriOptionError`) | |
 | `diagnostics` | 診断の扱い。`{ ignore: [...] }` に、出さない診断の名前 (`css/unknown-property` など。[`docs/diagnostics.md`](diagnostics.md)) を並べる。その名前の警告は、`warnings` にも `diagnostics` にも入れない (PDF を書く途中の警告も)。知らない名前は、止めずに `api/unknown-diagnostic-code` の警告に出す | `--ignore-warning` |
 | `maxPages` | 先頭から何ページまで組むか (1 以上の整数。既定は全体。[先頭の数ページだけを組む](#先頭の数ページだけを組む-maxpages)) | `--max-pages` |
 | `explainBreaks` | (実験的) 改ページの説明を集める (`areaTree.pageBreaks`。[改ページの説明と組版の検品の報告](#改ページの説明と組版の検品の報告-explainbreaksinspect)) | `--explain-breaks` |
@@ -122,7 +123,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `fonts` | 追加するフォント | `--font` |
 | `genericFonts` | 総称ファミリーに使うフォント。名前は `serif`・`sans-serif`・`monospace`・`serif-cjk`・`sans-serif-cjk` | `--generic-font` |
 | `systemFonts` | 読み込んだどのフォントにも字形の無い文字を、OS のフォントで組むコンポーネント。既定は使わない。Node では `kumiori/node` の `createSystemFonts()` を渡す ([Node のモジュール](#node-のモジュール-kumiorinode))。既定のフォント・記号と絵文字のフォントのどれにも無い文字だけを、その文字に限って OS のフォントで組み (ほかの文字のフォントは変わらない)、組むのに使ったフォントを、そのフォントで組んだ文字と一緒に `font/system-fallback` で通知する (組んだ後に、使ったフォントごとに 1 件)。明朝の文脈 (指定の書体が明朝・セリフ体) の文字は明朝の OS のフォント、ゴシックの文脈の文字はゴシックの OS のフォントを先に使い (書体の種類は OS/2 の PANOSE・sFamilyClass と名前で決める。種類の分からない指定の書体は明朝の側)、種類の合うフォントが無い文字は、種類の分からないフォント・ほかの種類のフォントで補う。読み込むのは、文書で要る種類のフォントだけ (明朝の文脈にしか無い文字に、ゴシックのフォントを読まない)。文書の `font-family` からは OS のフォントを名前で指定できない。組んだ結果が組む機械のフォントで変わり、組んだ PDF から機械に入っているフォントが分かるので、他人の書いた文書を組むときは渡さない。`createTypesetter` の設定 (`SystemFontSource` を自分で作る受け口は実験的) | `--system-fonts` |
-| `loadFont` | 既定のフォントの読み方。省略すれば Google Fonts から取得する (`https:` の URL だけを試す) | |
+| `loadFont` | 既定のフォントの読み方。省略すれば Google Fonts から取得する (`https:` の URL だけを試す)。関数が `undefined` を返せば、そのフォントは既定の取得 (Google Fonts) へ進み、`null` を返せば取得しない (ネットワークに出ない。本文のフォントなら `KumioriFontError`、数式・記号などの必要なときだけ読むフォントは警告を出して無しで組む) | |
 | `svgLanguages` | SVG の `systemLanguage` を照合する言語タグの配列 | `--svg-lang` |
 | `perspectiveDpi` | (実験的) 透視の入る変換のボックス (perspective) を画像にする解像度 (dpi。既定 300。PNG の書き出しでは PNG の解像度と大きい方) | `--perspective-dpi` |
 
@@ -149,7 +150,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 
 | オプション | 中身 | コマンド |
 | --- | --- | --- |
-| `fetchImages` | 文書が `http(s):` で参照する画像 (SVG の画像・インラインの `svg` の中の `image` が指す画像も) を取得するか。既定 `true`。`false` か、URL を受けて真偽を返す関数 | `--no-fetch-images` |
+| `fetchImages` | 文書が `http(s):` で参照する画像 (SVG の画像・インラインの `svg` の中の `image` が指す画像も) を取得するか。既定 `true`。`false` か、URL を受けて真偽 (か、真偽で解決する `Promise`) を返す関数 | `--no-fetch-images` |
 | `fetchStyles` | 文書が `http(s):` で参照する CSS と、その `@font-face` のフォントを取得するか。`fetchImages` と同じ形 | `--no-fetch-styles` |
 | `fetchTimeoutMs` | フォント・画像の取得の時限 (ミリ秒)。既定 30 秒。本体を読み終えるまで効く。プラグインの `load` にも渡る ([プラグイン](#プラグイン)) | |
 | `limits` | 入力の上限 (画像のピクセルの数・ファイルの大きさ・入れ子の深さなど) を変える ([入力の上限](#入力の上限-limits)) | `--limit` |
@@ -201,6 +202,8 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `signal` | PDF の書き出しを止めるシグナル (組んだときのシグナルは引き継がない。[組版を止める・進捗](#組版を止める進捗-signalonprogress)) |
 | `onProgress` | PDF の書き出しの進捗 (`phase` は `pdf`) |
 
+`pages` が 1 以上の整数の並びでないとき、`imageMaxDpi` が正の数でないとき、`title` が文字列でないときは、PDF を書き始める前 (`typesetToPdf` では組む前) に `KumioriOptionError` です。
+
 PDF を書く途中の警告 (描画できない文字・色つきの字形を色つきで描画できないことなど) は、`result.warnings` に追加します。
 
 PDF には、ページ番号の書式 (XSL-FO の `format`・`initial-page-number`、CSS の `counter(page, <型>)`・`counter-reset: page`) から、ビューアーが出すページの番号 (ページラベル) を書きます (前付けを i・ii、本文を 1 から、など)。1 からの 10 進の通しの文書には書きません。PDF の書き方に無い書式 (漢数字・丸数字など) は、ページごとに紙面と同じ文字を書きます。
@@ -232,9 +235,12 @@ PDF には、ページ番号の書式 (XSL-FO の `format`・`initial-page-numbe
 | `scale` | 倍率。1 で 1pt = 1 CSS px (等倍は 96 / 72) |
 | `devicePixelRatio` | 画面のピクセルの細かさ |
 | `guides` | 仕上がり・塗り足しのガイド線 |
+| `signal` | 止めるシグナル (`AbortSignal`)。画像の用意を待つ間に止めれば、描画せずに止める (`renderPageToSvg`・`renderPageToPng` と同じ。組んだときのシグナルは引き継がない) |
+
+`scale`・`devicePixelRatio` が正の数でないとき、`guides` が真偽値でないときは `KumioriOptionError` です。
 
 文字はフォントファイルのアウトラインから描画するので、ページの CSS や `@font-face` に左右されません。
-描画し終えたときに解決する `Promise<void>` を返します (0.8.0 から。前は `void`)。無いページ番号は、`RangeError` で失敗します。
+描画し終えたときに解決する `Promise<void>` を返します (0.8.0 から。前は `void`)。無いページ番号は、`KumioriRangeError` (`RangeError` を継ぐ。code は `api/page-out-of-range`) で失敗します。
 
 - 画像 (PNG・JPEG・GIF・WebP・BMP) は、組むときにはピクセルを持たず (読めるかと大きさを確かめるために 1 度デコードし、すぐ閉じます)、描画するときにデコードします。
   `renderPage` は、そのページの画像を、Typesetter 全体の画像のキャッシュから引き (無ければデコードして入れ)、そろってから 1 度に描画します (canvas に、途中まで描画した形は見えません)。
@@ -269,20 +275,20 @@ PDF には、ページ番号の書式 (XSL-FO の `format`・`initial-page-numbe
 
 id は、接頭辞に番号を続けたもので、クリッピング・グラデーション・画像などを指します。
 1 つの HTML に何枚も直に入れるときは、ページごとに、どれも別のページの接頭辞の先頭の部分にならないように変えてください。`p1-`・`p2-` のように、数字でない文字で終えます (`k` と `k1` では、`k10` と `k1` + `0` が重なります)。
-`idPrefix` は XML の名前で書きます。XML 1.0 §2.3 の Name から `:` を除いたもので、英字・`_`・かななどの文字で始め、数字・`-`・`.` なども続けられます。ほかの文字を含むと `RangeError` です。
-無いページ番号のときは、`RangeError` で失敗する Promise を返します。
+`idPrefix` は XML の名前で書きます。XML 1.0 §2.3 の Name から `:` を除いたもので、英字・`_`・かななどの文字で始め、数字・`-`・`.` なども続けられます。ほかの文字を含むと `KumioriRangeError` (`RangeError` を継ぐ。code は `api/invalid-option`) です。
+無いページ番号のときは、`KumioriRangeError` (`RangeError` を継ぐ。code は `api/page-out-of-range`) で失敗する Promise を返します。
 
 ### PNG にする (renderPageToPng)
 
 `result.renderPageToPng(i, { dpi, guides })` は、ページを PNG (8 ビットの RGB。紙は白) のバイト列 (`Uint8Array`) にします。ブラウザーでも Node でも使え、依存を追加せずに、自前でラスタライズします。
 
-- `dpi` は解像度です。既定 96。1 枚 4,000 万ピクセルまでで、超えれば `RangeError` です。
+- `dpi` は解像度です。既定 96。1 枚 4,000 万ピクセルまでで、超えれば `KumioriRangeError` (`RangeError` を継ぐ。code は `limit/png-pixels`) です。
 - `signal` は止めるシグナルです (組んだときのシグナルは引き継ぎません。[組版を止める・進捗](#組版を止める進捗-signalonprogress))。
 - 描画の仕方は `renderPageToSvg` と同じです (文字はフォントのアウトライン、SVG の画像は PDF と同じ図形)。縁の塗り (アンチエイリアス) があり、縮めて置く画像はピクセルの平均で縮めます。
 - ラスタライズできない画像 (CMYK の JPEG・インターレースの PNG) は描画せずに、`result.warnings` に追加します。
 - 画像のキャッシュと上限 (ラスタライズする計算量・同時に持つオフスクリーンのバッファーの大きさ) は、コマンドの PNG の上限と同じです ([`docs/cli.md`](cli.md) の「上限とメモリ」)。
 - 速さの目安: A4 の文字の多いページを 150dpi で、1 ページ 0.5 秒ほど (2026 年の x86 の Node 22)。
-- 無いページ番号のときは、`RangeError` で失敗する Promise を返します。
+- 無いページ番号のときは、`KumioriRangeError` (`RangeError` を継ぐ。code は `api/page-out-of-range`) で失敗する Promise を返します。
 
 ### メモリの見積もりと手放す (memoryUsage・dispose・releaseCaches)
 
@@ -329,6 +335,7 @@ if (used() > budget) typesetter.releaseCaches();
   渡さなければ全部です。次の `typeset` は、再利用するものが無いので、初めて組むときと同じだけ時間がかかります。画像を手放した後の `renderPage` は、画像をデコードし直します。
   組んだ結果は変わりません。組んでいる途中にも、描画している途中 (`renderPage` を `await` している間) にも呼んで構いません。描画している途中のページの画像は、そのページを描き終えるまで捨てません。
   行分け・前の文書のページ・フォントの下ごしらえのキャッシュは組版だけが使い、描画 (組んだ結果のエリアツリーを読む) には関わりません。
+- `typesetter.dispose()` は、タイプセッターを手放します (キャッシュを手放し、読み込んだフォントへの参照を捨てます。ほかに使っている所が無ければ、ガベージコレクションで回収されます)。後で `typeset`・`typesetToPdf`・`typesetToPdfStream`・`measureText`・`breakLines` を呼ぶと、`KumioriError` (code は `api/typesetter-disposed`) で失敗します。走っている組版はそのまま終わり、組んだ結果 (`TypesetResult`) は、それぞれの `dispose()` まで使えます。フォントの組を替えるときは、前のタイプセッターを手放してから、新しいタイプセッターを作ります。
 - **描画のための画像のキャッシュ** (0.8.0 から): `renderPage` がデコードした画像は、Typesetter 全体で 1 つのキャッシュに持ちます。鍵は画像の中身なので、同じ画像を使う結果どうし
   (同じ文書を再組版した結果・共通の画像を使う章など) は、1 つのデコードした画像を分け合います。
   - 上限は `createTypesetter({ imageCache: { maxBytes } })` で決めます (バイト。デコードした画像の幅 × 高さ × 4 の合計。既定 256MB)。
@@ -409,13 +416,14 @@ if (used() > budget) typesetter.releaseCaches();
 
 ## PDF をストリームで書き出す (typesetToPdfStream)
 
-`typesetToPdfStream(text, options, output, pdfOptions)` は、`typesetToPdf` と同じ組み方で、PDF をページごとに書き出し先 `output` へストリームで書き出します。
+`typesetToPdfStream(text, output, options, pdfOptions)` は、`typesetToPdf` と同じ組み方で、PDF をページごとに書き出し先 `output` へストリームで書き出します。
 PDF の全体を 1 つの `Uint8Array` に持たないので、画像の多い文書で、PDF を書く間のメモリが少なくなります。
+0.8 までの引数の並び `typesetToPdfStream(text, options, output, pdfOptions)` も受けますが、非推奨です (警告 `api/deprecated-call` を出し、次の主なバージョンで受けなくなります)。
 
 - 書き出し先 (型は `PdfOutput`) は、`WritableStream` か、バイト列の塊 (`Uint8Array`) を受ける関数です。関数が `Promise` を返したら、次の塊を渡す前に待ちます。
   値を返さなければ待ちません。渡した塊は、渡した後に書き換えません。
 - 結果は `{ bytes, pageCount, warnings, diagnostics, layoutMs, truncated }` です (型は `TypesetPdfStreamResult`。`typesetToPdf` の結果の `pdf` の代わりに、書いたバイト数 `bytes`)。
-- 組んだ結果からは `result.toPdfStream(output, pdfOptions)`、タイプセッターからは `typesetter.typesetToPdfStream(text, options, output, pdfOptions)` で同じように書けます。
+- 組んだ結果からは `result.toPdfStream(output, pdfOptions)`、タイプセッターからは `typesetter.typesetToPdfStream(text, output, options, pdfOptions)` で同じように書けます。
   `toPdfStream` は組んだ結果を持ったままなので、下がるのは PDF の側のメモリだけです。
 - 書き終えたストリーム (画像・ページの中身・SVG の描画内容など) を、埋め込んだ所・ページを描画し終えた所で書き出し先へ書きます。フォント (サブセットフォントは全部のページの文字を見てから作る)・注釈・フォームフィールド・しおり・構造ツリーなどは、最後に書きます。
   書き出し先へは、64KB までためてから渡します。
@@ -442,15 +450,15 @@ import { Writable } from 'node:stream';
 import { typesetToPdfStream } from 'kumiori';
 
 // WritableStream にして渡す (Node の Writable は、じかには受けない)
-await typesetToPdfStream(html, { name: 'book.html' }, Writable.toWeb(fs.createWriteStream('book.pdf')));
+await typesetToPdfStream(html, Writable.toWeb(fs.createWriteStream('book.pdf')), { name: 'book.html' });
 
 // 同期で書く関数を渡す
 const fd = fs.openSync('book.pdf', 'w');
 try {
-  await typesetToPdfStream(html, { name: 'book.html' }, (chunk) => {
+  await typesetToPdfStream(html, (chunk) => {
     // writeSync は、書けたバイト数を返す (ふつうのファイルでは、まず全部書ける)
     for (let at = 0; at < chunk.length; ) at += fs.writeSync(fd, chunk, at);
-  });
+  }, { name: 'book.html' });
 } finally {
   fs.closeSync(fd);
 }
@@ -462,7 +470,7 @@ try {
 
 ```ts
 const { readable, writable } = new TransformStream();
-typesetToPdfStream(html, {}, writable).catch((e) => console.error(e)); // エラーは readable の側でも分かる
+typesetToPdfStream(html, writable).catch((e) => console.error(e)); // エラーは readable の側でも分かる
 return new Response(readable);
 ```
 
@@ -509,15 +517,16 @@ const { pdf } = await typesetToPdf(html, { loadFont }, {
 
 ## 文書を作らずに文字列を測る (measureText・breakLines)
 
-`createTypesetter` の `Typesetter` の `measureText(text, style)` と `breakLines(text, style, width)` で、文書を作らずに、文字列の長さ・行分け・行数を測れます
+`createTypesetter` の `Typesetter` の `measureText(text, style)` と `breakLines(text, width, style)` で、文書を作らずに、文字列の長さ・行分け・行数を測れます
 (テンプレート・エディタで、名前や見出しが枠に収まるかを先に知るときなど)。フォントは Typesetter が読み込んだもの (既定のフォント・`fonts`・`systemFonts`) を使います。
 (実験的) 1.0 の後も minor のバージョンで変わることがあります。
+`breakLines` の 0.8 までの引数の並び `(text, style, width)` も受けますが、非推奨です (次の minor のバージョンで受けなくなります)。
 
 ```ts
 const t = await createTypesetter({ loadFont });
 const one = await t.measureText('組版の見出し', { fontSize: 18, fontWeight: 700, fontFamily: 'sans-serif' });
 one.inlineSize; // 1 行で組んだ長さ (pt)
-const lines = await t.breakLines(text, { fontSize: 10.5, lang: 'ja' }, 120);
+const lines = await t.breakLines(text, 120, { fontSize: 10.5, lang: 'ja' });
 lines.lineCount; // 120pt の幅での行数
 lines.blockSize; // 全体の高さ (pt)
 lines.lines.map((l) => l.text); // 行ごとの文字
@@ -655,22 +664,22 @@ r.truncated; // 途中で止めたら true
 
 ```js
 const r = await typeset(html, { explainBreaks: true, inspect: true });
-for (const b of r.areaTree.pageBreaks) console.log(b.sheet, b.level, b.rule, b.source?.line);
-for (const i of r.inspection.issues) console.log(i.kind, i.sheet, i.text, i.source?.line);
+for (const b of r.areaTree.pageBreaks) console.log(b.pageIndex, b.level, b.rule, b.source?.line);
+for (const i of r.inspection.issues) console.log(i.kind, i.pageIndex, i.text, i.source?.line);
 ```
 
 改ページの説明 (`PageBreakInfo`) の 1 件は、1 つの区切りです。
 
 | 欄 | 中身 |
 | --- | --- |
-| `sheet` | 区切りの前のページ (0 から) |
+| `pageIndex` | 区切りの前のページ (0 から。0.8 までの名前 `sheet` も同じ値で持ちますが、非推奨で、次の minor のバージョンで外します) |
 | `level` | `page` (ページの区切り) か `column` (同じページの中の段の区切り) |
 | `column` | 段組のページの、区切りの前の段 (0 から) |
 | `rule` | 区切りを決めた規則: `forced` (`break-before`・`break-after` などの強制の区切り。種類は `kind`)・`keep-with-next`・`keep-with-previous`・`keep-together` (`break-inside: avoid` も)・`orphans`・`widows`・`footnote` (参照する行と脚注が一緒に入らない)・`float` (浮動・先頭の大きな文字の箱が入らない)・`unbreakable` (分けられない箱がページの残りに入らない)・`fill` (ふつうの区切り) |
 | `violated` | `keep-together`・`orphans`・`widows` を守れずに分けた区切り (箱や行が新しいページにも入りきらないので、指定を緩めた) だけに `true` |
 | `source` | 規則を持つ要素 (`fill` では次へ送った中身) の入力の場所 (診断の `source` と同じ形: `file`・`line`・`column`・`element`・`sourceRef`) |
 
-組版の傷 (`TypesetIssue`) は、`kind`・`sheet`・`rect` (傷の行の箱。シートの座標の pt)・`text` (行の文字)・`lines` (続く行の数)・`source` (段落の入力の場所) を持ちます。`inspect: { kinds: ['river', 'loose-line'] }` のように、探す種類を絞れます。
+組版の傷 (`TypesetIssue`) は、`kind`・`pageIndex` (0 から。非推奨の `sheet` も同じ値)・`rect` (傷の行の箱。シートの座標の pt)・`text` (行の文字)・`lines` (続く行の数)・`source` (段落の入力の場所) を持ちます。`inspect: { kinds: ['river', 'loose-line'] }` のように、探す種類を絞れます。
 
 | `kind` | 傷 | 基準 |
 | --- | --- | --- |
@@ -699,16 +708,16 @@ for (const i of r.inspection.issues) console.log(i.kind, i.sheet, i.text, i.sour
 - 画像は、URL に拡張子が無くても (`https://example.com/img?id=1` など)、返した中身の先頭のバイト列で画像と見分けて使います。
 - 2 つ目の引数に `{ signal }` を渡します (その呼び出しの止めるシグナルと、`fetchTimeoutMs` の時限を合わせたもの)。自分で取得するときに渡せば、組版を止めたときに一緒に止まります ([組版を止める・進捗](#組版を止める進捗-signalonprogress))。
 
-Node では、`kumiori/node` の `createFileResolver()` が、`file:` の URL のファイルを読む `resolveResource` を作ります ([Node のモジュール](#node-のモジュール-kumiorinode))。
+Node では、`kumiori/node` の `createFileResolver({ root })` が、`file:` の URL のファイルを読む `resolveResource` を作ります ([Node のモジュール](#node-のモジュール-kumiorinode))。
 
 ### fetchImages・fetchStyles と転送
 
-`fetchImages`・`fetchStyles` に渡す関数には、文書に書かれた URL のほか、転送 (redirect) の先の URL も聞きます。
+`fetchImages`・`fetchStyles` に渡す関数には、文書に書かれた URL のほか、転送 (redirect) の先の URL も聞きます。関数は真偽を返すか、真偽で解決する `Promise` を返します (名前を引いてから決める、などのため)。
 
 - Node では、転送を 1 つずつ確認してたどり (20 回まで)、許されない先へは要求を出しません。
 - `https:` から `http:` への転送と、`http(s):` でない先への転送は、関数に聞かずに拒否します (真偽の `true` のときも同じ)。
 - ブラウザーでは、転送の先をスクリプトから前もって読めないので、たどった後の最後の URL を関数に聞き、許されなければ応答を使いません (このとき、要求そのものは転送の先に届いています)。
-- 関数が見るのは URL の文字列だけです。内部のアドレスに解決されるホスト名 (DNS rebinding を含む) は、関数では防げません。他人の書いた文書をサーバーで組むときに内部のネットワークを守るには、実行環境の側 (外向きの通信の制限・外向きのプロキシ) でも絞ってください。
+- Kumiori が関数に渡すのは URL の文字列だけです。内部のアドレスに解決されるホスト名を断るには、関数の中で名前を引いて (`Promise` を返して) 確かめます。ただし、確かめた後に名前の解決の結果が変わるもの (DNS rebinding) は、関数では防げません。他人の書いた文書をサーバーで組むときに内部のネットワークを守るには、実行環境の側 (外向きの通信の制限・外向きのプロキシ) でも絞ってください。
 
 ネットワークから取得するものの大きさには上限があります。
 
@@ -720,6 +729,26 @@ Node では、`kumiori/node` の `createFileResolver()` が、`file:` の URL �
 
 超えたものは、読むのを途中でやめて、読めないリソースとして扱います (`Content-Length` の無い応答でも同じ)。
 サーバーで組むときの、時間とメモリの上限のかけ方は、[`docs/cli.md`](cli.md) の「外部の取得と読み込みの安全」と「上限とメモリ」にあります。
+
+### ネットワークに出ずに組む
+
+既定では、ブラウザーで手軽に使えるように、既定のフォントを Google Fonts から取得し (`loadFont`)、文書が `http(s):` で参照する画像・CSS も取得します (`fetchImages`・`fetchStyles`)。
+この既定は 1.0 でも変えません。他人の書いた文書を組むときや、ネットワークの無い所で組むときは、次のように書くと、Kumiori はネットワークに出ません。
+
+```ts
+import { typeset } from 'kumiori';
+const result = await typeset(html, {
+  fetchImages: false, // http(s): の画像を取得しない
+  fetchStyles: false, // http(s): の CSS と、その @font-face のフォントを取得しない
+  loadFont: async () => null, // 既定のフォントを取得しない (null は「取得しない」。undefined は既定の取得へ進む)
+  fonts: [{ name: 'MySerif.otf', data: serifBytes }], // 使うフォントは中身で渡す
+  genericFonts: { serif: 'My Serif', 'serif-cjk': 'My Serif' }, // 総称ファミリーを、渡したフォントのファミリー名にする
+});
+```
+
+- Node では、`kumiori/node` の `createFontLoader({ fontDir })` で、手元のディレクトリ (とフォントのキャッシュ) から既定のフォントを読めます。見つからないときだけネットワークへ進むので、ネットワークに出ないことを確かめるには、上のように `loadFont` が `null` を返す関数を渡してください。
+- draw.io の図の図形ライブラリは、既定でネットワークから取得しません (`drawio.fetchStencils` の既定は `false`)。
+- `file:` の参照を読むのは `resolveResource` を渡したときだけです (`typeset` はファイルシステムに触りません)。
 
 ## 入力の上限 (limits)
 
@@ -840,7 +869,7 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 | FO の XML が読めない | `typeset` が投げる (`XML の解析に失敗しました: …`) |
 | 既定のフォントが読めない | `typeset` が投げる (`フォントを読めません: …`) |
 | `fonts` に渡したフォントファイルが壊れている | 投げずに `warnings` に入る |
-| `renderPage` の無いページ番号 | `RangeError` (`renderPageToSvg`・`renderPageToPng` は `RangeError` で失敗する Promise) |
+| `renderPage` の無いページ番号 | `KumioriRangeError` (`RangeError` を継ぐ。code は `api/page-out-of-range`。`renderPageToSvg`・`renderPageToPng` も同じ) |
 | 組版の警告 (読めない画像・溢れなど) | 投げずに `result.warnings` に入る |
 | `signal` で止めた | 返す Promise が `signal.reason` (既定は `AbortError` の `DOMException`) で失敗する ([組版を止める・進捗](#組版を止める進捗-signalonprogress)) |
 
@@ -952,7 +981,7 @@ Kumiori の投げるエラーは、種類の名前 `code` を持つ `KumioriErro
 ```ts
 import { typeset } from 'kumiori';
 import { createFileResolver, createFontLoader } from 'kumiori/node';
-const result = await typeset(html, { loadFont: createFontLoader(), resolveResource: createFileResolver() });
+const result = await typeset(html, { loadFont: createFontLoader(), resolveResource: createFileResolver({ root: process.cwd() }) });
 ```
 
 `kumiori/node` のモジュールは次のものです。
@@ -962,8 +991,8 @@ const result = await typeset(html, { loadFont: createFontLoader(), resolveResour
 | `createFontLoader({ fontDir, cacheDir, log, timeoutMs })` | `loadFont` に渡す、既定のフォントの読み込み。Node のコマンドと同じく、`fontDir` → フォントのキャッシュ → ネットワークの順に探し、取得したフォントはキャッシュに保存する。`cacheDir` の既定は `defaultFontCacheDir()`、`null` でキャッシュしない |
 | `defaultFontCacheDir(env, platform, home)` | フォントのキャッシュの既定の場所。環境変数 `KUMIORI_FONT_CACHE` があればそこ、無ければ OS のキャッシュのディレクトリの `kumiori/fonts` (Windows は `%LOCALAPPDATA%`、macOS は `~/Library/Caches`、ほかは `$XDG_CACHE_HOME` か `~/.cache`)。home が分からなければ `undefined`。引数は省けば、いまの環境のもの |
 | `looksLikeFont(bytes)` | フォントのファイルらしいか (TrueType・OpenType (CFF)・TrueType Collection の先頭 4 バイトを見る)。途中で切れた取得や壊れたキャッシュを見分ける |
-| `createFileResolver({ root })` | `resolveResource` に渡す、`file:` の URL のファイルを読む関数。`root` を渡すと、その中のファイルだけを読む。`root` はいくつかの並びでもよく、中にあるかはシンボリックリンクをたどった実体のパスで見る |
-| `createSystemFonts({ dirs, maxFiles })` | `systemFonts` に渡す、OS のフォントを探すモジュール。読み込んだどのフォントにも字形の無い文字を持つフォントを、OS のフォントの場所から探す。`dirs` は探すディレクトリの文字列の配列 (既定は `systemFontDirs()`。配列でない値・文字列でない項・空の文字列は `TypeError`。相対のパスは、モジュールを作ったときのカレントディレクトリから。空の配列なら、どこも探さない)、`maxFiles` は探すファイルの数の上限 (既定 20000)。フォントのファイルは、文字の範囲の表 (`cmap`) などの要る表だけを読み、索引はモジュールが持つ (初めて探すときに 1 度だけ作る。イベントループに制御を返しながら作るので、フォントの多い機械でもイベントループを長く止めない。止めるシグナル (`signal`) が来たら待つのをやめる。索引を作った後にフォントのファイルが変わったと分かったら、次に探すときに作り直す)。明朝とゴシックの種類ごとにフォントを選び、PDF に埋め込めないフォント (OS/2 の `fsType`) は選ばない |
+| `createFileResolver({ root })` | `resolveResource` に渡す、`file:` の URL のファイルを読む関数。`root` を渡すと、その中のファイルだけを読む。`root` はいくつかの並びでもよく、中にあるかはシンボリックリンクをたどった実体のパスで見る。`root` を省くと機械のどのファイルも読みます。省くのは非推奨で、プロセスの中で 1 度だけ Node の非推奨の警告 (`DeprecationWarning`、コード `KUMIORI_FILE_RESOLVER_ROOT`) を出し、次の主なバージョンでは `root` が要るようになります (今と同じにするなら `root: '/'`) |
+| `createSystemFonts({ dirs, maxFiles })` | `systemFonts` に渡す、OS のフォントを探すモジュール。読み込んだどのフォントにも字形の無い文字を持つフォントを、OS のフォントの場所から探す。`dirs` は探すディレクトリの文字列の配列 (既定は `systemFontDirs()`。配列でない値・文字列でない項・空の文字列は `KumioriOptionError` (`TypeError` を継ぐ)。相対のパスは、モジュールを作ったときのカレントディレクトリから。空の配列なら、どこも探さない)、`maxFiles` は探すファイルの数の上限 (既定 20000)。フォントのファイルは、文字の範囲の表 (`cmap`) などの要る表だけを読み、索引はモジュールが持つ (初めて探すときに 1 度だけ作る。イベントループに制御を返しながら作るので、フォントの多い機械でもイベントループを長く止めない。止めるシグナル (`signal`) が来たら待つのをやめる。索引を作った後にフォントのファイルが変わったと分かったら、次に探すときに作り直す)。明朝とゴシックの種類ごとにフォントを選び、PDF に埋め込めないフォント (OS/2 の `fsType`) は選ばない |
 | `systemFontDirs(env, platform, home)` | OS のフォントの場所。Windows は `%WINDIR%\Fonts` と `%LOCALAPPDATA%\Microsoft\Windows\Fonts`、macOS は `/System/Library/Fonts`・`/Library/Fonts`・`~/Library/Fonts`、ほか (Linux など) は fontconfig の設定 (`FONTCONFIG_FILE`・`FONTCONFIG_PATH`・`/etc/fonts/fonts.conf`) の `<dir>` (設定が無ければ XDG の規則の場所)。引数は省けば、いまの環境のもの |
 
 ## パッケージの形と動作環境
@@ -1251,12 +1280,31 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 | `PdfOptions` | `title`・`pdfx`・`pdfa`・`imageMaxDpi`・`date`・`signal`・`onProgress`・`encrypt` (`PdfEncryptOptions`・`PdfPermissions`。暗号の方式は約束の外)、`TypesetPdfOptions.lowMemory` (効き目は約束しない) |
 | メモリの見積もり | `MemoryUsage`・`TypesetterMemoryUsage`・`TypesetterCacheDetail`・`ReleaseCacheKinds` の形と、種類の名前。見積もりの数え方と係数は約束の外 |
 | エラーと診断 | エラーの型 (`KumioriError` とその下の型)・`ERROR_CODES`・`DIAGNOSTIC_CODES` の名前・診断の形 (`code`・`severity`・`message`・`args`・`source`・`count`) と `args` の名前 ([`docs/diagnostics.md`](diagnostics.md) の「約束」)。診断の重大度は minor のバージョンで変えることがあります (変えたら、変更履歴に名前を書きます) |
-| Area Tree | たどる・読み書きする関数 (`walkAreaTree`・`walkAreas`・`childrenOf`・`documentNodes`・`serializeAreaTree`・`parseAreaTree`)・`AreaTreeFormatError` と、木の主な形: `AreaTree.sheets` のシートとページの並び、領域の種類 (`type`)・位置と大きさ (`x`・`y`・`width`・`height`)・子の持ち方 (`childrenOf` でたどれる子)、`GlyphArea` の文字 (`text`)。ほかのフィールドは `AREA_TREE_SCHEMA_VERSION` で示します (下) |
+| Area Tree | たどる・読み書きする関数 (`walkAreaTree`・`walkAreas`・`childrenOf`・`serializeAreaTree`・`parseAreaTree`)・`AreaTreeFormatError` と、木の主な形: `AreaTree.sheets` のシートとページの並び、領域の種類 (`type`)・位置と大きさ (`x`・`y`・`width`・`height`)・子の持ち方 (`childrenOf` でたどれる子)、`GlyphArea` の文字 (`text`)。ほかのフィールドは `AREA_TREE_SCHEMA_VERSION` で示します (下) |
 | `kumiori/node` | `createFontLoader`・`createFileResolver`・`createSystemFonts`・`defaultFontCacheDir`・`systemFontDirs`・`looksLikeFont`・`FontLoaderOptions`・`SystemFontOptions` |
 | `DEFAULT_FONTS` | 形 (`base`・`math`・`mono`・`italic`・`symbol`・`emoji`・`regional` と、`FontSpec` のフィールド)。どのフォントを使うかは変わりうる |
 | パッケージ | `exports` の 3 つの入口 (`kumiori`・`kumiori/node`・`kumiori/browser`)、ES モジュールであること、コマンドの名前 `kumiori` |
 | コマンド | 「(実験的)」の付かないオプション、終了ステータス、環境変数 (`KUMIORI_LANG`・`KUMIORI_FONT_CACHE`・`SOURCE_DATE_EPOCH`)、`--diagnostics json` の 1 行の JSON のキー、出力のファイルの名前の決め方 ([`docs/cli.md`](cli.md)) |
 | 動く Node | 下限を上げるのは、Node の保守が終わった版を外すときだけです。そのときは minor のバージョンでも出し、変更履歴に「**互換が変わる**」と書きます |
+
+### 1.0 に向けて決めたこと
+
+1.0 で安定にする前に、次の形を見直し、理由とともに約束にします。
+
+- **`warnings` と `diagnostics` の両方を持つ**: `warnings` は人が読むための文の配列で、`diagnostics` と同じ出来事を並べます。プログラムで見分けるときは `diagnostics` の `code` を使ってください (文は約束の外)。
+  `toPdf`・`toPdfStream`・`renderPageToSvg`・`renderPageToPng` などが、書き出しの間の警告を、組んだ結果の `warnings`・`diagnostics` の配列に後から足す動きも約束です (組んだ後に配列が伸びます)。
+- **既定でネットワークに出る**: ブラウザーで手軽に使えるように、既定のフォントと `http(s):` の画像・CSS を取得します。出ない組み方は [ネットワークに出ずに組む](#ネットワークに出ずに組む) にあります。
+- **`KumioriOptionError` は `TypeError` を継ぐ**: 引数の型と値の誤りを、JavaScript の決まり (`TypeError`) のとおりに `instanceof TypeError` で見分けられるようにするためで、`KumioriError` の下ではありません。
+  `code` (`api/invalid-option`) と `option` (誤ったオプションの名前) を持ち、`args`・`source` は持ちません。Kumiori のエラーをまとめて見分けるときは `isKumioriError(e)` を使ってください (`KumioriError`・`KumioriOptionError`・`KumioriRangeError` のどれでも真)。
+- **`pdfua` は組む設定 (`TypesetOptions`) に置く**: PDF/UA は、タグの付け方・字形の無い文字の描画など、組み方に効くので、組む側の設定にしています (`PdfOptions` の `pdfx`・`pdfa` は、組んだ結果を書き出すときに決めます)。
+- **互換の指定は、XSL-FO の `compat` と HTML の `style` の 2 つ**: XSL-FO は既定値の流儀 (XSL-FO 1.1 の初期値か、AH Formatter に合わせるか)、HTML は既定のスタイルと組み方を選ぶもので、選べる製品も違うので、分けたままにします。
+  AH Formatter に合わせる指定は、どちらも `ah` と書けます (`compat: 'ah'` は `compat: 'antenna'` の別名)。
+- **ライブラリーとコマンドの既定の違い**: `unreferencedCss` の既定は、ライブラリーが `'user-stylesheet'` (渡したファイルを使う)、コマンドが `'ignore'` (フォルダーの中の関わりの無い CSS を拾わない) です。渡し方の違い (ライブラリーは使うものだけを `files` で渡し、コマンドはフォルダーを読む) に合わせた既定で、1.0 でも保ちます。
+- **PDF/X の既定の版は X-3**: `pdfx: {}` は X-3 (透明をフラット化し、タグを付けない) です。X-4 は出力の ICC プロファイルが要るので既定にできません。透明を残すときは `version: 'X-4'` と `profile` を書いてください。
+- **読み直した Area Tree は調べるためのもの**: `serializeAreaTree`・`parseAreaTree` は安定ですが、読み直した木から PDF・SVG を作る公開の API はありません (フォントと画像は `resources` の SHA-256 だけを持ちます)。描画するときは、元の文書を組み直してください。
+
+1.0 で変えるものは、0.9 で非推奨の警告を出しています: 知らないオプションの名前 (0.9 は警告 `api/unknown-option`、1.0 で `KumioriOptionError`)、`createFileResolver` の `root` を省くこと (1.0 で要るものに)、変更履歴に書いた非推奨の書き方 (`api/deprecated-option`・`api/deprecated-call`)。
+また 0.9 から、警告とエラーの文の言語の既定を、実行環境のロケールで決めます (`lang` の説明)。
 
 ### 実験的なもの
 

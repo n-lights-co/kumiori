@@ -254,16 +254,15 @@ describe('typesetToPdf (ページごとに書く PDF) は、typeset + toPdf と�
     const html = `<p style="font-family: Tinos">AAA ZZZ</p><p style="break-before: page">A again, 和文も</p>`;
     await same(html, { kind: 'html', fonts: [{ name: 'color.ttf', data: color }] });
     // PDF/X-3 (灰色の字を K だけで書く・透明の警告・ページの中のリンクを書かない)。PDF/X の警告も同じ
-    const w1: string[] = [];
-    const w2: string[] = [];
     const html2 = '<p style="color: #444">PDF/X <a href="https://example.com/">link</a> <span style="opacity: 0.5">faded</span></p><p style="break-before: page">2</p>';
     const r = await typeset(html2, { loadFont, kind: 'html' });
-    const whole = await r.toPdf({ pdfx: { version: 'X-3', warnings: w1 } });
-    const pages = await typesetToPdf(html2, { loadFont, kind: 'html' }, { pdfx: { version: 'X-3', warnings: w2 } });
+    // (PDF/X の警告は、toPdf では組んだ結果の warnings・diagnostics に足す。pdfx.warnings の配列は非推奨)
+    const whole = await r.toPdf({ pdfx: { version: 'X-3' } });
+    const pages = await typesetToPdf(html2, { loadFont, kind: 'html' }, { pdfx: { version: 'X-3' } });
     expect(contents(pages.pdf)).toEqual(contents(whole));
     expect(pages.warnings).toEqual(r.warnings);
-    expect(w2).toEqual(w1);
-    expect(w1.length).toBeGreaterThan(0);
+    expect(pages.diagnostics.map((d) => d.code)).toEqual(r.diagnostics.map((d) => d.code));
+    expect(r.diagnostics.filter((d) => d.code.startsWith('pdfx/')).length).toBeGreaterThan(0);
   });
 
   it('器 (createTypesetter) の typesetToPdf も、器の typeset + toPdf と同じ。器を作るときの設定を文書ごとに渡すと、typeset と同じく警告する', async () => {

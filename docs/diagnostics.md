@@ -39,7 +39,7 @@ interface Diagnostic {
   - CSS の未対応・知らないプロパティ: 要素から分かるものは、その要素の場所。CSS の宣言から数えたものは、CSS のファイル・`<style>`・`style` 属性から、最初に書かれた所を字面で探した行と列 (コメントの中に当たることがあります)
 - `element`: 要素の手がかり (`p#intro`・`img.photo`・`fo:block#a` のように、名前と `id`、`id` が無ければ最初の `class`)
 - `sourceRef`: 組版の診断のとき、その診断の起きたボックスの Area Tree の `sourceRef` (入力の節の番号)。行の診断 (行が収まらない) は、その行を含むボックスの番号
-- `page`: PDF を書く途中の診断のとき、描画していたページの番号 (0 から)
+- `pageIndex`・`page`: PDF を書く途中の診断のとき、描画していたページの番号 (0 から。2 つは同じ値で、0 から数えるページの番号は、ほかの型と同じ `pageIndex` の名前で読むのを勧めます)
 
 同じ名前・同じ文でも、場所が違えば別の診断です (名前ごとに 200 件まで。超えた分は、上の「約束」のとおり 1 件にまとめます)。
 
@@ -67,6 +67,9 @@ interface Diagnostic {
 | 名前 | 重大度 | 意味 | args |
 |---|---|---|---|
 | `api/setup-option-ignored` | warning | `createTypesetter` の設定 (フォントまわり・`reuse`) を、文書ごとの設定に渡した (使われない) | `option` |
+| `api/unknown-option` | warning | オプションに知らない名前があった (綴りの誤りなど。無視して組む)。組む設定 (入れ子の `links`・`drawio` も) と PDF の設定 (入れ子の `viewer` も) を見る | `option` |
+| `api/deprecated-option` | warning | 非推奨のオプションの書き方を使った (いまは前と同じに動く。次の主なバージョンで受けなくなる)。メッセージに新しい書き方を書く | `option` |
+| `api/deprecated-call` | warning | 非推奨の関数の呼び方 (引数の並びなど) を使った (いまは前と同じに動く。次の主なバージョンで受けなくなる)。メッセージに新しい呼び方を書く | — |
 | `api/unknown-diagnostic-code` | warning | `diagnostics.ignore`・`--ignore-warning` に、診断の名前に無い名前を書いた (その名前は止めずに続ける) | `code` |
 | `resource/not-fetched` | info | `fetchImages`・`fetchStyles` の設定で、画像・CSS・フォントを取得しなかった | `url`・`kind` |
 | `resource/fetch-failed` | warning | CSS・フォントを取得できなかった | `url`・`kind` |
@@ -208,24 +211,29 @@ interface Diagnostic {
 - `KumioriFontError`: フォントを読めない・1 つも無い
 - `KumioriPdfError`: PDF/X・PDF/A・PDF/UA の要件に合わない・合わせられない
 - `KumioriOptionError`: オプションのエラー。前からの `TypeError` を継ぎます (`KumioriError` の下ではありません)。誤ったオプションの名前を `option` に持ちます
+- `KumioriRangeError`: 値の範囲のエラー (無いページの番号・正でない解像度・PNG の画素の上限など)。前からの `RangeError` を継ぎます (`KumioriError` の下ではありません)。オプションの値の誤りなら、誤ったオプションの名前を `option` に持ちます
 - `AreaTreeFormatError` (`parseAreaTree` のエラー) は `KumioriInputError` の下の型です
 - 止めるシグナル (`signal`) で止めたときは、Kumiori のエラーの型ではなく、`signal.reason` をそのまま投げます (理由を渡さずに `abort()` したときは `AbortError` の名前の `DOMException`。`e.name === 'AbortError'` で見分けます)。`code` は無く、`isKumioriError(e)` は偽です。`onProgress` が投げたエラーも、そのまま返します
 
 | 名前 | 型 | 意味 |
 |---|---|---|
-| `api/invalid-option` | `KumioriOptionError` | オプションの値が使えない |
+| `api/invalid-option` | `KumioriOptionError` | オプションの値が使えない (`renderPageToPng` の `dpi`・`renderPageToSvg` の `idPrefix` の値の範囲は、同じ名前の `KumioriRangeError`) |
 | `api/result-disposed` | `KumioriError` | `dispose()` で手放した組んだ結果 (`TypesetResult`) を使った (`toPdf`・`toPdfStream`・`renderPage`・`renderPageToSvg`・`renderPageToPng`。`dispose()` の前に始めて走っているものは、そのまま終わる) |
+| `api/page-out-of-range` | `KumioriRangeError` | `renderPage`・`renderPageToSvg`・`renderPageToPng` に無いページの番号を渡した (`pageIndex`・`pages`) |
+| `api/typesetter-disposed` | `KumioriError` | `dispose()` で手放したタイプセッター (`Typesetter`) で組もうとした (`typeset`・`typesetToPdf`・`typesetToPdfStream`・`measureText`・`breakLines`) |
 | `input/xml-parse` | `KumioriInputError` | XML (XSL-FO・XHTML) の解析に失敗した |
 | `input/not-xsl-fo` | `KumioriInputError` | `fo:root` が無い (XSL-FO でない) |
 | `input/not-zip` | `KumioriInputError` | zip でない・ZIP64 の zip |
 | `input/zip-entry` | `KumioriInputError` | zip の項目が読めない |
 | `input/not-epub` | `KumioriInputError` | EPUB でない・OPF が読めない |
+| `input/not-drawio-library` | `KumioriInputError` | `createDrawioStencilRegistry` に渡したファイルが、draw.io の図形ライブラリとして読めない (`file`) |
 | `area-tree/format` | `KumioriInputError` | Area Tree (JSON) の形のエラー |
 | `limit/nesting-depth` | `KumioriLimitError` | XSL-FO の要素の入れ子が深すぎる。呼び出しのスタックが尽きた (実行環境のスタックが小さく、深い入れ子を組めない。既定の上限までの入れ子は 512KB のスタックで組める。`limits.nestingDepth` を下げる) |
 | `limit/entity-expansion` | `KumioriLimitError` | XML の内部実体の展開が大きすぎる・深すぎる |
 | `limit/transform-nesting` | `KumioriLimitError` | 回転・変換した領域の入れ子が深すぎる |
 | `limit/zip-size` | `KumioriLimitError` | zip を展開した大きさが上限を超える |
 | `limit/zip-entries` | `KumioriLimitError` | zip の項目・EPUB の章の並びが多すぎる |
+| `limit/png-pixels` | `KumioriRangeError` | `renderPageToPng` の画像の画素の数が上限 (`limits.pngPixels`) を超える (`width`・`height`・`limit`) |
 | `font/load-failed` | `KumioriFontError` | 既定のフォントを読めない・取得できない |
 | `font/none-registered` | `KumioriFontError` | フォントが 1 つも登録されていない |
 | `font/broken-file` | `KumioriFontError` | フォントのファイルが壊れている (呼ぶ側で警告にすることが多い) |
