@@ -9,7 +9,7 @@
  * JLREQ §3.1.7 の注は繰返し記号「々」も行頭に置いてよい方法を挙げるが、繰返し記号は NS なので行頭禁則のままにする)。
  * JLREQ §3.1.10 の分割禁止のうち、数字と後置省略記号 (cl-13) の全角の単位記号の間は、どの調整でも改行しない。
  */
-import { EA_DATA, EA_VALUES, EP_DATA, GC_DATA, GC_VALUES, LB_DATA, LB_VALUES, VO_DATA, VO_VALUES } from './unicodeData';
+import { EA_DATA, EA_VALUES, EP_DATA, GC_DATA, GC_VALUES, GCB_DATA, GCB_VALUES, LB_DATA, LB_VALUES, VO_DATA, VO_VALUES } from './unicodeData';
 
 /** 範囲の表 (unicodeData.ts の形) を読み、字の値を引けるようにする */
 export function rangeTable(data: string, values: string[], dflt: string): (cp: number) => string {
@@ -353,10 +353,24 @@ export function lineBreakActions(cps: number[], opts: LineBreakOptions | ((i: nu
  *  - Intl.Segmenter が無い環境では、字の単位 (書記素クラスタ) の間をすべて境目にする (CSS Text 3 §5.1: 辞書で語を分けられないときの
  *    代わり。前は、境目が無く (AL のまま)、タイ語などの段落を折り返せずに、行からはみ出した)。並びを 1 つも分けない環境 (その言語の辞書が無い)
  *    は、1 語の並びと見分けられないので、境目は無い (AL のまま。これまでと同じ)
- *  - 結合文字 (SA の Mn・Mc。LB1 で CM) の前は、境目にしない (LB9)
+ *  - 結合文字 (SA の Mn・Mc。LB1 で CM) の前は、境目にしない (LB9)。UAX #29 の SpacingMark (タイ文字の SARA AM など。Lo) の前も、
+ *    字の単位の中なので境目にしない (GB9a)
  *  - 語の境目は、ICU の版 (辞書) で変わりうる。同じ文書でも、実行環境 (Node・ブラウザの版) で改行の位置が変わりうる
  * langAt は、字の位置の言語 (要素の lang)。無ければ、字の用字から決める
  */
+/**
+ * 前の字と同じ字の単位 (書記素クラスタ) に続く字か: 結合文字 (一般カテゴリ Mn・Mc) と、UAX #29 の Grapheme_Cluster_Break が Extend・ZWJ (GB9)・
+ * SpacingMark (GB9a) の字。タイ文字の SARA AM (U+0E33)・ラオ文字の AM (U+0EB3) は、一般カテゴリは Lo だが SpacingMark
+ */
+let gcbOf: ((cp: number) => string) | undefined;
+function clusterContinues(cp: number): boolean {
+  if (/^M[nc]$/.test(gcOf(cp))) return true;
+  // grapheme.ts の graphemeClusterBreak と同じ表 (grapheme.ts はこのファイルを読むので、循環しないようにここで引く)
+  gcbOf ??= rangeTable(GCB_DATA, GCB_VALUES, 'XX');
+  const g = gcbOf(cp);
+  return g === 'Extend' || g === 'ZWJ' || g === 'SpacingMark';
+}
+
 export function complexContextBreaks(cps: number[], langAt: (i: number) => string | undefined): number[] | null {
   let out: number[] | null = null;
   const n = cps.length;
@@ -370,8 +384,8 @@ export function complexContextBreaks(cps: number[], langAt: (i: number) => strin
       // 要素の lang の札で作れなければ (札が正しくない)、用字から決めた言語で
       const seg = wordSegmenter(langAt(i) || lang) ?? wordSegmenter(lang);
       if (!seg && !hasSegmenter()) {
-        // 結合文字 (Mn・Mc) の前は、字の単位の中なので分けない
-        for (let k = i + 1; k < e; k++) if (!/^M[nc]$/.test(gcOf(cps[k]))) (out ??= []).push(k);
+        // 結合文字 (Mn・Mc) と、SpacingMark (SARA AM など) の前は、字の単位の中なので分けない
+        for (let k = i + 1; k < e; k++) if (!clusterContinues(cps[k])) (out ??= []).push(k);
       } else if (seg) {
         const text = String.fromCodePoint(...cps.slice(i, e));
         let k = i;
@@ -379,7 +393,7 @@ export function complexContextBreaks(cps: number[], langAt: (i: number) => strin
         for (const { index } of seg.segment(text)) {
           // index は UTF-16 の位置。字の位置 k に直す
           while (off < index) off += cps[k++] > 0xffff ? 2 : 1;
-          if (k > i && off === index && !/^M[nc]$/.test(gcOf(cps[k]))) (out ??= []).push(k);
+          if (k > i && off === index && !clusterContinues(cps[k])) (out ??= []).push(k);
         }
       }
     }
