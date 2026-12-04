@@ -142,6 +142,7 @@ Diagnostics with the same code and text but different locations are separate dia
 | `layout/not-converged` | warning | page number references, the index or the last-page master did not converge | `what` |
 | `layout/max-pages-reached` | info | layout stopped after the first `maxPages` pages (`--max-pages`) | `maxPages` |
 | `layout/beyond-max-pages` | warning | layout stopped after the first `maxPages` pages, so page number references, the total page count, the index or bookmarks pointing beyond them could not be resolved (one per kind; references are set as `"?"`) | `maxPages`, `kind`, `count`, `ids` |
+| `layout/region-flow-missing` | error | the region of a flow into a non-body region is missing in one of the page masters of the page-sequence, so the flow was not laid out | `region` |
 | `limit/measure-nesting` | warning | boxes sized by content and multi-column containers are nested too deeply; they were laid out without measuring | — |
 | `limit/table-row-span` | warning | row spans of table cells beyond the limit were not applied | — |
 | `limit/table-columns` | warning | an HTML table has more columns (the sum of `col` and `colgroup` `span`s) than the limit (1,000), so the excess columns were dropped (one per table) | `limit` |
@@ -152,10 +153,12 @@ Diagnostics with the same code and text but different locations are separate dia
 | `pdf/svg-links-capped` | warning | too many SVG links on one page; the rest were not made into links | — |
 | `pdf/foreign-object-approximated` | warning | the content of an SVG foreignObject was drawn as approximate text only | — |
 | `pdf/form-field-failed` | warning | a form field could not be created (only its drawn frame is kept) | `field` |
+| `pdf/color-profile-unavailable` | warning | the ICC profile of an `fo:color-profile` was not found or cannot be read, so the `rgb-icc()` colors were drawn with the sRGB fallback | `src` |
 | `pdf/color-glyph-image` | error | an image of a color glyph could not be embedded in the PDF | — |
 | `pdf/color-glyph-svg` | warning | some glyphs of the SVG table cannot be made into shapes (drawn with outlines) | `font` |
 | `pdf/color-glyph-plus` | warning | the PLUS compositing of color glyphs was drawn as normal overlap | — |
 | `pdf/invalid-object-dropped` | warning | in an encrypted PDF, objects of a placed PDF image that could not be read could not be encrypted, so they were written as null | `objects` (the count) |
+| `pdf/open-action-page` | warning | the page to show when the PDF is opened (`PdfOptions.viewer.openAction` and so on) is outside the page range, so it was not written | `page` (the page number) |
 | `png/image-not-drawn` | error | `renderPageToPng` did not draw images that cannot be decoded to pixels (CMYK JPEG, interlaced PNG and so on) | `src` (for images inside SVG, the `src` of the SVG image that contains them) |
 | `png/image-limit` | error | `renderPageToPng` decoded more image pixels on one page than the limit (400 million pixels in total), so the remaining images were not drawn | `src` (for images inside SVG, the `src` of the SVG image that contains them) |
 | `png/raster-budget` | error | `renderPageToPng` took more than the limit to rasterize the page, so the remaining shapes, glyphs and images were not drawn (SVG images that could not be finished are drawn as placeholder boxes) | — |

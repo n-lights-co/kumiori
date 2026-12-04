@@ -23,11 +23,31 @@ describe('--format・--pages', () => {
     expect(() => parseArgs(['a.html', '--format', 'jpeg'])).toThrow(UsageError);
   });
 
-  it('PDF だけの指定は、SVG の出力と一緒に使えない。--pages は SVG だけ', () => {
+  it('PDF だけの指定は、SVG の出力と一緒に使えない。PDF の --pages はタグ付き PDF と一緒に使えない', () => {
     expect(() => parseArgs(['a.html', '--format', 'svg', '--pdfx', 'x1a'])).toThrow(/--pdfx/);
     expect(() => parseArgs(['a.html', '--format', 'svg', '--tagged'])).toThrow(/--tagged/);
-    expect(() => parseArgs(['a.html', '--pages', '1'])).toThrow(/--pages/);
+    expect(() => parseArgs(['a.html', '--format', 'svg', '--date', '2026-01-01'])).toThrow(/--date/);
+    expect(() => parseArgs(['a.html', '--format', 'svg', '--page-layout', 'OneColumn'])).toThrow(/--page-layout/);
+    expect(parseArgs(['a.html', '--pages', '1']).pages).toEqual([{ from: 1 }].map((r) => ({ ...r, to: 1 })));
+    expect(() => parseArgs(['a.html', '--pages', '1', '--tagged'])).toThrow(/--pages/);
+    expect(() => parseArgs(['a.html', '--pages', '1', '--pdfua'])).toThrow(/--pages/);
     expect(parseArgs(['a.html', '--format', 'svg', '--pages', '2-3']).pages).toEqual([{ from: 2, to: 3 }]);
+  });
+
+  it('AH Formatter との差の調べで足した選択肢 (--date・--font-alias・--hyphenation-exceptions・--page-layout など)', async () => {
+    const { parseCliDate, pdfPageNumbers, hyphenationWordsOf } = await import('../src/cli');
+    expect(parseArgs(['a.html', '--date', '2026-11-29']).date?.toISOString()).toBe('2026-11-29T00:00:00.000Z');
+    expect(parseCliDate('2026-11-29T12:34:56+09:00')?.toISOString()).toBe('2026-11-29T03:34:56.000Z');
+    expect(parseCliDate('2026-02-30')).toBeUndefined();
+    expect(() => parseArgs(['a.html', '--date', 'yesterday'])).toThrow(/--date/);
+    expect(parseArgs(['a.html', '--font-alias', 'MS Gothic=sans-serif', '--font-alias', 'A=B']).fontAliases).toEqual({ 'MS Gothic': 'sans-serif', A: 'B' });
+    expect(() => parseArgs(['a.html', '--font-alias', 'x'])).toThrow(/--font-alias/);
+    expect(parseArgs(['a.html', '--page-layout', 'twopageright', '--page-mode', 'UseThumbs', '--duplex', 'long-edge', '--open-page', '3']).viewer).toEqual({ pageLayout: 'TwoPageRight', pageMode: 'UseThumbs', duplex: 'DuplexFlipLongEdge', openAction: { page: 3 } });
+    expect(() => parseArgs(['a.html', '--duplex', 'both'])).toThrow(/--duplex/);
+    expect(pdfPageNumbers([{ from: 2, to: 3 }, { from: 3, to: 5 }])).toEqual([2, 3, 4, 5]);
+    expect(pdfPageNumbers([{ from: 99999 }]).length).toBe(2);
+    expect(hyphenationWordsOf(' ta-ble\npresent ')).toEqual(['ta-ble', 'present']);
+    expect(hyphenationWordsOf('<hyphenation-info><exceptions>ta-ble ba<hyphen pre="k"/>ken</exceptions><non-eol-words>x</non-eol-words></hyphenation-info>')).toEqual(['ta-ble', 'ba-ken']);
   });
 
   it('報告を標準エラーに回すかの比べ (sameStatTarget): i ノードの番号が 0 のものは同じと見なさない', () => {

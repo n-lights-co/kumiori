@@ -81,3 +81,18 @@ describe('改行の機会の調整 (全体のレビュー)', () => {
     expect(show('🇯🇵🇯🇵', { strictness: 'anywhere' })).toBe('🇯🇵|🇯🇵');
   });
 });
+
+describe('利用者が足す・外す禁則の文字 (LineBreakOptions.kinsoku。アンテナハウスの拡張 axf:append-non-starter-characters など)', () => {
+  it('足した行頭禁則の字の前・行末禁則の字の後ろでは改行せず、外した字の前・後ろでは改行してよい', () => {
+    const cjk = { cjk: true, strictness: 'strict' as const };
+    expect(show('あさい', cjk)).toBe('あ|さ|い');
+    expect(show('あさい', { ...cjk, kinsoku: { noStart: 'さ' } })).toBe('あさ|い');
+    expect(show('あさい', { ...cjk, kinsoku: { noEnd: 'さ' } })).toBe('あ|さい');
+    expect(show('あ。い', cjk)).toBe('あ。|い');
+    expect(show('あ。い', { ...cjk, kinsoku: { allowStart: '。' } })).toBe('あ|。|い');
+    expect(show('あ（い', cjk)).toBe('あ|（い');
+    expect(show('あ（い', { ...cjk, kinsoku: { allowEnd: '（' } })).toBe('あ|（|い');
+    // 外す指定は、元の種類の禁則だけを外す (行頭禁則の字の行末禁則は外さない: 「。」は行末に置いてよい字のまま)
+    expect(show('あいう', { ...cjk, kinsoku: { allowStart: 'い' } })).toBe('あ|い|う');
+  });
+});

@@ -1884,6 +1884,23 @@ shorthand(['-webkit-initial-letter'], (_p, v) => [['initial-letter', v]]);
 shorthand(['-webkit-box-decoration-break'], (_p, v) => [['box-decoration-break', v]]);
 // -webkit-background-clip (接頭辞付きの古い書き方。background-clip: text の書き方として広く使われている) は、background-clip と同じに読む
 shorthand(['-webkit-background-clip'], (_p, v) => [['background-clip', v]]);
+// アンテナハウスの拡張のうち、標準のプロパティと同じ名前に -ah- を付けたもの (製品の公開の説明 (AH Formatter のオンラインマニュアル) で
+// 「CSS (-ah-)名前」と書かれ、接頭辞を付けても付けなくても同じ働きのもの)。標準の名前と同じに読む (値は標準のプロパティの値。
+// 標準に無い値は、標準の名前と同じく読めない値として捨てて数える)。ほかの所で読む -ah- の名前 (上の -ah-border-radius や、
+// htmlPaged の AH_ALIASES のもの) と、標準に無い名前 (-ah-tab-stops など) は除く
+shorthand(
+  [
+    'background', 'background-attachment', 'background-clip', 'background-image', 'background-origin', 'background-position', 'background-repeat', 'background-size',
+    'block-size', 'inline-size', 'max-block-size', 'max-inline-size', 'min-block-size', 'min-inline-size', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end',
+    'box-decoration-break', 'box-shadow', 'box-sizing', 'break-after', 'break-before', 'break-inside',
+    'column-count', 'column-fill', 'column-gap', 'column-rule', 'column-rule-color', 'column-rule-style', 'column-rule-width', 'column-span', 'column-width', 'columns',
+    'counter-set', 'display', 'font-feature-settings', 'font-size-adjust', 'font-stretch', 'font-variant', 'hyphenate-character', 'hyphens', 'line-break', 'list-style-type',
+    'object-fit', 'object-position', 'overflow', 'text-decoration', 'text-emphasis-color', 'text-emphasis-position', 'text-emphasis-style', 'text-indent', 'text-justify',
+    'text-orientation', 'text-overflow', 'text-shadow', 'text-transform', 'text-underline-position', 'transform', 'transform-origin', 'unicode-bidi', 'vertical-align',
+    'word-break', 'word-wrap', 'writing-mode',
+  ].map((n) => `-ah-${n}`),
+  (prop, v, _g, ah) => expand(prop.slice(4), v, ah),
+);
 // アンテナハウスの拡張の -ah-text-align・-ah-text-align-last (text-align・text-align-last と同じに読む)・角の丸み
 shorthand(['-ah-text-align', '-ah-text-align-last', '-ah-border-top-left-radius', '-ah-border-top-right-radius', '-ah-border-bottom-right-radius', '-ah-border-bottom-left-radius'], (prop, v) => [[prop.slice(4), v]]);
 // アンテナハウスの拡張の飾り線 (-ah-text-decoration-line・-style・-color と、線の太さの -ah-text-line-width) は、CSS Text Decoration の

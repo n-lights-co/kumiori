@@ -184,8 +184,14 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     perspectiveDpi?: number;
     /** 広げた字の間の空きに、元の字の並び (ActualText) を書き添えるか (--spacing-actual-text・--no-spacing-actual-text。書かなければ既定 (付ける)) */
     spacingActualText?: boolean;
-    /** PDF の作成日・更新日 (環境変数 SOURCE_DATE_EPOCH。main が sourceDateEpoch で読む) */
+    /** PDF の作成日・更新日 (--date か、環境変数 SOURCE_DATE_EPOCH。main が sourceDateEpoch で読む。--date が優先) */
     date?: Date;
+    /** ハイフネーションの例外の語 (--hyphenation-exceptions <言語>=<ファイル>。TypesetOptions.hyphenationExceptions) */
+    hyphenationExceptions?: Record<string, string[]>;
+    /** フォント名の置き換え表 (--font-alias <名前>=<フォント名>。TypesetOptions.fontAliases) */
+    fontAliases?: Record<string, string>;
+    /** PDF を開いたときの設定 (--page-layout・--page-mode・--duplex・--open-page。PdfOptions.viewer) */
+    viewer?: import('./types').PdfViewerSettings;
     /** 入稿用の PDF/X の版 (--pdfx x1a|x1a:2003|x3|x4) */
     pdfx?: 'X-1a' | 'X-1a:2003' | 'X-3' | 'X-4';
     /** タグ付き PDF にするか (--tagged で true、--no-tagged で false。書かなければ既定 (付ける。PDF/X-1a・X-3 では付けない)) */
@@ -363,6 +369,30 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
         throw new UsageError(msg(`--generic-font の値 "${v}" は使えません (${GENERIC_FONT_KEYS.join('・')} のどれか=<フォント名>)`, `--generic-font cannot be "${v}" (one of ${GENERIC_FONT_KEYS.join(', ')}=<family>)`));
       out.genericFonts[m[1]] = m[2].trim();
     }
+    // フォント名の置き換え (<名前>=<フォント名>。何度でも。名前の = は最後の = の前まで)
+    else if (a === '--font-alias') {
+      const v = value(k++);
+      const m = /^(.+)=([^=]+)$/.exec(v);
+      if (!m || !m[1].trim() || !m[2].trim()) throw new UsageError(msg(`--font-alias の値 "${v}" は使えません (<文書の中のフォント名>=<代わりに使うフォント名>)`, `--font-alias cannot be "${v}" (<font name in the document>=<font name to use>)`));
+      (out.fontAliases ??= {})[m[1].trim()] = m[2].trim();
+    }
+    // ハイフネーションの例外の語 (<言語>=<ファイル>。何度でも)。ファイルは、分け目にハイフンを入れた語を空白・改行で区切ったもの
+    // (アンテナハウスの例外辞書の XML なら、exceptions の要素の中の字を読み、hyphen の要素を分け目にする)
+    else if (a === '--hyphenation-exceptions') {
+      const v = value(k++);
+      const m = /^([A-Za-z]{2,3}(?:[-_][A-Za-z0-9]+)*)=(.+)$/.exec(v);
+      if (!m) throw new UsageError(msg(`--hyphenation-exceptions の値 "${v}" は使えません (<言語>=<ファイル>。例: en=words.txt)`, `--hyphenation-exceptions cannot be "${v}" (<language>=<file>, such as en=words.txt)`));
+      const file = m[2];
+      let text: string;
+      try {
+        text = fs.readFileSync(file, 'utf8');
+      } catch (e) {
+        throw new UsageError(msg(`--hyphenation-exceptions のファイルを読めません: ${file} (${(e as Error).message})`, `cannot read the --hyphenation-exceptions file: ${file} (${(e as Error).message})`));
+      }
+      (out.optionFiles ??= []).push(path.resolve(file));
+      const list = ((out.hyphenationExceptions ??= {})[m[1]] ??= []);
+      for (const w of hyphenationWordsOf(text)) list.push(w);
+    }
     else if (a === '--print') out.print = true;
     else if (a === '--xhtml') out.xhtml = true;
     else if (a === '--fo') out.fo = true;
@@ -458,6 +488,33 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
       if (!/^\d+(\.\d+)?$/.test(v.trim()) || !(n >= 1) || !Number.isFinite(n)) throw new UsageError(msg(`--image-max-dpi の値 "${v}" は使えません (1 以上の数を、300・150.5 のように数字と小数点で書きます)`, `--image-max-dpi cannot be "${v}" (a number of 1 or more, written with digits and a decimal point, such as 300 or 150.5)`));
       out.imageMaxDpi = n;
     }
+    // PDF の作成日・更新日 (ISO 8601 の日付か日時。時差を書かなければ UTC)
+    else if (a === '--date') {
+      const v = value(k++);
+      const d = parseCliDate(v);
+      if (!d) throw new UsageError(msg(`--date の値 "${v}" は使えません (2026-11-29 か 2026-11-29T12:34:56+09:00 のような ISO 8601 の日付・日時。0〜9999 年)`, `--date cannot be "${v}" (an ISO 8601 date or date-time such as 2026-11-29 or 2026-11-29T12:34:56+09:00; years 0 to 9999)`));
+      out.date = d;
+    }
+    // PDF を開いたときの設定 (PdfOptions.viewer)
+    else if (a === '--page-layout' || a === '--page-mode') {
+      const v = value(k++);
+      const names = a === '--page-layout' ? ['SinglePage', 'OneColumn', 'TwoColumnLeft', 'TwoColumnRight', 'TwoPageLeft', 'TwoPageRight'] : ['UseNone', 'UseOutlines', 'UseThumbs', 'FullScreen', 'UseOC', 'UseAttachments'];
+      const f = names.find((x) => x.toLowerCase() === v.trim().toLowerCase());
+      if (!f) throw new UsageError(msg(`${a} の値 "${v}" は使えません (${names.join('・')})`, `${a} cannot be "${v}" (${names.join(', ')})`));
+      if (a === '--page-layout') (out.viewer ??= {}).pageLayout = f as 'SinglePage';
+      else (out.viewer ??= {}).pageMode = f as 'UseNone';
+    }
+    else if (a === '--duplex') {
+      const v = value(k++).trim().toLowerCase();
+      const d = v === 'simplex' ? 'Simplex' : v === 'long-edge' ? 'DuplexFlipLongEdge' : v === 'short-edge' ? 'DuplexFlipShortEdge' : undefined;
+      if (!d) throw new UsageError(msg(`--duplex の値 "${v}" は使えません (simplex・long-edge・short-edge)`, `--duplex cannot be "${v}" (simplex, long-edge or short-edge)`));
+      (out.viewer ??= {}).duplex = d;
+    }
+    else if (a === '--open-page') {
+      const v = value(k++);
+      if (!/^\d+$/.test(v.trim()) || parseInt(v, 10) < 1) throw new UsageError(msg(`--open-page の値 "${v}" は使えません (1 以上の整数)`, `--open-page cannot be "${v}" (an integer of 1 or more)`));
+      (out.viewer ??= {}).openAction = { page: parseInt(v, 10) };
+    }
     else if (a === '--pdfx') {
       const v = value(k++);
       const m = /^(?:pdf\/?)?x-?(1a(?::?(2001|2003))?|3|4)$/i.exec(v);
@@ -530,9 +587,11 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
   out.format ??= outExt === 'svg' ? 'svg' : outExt === 'png' ? 'png' : 'pdf';
   if (out.format !== 'pdf') {
     // PDF の規格・PDF の書き方の指定は、SVG・PNG の出力には使えない
-    const pdfOnly = [out.pdfx && '--pdfx', out.pdfa && '--pdfa', out.pdfua && '--pdfua', out.outputProfile && '--output-profile', out.outputCondition !== undefined && '--output-condition', out.tagged && '--tagged', out.imageMaxDpi && '--image-max-dpi', out.spacingActualText !== undefined && (out.spacingActualText ? '--spacing-actual-text' : '--no-spacing-actual-text'), out.lowMemory && '--low-memory', out.encrypt && '--encrypt・--user-password・--owner-password・--deny'].filter((x): x is string => !!x);
+    const pdfOnly = [out.pdfx && '--pdfx', out.pdfa && '--pdfa', out.pdfua && '--pdfua', out.outputProfile && '--output-profile', out.outputCondition !== undefined && '--output-condition', out.tagged && '--tagged', out.imageMaxDpi && '--image-max-dpi', out.spacingActualText !== undefined && (out.spacingActualText ? '--spacing-actual-text' : '--no-spacing-actual-text'), out.lowMemory && '--low-memory', out.encrypt && '--encrypt・--user-password・--owner-password・--deny', out.date && '--date', out.viewer && '--page-layout・--page-mode・--duplex・--open-page'].filter((x): x is string => !!x);
     if (pdfOnly.length) throw new UsageError(msg(`${pdfOnly.join('・')} は PDF の出力にだけ使えます (--format ${out.format} とは一緒に使えません)`, `${pdfOnly.join(', ')} can only be used for PDF output (not with --format ${out.format})`));
-  } else if (out.pages) throw new UsageError(msg('--pages は --format svg か png と一緒に使ってください (PDF は、すべてのページを書きます)', '--pages needs --format svg or png (PDF output always has all pages)'));
+  } else if (out.pages && (out.tagged || out.pdfua))
+    // PDF のページを選ぶときは、タグを付けない (構造の木が、書かないページの内容を指すことになる)
+    throw new UsageError(msg('PDF の --pages は --tagged・--pdfua と一緒に使えません (ページを選んだ PDF にはタグを付けません)', '--pages for PDF cannot be combined with --tagged or --pdfua (a PDF with chosen pages is not tagged)'));
   // OS の書体のフォルダは入力のディレクトリの外なので、外のファイルを読まない指定とは一緒に使えない (黙ってどちらかを外さない)
   if (out.systemFonts && !out.outsideFiles)
     throw new UsageError(msg('--system-fonts は --no-outside-files と一緒に使えません (OS のフォントのフォルダーは、入力のディレクトリの外です)', '--system-fonts cannot be combined with --no-outside-files (the OS font folders are outside the input directory)'));
@@ -607,6 +666,48 @@ export function pageFile(output: string, page: number, count: number, many: bool
 }
 
 /** 特色の値の JSON ファイル ({"名前": "cmyk(…)" | [c, m, y, k]}) を読む */
+/** 終わりの無い範囲 (7-) を PDF の書くページの番号にするときの、最後の番号 (組む前にはページの数が分からないので) */
+const PDF_PAGE_RANGE_MAX = 100000;
+/** --pages の範囲 → PDF に書くページの番号 (1 から。重ならず、昇順) */
+export function pdfPageNumbers(ranges: PageRange[]): number[] {
+  const set = new Set<number>();
+  for (const r of ranges) for (let p = r.from; p <= Math.min(r.to ?? PDF_PAGE_RANGE_MAX, PDF_PAGE_RANGE_MAX); p++) set.add(p);
+  return [...set].sort((a, b) => a - b);
+}
+
+/**
+ * ハイフネーションの例外の語のファイルの中身 → 語の並び。分け目にハイフンを入れた語を、空白・改行で区切って書いたもの。
+ * アンテナハウスの例外辞書の XML (hyphenation-info の中の exceptions) なら、exceptions の要素の中の字だけを読み、hyphen の要素 (空要素) を
+ * 分け目のハイフンにする (製品の公開の説明 ahf-hyp.html の例外辞書の節。綴りの変わる pre・no・post は、分け目としてだけ読む)
+ */
+export function hyphenationWordsOf(text: string): string[] {
+  let t = text;
+  if (/<\s*([\w-]+:)?exceptions\b/.test(t)) {
+    t = [...t.matchAll(/<\s*(?:[\w-]+:)?exceptions\b[^>]*>([\s\S]*?)<\s*\/\s*(?:[\w-]+:)?exceptions\s*>/g)].map((m) => m[1]).join(' ');
+    t = t.replace(/<\s*(?:[\w-]+:)?hyphen\b[^>]*\/\s*>/g, '-').replace(/<[^>]*>/g, ' ');
+    t = t.replace(/&(amp|lt|gt|quot|apos);/g, (_m, k: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[k as 'amp']!);
+  }
+  return t.split(/\s+/).filter(Boolean);
+}
+
+/**
+ * --date の値 (ISO 8601 の日付 YYYY-MM-DD か、日時 YYYY-MM-DDThh:mm(:ss)? に時差 Z・±hh:mm を付けたもの。時差を書かなければ UTC) → Date。
+ * 読めない値・0〜9999 年の外は undefined
+ */
+export function parseCliDate(v: string): Date | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}(?::?\d{2})?)?)?$/.exec(v.trim());
+  if (!m) return undefined;
+  const [, y, mo, d, h = '00', mi = '00', se = '00', tz] = m;
+  const zone = !tz || tz === 'Z' ? 'Z' : tz.length === 3 ? `${tz}:00` : tz.includes(':') ? tz : `${tz.slice(0, 3)}:${tz.slice(3)}`;
+  const date = new Date(`${y}-${mo}-${d}T${h}:${mi}:${se}${zone}`);
+  if (Number.isNaN(date.getTime())) return undefined;
+  // 日付の数が正しいか (2026-02-30 などを、繰り上げて読まない)
+  if (!tz || tz === 'Z') {
+    if (date.getUTCFullYear() !== +y || date.getUTCMonth() + 1 !== +mo || date.getUTCDate() !== +d) return undefined;
+  }
+  return date.getUTCFullYear() >= 0 && date.getUTCFullYear() <= 9999 ? date : undefined;
+}
+
 function readSpotColors(file: string): Record<string, [number, number, number, number]> {
   let raw: unknown;
   try {
@@ -881,6 +982,8 @@ async function convert(input: string, output: string, args: Args, text: string) 
     fetchTimeoutMs: FETCH_TIMEOUT_MS,
     drawio: drawioOptions(args),
     ...(args.plugins.length ? { plugins: await loadPlugins(args) } : {}),
+    ...(args.hyphenationExceptions ? { hyphenationExceptions: args.hyphenationExceptions } : {}),
+    ...(args.fontAliases ? { fontAliases: args.fontAliases } : {}),
     // PDF の圧縮は Node の zlib (ネイティブ) で行う (既定の pako より速い)
     deflate: (b) => deflateSync(b),
     // 組版が実際に引いた画像を知る内部の仕組み (resourceUse.ts)
@@ -906,6 +1009,9 @@ async function convert(input: string, output: string, args: Args, text: string) 
       : {}),
     ...(args.pdfa ? { pdfa: { version: args.pdfa, warnings: pdfxWarnings } } : {}),
     ...(args.encrypt ? { encrypt: args.encrypt } : {}),
+    ...(args.viewer ? { viewer: args.viewer } : {}),
+    // 書くページ (--pages)。終わりの無い範囲 (7-) は、組む前にはページの数が分からないので、上限 (PDF_PAGE_RANGE_MAX) までの番号にする
+    ...(args.pages ? { pages: pdfPageNumbers(args.pages) } : {}),
   };
   // PDF/X・PDF/A のほかは、出力のファイルと同じディレクトリの一時のファイルへ流して書き、書き終えたら名前を替える
   // (PDF の全体を 1 つの配列に持たない。途中で失敗・中断したら一時のファイルを消すので、書きかけの PDF を残さない)。
@@ -944,6 +1050,12 @@ async function convert(input: string, output: string, args: Args, text: string) 
       checkOutputFiles([output], input, read);
       writeOutput(output, input, r.pdf);
     }
+  }
+  // PDF の --pages: 文書に無いページを指した範囲を知らせる (PDF は、ある所だけで書いた。どれも無ければ、書く前にエラーになっている)
+  const missingPages = args.pages ? missingPageRanges(args.pages, res.pageCount) : [];
+  if (missingPages.length) {
+    const list = missingPages.map((r) => (r.to === r.from ? `${r.from}` : `${r.from}-${r.to ?? ''}`)).join(',');
+    process.stderr.write(msg(`  警告: --pages の ${list} は文書にありません (文書は ${res.pageCount} ページ)\n`, `  warning: --pages ${list} is not in the document (it has ${res.pageCount} page${res.pageCount === 1 ? '' : 's'})\n`));
   }
   // PDF を標準出力へ書くときは、報告は標準エラーへ
   const log = reportLog(output);
@@ -1599,15 +1711,15 @@ export function sourceDateEpoch(env: Record<string, string | undefined>): Date |
 
 /** 使い方 (--help と、使い方の誤りのときに出す)。日本語 */
 export const USAGE_JA = [
-  '使い方: kumiori <HTML ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <用紙>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
-  '        kumiori <FO ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
+  '使い方: kumiori <HTML ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <用紙>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--font-alias <名前>=<フォント名>]... [--hyphenation-exceptions <言語>=<ファイル>]... [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--date <日時>] [--page-layout <名前>] [--page-mode <名前>] [--duplex simplex|long-edge|short-edge] [--open-page <N>] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
+  '        kumiori <FO ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--font-alias <名前>=<フォント名>]... [--hyphenation-exceptions <言語>=<ファイル>]... [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--date <日時>] [--page-layout <名前>] [--page-mode <名前>] [--duplex simplex|long-edge|short-edge] [--open-page <N>] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
   '        kumiori a.html b.fo … -o <出力先のディレクトリ>',
   '        kumiori - -o - [--base <dir>] < 入力 > 出力.pdf',
   '        kumiori --help | --version',
   '',
   '  -o, --output <PDF>        出力の PDF (--format svg・png では SVG・PNG。入力が複数か、既にあるディレクトリか、/ で終わるときは出力先のディレクトリ (ディレクトリにするのは、標準入力のときは使えない)。- は標準出力)',
   '  --format pdf|svg|png      出力の形式 (既定 pdf。-o の拡張子が .svg・.png ならその形式。-o がディレクトリのときは拡張子を見ない)。svg・png はページごとに書く (文字はフォントのアウトライン、画像は埋め込み。複数ページの文書は、1 ページだけ選んでも <名前>-<番号>.svg。-o の拡張子と食い違う形式はエラー)',
-  '  --pages <範囲>            SVG・PNG に書くページ (1 から数える。1-3,5,7- のように , で区切る。既定はすべて)',
+  '  --pages <範囲>            書くページ (1 から数える。1-3,5,7- のように , で区切る。既定はすべて。PDF では、書かないページを指すリンク・しおりは飛び先の無いものにし、タグを付けない)',
   '  --dpi <値>                PNG の解像度 (1 インチあたりのピクセルの数。既定 96)',
   '  --max-pages <N>           先頭から N ページまで組んだら止める (長い文書のプレビュー。N より後ろを指すページ番号の参照・総ページ数は "?" で組み、警告を出す)',
   '  --style <名前>            HTML の既定のスタイル (kumiori・browser・browser-margin・ah・vivliostyle・weasyprint。既定 kumiori)',
@@ -1620,13 +1732,14 @@ export const USAGE_JA = [
   '  --no-font-cache           フォントのキャッシュを読まず、保存もしない (毎回 Google Fonts から取得する)',
   '  --font <フォントファイル> フォントを追加する (TTF・OTF・TTC・WOFF・WOFF2。可変フォントは font-weight などに合う形で組む。何度でも)',
   '  --generic-font <総称>=<フォント名>  総称ファミリーに使うフォント (serif・sans-serif・monospace は欧文、serif-cjk・sans-serif-cjk は和文。何度でも)',
+  '  --font-alias <名前>=<フォント名>  文書の font-family の名前を、代わりのフォント名 (渡したフォント・既定のフォント・総称) に置き換える (何度でも) [実験的]',
   '  --system-fonts            どのフォントにも字形の無い文字を、OS のフォントで組む (組んだ結果が機械のフォントで変わる。--no-outside-files とは一緒に使えない)',
   '  --compat spec|antenna     XSL-FO の既定値の流儀 (XSL-FO 1.1 の初期値 / アンテナハウスに合わせる。既定 spec)',
   '  --fo                      拡張子によらず XSL-FO として読む',
   '  --xhtml                   拡張子によらず XML の構文 (XHTML) で読む',
   '  --print                   トンボと塗り足し (3mm) を付ける',
   '  --spot-colors <JSON>      特色の名前と代わりの CMYK',
-  '  --image-max-dpi <dpi>     JPEG の解像度の上限',
+  '  --image-max-dpi <dpi>     ラスター画像の解像度の上限 (JPEG は JPEG に、ほかは可逆の圧縮のまま縮める)',
   '  --perspective-dpi <dpi>   透視の入る変換のボックス (perspective) を画像にする解像度 (既定 300。PNG では --dpi と大きい方) [実験的]',
   '  --pdfx x1a|x1a:2003|x3|x4 入稿用の PDF/X-1a:2001・PDF/X-1a:2003・PDF/X-3:2003・PDF/X-4 の印を付ける (RGB は CMYK にする。ページの中のリンク・注釈・フォームフィールドと、動作 (しおりの外へのリンク先など) は書かない。x1a・x3 は透明をフラット化する (一部を画像にすることがある))',
   '  --output-profile <ICC>    出力の CMYK の ICC プロファイル (PDF/X。x4 では必須で出力機器 (prtr) のもの。x1a は AtoB1 の表 (A2B1) を持つもの)',
@@ -1637,7 +1750,13 @@ export const USAGE_JA = [
   '  --no-spacing-actual-text  書き添えない (PDF から字を取り出すと、空きに空白が入ることがある) [実験的]',
   '  --pdfua                   PDF/UA-1 の印を付ける (--tagged を含む。XMP の pdfuaid・DisplayDocTitle を書き、字形の無い文字を描画しない。タイトル・言語・図と数式の代替テキスト・見出しの順の足りないものを警告に出す)',
   '  --document-lang <言語>     文書の言語 (ja・en-US など。入力に言語が無いときだけ使う)',
+  '  --hyphenation-exceptions <言語>=<ファイル>  ハイフネーションの例外の語 (分け目にハイフンを入れた語を空白・改行で区切ったファイル。アンテナハウスの例外辞書の XML も読む。何度でも) [実験的]',
   '  --pdfa 2b|3b              長期保存用の PDF/A-2b・PDF/A-3b の印を付ける (出力インテントは sRGB。ファイルを開く動作・フォームフィールドは書かない。2b は添付ファイルを埋め込まない。--pdfx と合わせるときは --output-profile が要る)',
+  '  --date <日時>             PDF の作成日・更新日 (2026-11-29・2026-11-29T12:34:56+09:00 のような ISO 8601。時差を書かなければ UTC。環境変数 SOURCE_DATE_EPOCH より優先)',
+  '  --page-layout <名前>      PDF を開いたときのページの並べ方 (SinglePage・OneColumn・TwoColumnLeft・TwoColumnRight・TwoPageLeft・TwoPageRight) [実験的]',
+  '  --page-mode <名前>        PDF を開いたときのパネル (UseNone・UseOutlines・UseThumbs・FullScreen・UseOC・UseAttachments) [実験的]',
+  '  --duplex <値>             PDF の印刷の両面の既定 (simplex・long-edge・short-edge) [実験的]',
+  '  --open-page <N>           PDF を開いたときに見せるページ (1 から数える) [実験的]',
   '  --encrypt                 PDF を暗号化する (AES-256。--user-password・--owner-password・--deny のどれかを書いても暗号化する。--pdfx・--pdfa とは使えない)',
   '  --user-password <パスワード>  開くときのパスワード (無ければパスワード無しで開けて、--deny の制限だけが付く)',
   '  --owner-password <パスワード> 権限を外して開くパスワード (無ければ乱数で、権限を外して開ける人はいない)',
@@ -1676,15 +1795,15 @@ export const USAGE_JA = [
 
 /** 使い方。英語 */
 export const USAGE_EN = [
-  'Usage: kumiori <HTML file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <size>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
-  '       kumiori <FO file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
+  'Usage: kumiori <HTML file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <size>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--font-alias <name>=<family>]... [--hyphenation-exceptions <lang>=<file>]... [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--date <date-time>] [--page-layout <name>] [--page-mode <name>] [--duplex simplex|long-edge|short-edge] [--open-page <N>] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
+  '       kumiori <FO file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--font-alias <name>=<family>]... [--hyphenation-exceptions <lang>=<file>]... [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--date <date-time>] [--page-layout <name>] [--page-mode <name>] [--duplex simplex|long-edge|short-edge] [--open-page <N>] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
   '       kumiori a.html b.fo … -o <output directory>',
   '       kumiori - -o - [--base <dir>] < input > output.pdf',
   '       kumiori --help | --version',
   '',
   '  -o, --output <PDF>        output PDF (SVG or PNG with --format svg or png; the output directory when there are several inputs, when it is an existing directory or when it ends with / (a directory is not allowed with standard input); - is standard output)',
   '  --format pdf|svg|png      output format (default pdf; svg or png when -o ends with .svg or .png, unless -o is a directory). svg and png write each page (text as glyph outlines, images embedded; a document of several pages goes to <name>-<number>.svg, even when one page is chosen; a format that does not match the -o extension is an error)',
-  '  --pages <range>           pages to write as SVG or PNG (1-based, separated by commas such as 1-3,5,7-; default all)',
+  '  --pages <range>           pages to write (1-based, separated by commas such as 1-3,5,7-; default all; in a PDF, links and bookmarks to pages that are not written lose their destination, and the PDF is not tagged)',
   '  --dpi <value>             PNG resolution (pixels per inch; default 96)',
   '  --max-pages <N>           stop after laying out the first N pages (previewing long documents; page number references and the total page count pointing beyond them are set as "?", with a warning)',
   '  --style <name>            default style sheet for HTML (kumiori, browser, browser-margin, ah, vivliostyle, weasyprint; default kumiori)',
@@ -1697,13 +1816,14 @@ export const USAGE_EN = [
   '  --no-font-cache           do not read or write the font cache (fetch from Google Fonts every time)',
   '  --font <font file>        add a font (TTF, OTF, TTC, WOFF, WOFF2; a variable font is used at the shape matching font-weight etc.; repeatable)',
   '  --generic-font <generic>=<family>  font used for a generic family (serif, sans-serif, monospace: Latin text; serif-cjk, sans-serif-cjk: Japanese text; repeatable)',
+  '  --font-alias <name>=<family>  replace a font-family name in the document with another font name (a given font, a default font or a generic family; repeatable) [experimental]',
   '  --system-fonts            set characters no font has a glyph for in OS fonts (the result depends on the fonts of the machine; cannot be combined with --no-outside-files)',
   '  --compat spec|antenna     XSL-FO default-value convention (XSL-FO 1.1 initial values / AH Formatter compatible; default spec)',
   '  --fo                      read as XSL-FO regardless of the extension',
   '  --xhtml                   read with XML syntax (XHTML) regardless of the extension',
   '  --print                   add trim marks and 3mm bleed',
   '  --spot-colors <JSON>      spot color names and fallback CMYK',
-  '  --image-max-dpi <dpi>     resolution limit for JPEG images',
+  '  --image-max-dpi <dpi>     resolution limit for raster images (JPEG is re-encoded as JPEG, other images are downscaled losslessly)',
   '  --perspective-dpi <dpi>   resolution at which boxes with perspective transforms are drawn as images (300 by default; for PNG, the larger of this and --dpi) [experimental]',
   '  --pdfx x1a|x1a:2003|x3|x4 write PDF/X-1a:2001, PDF/X-1a:2003, PDF/X-3:2003 or PDF/X-4 markers for print submission (RGB is converted to CMYK; links, annotations and form fields on the pages and actions (such as external bookmark destinations) are not written; x1a and x3 flatten transparency, rasterizing some areas if needed)',
   '  --output-profile <ICC>    output CMYK ICC profile (PDF/X; required for x4, and must be an output device (prtr) profile; for x1a it must have an AtoB1 table (A2B1))',
@@ -1714,7 +1834,13 @@ export const USAGE_EN = [
   '  --no-spacing-actual-text  do not add it (text extracted from the PDF may then have spaces at those gaps) [experimental]',
   '  --pdfua                   write PDF/UA-1 markers (implies --tagged; writes the XMP pdfuaid and DisplayDocTitle, does not draw characters with no glyph, and warns about a missing title, language, alternate text for figures and formulas, and heading order)',
   '  --document-lang <lang>    document language (such as ja or en-US; used only when the input has none)',
+  '  --hyphenation-exceptions <lang>=<file>  hyphenation exception words (a file of words with hyphens at the break points, separated by spaces or newlines; an Antenna House exception dictionary XML is also read; repeatable) [experimental]',
   '  --pdfa 2b|3b              write PDF/A-2b or PDF/A-3b markers for long-term archiving (sRGB output intent; Launch actions and form fields are not written; 2b does not embed attachments; combining with --pdfx needs --output-profile)',
+  '  --date <date-time>        PDF creation and modification date (ISO 8601 such as 2026-11-29 or 2026-11-29T12:34:56+09:00; UTC when no offset is given; takes precedence over SOURCE_DATE_EPOCH)',
+  '  --page-layout <name>      page layout when the PDF is opened (SinglePage, OneColumn, TwoColumnLeft, TwoColumnRight, TwoPageLeft, TwoPageRight) [experimental]',
+  '  --page-mode <name>        panel shown when the PDF is opened (UseNone, UseOutlines, UseThumbs, FullScreen, UseOC, UseAttachments) [experimental]',
+  '  --duplex <value>          default duplex printing of the PDF (simplex, long-edge, short-edge) [experimental]',
+  '  --open-page <N>           page shown when the PDF is opened (1-based) [experimental]',
   '  --encrypt                 encrypt the PDF (AES-256; giving --user-password, --owner-password or --deny also encrypts; not with --pdfx or --pdfa)',
   '  --user-password <password>  password to open the PDF (without one, it opens without a password and only the --deny restrictions apply)',
   '  --owner-password <password> password to open it without the restrictions (without one, a random password: nobody can remove them)',
@@ -1914,7 +2040,7 @@ async function main() {
   }
   try {
     const date = sourceDateEpoch(process.env);
-    if (date) args.date = date;
+    if (date && !args.date) args.date = date;
   } catch (e) {
     if (!(e instanceof UsageError)) throw e;
     console.error(printable(e.message));

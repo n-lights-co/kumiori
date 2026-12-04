@@ -985,6 +985,13 @@ class CanvasPainter implements Painter {
           ctx.lineWidth = FAKE_BOLD * f.unitsPerEm;
           ctx.stroke(o.paths[i]);
         }
+        // 縁取り (GlyphArea.textStroke): 輪郭に指定の色と幅の線 (座標は書体の単位なので、幅を字の大きさの比で直す)
+        if (g.textStroke && g.textStroke.width > 0) {
+          ctx.strokeStyle = toCss(g.textStroke.color);
+          ctx.lineWidth = g.textStroke.width / k;
+          ctx.lineJoin = 'round';
+          ctx.stroke(o.paths[i]);
+        }
         ctx.restore();
       }
       if (o) {
@@ -997,6 +1004,13 @@ class CanvasPainter implements Painter {
       // 疑似太字: 字の輪郭を、字の大きさの 3% の太さでなぞる
       ctx.strokeStyle = toCss(g.color);
       ctx.lineWidth = g.fontSize * FAKE_BOLD;
+      ctx.lineJoin = 'round';
+      ctx.strokeText(g.text, 0, 0);
+    }
+    // 縁取り (GlyphArea.textStroke): 字の輪郭を、指定の色と幅でなぞる
+    if (g.textStroke && g.textStroke.width > 0) {
+      ctx.strokeStyle = toCss(g.textStroke.color);
+      ctx.lineWidth = g.textStroke.width;
       ctx.lineJoin = 'round';
       ctx.strokeText(g.text, 0, 0);
     }

@@ -1,6 +1,6 @@
 
 import { rejoin, thisCall } from './callContext';
-import { parseLanguageTag, type LanguageTagParts } from './languageTag';
+import { parseLanguageTag, primaryLanguage, type LanguageTagParts } from './languageTag';
 
 /**
  * hyphenation — 欧文の分綴の位置 (hyphen パッケージ、ISC。TeX の分綴パターン)。
@@ -231,4 +231,72 @@ export function hyphenPositions(word: string, language: string | undefined, minW
     out.push(at);
   }
   return out;
+}
+
+/**
+ * ハイフネーションの例外の語 (TypesetOptions.hyphenationExceptions と、XSL-FO の axf:hyphenation-info) を、言語ごとの表にする。
+ * 表の鍵は小文字の言語タグ、値は小文字の語 (ハイフンを除いたもの) → 分けてよい所 (その字の後ろ。0 始まりのコードポイントの位置)。
+ * 後に渡したもの (sources の後ろ) の語が、前の同じ語を上書きする。語の字の無いものと、ハイフンの続くもの・端にあるものは捨てる
+ */
+export type HyphenationExceptionTable = Map<string, Map<string, number[]>>;
+export function hyphenationExceptionTable(...sources: Array<Record<string, readonly string[]> | undefined>): HyphenationExceptionTable | undefined {
+  let out: HyphenationExceptionTable | undefined;
+  for (const src of sources) {
+    if (!src) continue;
+    for (const [lang, words] of Object.entries(src)) {
+      const key = exceptionTag(lang);
+      if (!key || !Array.isArray(words)) continue;
+      for (const raw of words) {
+        if (typeof raw !== 'string') continue;
+        const w = raw.trim();
+        if (!w || /^-|-$|--/.test(w)) continue;
+        const pos: number[] = [];
+        let n = 0;
+        for (const ch of w) {
+          if (ch === '-') pos.push(n - 1);
+          else n++;
+        }
+        const word = w.replace(/-/g, '').toLowerCase();
+        if (!word) continue;
+        out ??= new Map();
+        let m = out.get(key);
+        if (!m) out.set(key, (m = new Map()));
+        m.set(word, pos);
+      }
+    }
+  }
+  return out;
+}
+
+/** 例外の表の言語の鍵: 小文字にし、_ を - にし、初めの部分を 2 字の符号に直す (XSL-FO の language は 3 字の符号でもよい。eng → en) */
+function exceptionTag(tag: string): string {
+  const [first, ...rest] = tag.trim().toLowerCase().replace(/_/g, '-').split('-');
+  return [primaryLanguage(first), ...rest].filter(Boolean).join('-');
+}
+
+/** 例外の表を入れた分綴の関数の覚え (同じ表の中身なら、同じ関数を返す。組版の覚え (行分け・ページ) は、関数が同じときだけ当たるため) */
+const withExceptionsMemo = new Map<string, LayoutHyphenate>();
+type LayoutHyphenate = (word: string, language: string | undefined, minWordLength?: number) => number[] | undefined;
+/**
+ * 分綴の関数 base に、例外の語を先に引く段を足す。文の言語のタグ (小文字) で探し、無ければ後ろの部分タグを外しながら探す
+ * (en-GB → en。アンテナハウスの例外辞書の探し方と同じ考え)。表が無ければ base のまま
+ */
+export function withHyphenationExceptions(base: LayoutHyphenate, table: HyphenationExceptionTable | undefined): LayoutHyphenate {
+  if (!table?.size) return base;
+  const sig = JSON.stringify([...table].map(([k, m]) => [k, [...m]]));
+  const hit = withExceptionsMemo.get(sig);
+  if (hit && (hit as LayoutHyphenate & { base?: LayoutHyphenate }).base === base) return hit;
+  const fn: LayoutHyphenate & { base?: LayoutHyphenate } = (word, language, minWordLength) => {
+    const lw = word.toLowerCase();
+    for (let tag = exceptionTag(language ?? 'en'); tag; tag = tag.includes('-') ? tag.slice(0, tag.lastIndexOf('-')) : '') {
+      const found = table.get(tag)?.get(lw);
+      if (found) return found.slice();
+    }
+    return base(word, language, minWordLength);
+  };
+  fn.base = base;
+  // 覚えは小さく保つ (文書ごとに表が違う使い方で、増え続けない)
+  if (withExceptionsMemo.size >= 16) withExceptionsMemo.delete(withExceptionsMemo.keys().next().value!);
+  withExceptionsMemo.set(sig, fn);
+  return fn;
 }

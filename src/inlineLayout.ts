@@ -351,8 +351,14 @@ function canBreakAtoms(a: Atom, b: Atom): boolean {
   // (break-all が ID として扱うのは字の単位。Text 3 §5.1)。UAX #14 の機会 (LB9: 結合文字の前は改行しない) に任せる
   // keep-all でも、辞書で決めた語の境目 (タイ語など) では改行してよい (Text 3 §5.1 の word-break の keep-all: 字と字の間の機会を無くすが、
   // 辞書による改行の機会は残す)。break-all は、SA の字も ID と同じに扱う (字の単位の間で改行してよい)
-  if (wb && wb !== 'normal' && !(wb === 'keep-all' && b.lbDict) && a.kind === 'glyph' && b.kind === 'glyph' && !a.isSpace && !b.isSpace && LETTER.test(a.last) && LETTER.test(b.first) && !COMBINING.test(b.first))
-    return wb === 'break-all' && !isLineHeadProhibited(b.first, b.st.looseLineStart) && !isLineEndProhibited(a.last);
+  if (wb && wb !== 'normal' && !(wb === 'keep-all' && b.lbDict) && a.kind === 'glyph' && b.kind === 'glyph' && !a.isSpace && !b.isSpace && LETTER.test(a.last) && LETTER.test(b.first) && !COMBINING.test(b.first)) {
+    // 利用者が足す・外す禁則の文字 (st.kinsoku) も見る (lineBreak.ts の resolveClass と同じ)
+    const kb = b.st.kinsoku;
+    const ka = a.st.kinsoku;
+    const headNo = !!kb?.noStart?.includes(b.first) || (!kb?.allowStart?.includes(b.first) && isLineHeadProhibited(b.first, b.st.looseLineStart));
+    const endNo = !!ka?.noEnd?.includes(a.last) || (!ka?.allowEnd?.includes(a.last) && isLineEndProhibited(a.last));
+    return wb === 'break-all' && !headNo && !endNo;
+  }
   return b.lbBefore ?? false;
 }
 
@@ -402,7 +408,7 @@ function lineBreakOptionsOf(st: ResolvedStyle): LineBreakOptions {
   // アンテナハウス互換の HTML の line-break: auto: 小書きの仮名・長音記号・繰返し記号の前でも改行する (TextStyle.lineBreakAutoAh)
   const autoAh = lb === 'auto' && !!st.lineBreakAutoAh;
   // 斜線の後ろは、次の改行の機会まで 5 字未満なら改行しない (UAX #14 §5.1 SY の推奨。「and/or」「w/o」を分けない)
-  return { strictness, cjk: /^(ja|zh)\b/i.test(st.language ?? ''), looseLineStart: !!st.looseLineStart || autoAh, ...(autoAh ? { looseIterationMarks: true } : {}), symbolBreakMinDistance: 5 };
+  return { strictness, cjk: /^(ja|zh)\b/i.test(st.language ?? ''), looseLineStart: !!st.looseLineStart || autoAh, ...(autoAh ? { looseIterationMarks: true } : {}), ...(st.kinsoku ? { kinsoku: st.kinsoku } : {}), symbolBreakMinDistance: 5 };
 }
 
 /**
@@ -1522,6 +1528,20 @@ export function markHyphenation(atoms: Atom[], hyphenate: (word: string, lang: s
     if (word.some((a) => a.softHyphen)) {
       i = e;
       continue;
+    }
+    // 大文字の語・ハイフンでつないだ語を分けない指定 (アンテナハウスの拡張 axf:hyphenate-caps-word・axf:hyphenate-hyphenated-word。
+    // 製品の公開の説明: ハイフンは U+002D・U+2010・U+2011。小型大文字の字は元の字で見る)
+    const hl = word[0].st.hyphenLimits;
+    if (hl?.noCapsWords || hl?.noHyphenatedWords) {
+      const w = word.map(textOf).join('');
+      const first = w[0] ?? '';
+      const isUpper = (s: string) => s === s.toUpperCase() && s !== s.toLowerCase();
+      const caps = hl.noCapsWords === 'capitalized' ? isUpper(first) : hl.noCapsWords === 'all-caps' ? isUpper(w) : false;
+      const hyph = (a: Atom | undefined) => !!a && a.kind === 'glyph' && /^[-\u2010\u2011]$/.test(textOf(a));
+      if (caps || (hl.noHyphenatedWords && (hyph(atoms[i - 1]) || hyph(atoms[e])))) {
+        i = e;
+        continue;
+      }
     }
     // 字の数と位置は、分綴の規則 (hyphenPositions) と同じくコードポイントで数える (UTF-16 の長さではない)
     const cpLen = (t: string) => [...t].length;
@@ -2753,6 +2773,8 @@ export function glyphNode(
   // font-synthesis-style: none (CSS Fonts 4 §2.8.2) なら傾けない。font-synthesis-weight: none (§2.8.1) なら太らせない
   if (st.italic && !g.font.instanceOf?.slanted && !(g.font.instanceOf?.master ?? g.font).style && st.synthesizeStyle !== false) glyph.italic = true;
   if (st.fontWeight >= 600 && g.font.weight < 600 && st.synthesizeWeight !== false) glyph.fakeBold = true;
+  // 縁取り (TextStyle.textStroke): 幅が 0 より大きく、色のあるときだけ
+  if (st.textStroke && st.textStroke.width > 0) glyph.textStroke = st.textStroke;
   if (st.fontFeatures?.length && wm === 'horizontal-tb') glyph.features = st.fontFeatures;
   // 縦書き: 書体の縦書き用の字形 (vert) で描く
   else if (wm !== 'horizontal-tb' && g.vertical?.features) glyph.features = g.vertical.features;
@@ -2775,7 +2797,7 @@ function internGlyph(p: GlyphPayload): GlyphPayload {
   // パレットは、書体ごとに作るオブジェクトなので、まとめない (色つきの書体の字だけ)
   if (p.fontPalette) return p;
   // 数は文字列にしても区別が付く (違う double は違う文字列になる)
-  const key = `${p.text}\u0000${p.fontFamily}\u0000${p.fontWeight}\u0000${p.fontSize}\u0000${p.color}\u0000${p.baselineX}\u0000${p.baselineY}\u0000${p.rotation}\u0000${p.scaleX}\u0000${p.advance}\u0000${p.italic ? 1 : 0}${p.fakeBold ? 1 : 0}\u0000${p.features?.join(',') ?? '-'}`;
+  const key = `${p.text}\u0000${p.fontFamily}\u0000${p.fontWeight}\u0000${p.fontSize}\u0000${p.color}\u0000${p.baselineX}\u0000${p.baselineY}\u0000${p.rotation}\u0000${p.scaleX}\u0000${p.advance}\u0000${p.italic ? 1 : 0}${p.fakeBold ? 1 : 0}\u0000${p.features?.join(',') ?? '-'}\u0000${p.textStroke ? `${p.textStroke.width}/${p.textStroke.color}` : ''}`;
   const hit = glyphPool.get(key);
   if (hit) return hit;
   if (glyphPool.size >= GLYPH_POOL_MAX) glyphPool.clear();

@@ -142,6 +142,7 @@ interface Diagnostic {
 | `layout/not-converged` | warning | ページ番号の参照・索引・最終ページのマスターが収束しなかった | `what` |
 | `layout/max-pages-reached` | info | 先頭から `maxPages` ページまで組んで止めた (`--max-pages`) | `maxPages` |
 | `layout/beyond-max-pages` | warning | 先頭から `maxPages` ページで止めたので、それより後ろを指すページ番号の参照・総ページ数・索引・しおりが決まらなかった (種類ごとに 1 件。参照は `"?"` で組む) | `maxPages`・`kind`・`count`・`ids` |
+| `layout/region-flow-missing` | error | 本文でない領域へ流す流れの領域が、page-sequence の使うページマスターのどれかに無いので、その流れを組まなかった | `region` |
 | `limit/measure-nesting` | warning | 幅を中身で決めるボックス・段組の入れ子が深すぎるので、測らずに組んだ | — |
 | `limit/table-row-span` | warning | 表の行をまたぐセルの広がりが上限を超えた分を、またがせなかった | — |
 | `limit/table-columns` | warning | HTML の表の列 (`col`・`colgroup` の `span` の合計) が上限 (1,000 列) を超えたので、超えた分の列を捨てた (表ごとに 1 件) | `limit` |
@@ -152,10 +153,12 @@ interface Diagnostic {
 | `pdf/svg-links-capped` | warning | SVG のリンクが 1 ページに多すぎるので、残りをリンクにしなかった | — |
 | `pdf/foreign-object-approximated` | warning | SVG の foreignObject の中身を、文字だけで近似して描画した | — |
 | `pdf/form-field-failed` | warning | フォームフィールドを作れなかった (枠の見た目だけを残す) | `field` |
+| `pdf/color-profile-unavailable` | warning | `fo:color-profile` の ICC プロファイルが見つからないか読めないので、`rgb-icc()` の色を代わりの sRGB で描画した | `src` |
 | `pdf/color-glyph-image` | error | 色つきの字形の画像を PDF に埋め込めなかった | — |
 | `pdf/color-glyph-svg` | warning | SVG の表の字形に、図形にできないものがある (アウトラインで描画する) | `font` |
 | `pdf/color-glyph-plus` | warning | 色つきの字形の合成 PLUS を、ふつうの重ねで描画した | — |
 | `pdf/invalid-object-dropped` | warning | 暗号化した PDF で、貼った PDF の図の読めなかったオブジェクトを暗号化できないので、空 (null) にした | `objects` (個数) |
+| `pdf/open-action-page` | warning | 開いたときのページ (`PdfOptions.viewer.openAction` など) がページの範囲の外なので、書かなかった | `page` (ページの番号) |
 | `png/image-not-drawn` | error | `renderPageToPng` で、ラスタライズできない画像 (CMYK の JPEG・インターレースの PNG など) を描画しなかった | `src` (SVG の中の画像では、その画像を含む SVG の画像の `src`) |
 | `png/image-limit` | error | `renderPageToPng` で、1 ページでラスタライズする画像のピクセルの数が上限 (合わせて 4 億ピクセル) を超えたので、残りの画像を描画しなかった | `src` (SVG の中の画像では、その画像を含む SVG の画像の `src`) |
 | `png/raster-budget` | error | `renderPageToPng` で、ページをラスタライズする計算量が上限を超えたので、残りの図形・文字・画像を描画しなかった (描画しきれない SVG の画像はプレースホルダー) | — |

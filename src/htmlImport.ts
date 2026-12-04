@@ -105,7 +105,7 @@ import { graphemeClusters } from './grapheme';
 import { AH_ALIASES, unescapeCss, compatOnlyValue, counterText, isPagedDecl, parseSpacingTrim, SPACING_TRIM_WORD, validPagedValue, mediaPageOf, printColor, type SpotColors, pageNumberFormatOf, parseContent, parseCss, resolvePageRules, parseNthKey, splitDecls, substituteRootVars, unquote, type ContentToken, type FeatureValueType, type PageRule, type PageSelect, type ParsedCss, type StyleRule } from './htmlPaged';
 import { documentModeOf, isQuirksDoc, matches, parseSelectorList, type Selector } from './cssSelector';
 import { maxOf, pushAll } from './arrayLoop';
-import { autospaceNonIdeographic, isAutospaceIdeograph, isLatinAlnum } from './jis';
+import { autospaceNonIdeographic, isAutospaceIdeograph, isLatinAlnum, kinsokuOf } from './jis';
 import { CSS_SPACE, firstLetterOf, splitCommasOutsideParens, trailingResolution, trimAroundNewlines, trimChars } from './linearText';
 import { msg } from './messages';
 import { MAX_TREE_DEPTH } from './htmlPrepare';
@@ -746,6 +746,34 @@ function textColorOf(v: string): string | undefined {
 function visibleColorOf(v: string): string | undefined {
   const col = cssColorAlpha(v);
   return col && /^#[0-9a-f]{6}00$/.test(col) ? undefined : col;
+}
+
+/**
+ * 縁取りの指定 (-webkit-text-stroke・-ah-text-stroke と、-width・-color の個別の名前。どれも継承する) → TextStyle.textStroke。
+ * 値は一括の名前 (幅と色。どちらを省いてもよい) と個別の名前で、個別の名前が勝つ。幅は <line-width> (thin・medium・thick は 1px・3px・5px。
+ * CSS Backgrounds 3 §3.3) か長さ (em は字の大きさ fsPt に対して)、色の初期値は current (字の色。Compat Standard §5.6 の currentcolor)。
+ * 幅が 0 以下か、色が透明なら null (線なし)。どれも書かれていなければ undefined
+ */
+function textStrokeOf(short: string, width: string, color: string, current: string, fsPt: number): { width: number; color: string } | null | undefined {
+  if (!short && !width && !color) return undefined;
+  const len = (t: string): number | undefined => {
+    const k = t.toLowerCase();
+    if (k === 'thin' || k === 'medium' || k === 'thick') return ({ thin: 1, medium: 3, thick: 5 } as const)[k] * 0.75;
+    const em = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))em$/i.exec(k);
+    return em ? parseFloat(em[1]) * fsPt : cssLen(k);
+  };
+  let w: number | undefined;
+  let col: string | undefined;
+  for (const t of splitTop(short, ' ').filter(Boolean)) {
+    const l = len(t);
+    if (l !== undefined) w = l;
+    else col = t;
+  }
+  if (width) w = len(width.trim()) ?? w;
+  if (color) col = color.trim();
+  const c = !col || /^currentcolor$/i.test(col) ? current : col;
+  const v = visibleColorOf(c);
+  return w !== undefined && w > 0 && v ? { width: w, color: v } : null;
 }
 
 function borderColorOf(v: string): string {
@@ -5589,6 +5617,19 @@ class HtmlImporter {
       const lss = this.inh(el, 'line-stacking-strategy', true);
       const plss = parent ? this.inh(parent, 'line-stacking-strategy', true) : '';
       if ((lss === 'font-height' || lss === 'max-height' || lss === 'line-height') && lss !== plss) s.lineStackingStrategy = lss;
+      // -ah-append-non-starter-characters など (アンテナハウスの拡張。どのスタイルでも読む。継承する): 利用者が足す・外す禁則の文字。
+      // 書いた名前だけを、祖先の値と違えば渡す (組版が名前ごとに継承する。lnode.ts)
+      const kin = kinsokuOf((k) => {
+        const v = this.inh(el, k, true);
+        return v && v !== (parent ? this.inh(parent, k, true) : '') ? v : undefined;
+      }, '');
+      if (kin) s.kinsoku = kin;
+      // 縁取り (-webkit-text-stroke・-ah-text-stroke。どのスタイルでも読む。継承する): 祖先と同じ指定なら渡さない (組版が継承する)
+      const strokeKey = (e: Element) => ['text-stroke', 'text-stroke-width', 'text-stroke-color'].map((k) => this.inh(e, k, true)).join('\u0000');
+      if (strokeKey(el) !== (parent ? strokeKey(parent) : '\u0000\u0000')) {
+        const ts = textStrokeOf(this.inh(el, 'text-stroke', true), this.inh(el, 'text-stroke-width', true), this.inh(el, 'text-stroke-color', true), c('color'), cssLen(c('font-size')) ?? 12);
+        if (ts !== undefined) s.textStroke = ts;
+      }
       // -ah-text-justify-trim (アンテナハウスの拡張。どのスタイルでも読む。継承する): 追込みで詰めてよいアキ (textJustifyTrim.ts)
       const jtv = this.inh(el, 'text-justify-trim', true);
       if (jtv && jtv !== (parent ? this.inh(parent, 'text-justify-trim', true) : '')) {

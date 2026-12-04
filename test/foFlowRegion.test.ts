@@ -48,12 +48,14 @@ describe('fo:flow の flow-name と領域の名前 (FO-25 (3))', () => {
     }
   });
 
-  it('flow-name の無い fo:flow・本文でない領域の名前の fo:flow も、本文へ流して注意に出す', () => {
+  it('flow-name の無い fo:flow は、本文へ流して注意に出す。本文でない領域の名前の fo:flow は、その領域へ流す', () => {
     const a = imp(flow(undefined, 'FIRST'));
     expect(a.text).toContain('FIRST');
     expect(a.notes).toEqual(['fo:flow に flow-name が無いので、本文の領域へ流しました']);
-    const b = imp(flow('xsl-region-before', 'FIRST'));
-    expect(b.text).toContain('FIRST');
-    expect(b.notes).toEqual(['fo:flow を本文でない領域 "xsl-region-before" へ流すことには未対応なので、本文の領域へ流しました']);
+    // 本文でない領域と名前の合う fo:flow は、その領域へ流す (§6.4.1.4。test/foFlowMap.test.ts)。本文は空
+    const b = importXslFo(`<?xml version="1.0"?><fo:root ${NS}>${pm()}<fo:page-sequence master-reference="m">${flow('xsl-region-before', 'FIRST')}</fo:page-sequence></fo:root>`, parse, { compat: 'spec' });
+    expect(JSON.stringify(b.document.sequences[0].flow.children)).not.toContain('FIRST');
+    expect(JSON.stringify(b.document.sequences[0].regionFlows)).toContain('FIRST');
+    expect(b.report.notes).toEqual([]);
   });
 });

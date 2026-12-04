@@ -109,6 +109,8 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `maxPages` | 先頭から何ページまで組むか (1 以上の整数。既定は全体。[先頭の数ページだけを組む](#先頭の数ページだけを組む-maxpages)) | `--max-pages` |
 | `explainBreaks` | (実験的) 改ページの説明を集める (`areaTree.pageBreaks`。[改ページの説明と組版の検品の報告](#改ページの説明と組版の検品の報告-explainbreaksinspect)) | `--explain-breaks` |
 | `inspect` | (実験的) 組版の検品の報告を作る (`inspection`。`true` か `{ kinds }`) | `--inspect` |
+| `hyphenationExceptions` | (実験的) ハイフネーションの例外の語。言語 (`en`・`en-GB`・`de` など) → 分け目にハイフンを入れた語の並び (`{ en: ['ta-ble', 'present'] }`。ハイフンの無い語は分けない)。大文字と小文字を区別せず、文の言語のタグから後ろの部分タグを外しながら探す。規則より先に使い、XSL-FO の `axf:hyphenation-info` の語と合わせて使う (同じ語は文書のもの) | `--hyphenation-exceptions` |
+| `fontAliases` | (実験的) フォント名の置き換え表。文書の `font-family` (CSS・XSL-FO) の名前 → 代わりに使うフォントの名前 (渡したフォント・既定のフォント・総称のファミリー)。名前は大文字・小文字・空白の違いを問わない。置き換えは 1 段だけ | `--font-alias` |
 
 ### スタイルとフォント
 
@@ -183,17 +185,19 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 
 ### PDF にする (toPdf)
 
-`result.toPdf({ title, pdfx, pdfa, imageMaxDpi, spacingActualText, date, encrypt })` (型は `PdfOptions`)。
+`result.toPdf({ title, pdfx, pdfa, imageMaxDpi, spacingActualText, date, encrypt, viewer, pages })` (型は `PdfOptions`)。
 
 | オプション | 中身 |
 | --- | --- |
 | `title` | PDF のタイトル |
 | `pdfx` | 入稿用の PDF/X の印 (下) |
 | `pdfa` | 長期保存用の PDF/A の印 (下) |
-| `imageMaxDpi` | JPEG の解像度の上限 |
+| `imageMaxDpi` | ラスター画像の解像度の上限 (dpi)。置かれる大きさに対してこれより細かい画像を縮めて符号化し直す (PDF が小さくなるときだけ)。JPEG は JPEG に、ほかのラスター画像 (PNG・GIF・TIFF・WebP・BMP など) は可逆の圧縮のまま縮める |
 | `spacingActualText` | (実験的) 広げた字の間の空き (letter-spacing・両端揃え・ルビの均等割り・和欧の間の空き・フォントや行内の箱の変わる所の空き) に、元の字の並びを置き換えの文字列 (ActualText) として書き添えるか。既定 `true`。PDF から字を取り出す側 (コピー・検索・pdftotext など) は、字の間の広さから空白を推測するので、`false` にすると、空きに空白が入ることがある。書き添えた字の並びは、ビューアーによっては 1 字ずつ選べない (まとめて選ばれる)。`false` でも、字形と字の対応のために要る ActualText (字形を並べ替える用字・右から左の文字・縦中横・分綴のハイフン) は書く。ページの見た目は変わらない。コマンドでは `--no-spacing-actual-text` |
 | `date` | PDF の作成日・更新日 (Info と XMP) と、添付ファイルの更新日に書く日時 (`Date`。秒より下は切り捨てる)。無ければ PDF を書き出す時刻。同じバージョンの Kumiori で、同じ入力・同じフォント・同じ設定と同じ `date` で組めば、同じ環境 (Node のバージョン・ブラウザー) では同じバイトの PDF になる。`deflate` を渡さないとき、画像のストリームは環境の zlib (Node の zlib・ブラウザーの `CompressionStream`) で圧縮するので、環境をまたぐと、画像のある PDF のバイトが違いうる (見た目は同じ)。どこでも同じバイトにしたいときは、`deflate` に決まった関数 (pako の `deflate` など) を渡す。正しくない `Date` と 0〜9999 年の外は `KumioriOptionError` (`option` は `'date'`)。コマンドでは環境変数 `SOURCE_DATE_EPOCH` |
 | `encrypt` | PDF を暗号化する (AES-256。パスワードと権限。[下](#pdf-を暗号化する-encrypt))。PDF/X・PDF/A とは一緒に使えない |
+| `viewer` | (実験的) PDF を開いたときの表示と印刷の設定 (`PdfViewerSettings`): `pageLayout` (ページの並べ方。`SinglePage`・`OneColumn`・`TwoColumnLeft`・`TwoColumnRight`・`TwoPageLeft`・`TwoPageRight`)・`pageMode` (パネル。`UseNone`・`UseOutlines`・`UseThumbs`・`FullScreen`・`UseOC`・`UseAttachments`)・`openAction` (開いたときのページ `{ page }` か、決まった名前の動作 `{ named: 'FirstPage' \| 'LastPage' \| 'NextPage' \| 'PrevPage' }`)・`hideToolbar`・`hideMenubar`・`hideWindowUI`・`fitWindow`・`centerWindow`・`displayDocTitle`・`duplex` (印刷の両面の既定。`Simplex`・`DuplexFlipLongEdge`・`DuplexFlipShortEdge`)。文書に書いた設定 (XSL-FO の `axf:document-info` の `pagelayout` など) に欄ごとに重ねる。PDF/X では `openAction` を書かない。範囲の外のページは書かずに警告 `pdf/open-action-page`。コマンドでは `--page-layout`・`--page-mode`・`--duplex`・`--open-page` |
+| `pages` | (実験的) PDF に書くページ (1 から数えるページの番号の並び。例: `[1, 2, 3, 7]`)。選ばないページは書かず、書かないページを指すリンク・しおりは飛び先の無いものにする。ページラベルは元のページの番号のまま。タグ付き PDF・PDF/UA とは一緒に使えない (`tagged` を指定していなければ、タグを付けずに書く)。文書のページの数を超える番号は無視し、どれも無ければエラー。コマンドでは `--pages` |
 | `signal` | PDF の書き出しを止めるシグナル (組んだときのシグナルは引き継がない。[組版を止める・進捗](#組版を止める進捗-signalonprogress)) |
 | `onProgress` | PDF の書き出しの進捗 (`phase` は `pdf`) |
 
@@ -1266,8 +1270,12 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 | `AreaTree.structure`・`AreaStructure`・`StructNode`・`ArtifactKind` | タグ付き PDF の構造の木 |
 | `TypesetOptions.explainBreaks`・`AreaTree.pageBreaks`・`PageBreakInfo`・`PageBreakRule` | 改ページの説明 ([改ページの説明と組版の検品の報告](#改ページの説明と組版の検品の報告-explainbreaksinspect)) |
 | `TypesetOptions.inspect`・`TypesetResult.inspection`・`TypesetInspection`・`TypesetIssue`・`TypesetIssueKind` | 組版の検品の報告 (同じ節) |
+| `TypesetOptions.hyphenationExceptions` | ハイフネーションの例外の語 |
+| `TypesetOptions.fontAliases` | フォント名の置き換え表 |
+| `PdfOptions.viewer`・`PdfViewerSettings` | PDF を開いたときの表示と印刷の設定 ([PDF にする](#pdf-にする-topdf)) |
+| `PdfOptions.pages` | PDF に書くページ (同じ節) |
 
-コマンドでは、`--perspective-dpi`・`--no-drawio`・`--drawio-stencils`・`--drawio-stencils-url`・`--fetch-drawio-stencils`・`--plugin`・`--plugin-option`・`--spacing-actual-text`・`--no-spacing-actual-text`・`--explain-breaks`・`--inspect` が実験的です。
+コマンドでは、`--perspective-dpi`・`--no-drawio`・`--drawio-stencils`・`--drawio-stencils-url`・`--fetch-drawio-stencils`・`--plugin`・`--plugin-option`・`--spacing-actual-text`・`--no-spacing-actual-text`・`--explain-breaks`・`--inspect`・`--font-alias`・`--hyphenation-exceptions`・`--page-layout`・`--page-mode`・`--duplex`・`--open-page` が実験的です。
 
 ### 約束の外のもの
 

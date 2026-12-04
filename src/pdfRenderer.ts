@@ -19,7 +19,7 @@ import { pageLabelRanges, type PageNumbering } from './pdfPageLabels';
 import { PdfWriter, writePdf, writtenXmpRange } from './pdfWriter';
 import { PdfEncryption, type PdfEncryptOptions } from './pdfEncrypt';
 import type { PdfOutputPort } from './pdfOutput';
-import { DOCUMENT_ID_MARK, DocumentIdStream, finishDocumentId, markPdfStandard, pdfAOf, pdfDocumentDate, pdfStandardOf, pdfText, type PdfA, type PdfAOptions, type PdfStandard, type PdfXOptions } from './pdfStandard';
+import { DOCUMENT_ID_MARK, DocumentIdStream, finishDocumentId, iccSpace, markPdfStandard, pdfAOf, pdfDocumentDate, pdfStandardOf, pdfText, type PdfA, type PdfAOptions, type PdfStandard, type PdfXOptions } from './pdfStandard';
 import { verifyPdfA } from './pdfaVerify';
 import { LINK_DESCRIPTION_MAX, PdfTagger, sameTag, type PdfTag } from './pdfTags';
 import { PDFArray, PDFBool, PDFDict, PDFHexString, PDFName, PDFNumber, PDFOperator, PDFOperatorNames as Ops, PDFRawStream, PDFRef, PDFString } from './pdfObjects';
@@ -51,7 +51,8 @@ import { verticalTreatment } from './jis';
 import { decodeBmp, decodeGif, encodePng, encodePngStored } from './pixels';
 import { rasterFilter } from './svgFilterRaster';
 import { decodeWebp } from './webp';
-import { alphaOf, parseColor, type SpotColor } from './color';
+import { alphaOf, parseColor, type IccColor, type SpotColor } from './color';
+import { iccProfileProblem } from './iccRegistry';
 import { walkAreas, type AreaNode } from './areaTree';
 import { MONO_GENERIC, SANS } from './sampleData';
 import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, type Line, type Matrix, type PaintTag, type Painter, type PathSeg, type ClipGlyph } from './paint';
@@ -62,7 +63,7 @@ import { AssetStore, type ImageAsset } from './assets';
 import { msg } from './messages';
 import { countDroppedLink, decodePath, droppedLinkWarning, judgeExternalLink, referencePath, summarizeDroppedLinks, type DroppedLinks, type LinkPolicy } from './linkPolicy';
 import { iccRgbToCmyk, type CmykConverter } from './icc';
-import { embedCmykImage, embedJpeg, embedPngChecked, embedPrepared, prepareJpeg, preparePng, prepareRgbaSync, type PdfImage, type PngEmbedOptions, type PreparedImage } from './imageEmbed';
+import { embedCmykImage, embedJpeg, embedPngChecked, embedPrepared, prepareJpeg, preparePng, prepareRgbaSync, shrinkPng, type PdfImage, type PngEmbedOptions, type PreparedImage } from './imageEmbed';
 import { PERSPECTIVE_DPI, projectedForPainter } from './pageRaster';
 import { PDF_REAL_MAX } from './pdfObjects';
 import { flushPdf, patchFontkitSubset, PdfFont, widthOfHex } from './pdfFont';
@@ -131,6 +132,12 @@ export interface PdfRenderOptions {
    * (jpeg.ts。PDF が小さくなるときだけ)。既定は指定なし (元の JPEG をそのまま埋め込む)
    */
   imageMaxDpi?: number;
+  /**
+   * 書くページ (1 から数えるページの番号。PdfOptions.pages)。無ければすべて。選ばないページは描かない。ページラベルは元のページの番号のまま
+   */
+  pages?: readonly number[];
+  /** PDF を開いたときの表示と印刷の設定 (PdfOptions.viewer。文書の info.viewer に欄ごとに重ねる) */
+  viewer?: import('./types').PdfViewerSettings;
   /** 広げた字の間の空き (字間・両端揃え・和欧の間の空き・フォントや行内の箱の変わる所) に、置き換えの文字列 (ActualText) を付けるか (PdfOptions.spacingActualText。既定 true) */
   spacingActualText?: boolean;
   /**
@@ -326,7 +333,50 @@ interface SpotPage {
   rgbOnly?: RgbOnly;
   /** 使った特色の鍵を集める所 (使い回す SVG の Form XObject を描いている間。ほかのページで置いたときに、そのページで使ったことにする) */
   used?: Set<string>;
+  /** ICC プロファイルの色 (IccColor) を ICCBased の色空間で書くための、プロファイルの読み出しと、文書で 1 つの流れの表 */
+  icc?: IccProfiles;
+  /** このページの ICCBased の色空間の資源 (プロファイルの src → 名前) */
+  iccNames?: Map<string, PDFName>;
 }
+
+/** ICC プロファイルの色の、プロファイルのバイト列の読み出しと、埋め込んだ流れ (src → 流れ。読めないものは null)。文書で 1 つ */
+interface IccProfiles {
+  bytes: (src: string) => Uint8Array | undefined;
+  streams: Map<string, { ref: PDFRef; n: number } | null>;
+  /** 読めなかったプロファイルを知らせる (src ごとに 1 度) */
+  warn: (src: string, why: string) => void;
+}
+
+/**
+ * ICC プロファイルの色 (fo:color-profile と rgb-icc()) の ICCBased の色空間 ([/ICCBased 流れ]。ISO 32000-1 §8.6.5.5) の資源の名前。
+ * プロファイルが読めないか、色の成分の数がプロファイルの色空間 (頭の 16〜19 バイト目。ICC.1:2010 §7.2.6) と合わなければ undefined (代わりの sRGB で描く)
+ */
+function iccColorSpace(c: IccColor, sp: SpotPage | undefined): PDFName | undefined {
+  const icc = sp?.icc;
+  if (!sp || !icc) return undefined;
+  let st = icc.streams.get(c.src);
+  if (st === undefined) {
+    const bytes = icc.bytes(c.src);
+    const why = !bytes ? 'missing' : iccProfileProblem(bytes) ? 'invalid' : undefined;
+    if (why) icc.warn(c.src, why);
+    const space = bytes && !why ? iccSpace(bytes) : undefined;
+    const ctx = sp.page.doc.context;
+    st = bytes && space ? { ref: ctx.register(ctx.stream(bytes, { N: space.n })), n: space.n } : null;
+    icc.streams.set(c.src, st);
+  }
+  if (!st || st.n !== c.comps.length) return undefined;
+  const names = (sp.iccNames ??= new Map());
+  let name = names.get(c.src);
+  if (!name) {
+    name = PDFName.of(`KmIcc${names.size}`);
+    spotColorSpaceDict(sp).set(name, sp.page.doc.context.obj([PDFName.of('ICCBased'), st.ref]));
+    names.set(c.src, name);
+  }
+  return name;
+}
+
+/** rendering-intent (XSL 1.1 §7.18.3) の、PDF の色の移し方の名前 (ISO 32000-1 §8.6.5.8 の Table 70) */
+const PDF_INTENTS: Record<string, string> = { perceptual: 'Perceptual', 'relative-colorimetric': 'RelativeColorimetric', saturation: 'Saturation', 'absolute-colorimetric': 'AbsoluteColorimetric' };
 
 /** ページの資源の ColorSpace の辞書 (無ければ作る)。タイリングパターンの資源にも同じ辞書を置く (模様の中でも特色の名前が解けるように) */
 function spotColorSpaceDict(sp: SpotPage): PDFDict {
@@ -504,6 +554,8 @@ interface TextRun {
   color: Color;
   css: string;
   fakeBold: boolean;
+  /** 字の輪郭に引く線 (GlyphArea.textStroke。縁取り) */
+  stroke?: { width: number; color: string };
   ops: PDFOperator[];
   seg?: TextSeg;
   vertical?: VerticalFont;
@@ -753,6 +805,10 @@ class PdfPainter implements Painter {
   /** RGB の色を CMYK にして書く (PDF/X の出力)。RGB → CMYK の変換 (ICC プロファイルの表か、rgbToCmyk) */
   set cmykOutput(v: CmykConverter | undefined) {
     this.spots.cmyk = v;
+  }
+  /** ICC プロファイルの色を ICCBased の色空間で書くための、プロファイルの表 (文書で 1 つ) */
+  set iccProfiles(v: IccProfiles | undefined) {
+    this.spots.icc = v;
   }
   /** CMYK の色を RGB に直して書く (RGB の出力意図の PDF/A)。直した数を数える所 (文書で 1 つ) */
   set rgbOnlyOutput(v: RgbOnly | undefined) {
@@ -1661,7 +1717,7 @@ class PdfPainter implements Painter {
     this.syncTag();
     if (this.fl && this.flatPaint((css, k) => this.scaledItem(this.flatItem((p) => p.fillRect(x, y, w, h, css), css), k), color, 1, (css) => this.fillRect(x, y, w, h, css))) return;
     this.flushText();
-    if (/^spot\(/i.test(color)) {
+    if (/^(?:spot|icc)\(/i.test(color)) {
       this.page.pushOperators(pushGraphicsState(), ...colorOps(color, true, this.spots), PDFOperator.of(Ops.AppendRectangle, [PDFNumber.of(x), PDFNumber.of(this.H - y - h), PDFNumber.of(w), PDFNumber.of(h)]), PDFOperator.of(Ops.FillNonZero), popGraphicsState());
       return;
     }
@@ -1843,7 +1899,8 @@ class PdfPainter implements Painter {
     const vertical = this.verticalFor(g, font, hex, rtl || placedEach);
     // 縦書きの書体の字は、OpenType の機能 (vert など。字形の番号を決めるだけ) が違っても同じ並びに続ける: 縦書きの行は、縦書き用の字形に
     // 替わる字 (かな・約物) と替わらない字 (漢字) が交じるので、分けると 1 行が細切れになる
-    const key = `${g.fontFamily}|${g.fontWeight}|${vertical ? 'V' : (g.features ?? []).join(',')}|${g.fontSize}|${g.color}|${fakeBold}`;
+    const stroke = g.textStroke && g.textStroke.width > 0 && alphaOf(g.textStroke.color) > 0 ? g.textStroke : undefined;
+    const key = `${g.fontFamily}|${g.fontWeight}|${vertical ? 'V' : (g.features ?? []).join(',')}|${g.fontSize}|${g.color}|${fakeBold}|${stroke ? `${stroke.width}/${stroke.color}` : ''}`;
     if (this.run && this.run.key !== key) {
       // 横書きの字の並びは、すぐに書き出さずに置いておく (次の字の並びの最初の字との間の空きを見てから書く。placeGlyph の joinAcross)
       if (this.chainable(this.run)) {
@@ -1852,7 +1909,7 @@ class PdfPainter implements Painter {
         this.run = undefined;
       } else this.flushText();
     }
-    if (!this.run) this.run = { key, font, size: g.fontSize, color: toPdfColor(g.color, this.spots.cmyk, this.spots.rgbOnly), css: g.color, fakeBold, ops: [], vertical };
+    if (!this.run) this.run = { key, font, size: g.fontSize, color: toPdfColor(g.color, this.spots.cmyk, this.spots.rgbOnly), css: g.color, fakeBold, ...(stroke ? { stroke } : {}), ops: [], vertical };
     const phi = (-g.rotation * Math.PI) / 180;
     const cos = Math.cos(phi);
     const sin = Math.sin(phi);
@@ -1957,7 +2014,7 @@ class PdfPainter implements Painter {
     const simple = (g: GlyphArea) =>
       g.rotation === 0 && g.color !== 'transparent' && g.glyphIds?.length === 1 && !RTL_TEXT.test(g.text) && !this.colorGlyphs?.handles(g) &&
       !g.transform && g.opacity === undefined && !g.orientation &&
-      g.fontFamily === g0.fontFamily && g.fontWeight === g0.fontWeight && g.fontSize === g0.fontSize && g.color === g0.color && !g.fakeBold === !g0.fakeBold;
+      g.fontFamily === g0.fontFamily && g.fontWeight === g0.fontWeight && g.fontSize === g0.fontSize && g.color === g0.color && !g.fakeBold === !g0.fakeBold && !g.textStroke && !g0.textStroke;
     if (!gs.every(simple)) return false;
     this.cell = { text: gs.map((g) => g.text).join(''), open: false, single: gs.length === 1 };
     try {
@@ -2023,7 +2080,7 @@ class PdfPainter implements Painter {
   private chainable(r: TextRun): boolean {
     // 描く状態 (不透明度・ノセ・疑似太字の線) をテキストの区切りの中で変えない字の並びだけ (q・Q はテキストの区切りの中に置けない。
     // ISO 32000-1 §9.4.1 の図 9)。透明を平らにする出力・縦中横などの枠の字・縦書きの書体の字も、まとめない
-    return this.spacingActualText && !r.vertical && !r.fakeBold && !this.fl && !this.cell && !this.blackOverprint && alphaOf(r.css) >= 1 && !!r.seg && !r.seg.v;
+    return this.spacingActualText && !r.vertical && !r.fakeBold && !r.stroke && !this.fl && !this.cell && !this.blackOverprint && alphaOf(r.css) >= 1 && !!r.seg && !r.seg.v;
   }
 
   /**
@@ -2038,7 +2095,7 @@ class PdfPainter implements Painter {
   private joinAcross(prev: TextRun, r: TextRun, m: number[], size: number, px: number, py: number, text: string | undefined): boolean {
     const s = prev.seg;
     const st = s?.st;
-    if (!s || !st || s.v || !s.join || !this.chainable(prev) || r.fakeBold || alphaOf(r.css) < 1) return false;
+    if (!s || !st || s.v || !s.join || !this.chainable(prev) || r.fakeBold || r.stroke || alphaOf(r.css) < 1) return false;
     // 同じ行の字だけ (表の別のセル・ルビの字は、別の行)
     if (!this.curLine || s.line !== this.curLine) return false;
     if (text === undefined || st.text === undefined || !text || /^\s/.test(text) || /\s$/.test(st.text)) return false;
@@ -2267,11 +2324,14 @@ class PdfPainter implements Painter {
     this.page.pushOperators(
       pushGraphicsState(),
       // 半透明の字の色 (#rrggbbaa。CSS の color: rgba()): その濃さで重ねる (塗りと、疑似太字の輪郭)
-      ...this.alphaOps(alphaOf(r.css), alphaOf(r.css)),
+      ...this.alphaOps(alphaOf(r.css), r.stroke ? alphaOf(r.stroke.color) : alphaOf(r.css)),
       ...this.overprintOps(r.css, r.size, 'text'),
+      // 縁取り (GlyphArea.textStroke): 塗りと輪郭のなぞり (文字の描画モード 2。ISO 32000-2 §9.3.6 の Table 104) で、輪郭に指定の幅と色の線を引く。
+      // 線は輪郭の中心に沿う (継ぎ目は丸)。疑似太字の線より優先する
+      ...(r.stroke ? [setTextRenderingMode(TextRenderingMode.FillAndOutline), setLineWidth(r.stroke.width), PDFOperator.of(Ops.SetLineJoinStyle, [PDFNumber.of(1)]), ...colorOps(r.stroke.color, false, this.spots)] : []),
       // 疑似太字: 塗りと輪郭のなぞり (文字の描画モード 2) で字を太らせる
       // 疑似太字: 塗りと輪郭。継ぎ目は丸 (Canvas の strokeText と同じ lineJoin = 'round')
-      ...(r.fakeBold ? [setTextRenderingMode(TextRenderingMode.FillAndOutline), setLineWidth(r.size * FAKE_BOLD), PDFOperator.of(Ops.SetLineJoinStyle, [PDFNumber.of(1)]), ...colorOps(r.css, false, this.spots)] : []),
+      ...(r.fakeBold && !r.stroke ? [setTextRenderingMode(TextRenderingMode.FillAndOutline), setLineWidth(r.size * FAKE_BOLD), PDFOperator.of(Ops.SetLineJoinStyle, [PDFNumber.of(1)]), ...colorOps(r.css, false, this.spots)] : []),
       beginText(),
     );
     runs.forEach((x, i) => {
@@ -2832,6 +2892,15 @@ function colorOps(css: string, fill: boolean, spots?: SpotPage): PDFOperator[] {
     const cs = spotColorSpace(pc.spot, spots);
     if (cs) return [PDFOperator.of(fill ? Ops.NonStrokingColorspace : Ops.StrokingColorspace, [cs]), PDFOperator.of(fill ? Ops.NonStrokingColorN : Ops.StrokingColorN, [PDFNumber.of(pc.spot.tint)])];
   }
+  // ICC プロファイルの色: ICCBased の色空間で成分を書き、色の移し方 (rendering-intent) があれば ri で書く (ISO 32000-1 §8.6.5.8)。
+  // RGB を CMYK にして書く出力 (PDF/X)・RGB だけで書く出力 (PDF/A) は、機器によらない色を使わず、代わりの sRGB から作った色で書く
+  if (pc.mode === 'rgb' && pc.icc && !spots?.cmyk && !spots?.rgbOnly) {
+    const cs = iccColorSpace(pc.icc, spots);
+    if (cs) {
+      const ri = PDF_INTENTS[pc.icc.intent];
+      return [...(ri ? [PDFOperator.of(Ops.SetRenderingIntent, [PDFName.of(ri)])] : []), PDFOperator.of(fill ? Ops.NonStrokingColorspace : Ops.StrokingColorspace, [cs]), PDFOperator.of(fill ? Ops.NonStrokingColorN : Ops.StrokingColorN, pc.icc.comps.map((v) => PDFNumber.of(v)))];
+    }
+  }
   const c = toPdfColor(css, spots?.cmyk, spots?.rgbOnly);
   return [fill ? setFillingColor(c) : setStrokingColor(c)];
 }
@@ -3100,7 +3169,7 @@ async function embedImages(
    * (画像の XObject は、いくつのページ・所からでも Do で描ける: ISO 32000-2 §8.8・§8.9.5)。
    * 埋め込みの結果は、渡したバイト列と形式と、文書ごとの設定 (PDF/X の色の変換、透明を平らにする出力で透明度つきの画像を埋め込まないこと)
    * だけで決まるので、同じバイト列なら同じ結果になる (埋め込まなかった透明度つきの画像は、大きさだけの結果を使い回す)。
-   * 縮めた JPEG (imageMaxDpi)・ラスタライズした画像・filter を画素で計算した画像は、そのたびに作る新しいバイト列なので、ここでは当たらない
+   * 縮めた画像 (imageMaxDpi)・ラスタライズした画像・filter を画素で計算した画像は、そのたびに作る新しいバイト列なので、ここでは当たらない
    * (参照ごとの大きさで結果が変わるものは、使い回さない)。弱い表で持つ (画像の置き場が中身を捨てたら、ここでは引き留めない)
    */
   const embeddedBytes = new WeakMap<Uint8Array, Partial<Record<'png' | 'jpg', Awaited<ReturnType<typeof embedAny>>>>>();
@@ -3318,9 +3387,11 @@ async function embedImages(
       continue;
     }
     try {
-      // 置かれる大きさに対して解像度の高すぎる JPEG は、縮めて符号化し直す (imageMaxDpi を指定したときだけ)
+      // 置かれる大きさに対して解像度の高すぎる画像は、縮めて符号化し直す (imageMaxDpi を指定したときだけ。JPEG は JPEG に、ほかのラスター画像
+      // (PNG に直したもの) は可逆の PNG に)
       const jpg = data.type === 'jpg' && opts.imageMaxDpi ? (shrinkJpeg(data.bytes, wPt, heights.get(src) ?? 0, opts.imageMaxDpi) ?? data.bytes) : data.bytes;
-      rejoin(thisCall(), await embedRaster(src, data.type === 'png' ? data.bytes : jpg, data.type === 'png' ? 'png' : 'jpg'));
+      const png = data.type === 'png' && opts.imageMaxDpi ? (rejoin(thisCall(), await shrinkPng(data.bytes, wPt, heights.get(src) ?? 0, opts.imageMaxDpi)) ?? data.bytes) : data.bytes;
+      rejoin(thisCall(), await embedRaster(src, data.type === 'png' ? png : jpg, data.type === 'png' ? 'png' : 'jpg'));
     } catch {
       // 埋め込めない JPEG (CMYK 等) は PNG に変換して再試行
       const a = opts.assets?.get(src);
@@ -3344,7 +3415,7 @@ async function embedImages(
  * 用意 (非同期) は、PDF のオブジェクトを作らない: ラスター画像 (PNG・JPEG) は、画像の流れの中身を作り (imageEmbed.ts の preparePng・prepareJpeg)、
  * SVG は、図形にして (embedImages の toVectors と同じ選択肢)、中の画像を用意し、@font-face と foreignObject を読む。
  * PDF の画像は、元の PDF を読んで検査し、写すものを確かめる (pdfImageEmbed.ts の preparePdfPlacement)。埋め込みで Form XObject に写す (commitPdfPlacement)。
- * 置く大きさ・置いた所の言語で中身が変わる画像 (imageMaxDpi で縮める JPEG・PNG に直してから入れる画像・filter を画素で計算する SVG・systemLanguage のある SVG)
+ * 置く大きさ・置いた所の言語で中身が変わる画像 (imageMaxDpi で縮めるラスター画像・PNG に直してから入れる画像・filter を画素で計算する SVG・systemLanguage のある SVG)
  * は、文書の全部の置き方を見てから用意する (prepareLate。組みながら描画するときは、その画像を初めて使うページを断り、そこから後ろを組み終えてから)。
  * 組みながら描画するときに組む前に用意するのは、文書が参照する画像だけ (使わないファイルを用意しない)。どの画像も、初めて使うページの直前で埋め込む
  * (design/pdf-writer.md の 17)
@@ -3384,7 +3455,9 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
    */
   const unpreparable = (a: ImageAsset): boolean => {
     if (a.pdfSource) return false;
-    if (a.bytes && a.mime === 'image/jpeg') return !!opts.imageMaxDpi;
+    // imageMaxDpi では、ラスター画像 (JPEG・PNG と、PNG に直して入れる GIF・TIFF・WebP・BMP など) を置く大きさに合わせて縮めるので、置き方を見てから用意する
+    if (a.bytes && opts.imageMaxDpi && /^image\//.test(a.mime ?? '') && a.mime !== 'image/svg+xml') return true;
+    if (a.bytes && a.mime === 'image/jpeg') return false;
     if (a.bytes && a.mime === 'image/png') return false;
     if (a.bytes && a.mime === 'image/svg+xml') return !xml || /systemLanguage/.test(new TextDecoder().decode(a.bytes));
     // PNG・JPEG でないラスター画像は、ブラウザーの画像を置く大きさで PNG に直してから入れる (AssetStore.forPdf)。ブラウザーの画像の無いものは入れない
@@ -3545,9 +3618,11 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
       return { kind: 'raster', raster: r };
     };
     try {
-      // 置かれる大きさに対して解像度の高すぎる JPEG は、縮めて符号化し直す (imageMaxDpi を指定したときだけ)
+      // 置かれる大きさに対して解像度の高すぎる画像は、縮めて符号化し直す (imageMaxDpi を指定したときだけ。JPEG は JPEG に、ほかのラスター画像
+      // (PNG に直したもの) は可逆の PNG に)
       const jpg = data.type === 'jpg' && opts.imageMaxDpi ? (shrinkJpeg(data.bytes, wPt, scan.heights.get(src) ?? 0, opts.imageMaxDpi) ?? data.bytes) : data.bytes;
-      return rejoin(thisCall(), await raster(data.type === 'png' ? data.bytes : jpg, data.type === 'png' ? 'png' : 'jpg'));
+      const png = data.type === 'png' && opts.imageMaxDpi ? (rejoin(thisCall(), await shrinkPng(data.bytes, wPt, scan.heights.get(src) ?? 0, opts.imageMaxDpi)) ?? data.bytes) : data.bytes;
+      return rejoin(thisCall(), await raster(data.type === 'png' ? png : jpg, data.type === 'png' ? 'png' : 'jpg'));
     } catch {
       // 埋め込めない JPEG (CMYK 等) は PNG に変換して再試行
       const r = rejoin(thisCall(), await assets?.rasterize(a, (wPt / 72) * dpi));
@@ -3866,6 +3941,11 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   if (opts.output && (std || pdfa)) throw new KumioriOptionError(msg('PDF/X・PDF/A はストリームで書き出せません (typesetToPdf を使ってください)', 'PDF/X and PDF/A cannot be written as a stream (use typesetToPdf)'), opts.pdfx ? 'pdfx' : 'pdfa');
   // 暗号化は、PDF/X・PDF/A と一緒に使えない (どちらも暗号化を禁じる。ISO 15930-1 §6.1.11・ISO 15930-7 §6.1.13 (PDF/X)・ISO 19005-2 §6.1.3 (PDF/A) の Encrypt の決まり)
   if (opts.encrypt && (std || pdfa)) throw encryptIncompatible(std ? std.label : pdfa!.label);
+  // 書くページの選び (pages): 1 以上の整数の並び。タグ付き PDF (PDF/UA) とは一緒に使えない (構造の木が、書かないページの内容を指すことになる)
+  if (opts.pages !== undefined) {
+    if (!Array.isArray(opts.pages) || !opts.pages.length || opts.pages.some((n) => !Number.isInteger(n) || n < 1)) throw new KumioriOptionError(msg('pages は、1 以上の整数 (ページの番号) の並びにしてください', 'pages must be an array of integers of 1 or more (page numbers)'), 'pages');
+    if (opts.tagged === true || opts.pdfua) throw new KumioriOptionError(msg('pages (書くページの選び) は、タグ付き PDF・PDF/UA と一緒に使えません', 'pages (choosing the pages to write) cannot be used with a tagged PDF or PDF/UA'), 'pages');
+  }
   if (opts.spacingActualText !== undefined && typeof opts.spacingActualText !== 'boolean') throw new KumioriOptionError(msg('spacingActualText は真偽値にしてください', 'spacingActualText must be a boolean'), 'spacingActualText');
   const pdf = rejoin(thisCall(), await PDFDocument.create());
   setDocumentInfo(pdf, src, opts, date);
@@ -3877,6 +3957,19 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     if (opts.warnings) opts.warnings.push(d.message);
     else console.warn(d.message);
     opts.diagnostics?.push(d);
+  };
+  // ICC プロファイルの色 (fo:color-profile と rgb-icc()) のプロファイル: 文書のファイル (AssetStore のファイル) から読み、ICCBased の色空間にする
+  const iccProfiles: IccProfiles = {
+    bytes: (s) => opts.assets?.getFile(s),
+    streams: new Map(),
+    warn: (s, why) =>
+      warn(
+        diag(
+          'pdf/color-profile-unavailable',
+          why === 'missing' ? msg(`色のプロファイル ${s} が見つからないので、代わりの sRGB の色で描きます`, `the color profile ${s} was not found, so the sRGB fallback colors are drawn`) : msg(`色のプロファイル ${s} を ICC プロファイルとして読めないので、代わりの sRGB の色で描きます`, `the color profile ${s} cannot be read as an ICC profile, so the sRGB fallback colors are drawn`),
+          { src: s },
+        ),
+      ),
   };
   // 暗号化: 鍵と暗号化の辞書を、書き始める前に作る (鍵を作る計算は、ブラウザーでは WebCrypto で非同期)。
   // 文書の ID は、暗号化した PDF は毎回違うバイト列になるので、中身のハッシュ (finishDocumentId) でなく乱数 (PdfEncryption.documentId) にする
@@ -4024,7 +4117,8 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   };
 
   // 既定で付けるタグ ('auto') は、透明を平らにする出力 (PDF/X-1a・X-3) では付けない
-  const tagsOn = opts.tagged === true || !!opts.pdfua || (opts.tagged === 'auto' && std?.transparency !== 'flatten');
+  // 既定で付けるタグ ('auto') は、透明を平らにする出力と、書くページを選んだ出力 (pages) では付けない
+  const tagsOn = opts.tagged === true || !!opts.pdfua || (opts.tagged === 'auto' && std?.transparency !== 'flatten' && !opts.pages);
   // 流して書くとき、描く前に分かる誤りは、画像を埋め込む (書き出し先へ書く) 前に投げる (書き出し先は空のまま。流さないときは、下の所で同じ誤り)
   if (streamWriter && opts.pdfua && !(tagsOn && src.structure)) throw new KumioriPdfError('pdfua/requires-tagged', msg('PDF/UA-1 には、構造ツリー (タグ付き PDF。tagged) が要ります', 'PDF/UA-1 requires a structure tree (tagged PDF; tagged)'));
   // 流して書くとき: 埋め込んだ画像を、すぐ書き出し先へ書いて除く (書体の番号は、まだ中身が無いので最後に書く)
@@ -4070,10 +4164,21 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   const numbering: PageNumbering[] = [];
   /** 組みながら描画している (src.layout の間) */
   let emitting = false;
+  /**
+   * 書くページの選び (PdfRenderOptions.pages。1 から数えるページの番号)。選ばないページは描かず、文書のページの番号 (0 から) → PDF のページの番号
+   * (0 から。書かないページは -1) を pageMap に覚えて、飛び先・しおりのページを付け直す
+   */
+  const keep = opts.pages ? new Set(opts.pages.map((n) => n - 1)) : undefined;
+  const pageMap: number[] = [];
   /** ページを 1 枚描画する (書き出し先が待たせるなら、その Promise を返す) */
   const paintPage = (sheet: SheetArea) => {
     // 止める合図 (ページを描く前に確かめる)
     checkAbort();
+    if (keep) {
+      const no = pageMap.length;
+      pageMap.push(keep.has(no) ? painters.length : -1);
+      if (!keep.has(no)) return;
+    }
     if (lazyFonts) pageFonts(sheet);
     // そのページで初めて使う画像を埋め込み、その中の文字のフォントを埋め込む
     if (plan) svgFonts(plan.commit(sheet));
@@ -4091,6 +4196,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     painter.deflate = opts.deflate;
     painter.spacingActualText = opts.spacingActualText !== false;
     if (cmykOf) painter.cmykOutput = cmykOf;
+    painter.iccProfiles = iccProfiles;
     if (std?.blackOverprint) painter.blackOverprint = std.blackOverprint;
     painter.colorGlyphs = colorGlyphs;
     // 描いているページの番号 (0 から) を、診断の場所にする
@@ -4181,10 +4287,22 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     if (painters.length) reportProgress({ phase: 'pdf', pages: painters.length, ...(src.count !== undefined ? { total: src.count } : {}) });
   }
   rejoin(thisCall(), await src.paint(paintPage));
+  // 書くページを選んで、どのページも文書に無ければ、ページの無い PDF にせずにエラー
+  if (keep && !painters.length) throw new KumioriOptionError(msg(`pages のページが文書にありません (文書は ${pageMap.length} ページ)`, `no page of pages is in the document (it has ${pageMap.length} page${pageMap.length === 1 ? '' : 's'})`), 'pages');
   // 保存 (書体の部分集合・圧縮) の前に、止める合図を確かめる
   checkAbort();
   writePageLabels(pdf, numbering);
-  const tree = src.finish();
+  const tree0 = src.finish();
+  // 選んだページだけを書いたとき: 飛び先 (id → ページ) としおりのページを、PDF のページの番号に付け直す (書かないページを指すものは、飛び先の無いものにする)
+  const remap = (n: number) => (n >= 0 && n < pageMap.length ? pageMap[n] : -1);
+  const remapMarks = (bs: BookmarkArea[]): BookmarkArea[] => bs.map((b) => ({ ...b, sheet: remap(b.sheet), ...(b.children ? { children: remapMarks(b.children) } : {}) }));
+  const tree = keep
+    ? {
+        ...tree0,
+        ...(tree0.destinations ? { destinations: Object.fromEntries(Object.entries(tree0.destinations).filter(([, v]) => remap(v) >= 0).map(([k, v]) => [k, remap(v)])) } : {}),
+        ...(tree0.bookmarks ? { bookmarks: remapMarks(tree0.bookmarks) } : {}),
+      }
+    : tree0;
   if (flatDoc) {
     // 平らにできなかった透明が残ったら、PDF/X-1a の PDF にしない
     if (flatDoc.failures.length) {
@@ -4263,6 +4381,9 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
       return j.kind !== 'uri' || j.allowed;
     }, warn, tagger, !!opts.pdfua));
   if (tree.bookmarks?.length) addOutline(pdf, tree.bookmarks, bookmarkAction);
+  // 開いたときの表示と印刷の設定 (文書の設定に、PdfOptions.viewer を欄ごとに重ねる)
+  const viewer = { ...src.info?.viewer, ...opts.viewer };
+  if (Object.keys(viewer).length) applyViewerSettings(pdf, viewer, { pageCount: pdf.getPageCount(), noActions: !!std, pdfua: !!opts.pdfua, warn });
   if (std && (droppedActions || droppedBookmarks)) {
     const ja = [droppedBookmarks && `しおりの外へのリンク先 ${droppedBookmarks} 件`, droppedActions && `動作を持つ注釈 ${droppedActions} 件`].filter(Boolean);
     const en = [droppedBookmarks && `${droppedBookmarks} external bookmark destination(s)`, droppedActions && `${droppedActions} annotation(s) with actions`].filter(Boolean);
@@ -4623,6 +4744,8 @@ class SvgShapePainter implements Painter {
     const sh: SvgShape = { ...this.base(), segs: transformSegs(ol.segs, t), fill, fillOpacity: alphaOf(g.color), strokeOpacity: alphaOf(g.color) };
     // 疑似の太字は、字の色の線を重ねる (paint.ts の FAKE_BOLD)
     if (g.fakeBold) Object.assign(sh, { stroke: fill, strokeWidth: g.fontSize * FAKE_BOLD * this.scale(), lineJoin: 1 });
+    // 縁取り (GlyphArea.textStroke): 指定の色と幅の線
+    if (g.textStroke && g.textStroke.width > 0) Object.assign(sh, { stroke: this.color(g.textStroke.color) ?? fill, strokeWidth: g.textStroke.width * this.scale(), strokeOpacity: alphaOf(g.textStroke.color), lineJoin: 1 });
     this.shapes.push(sh);
   }
   drawImage(a: ImageArea, x: number, y: number) {
@@ -5609,6 +5732,34 @@ function addOutline(pdf: PDFDocument, items: BookmarkArea[], linkAction: LinkAct
   ctx.assign(rootRef, ctx.obj({ Type: 'Outlines', First: top[0], Last: top[1], Count: top[2] }));
   pdf.catalog.set(PDFName.of('Outlines'), rootRef);
   pdf.catalog.set(PDFName.of('PageMode'), PDFName.of('UseOutlines'));
+}
+
+/**
+ * PDF を開いたときの表示と印刷の設定 (PdfViewerSettings) を、Catalog の PageLayout・PageMode・OpenAction と ViewerPreferences (ISO 32000-2 §7.7.2
+ * の Table 29・§12.2 の Table 147) に書く。PDF/X (noActions) では開いたときの動作 (OpenAction) を書かず、警告に出す (動作を許さない。ISO 15930-7 §6.6)。
+ * PDF/UA では DisplayDocTitle を false にしない (ISO 14289-1 §7.1。markPdfStandard が true にしている)。ページの番号が範囲の外の OpenAction は書かない
+ */
+function applyViewerSettings(pdf: PDFDocument, v: import('./types').PdfViewerSettings, o: { pageCount: number; noActions: boolean; pdfua: boolean; warn: (d: Diagnostic) => void }) {
+  const ctx = pdf.context;
+  if (v.pageLayout) pdf.catalog.set(PDFName.of('PageLayout'), PDFName.of(v.pageLayout));
+  if (v.pageMode) pdf.catalog.set(PDFName.of('PageMode'), PDFName.of(v.pageMode));
+  if (v.openAction) {
+    if (o.noActions) o.warn(diag('pdfx/actions-dropped', msg('PDF/X では開いたときの動作 (openAction) を書けないので、書きません', 'PDF/X does not allow an open action (openAction), so it is not written')));
+    else if ('named' in v.openAction) pdf.catalog.set(PDFName.of('OpenAction'), ctx.obj({ Type: 'Action', S: 'Named', N: v.openAction.named }));
+    else {
+      const n = Math.round(v.openAction.page);
+      if (n >= 1 && n <= o.pageCount) pdf.catalog.set(PDFName.of('OpenAction'), ctx.obj([pdf.getPages()[n - 1].ref, PDFName.of('Fit')]));
+      else o.warn(diag('pdf/open-action-page', msg(`開いたときのページ (${n}) がページの範囲 (1〜${o.pageCount}) の外なので、書きません`, `the open-action page (${n}) is outside the page range (1–${o.pageCount}), so it is not written`), { page: n }));
+    }
+  }
+  const prefs: Record<string, unknown> = {};
+  const keys = [['hideToolbar', 'HideToolbar'], ['hideMenubar', 'HideMenubar'], ['hideWindowUI', 'HideWindowUI'], ['fitWindow', 'FitWindow'], ['centerWindow', 'CenterWindow'], ['displayDocTitle', 'DisplayDocTitle']] as const;
+  for (const [k, name] of keys) if (v[k] !== undefined) prefs[name] = v[k];
+  if (o.pdfua) prefs.DisplayDocTitle = true;
+  if (v.duplex) prefs.Duplex = PDFName.of(v.duplex);
+  if (!Object.keys(prefs).length) return;
+  // 既にある ViewerPreferences は PDF/UA の DisplayDocTitle だけ (markPdfStandard)。それは上で入れたので、置き換えてよい
+  pdf.catalog.set(PDFName.of('ViewerPreferences'), ctx.obj(prefs as never));
 }
 
 /** MediaBox = Sheet 全体。TrimBox = 仕上がり、BleedBox = 塗り足し込み (PDF 座標: 左下原点) */

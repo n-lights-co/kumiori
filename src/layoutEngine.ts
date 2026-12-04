@@ -76,7 +76,7 @@ import type {
   ContentSizeKeyword,
   PercentLength,
 } from './types';
-import { TOTAL_PAGES_ID } from './types';
+import { SCALE_CITATION_KEY, TOTAL_PAGES_ID } from './types';
 import { citedPageItems, collateCitedPages, type CitedPageItem, type IndexSource } from './indexCitation';
 import type { FontManager } from './fontManager';
 import type { Measurer } from './measurer';
@@ -175,6 +175,34 @@ export interface LayoutControl {
  * onceSteps (1 段の page-sequence) と layoutColumnPass (段組の page-sequence) が受けて、そこまでのページで、その回を終える
  */
 const PAGE_LIMIT: unique symbol = Symbol('kumiori.pageLimit');
+
+/**
+ * 倍率の参照 (fo:scaling-value-citation。XSL 1.1 §6.6.15。key は SCALE_CITATION_KEY の形) の字: 参照先の画像に当てた倍率 (scale-option の向き) に
+ * intrinsic-scale-value (§7.30.9) を掛け、整数のパーセントにして、format の書式 (§7.26.1) で書く。画像の倍率を控えていなければ undefined
+ */
+function scaleCitation(key: string, format: string | undefined, ids: Map<string, IdPages>): string | undefined {
+  const [option, intrinsic, ...rest] = key.slice(SCALE_CITATION_KEY.length).split('\u0000');
+  const e = ids.get(SCALE_CITATION_KEY + rest.join('\u0000'));
+  if (!e) return undefined;
+  const [sx, sy] = e.first.split(' ').map(Number);
+  const k = (option === 'height' ? sy : sx) * Number(intrinsic);
+  return Number.isFinite(k) ? formatPageNumber(Math.round(k * 100), format ?? '1') : undefined;
+}
+
+/**
+ * 使ってよい倍率の並び (allowed-width-scale・allowed-height-scale。XSL 1.1 §7.15.1・§7.15.2) の下で、枠に収める倍率 k に代わる倍率。
+ * 並びのすべてで使ってよい値のうち、k を超えない最大の値 (§7.15.5 の「the largest scaling-factor permitted」)。any は、ほかの値で収まらない
+ * ときだけ使い (§7.15.1: any は並びの最後に見る)、k のまま。any が無く、収まる値も無ければ、使ってよい最小の値 (収まらない)
+ */
+function allowedScaleOf(k: number, lists: Array<{ values: number[]; any: boolean }>): number {
+  if (!lists.length) return k;
+  const ok = (v: number) => lists.every((l) => l.any || l.values.some((x) => Math.abs(x - v) < 1e-9));
+  const cands = [...new Set(lists.flatMap((l) => l.values))].filter(ok).sort((a, b) => a - b);
+  const fit = cands.filter((v) => v <= k + 1e-9);
+  if (fit.length) return fit[fit.length - 1];
+  if (lists.every((l) => l.any)) return k;
+  return cands[0] ?? k;
+}
 
 /** N ページで止めたときに決まらないものの種類 (診断 layout/beyond-max-pages の kind) */
 type BeyondKind = 'page-number-citation' | 'page-number-citation-last' | 'total-pages' | 'index' | 'bookmark';
@@ -1157,6 +1185,8 @@ interface Frame {
   startB: number;
   contentStartB: number;
   contentI: number;
+  /** intrusion-displace="indent" を書いたブロック (行の端のずらしで、この箱の中の行どうしの端の違いを保つ。Flow.lineRange) */
+  indentBase?: boolean;
   /** 前のページの断片で使った内容の長さの合計 (ページをまたいだ箱の height・min-height の残りを求める) */
   usedB?: number;
   /** 行グリッド (アンテナハウスの baseline-grid)。null は解除、undefined は親のものを使う */
@@ -1226,6 +1256,8 @@ interface FlowHost {
   warn(d: Diagnostic): void;
   /** page-number-citation: 参照先 id のページ番号 (文字列) */
   cite(refId: string, last?: boolean, format?: string, physical?: boolean, style?: ResolvedStyle, pageNumber?: number): string;
+  /** id のある画像に当てた倍率 (幅・高さ。1 が 100%) を控える (倍率の参照 SCALE_CITATION_KEY が引く) */
+  noteImageScale?(id: string, sx: number, sy: number): void;
   /**
    * 索引のページ番号の並び (LIndexPageCitationList) を、字と行内の箱に置き換える。索引を使う文書 (LDocument.indexEntries がある) でだけ持つ。
    * 置き換えるものが無ければ、渡した配列をそのまま返す
@@ -2615,12 +2647,26 @@ class Flow {
    * block 区間 [y0, y1) の行が使える inline 範囲。
    * 重なる float があれば、start 側は float の占有量だけ始端を進め、end 側はその分だけ終端を縮める。
    */
-  private lineRange(y0: number, y1: number, lines = true) {
+  private lineRange(y0: number, y1: number, lines = true, st?: ResolvedStyle) {
     const off = this.contentIOffset();
     let left = off;
     let right = off + this.contentI();
     let clearTo = y0;
     let intruded = false;
+    // intrusion-displace (XSL 1.1 §7.19.3): none は行をずらさない (float は中身に重なる)。indent は、その値を書いたブロック (Frame.indentBase) の
+    // 内容の端から測った食い込みだけ、行の端をずらす (中の行どうしの端の違いを保つ。line のずらしより小さくはならない)
+    const mode = lines ? st?.intrusionDisplace : undefined;
+    if (mode === 'none') return { shift: 0, width: this.contentI(), intruded, clearTo };
+    let base: { start: number; end: number } | undefined;
+    if (mode === 'indent') {
+      let j = this.stack.length - 1;
+      while (j >= 0 && !this.stack[j].indentBase) j--;
+      if (j >= 0) {
+        let o = 0;
+        for (let k = 0; k <= j; k++) o += this.stack[k].desc.m.is + this.stack[k].desc.bw.is + this.stack[k].desc.p.is;
+        base = { start: o, end: o + this.stack[j].contentI };
+      }
+    }
     for (const f of this.floats) {
       if (f.b1 <= y0 + EPS || f.b0 >= y1 - EPS) continue;
       let size = f.size;
@@ -2633,7 +2679,10 @@ class Flow {
         clearTo = Math.max(clearTo, Math.min(f.b1, f.b0 + sz.next));
       } else clearTo = Math.max(clearTo, f.b1);
       intruded = true;
-      if (f.side === 'start') left = Math.max(left, size);
+      if (base) {
+        if (f.side === 'start') left = Math.max(left, off + Math.max(0, size - base.start));
+        else right = Math.min(right, off + this.contentI() - Math.max(0, base.end - (this.rootI - size)));
+      } else if (f.side === 'start') left = Math.max(left, size);
       else right = Math.min(right, this.rootI - size);
     }
     return { shift: left - off, width: Math.max(right - left, 0), intruded, clearTo };
@@ -5232,6 +5281,13 @@ class Flow {
         else this.pendMin = Math.max(this.pendMin, r.clearTo - this.cursor);
       }
     }
+    // intrusion-displace="block" (XSL 1.1 §7.19.3): ブロックの始めに重なる食い込み (いま置いてある float) に、ブロックの端が重ならないだけ、
+    // 端をずらす (中のすべての行が、ずらした幅になる)。入りきらなくても下げない (CSS の新しいブロック整形文脈と違う)
+    else if (st.intrusionDisplace === 'block' && this.floats.length) {
+      const y0 = this.cursor + Math.max(this.pendingValue(), desc.m.bs);
+      const r = this.lineRange(y0, y0 + 1, false);
+      if (r.intruded) desc = { ...desc, m: { ...desc.m, is: Math.max(desc.m.is, r.shift), ie: Math.max(desc.m.ie, this.contentI() - r.shift - r.width) } };
+    }
     // aspect-ratio (CSS Sizing 4 §5.1): 高さが auto なら、実際の inline の大きさ (float を避けて縮めた後) から block の大きさを決める。
     // 比は box-sizing の箱どうしで、幅 / 高さ (物理)。縦書きでは inline が高さなので、block (幅) = inline × 比
     // min・max で inline の大きさが決まったら、auto の余白をその大きさで配り直す
@@ -5268,6 +5324,7 @@ class Flow {
       if (step) step.phase = '';
     }
     const frame = this.openFrame(desc, 'block', !est && !node.inlineSizing);
+    if (node.intrusionDisplace === 'indent') frame.indentBase = true;
     const PW = node.percent;
     if (PW && (PW.width || PW.maxWidth || PW.minWidth) && this.wm === 'horizontal-tb' && !this.intrinsic && !node.inlineSizing && !node.aspectRatio) frame.pctI = { P: PW, borderBox: node.boxSizing === 'border-box' };
     if (autoOk && this.wm === 'horizontal-tb') frame.autoM = { am: node.autoMargins!, free: autoFree!, parentI: outerI, boxI: desc.isizeExplicit! + desc.bpI, ...(autoRtl ? { rtl: true as const } : {}) };
@@ -6641,7 +6698,7 @@ class Flow {
       this.applyPendingBreak();
       const pv = this.pendingValue();
       const y0 = this.cursor + pv;
-      const range = this.lineRange(y0, y0 + Math.max(lineHeightOf(st), st.fontSize));
+      const range = this.lineRange(y0, y0 + Math.max(lineHeightOf(st), st.fontSize), true, st);
       if (range.intruded && range.width < st.fontSize * 2) {
         // 狭すぎて 1 字も置けない: 回り込みの下まで進める。
         // 進めても行の位置が下がらないとき (位置が数にならないなど) は、同じ float に当たり続けるので、狭いままここに組む
@@ -6987,6 +7044,22 @@ class Flow {
         h = nat.h * k;
       }
     }
+    // 使ってよい倍率 (allowed-width-scale・allowed-height-scale。XSL 1.1 §7.15.1・§7.15.2): 枠に合わせた倍率を、並びの中の、それを超えない最大の値にする
+    if (c.allowedScale && nat && nat.w > 0 && nat.h > 0 && w !== undefined && h !== undefined) {
+      const aw = c.allowedScale.width;
+      const ah = c.allowedScale.height;
+      if (c.scaling === 'non-uniform') {
+        if (aw) w = nat.w * allowedScaleOf(w / nat.w, [aw]);
+        if (ah) h = nat.h * allowedScaleOf(h / nat.h, [ah]);
+      } else {
+        // 縦横の比を保つ: 倍率は 1 つで、幅と高さの両方の並びで使ってよいもの
+        const k = allowedScaleOf(w / nat.w, [aw, ah].filter((a): a is NonNullable<typeof a> => !!a));
+        w = nat.w * k;
+        h = nat.h * k;
+      }
+    }
+    // 画像に当てた倍率を、倍率の参照 (fo:scaling-value-citation。XSL 1.1 §6.6.15) のために控える (id のある画像だけ)
+    if (c.id && nat && nat.w > 0 && nat.h > 0 && w !== undefined && h !== undefined) this.host.noteImageScale?.(c.id, w / nat.w, h / nat.h);
     const horizontal = st.wm === 'horizontal-tb';
     let node = newNode('image', st.wm, {
       isize: horizontal ? w : h!,
@@ -12672,7 +12745,7 @@ function plainGlyph(n: LNode, rot: number): boolean {
   const g = n.glyph;
   return (
     !!g && !rot && n.bg === undefined && n.src === undefined && !n.relShift && !n.bgImage && !n.bgClip && !n.clip && !n.float && !n.radius && !n.diag && !n.shadow && !n.outline && !n.fx &&
-    !(n.fxRef !== undefined && paintEffectState.on) && !n.link && !n.annot && !n.form && !g.italic && !g.fakeBold && !g.features && !g.fontPalette &&
+    !(n.fxRef !== undefined && paintEffectState.on) && !n.link && !n.annot && !n.form && !g.italic && !g.fakeBold && !g.textStroke && !g.features && !g.fontPalette &&
     !g.hyphen && g.breakSpace === undefined
   );
 }
@@ -13941,6 +14014,7 @@ export class LayoutEngine {
   /** page-number-citation の値 (前回の組版の結果から)。参照先が無ければ undefined */
   private citeValue(id: string, last?: boolean, format?: string, physical?: boolean): string | undefined {
     if (!this.citations) return '00';
+    if (id.startsWith(SCALE_CITATION_KEY)) return scaleCitation(id, format, this.citations);
     const n = this.citations.get(id);
     if (n === undefined) return undefined;
     if (physical) {
@@ -13989,7 +14063,7 @@ export class LayoutEngine {
     // 字の描き方の中身が同じか (inlineLayout.ts の internGlyph と同じ欄)
     const samePayload = (a: GlyphPayload, b: GlyphPayload) =>
       a.text === b.text && a.fontFamily === b.fontFamily && a.fontWeight === b.fontWeight && a.fontSize === b.fontSize && a.color === b.color && a.baselineX === b.baselineX && a.baselineY === b.baselineY &&
-      a.rotation === b.rotation && a.scaleX === b.scaleX && a.advance === b.advance && !a.italic === !b.italic && !a.fakeBold === !b.fakeBold && (a.features?.join(',') ?? '') === (b.features?.join(',') ?? '') && a.fontPalette === b.fontPalette;
+      a.rotation === b.rotation && a.scaleX === b.scaleX && a.advance === b.advance && !a.italic === !b.italic && !a.fakeBold === !b.fakeBold && a.textStroke?.width === b.textStroke?.width && a.textStroke?.color === b.textStroke?.color && (a.features?.join(',') ?? '') === (b.features?.join(',') ?? '') && a.fontPalette === b.fontPalette;
     const plan = new Map<string, { cps: string[]; value: string; byText: Map<string, CiteValueUse[]> }>();
     for (const [key, c] of memo.cites) {
       const found = this.citeValue(...c.args);
@@ -15409,10 +15483,23 @@ export class LayoutEngine {
       cellMeasure: new WeakMap(),
       stats: this.stats,
       inlineCbRange: (key) => this.inlineCbRange(key),
+      noteImageScale: (id, sx, sy) => {
+        const v = `${sx} ${sy}`;
+        this.idPages.set(SCALE_CITATION_KEY + id, { first: v, last: v });
+      },
       cite: (id, last, format, physical, style, pageNumber) => {
         this.citationUsed = true;
         let v: string | undefined;
-        if (!this.citations) {
+        if (id.startsWith(SCALE_CITATION_KEY)) {
+          // 画像に当てた倍率の参照 (XSL 1.1 §6.6.15): 1 回目の組版は、置き済みの画像の倍率か、まだ置いていなければ 100%
+          v = scaleCitation(id, format, this.citations ?? this.idPages);
+          if (v === undefined && this.citations) {
+            const ref = id.slice(SCALE_CITATION_KEY.length).split('\u0000').slice(2).join('\u0000');
+            this.warnings.push(diag('layout/missing-id', msg(`倍率の参照の対象 id="${ref}" の画像が見つかりません`, `the image with target id="${ref}" of a scaling value citation was not found`), { id: ref, kind: 'scaling-value-citation' }));
+            v = doc.unresolvedCitationEmpty ? '' : '?';
+          }
+          v ??= formatPageNumber(100, format ?? '1');
+        } else if (!this.citations) {
           // 1 回目の組版: 置き済みの参照先 (後ろから前への参照) はそのページ番号。まだ置いていない参照先は、いまのページ番号を仮の値にする
           // (参照先のページ番号と桁数が同じになりやすく、2 回目に字だけ差し替えて済む)
           const n = !last && !physical ? this.idPages.get(id) : undefined;
@@ -15546,7 +15633,8 @@ export class LayoutEngine {
       };
       // 1 段の page-sequence は、ページの境目を写して組み、最後のページのマスターを選び直すとき、境目から続けて組む (design/resumable-flow.md の 4.3 の 1)
       // 器の使い回しで、前の文書のこの page-sequence と、直した所の後ろの境目で揃ったら、残りのページを前の組版から繋ぐ
-      const run = sequenceMasters(seq).some((m) => (m.columns?.count ?? 1) > 1) ? undefined : this.sequenceRun(seq, docStyle, host, first, needsLast, this.spliceTarget(si, seq, first, sideDelta, pages.length, needsLast));
+      // 本文でない領域へ流す流れのある page-sequence は、ページの境目から続けて組まない (領域の流れは、本文を組んだ後に、ページの全体へ重ねる)
+      const run = sequenceMasters(seq).some((m) => (m.columns?.count ?? 1) > 1) || seq.regionFlows?.length ? undefined : this.sequenceRun(seq, docStyle, host, first, needsLast, this.spliceTarget(si, seq, first, sideDelta, pages.length, needsLast));
       // 組みながらページを渡すか (design/pdf-writer.md の 12): 組み直しの 1 回目は、1 段で最後のページのマスターの無い page-sequence だけ
       // (段組と最後のページのマスターは、組み終えるまでページが決まらない)。渡せない page-sequence の後ろは、ページの順を保つために渡さない。
       // 2 回目からの回は、1 回目に渡したページを組み直したものを手放す
@@ -15585,6 +15673,7 @@ export class LayoutEngine {
           const rs = this.stats.resume!;
           rs.uncounted = (rs.uncounted ?? 0) + n;
         }
+        if (seq.regionFlows?.length && !this.stopPass) body = this.addRegionFlows(seq, body, docStyle, host, first, li);
         flowPages = body.length;
         // 段組の page-sequence を先頭から N ページで止めた (layoutColumnPass が受けた): 白ページは足さない
         return this.stopPass ? body : this.forcePageCount(body, seq, docStyle, first, li, nextIpn);
@@ -15867,6 +15956,82 @@ export class LayoutEngine {
   }
 
   /** 本文の無いページ (白ページ)。静的コンテンツ (ヘッダー・ページ番号) は通常どおり付く */
+  /**
+   * 本文でない領域へ流す流れ (LPageSequence.regionFlows。XSL 1.1 §6.4.1.4) を組み、本文のページ (body) に重ねる。流れごとに、その領域を本文の領域にした
+   * ページマスター (余白を、領域の外までにしたもの) で、本文と同じ番号から page-sequence を組み、同じ順のページの本文の上に、領域の位置で置く。
+   * 本文より多くのページが要れば、本文の無いページを足す (足すページのマスターは、白ページでないものとして選ぶ)。流れのマーカー・id は、重ねたページのものにする
+   */
+  private addRegionFlows(seq: LPageSequence, body: PageBuild[], docStyle: ResolvedStyle, host: FlowHost, first: number, lastIndex: number | null): PageBuild[] {
+    const out = body.slice();
+    const masters = sequenceMasters(seq);
+    for (const rf of seq.regionFlows ?? []) {
+      if (!masters.every((m) => m.regions?.[rf.region])) {
+        this.warnings.push(diag('layout/region-flow-missing', msg(`領域 "${rf.region}" が、page-sequence の使うページマスターのどれかに無いので、その領域へ流す流れを組みませんでした`, `the region "${rf.region}" is missing in one of the page masters of the page-sequence; the flow into that region was not laid out`), { region: rf.region }));
+        continue;
+      }
+      // 領域を本文にしたページマスター: 余白を領域の外まで (段組・傍注・本文の回転は使わない)
+      const conv = (m: PageMaster): PageMaster => {
+        const r = m.regions![rf.region];
+        const { columns: _c, sideNotes: _s, bodyRotation: _b, ...rest } = m;
+        void _c, void _s, void _b;
+        return { ...rest, margins: { top: r.y, left: r.x, right: m.width - r.x - r.width, bottom: m.height - r.y - r.height } };
+      };
+      const syn: LPageSequence = {
+        ...seq,
+        id: undefined,
+        regionFlows: undefined,
+        writingFlip: undefined,
+        forcePageCount: 'no-force',
+        master: conv(seq.master),
+        staticContent: [],
+        flow: rf.flow,
+        ...(seq.masterAlternatives ? { masterAlternatives: seq.masterAlternatives.map((a) => ({ ...a, master: conv(a.master), staticContent: [] })) } : {}),
+        ...(seq.masterSequence ? { masterSequence: seq.masterSequence.map((it) => ({ ...it, masters: it.masters.map((a) => ({ ...a, master: conv(a.master), staticContent: [] })) })) } : {}),
+      };
+      // 領域の流れの脚注は、本文の脚注の番号の続きにしない (本文の page-sequence の最後の脚注の番号を、そのまま次へ渡す)
+      const lastFoot = this.lastFoot;
+      let built: PageBuild[];
+      try {
+        built = this.layoutSequence(syn, docStyle, host, first, lastIndex ?? body.length);
+      } finally {
+        this.lastFoot = lastFoot;
+      }
+      const map = new Map<PageBuild, PageBuild>();
+      for (let k = 0; k < built.length; k++) {
+        const sp = built[k];
+        let bp = out[k];
+        if (!bp) {
+          bp = this.regionOnlyPage(seq, docStyle, k + 1, first + k, lastIndex);
+          out.push(bp);
+        }
+        map.set(sp, bp);
+        // 領域の本文の箱を、ページの上の領域の位置に置く (ページの座標の絶対配置の箱として)
+        const r = sp.master.margins;
+        const node = newNode('block', sp.root.wm, { isize: sp.root.isize, bsize: sp.root.bsize, children: sp.root.children });
+        node.phys = { x: mm(r.left), y: mm(r.top) };
+        bp.abs.push(node, ...sp.abs);
+        if (sp.markers.length) bp.markers.push(...sp.markers);
+        if (sp.markerEnds?.length) (bp.markerEnds ??= []).push(...sp.markerEnds);
+      }
+      for (const ids of [this.idPageBuild, this.idPageBuildLast]) for (const [id, pb] of ids) { const to = map.get(pb); if (to) ids.set(id, to); }
+    }
+    return out;
+  }
+
+  /** 本文でない領域へ流す流れのために足す、本文の無いページ (白ページでないものとしてマスターを選ぶ) */
+  private regionOnlyPage(seq: LPageSequence, docStyle: ResolvedStyle, index: number, number: number, lastIndex: number | null): PageBuild {
+    const wm = resolveStyle(resolveStyle(docStyle, seq), seq.flow).wm;
+    const alt = this.selectMaster(seq, index, number, lastIndex, false, true);
+    const m = alt.master;
+    const rw = mm(m.width) - mm(m.margins.left) - mm(m.margins.right);
+    const rh = mm(m.height) - mm(m.margins.top) - mm(m.margins.bottom);
+    const brot = m.bodyRotation ?? 0;
+    const [lw, lh] = brot === 90 || brot === 270 ? [rh, rw] : [rw, rh];
+    const root = newNode('region-body', wm, { isize: wm === 'horizontal-tb' ? lw : lh, bsize: wm === 'horizontal-tb' ? lh : lw, ...(brot ? { rot: brot } : {}) });
+    this.notePage(index);
+    return { seq, number, root, abs: [], markers: [], master: m, staticContent: alt.staticContent ?? seq.staticContent ?? [] };
+  }
+
   private blankPage(seq: LPageSequence, docStyle: ResolvedStyle, index: number, number: number, lastIndex: number | null): PageBuild {
     const wm = resolveStyle(resolveStyle(docStyle, seq), seq.flow).wm;
     const alt = this.selectMaster(seq, index, number, lastIndex, true, true);
@@ -17347,6 +17512,8 @@ export class LayoutEngine {
     const W = mm(m.width);
     const H = mm(m.height);
     const bleed = mm(m.bleed);
+    // 辺ごとの塗り足し (axf:bleed-top など)。無ければ 4 辺とも bleed
+    const bs = m.bleedSides ? { top: mm(m.bleedSides.top), right: mm(m.bleedSides.right), bottom: mm(m.bleedSides.bottom), left: mm(m.bleedSides.left) } : undefined;
     const marks = m.trimMarks;
     const markMargin = marks ? mm(m.trimMarkMargin ?? DEFAULT_TRIM_MARK_MARGIN_MM) : 0;
     // 辺ごとのトンボ領域 (axf:crop-offset の上下左右が違うとき)
@@ -17412,8 +17579,13 @@ export class LayoutEngine {
       page,
       trimOrigin: { x: ex.left, y: ex.top },
       trimBox: { x: ex.left, y: ex.top, width: W, height: H },
-      bleedBox: { x: ex.left - bleed, y: ex.top - bleed, width: W + bleed * 2, height: H + bleed * 2 },
+      bleedBox: bs ? { x: ex.left - bs.left, y: ex.top - bs.top, width: W + bs.left + bs.right, height: H + bs.top + bs.bottom } : { x: ex.left - bleed, y: ex.top - bleed, width: W + bleed * 2, height: H + bleed * 2 },
       bleed,
+      ...(bs ? { bleedSides: bs } : {}),
+      ...(m.trimMarkColor ? { trimMarkColor: m.trimMarkColor } : {}),
+      ...(m.trimMarkLength !== undefined ? { trimMarkLength: mm(m.trimMarkLength) } : {}),
+      ...(m.trimMarkZeroMargin !== undefined ? { trimMarkZeroMargin: mm(m.trimMarkZeroMargin) } : {}),
+      ...(m.cropAreaVisible ? { cropAreaVisible: true } : {}),
       trimMarks: marks,
       trimMarkMargin: markMargin,
       ...(mms ? { trimMarkMargins: mms } : {}),
@@ -17424,7 +17596,7 @@ export class LayoutEngine {
       backgroundColor: m.backgroundColor,
       ...(m.backgroundImage
         ? m.backgroundImage.gradient
-          ? { backgroundImage: m.backgroundArea === 'content' ? gradientImage(m.backgroundImage, regionW, regionH) : gradientImage(m.backgroundImage, originBox?.width ?? W + bleed * 2, originBox?.height ?? H + bleed * 2) }
+          ? { backgroundImage: m.backgroundArea === 'content' ? gradientImage(m.backgroundImage, regionW, regionH) : gradientImage(m.backgroundImage, originBox?.width ?? (bs ? W + bs.left + bs.right : W + bleed * 2), originBox?.height ?? (bs ? H + bs.top + bs.bottom : H + bleed * 2)) }
           : this.sheetBackgroundImage(m.backgroundImage, originBox?.width ?? (m.backgroundArea === 'content' ? regionW : undefined), originBox?.height ?? (m.backgroundArea === 'content' ? regionH : undefined))
         : {}),
       ...(m.backgroundArea === 'content' ? { backgroundBox: { x: ex.left + rx, y: ex.top + ry, width: regionW, height: regionH } } : {}),
@@ -17442,13 +17614,15 @@ function releasePage(p: PageBuild) {
 
 /** 用紙の、仕上がりの外の幅 (塗り足しとトンボの領域。辺ごと) */
 function sheetExtents(m: PageMaster): { top: number; right: number; bottom: number; left: number } {
-  const bleed = mm(m.bleed);
+  const b = mm(m.bleed);
+  // 辺ごとの塗り足し (axf:bleed-top など)
+  const bs = m.bleedSides ? { top: mm(m.bleedSides.top), right: mm(m.bleedSides.right), bottom: mm(m.bleedSides.bottom), left: mm(m.bleedSides.left) } : { top: b, right: b, bottom: b, left: b };
   const markMargin = m.trimMarks ? mm(m.trimMarkMargin ?? DEFAULT_TRIM_MARK_MARGIN_MM) : 0;
   // 辺ごとのトンボ領域 (axf:crop-offset の上下左右が違うとき)
   const mms = m.trimMarks && m.trimMarkMargins ? m.trimMarkMargins : undefined;
   return mms
-    ? { top: bleed + mm(mms.top), right: bleed + mm(mms.right), bottom: bleed + mm(mms.bottom), left: bleed + mm(mms.left) }
-    : { top: bleed + markMargin, right: bleed + markMargin, bottom: bleed + markMargin, left: bleed + markMargin };
+    ? { top: bs.top + mm(mms.top), right: bs.right + mm(mms.right), bottom: bs.bottom + mm(mms.bottom), left: bs.left + mm(mms.left) }
+    : { top: bs.top + markMargin, right: bs.right + markMargin, bottom: bs.bottom + markMargin, left: bs.left + markMargin };
 }
 
 /**

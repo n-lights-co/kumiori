@@ -27,6 +27,7 @@ export type { FoCompat } from './compat';
 export type { MessageLang } from './messages';
 export type { PdfXOptions, PdfAOptions } from './pdfStandard';
 export type { PdfEncryptOptions, PdfPermissions } from './pdfEncrypt';
+export type { PdfViewerSettings } from './types';
 // 文書を作らずに文字列を測る (Typesetter.measureText・breakLines。textMeasure.ts)
 export type { TextStyle, MeasuredText, MeasuredLine } from './textMeasure';
 

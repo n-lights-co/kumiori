@@ -71,6 +71,12 @@ export interface LineBreakOptions {
   /** アンテナハウス互換の HTML の line-break: auto: 繰返し記号 (々〻ゝゞヽヾ) の前でも改行してよい */
   looseIterationMarks?: boolean;
   /**
+   * 利用者が足す・外す禁則の文字 (TextStyle.kinsoku。アンテナハウスの拡張 axf:append-non-starter-characters など)。行頭に置かない字は NS
+   * (UAX #14 LB21: 前で改行しない)、行末に置かない字は OP (LB14: 後ろで改行しない) とみなし、外した字は ID (前後で改行してよい) とみなす。
+   * 外す指定は、元の字の種類の禁則だけを外す (行頭禁則の字の行頭禁則・行末禁則の字の行末禁則)
+   */
+  kinsoku?: { noStart?: string; allowStart?: string; noEnd?: string; allowEnd?: string };
+  /**
    * SY (斜線) の後ろの改行の機会を、次の改行の機会までの字の数がこれより少なければ使わない
    * (UAX #14 §5.1 SY の推奨。最小の距離は実装で決める。指定が無ければ UAX #14 の規則どおり使う)
    */
@@ -126,6 +132,15 @@ function resolveClass(cp: number, o: LineBreakOptions): string {
       // 改行の機会だけを足す (lineBreakActions の最後。反対側 (後置記号の後ろ・前置記号の前) は改行しない)
       if (CENTERED.has(cp)) c = 'ID';
     }
+  }
+  const k = o.kinsoku;
+  if (k) {
+    const ch = String.fromCodePoint(cp);
+    if (k.noStart?.includes(ch)) c = 'NS';
+    if (k.noEnd?.includes(ch)) c = 'OP';
+    // 行頭禁則を外す: 前で改行しない種類 (LB13・LB21 の CL・CP・EX・IS・NS・LB21 の BA・HY) を ID にする。行末禁則を外す: OP (LB14)・PR を ID にする
+    if (k.allowStart?.includes(ch) && /^(CL|CP|EX|IS|NS|BA|HY)$/.test(c)) c = 'ID';
+    if (k.allowEnd?.includes(ch) && /^(OP|PR)$/.test(c)) c = 'ID';
   }
   return c;
 }

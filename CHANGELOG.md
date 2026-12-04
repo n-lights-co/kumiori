@@ -6,6 +6,24 @@
 
 ## 未公開
 
+- **XSL-FO の `fo:flow-map` (`fo:flow-assignment`・`fo:flow-source-list`・`fo:flow-name-specifier`・`fo:flow-target-list`・`fo:region-name-specifier`) を組む** (**組版の結果が変わる** のは、それを書いた文書と、本文でない領域の名前の `fo:flow` を書いた文書): 割り当ての流れの並びをつないで 1 つの流れにし、本文でない領域 (`fo:region-start` など) へ割り当てた流れは、その領域で本文と別にページを送って組む (XSL 1.1 §6.4.1.4・§6.4.22〜§6.4.27)。`fo:static-content` も割り当てた領域に置く。前は未対応として警告に出し、本文でない領域の名前の `fo:flow` は本文に流した。領域をつないで流す割り当ては未対応 (最初の領域へ流して警告)。診断 `layout/region-flow-missing` を足した
+- **`fo:scaling-value-citation` と `scale-option`・`intrinsic-scale-value`・`allowed-width-scale`・`allowed-height-scale` を組む** (**組版の結果が変わる** のは、それを書いた文書): 画像に当てた倍率を整数のパーセントで出し (XSL 1.1 §6.6.15)、枠に合わせる画像の倍率を、使ってよい倍率のうち枠に収まる最大のものにする (§7.15.1・§7.15.2・§7.15.5)。前は未対応として警告に出した
+- **`fo:color-profile` と、宣言したプロファイルの `rgb-icc()`・`rendering-intent` を読む** (**PDF が変わる** のは、それを書いた文書): PDF では、プロファイルの ICCBased の色空間で成分を書き、色の移し方を `ri` で書く (XSL 1.1 §6.4.4・§7.18.3。ISO 32000-1 §8.6.5.5・§8.6.5.8)。プロファイルが無ければ、これまでどおり sRGB の代わりの色で描いて、診断 `pdf/color-profile-unavailable` を出す
+- **`border-collapse="collapse-with-precedence"` と `border-*-precedence` を組む** (**組版の結果が変わる** のは、それを書いた文書): 線分ごとに優先順位のいちばん高い罫線を選ぶ (XSL 1.1 §6.7.10・§7.28)。前は collapse と同じに組んだ
+- **`intrusion-displace` を組む** (**組版の結果が変わる** のは、`none`・`indent`・`block` を書いた文書): 回り込みの横の行をずらさない (`none`)・入れ子のブロックの字下げを保ってずらす (`indent`)・ブロックごとずらす (`block`) (XSL 1.1 §7.19.3)。前は未対応として警告に出した
+- `fo:table`・`fo:list-block` の `clear` を組む (XSL 1.1 §7.19.1。**組版の結果が変わる** のは、それを書いた文書)。前は未対応として警告に出した
+- **行内の要素の `alignment-baseline`・`alignment-adjust`・`dominant-baseline` を組む** (**組版の結果が変わる** のは、それを書いた文書): 横書きの `fo:inline` などで、そろえる点を、親の基線の表の基線にそろえる (XSL 1.1 §7.14.1・§7.14.2・§7.14.5)。前は `fo:inline-container` と画像の `alignment-baseline` だけを読んだ
+- **アンテナハウスの拡張と AH Formatter の選択肢のうち、AH Formatter の公開の説明書と照らして足りなかったものを足す** (**組版の結果が変わる** のは、それを書いた文書と、下の -ah- の別名を書いた HTML)。接頭辞の付いた拡張は、どのモードでも読む:
+  - XSL-FO のルビの要素 (`axf:ruby`・`axf:ruby-base`・`axf:ruby-text`。グループルビ・熟語ルビ・両側のルビ。`axf:ruby-position`・`axf:ruby-align`・`axf:ruby-font-size`・`axf:ruby-color` を読む)、圏点 (`axf:text-emphasis-style`・`-position`・`-skip`・`-font-size`・`-color`)、自動の縦中横 (`axf:text-combine-horizontal`)、文字の向き (`axf:text-orientation`)
+  - 禁則の文字を足す・外す (`axf:append-non-starter-characters`・`axf:except-non-starter-characters`・`axf:append-non-end-of-line-characters`・`axf:except-non-end-of-line-characters` と、CSS の `-ah-` の同じ名前)
+  - ハイフネーションの例外の語 (`TypesetOptions.hyphenationExceptions`・`--hyphenation-exceptions`・XSL-FO の `axf:hyphenation-info`。実験的) と、XSL-FO の `axf:hyphenation-zone`・`axf:hyphenation-minimum-character-count`・`axf:hyphenate-caps-word`・`axf:hyphenate-hyphenated-word`
+  - フォント名の置き換え表 (`TypesetOptions.fontAliases`・`--font-alias`。実験的) と、XSL-FO の中のフォントの宣言 `axf:font-face` (渡したファイルから読む。無ければ警告 `font/face-not-found`)
+  - 文字の縁取り (XSL-FO の `axf:text-stroke`・`-width`・`-color`、CSS の `-ah-text-stroke`・`-webkit-text-stroke` と個別の名前。PDF は文字の描画のモード 2) と、XSL-FO の飾り線の見た目 (`axf:text-line-color`・`-style`・`-width`・`axf:text-underline-position` の `after-edge`・`axf:vertical-underline-side`)
+  - トンボ・塗り足しの辺ごとの指定 (`axf:bleed-top` など・`axf:crop-offset-top` など) と、トンボの線の色・長さ・塗り足しの無い辺のマージン (`axf:printer-marks-line-color`・`-line-length`・`-zero-margin`)、仕上がりの外の表示 (`axf:crop-area-visibility`)
+  - PDF を開いたときの表示と印刷の設定 (`PdfOptions.viewer`・`--page-layout`・`--page-mode`・`--duplex`・`--open-page`。実験的。XSL-FO の `axf:document-info` の `pagelayout`・`pagemode`・`openaction` などと `axf:printer-duplex` も読む。診断 `pdf/open-action-page` を足した)
+  - PDF に書くページの選び (`PdfOptions.pages`。実験的。コマンドの `--pages` を PDF にも使えるようにした。タグ付き PDF とは一緒に使えない) と、コマンドの `--date` (PDF の作成日・更新日。`SOURCE_DATE_EPOCH` より優先)
+  - `imageMaxDpi` (`--image-max-dpi`) を、JPEG のほかのラスター画像 (PNG・GIF・TIFF・WebP・BMP など) にも当てる (可逆の圧縮のまま縮める)
+  - CSS の、Kumiori が読まない `-ah-` の名前を、知らないプロパティとして警告に出す (前は黙って捨てていた)。標準のプロパティと同じ名前の `-ah-` (`-ah-text-emphasis-style`・`-ah-column-count` など) は、標準の名前と同じに読む
 - **回り込みの形 (`shape-outside`・`shape-margin`・`shape-image-threshold`) を組む** (**組版の結果が変わる** のは、それを書いた文書): 回り込みの横の行を、基本図形 (`inset()`・`rect()`・`xywh()`・`circle()`・`ellipse()`・`polygon()`・`path()`)・参照の箱 (`margin-box` など。角丸も)・画像 (`url()` とグラデーションの不透明度) の形に沿わせる (CSS Shapes 1 §3・§6)。形は行の箱だけに効く。前は未対応として警告に出した
 - **`display: run-in` を組む** (**組版の結果が変わる** のは、それを書いた文書): 後に続くブロックの最初の行の頭に、行内のボックスとして入れる (CSS Display 3 §2.6)。前は未対応として警告に出した
 - **`position: sticky` を未対応に数えない**: 印刷のページはスクロールしないので、ずらしは 0 のまま、relative と同じく中の絶対配置のボックスの包含ブロックにする (CSS Position 3 §3.4。前からの組み方)。前は未対応として警告に出した

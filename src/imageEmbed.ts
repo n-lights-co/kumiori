@@ -12,8 +12,8 @@
  */
 import { type PDFContext, PDFHexString, type PDFRawStream, type PDFRef } from './pdfObjects';
 import { type PDFDocument } from './pdfDocument';
-import { decodeJpeg } from './jpeg';
-import { decodePngForPdf, pngFilterBytesOk, pngWithinLimits, type PngPixelsForPdf } from './pixels';
+import { decodeJpeg, downscale } from './jpeg';
+import { decodePngForPdf, encodePng, pngFilterBytesOk, pngWithinLimits, type PngPixelsForPdf } from './pixels';
 import { deflateSyncAny, imageDeflater, inflateZlib, type ImageDeflate } from './imageDeflate';
 import { msg } from './messages';
 import { rejoin, thisCall } from './callContext';
@@ -410,4 +410,35 @@ async function embedImageStream(pdf: PDFDocument, data: Uint8Array, width: numbe
     const smask = za ? context.register(context.stream(za, { Type: 'XObject', Subtype: 'Image', Width: width, Height: height, BitsPerComponent: 8, ColorSpace: 'DeviceGray', Filter: 'FlateDecode' })) : undefined;
     return context.stream(z, { Type: 'XObject', Subtype: 'Image', Width: width, Height: height, BitsPerComponent: 8, ColorSpace: colorSpace, ...(smask ? { SMask: smask } : {}), Filter: 'FlateDecode' });
   });
+}
+
+/**
+ * 置かれる大きさ (widthPt × heightPt) に対して解像度が maxDpi より高い PNG (GIF・TIFF・WebP・BMP などを PNG に直したものも) を、
+ * maxDpi に縮めて、可逆の PNG に符号化し直す (TypesetOptions の PDF の imageMaxDpi。JPEG の shrinkJpeg と同じ決め方: 縦と横のうち、
+ * 縮める割合の小さい方に合わせる)。縮めた PNG のほうが小さいときだけ返す (色の表の画像・1 ビットの画像は、縮めると大きくなることがある)。
+ * 縮めない (割合が 1 以上・上限を超える・読めない・動く PNG) なら undefined。画素の平均で縮める (jpeg.ts の downscale と同じ)
+ */
+export async function shrinkPng(bytes: Uint8Array, widthPt: number, heightPt: number, maxDpi: number): Promise<Uint8Array | undefined> {
+  if (!(widthPt > 0) || !(heightPt > 0) || !(maxDpi > 0) || bytes.length < 33 || !pngWithinLimits(bytes)) return undefined;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const W = dv.getUint32(16);
+  const H = dv.getUint32(20);
+  if (!W || !H) return undefined;
+  const scale = Math.max(((widthPt / 72) * maxDpi) / W, ((heightPt / 72) * maxDpi) / H);
+  if (scale >= 1) return undefined;
+  const tw = Math.max(1, Math.round(W * scale));
+  const th = Math.max(1, Math.round(H * scale));
+  const px = rejoin(thisCall(), await decodePngForPdf(bytes));
+  if (!px || px === 'broken' || px === 'animated') return undefined;
+  const rgb = downscale({ width: px.width, height: px.height, components: 3, data: px.rgb }, tw, th).data;
+  const alpha = px.alpha ? downscale({ width: px.width, height: px.height, components: 1, data: px.alpha }, tw, th).data : undefined;
+  const rgba = new Uint8Array(tw * th * 4);
+  for (let i = 0, n = tw * th; i < n; i++) {
+    rgba[i * 4] = rgb[i * 3];
+    rgba[i * 4 + 1] = rgb[i * 3 + 1];
+    rgba[i * 4 + 2] = rgb[i * 3 + 2];
+    rgba[i * 4 + 3] = alpha ? alpha[i] : 255;
+  }
+  const out = rejoin(thisCall(), await encodePng({ width: tw, height: th, rgba }));
+  return out.length < bytes.length ? out : undefined;
 }

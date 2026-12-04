@@ -45,6 +45,15 @@ export type TextDecorationStyle = 'solid' | 'double' | 'dotted' | 'dashed' | 'wa
 export type BorderLineStyle = 'solid' | 'dashed' | 'dotted' | 'double' | 'groove' | 'ridge' | 'inset' | 'outset' | 'hidden' | 'dot-dash' | 'dot-dot-dash' | 'wave';
 
 /** 1 辺の罫線 */
+/**
+ * 表の罫線の優先順位 (XSL-FO の border-before-precedence など。XSL 1.1 §7.28.1・§7.28.2・§7.28.4・§7.28.6)。物理の辺ごとの数で、大きい方が勝つ。
+ * force は Number.MAX_SAFE_INTEGER。書かない辺は、要素の種類の初期値 (LTable.collapsePrecedence)
+ */
+/** 基線の名前 (XSL 1.1 §7.14。LInline.baselineAlign) */
+export type BaselineName = 'alphabetic' | 'ideographic' | 'hanging' | 'mathematical' | 'central' | 'middle' | 'text-before-edge' | 'text-after-edge' | 'before-edge' | 'after-edge';
+
+export type BorderPrecedence = Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>;
+
 export interface BorderSide {
   /** 太さ (pt) */
   width: number;
@@ -112,6 +121,13 @@ export interface HyphenLimits {
   zone?: number;
   /** zone を行の長さに対する割合 (0〜1) で指定したもの (hyphenate-limit-zone の百分率) */
   zoneRatio?: number;
+  /**
+   * 大文字の語を分綴しない (アンテナハウスの拡張 axf:hyphenate-caps-word): 'all-caps' はすべての字が大文字の語、'capitalized' は最初の字が
+   * 大文字の語 (すべて大文字の語を含む)。無ければ分ける
+   */
+  noCapsWords?: 'all-caps' | 'capitalized';
+  /** ハイフンでつないだ語 (前か後ろがハイフンの語) を分綴しない (アンテナハウスの拡張 axf:hyphenate-hyphenated-word="false")。ハイフンの所では分けてよい */
+  noHyphenatedWords?: boolean;
 }
 
 /** 追込みで詰めてよいアキ (TextStyle.textJustifyTrim) */
@@ -183,6 +199,11 @@ export interface TextStyle {
   fontSizeAdjust?: FontSizeAdjust | null;
   /** 字の影 (CSS の text-shadow。CSS Text Decoration 3 §4)。継承する。空の並びは影なし (祖先の影を打ち消す) */
   textShadow?: BoxShadow[];
+  /**
+   * 字の輪郭に線を引く (縁取り。アンテナハウスの拡張 axf:text-stroke・-ah-text-stroke と、CSS の -webkit-text-stroke (Compat Standard §5.5〜§5.7))。
+   * 継承する。width は線の幅 (pt)、color は線の色。null は線なし (祖先の指定を打ち消す。幅が 0 以下・色が透明のとき)
+   */
+  textStroke?: { width: number; color: string } | null;
   /** 和文と欧文・数字の間にアキを入れる (アンテナハウスの axf:text-autospace・CSS の text-autospace 相当)。既定 false */
   textAutospace?: boolean;
   /** 和欧間のアキの大きさ (字の大きさに対する比)。既定 0.25 (四分)。CSS の text-autospace は 0.125 (CSS Text 4) */
@@ -311,6 +332,12 @@ export interface TextStyle {
   punctuationSpacing?: number;
   /** 小書き仮名・長音記号 (ー)・繰返し記号 (ゝゞヽヾ々) を行頭に置いてよい (axf:line-break="normal"。XSL-FO の互換モードの既定) */
   looseLineStart?: boolean;
+  /**
+   * 利用者が足す・外す禁則の文字 (アンテナハウスの拡張 axf:append-non-starter-characters・axf:except-non-starter-characters・
+   * axf:append-non-end-of-line-characters・axf:except-non-end-of-line-characters と、CSS の -ah- の同じ名前。継承され、名前ごとに上書きする)。
+   * noStart は行頭に置かない字、allowStart は行頭に置いてよい字、noEnd は行末に置かない字、allowEnd は行末に置いてよい字 (どれも字の並び)
+   */
+  kinsoku?: { noStart?: string; allowStart?: string; noEnd?: string; allowEnd?: string };
   /**
    * line-break: auto のとき、小書きの仮名・長音記号 (CJ) と繰返し記号の前でも改行する (アンテナハウス互換の HTML。受け継ぐ)。
    * CSS Text 3 §5.2 は auto の決まりを UA に任せる。見本の PDF (CSS-Print 第 4 版) は、行頭に「ー」「ョ」「ゝ」などを置く
@@ -574,6 +601,14 @@ export interface TextStyle {
    * 目次の行で、折り返した行は end-indent の手前で終え、ページ番号のある最後の行だけを端まで伸ばすのに使う
    */
   lastLineEndIndent?: number;
+  /**
+   * 回り込み (float) が食い込んだときの、行とブロックのずらし方 (XSL-FO の intrusion-displace。XSL 1.1 §7.19.3。子へ引き継がれる)。
+   * line (既定): 行の端を、食い込みに重ならないだけずらす。none: ずらさない (float が中身に重なる)。
+   * indent: 行の端を line と同じだけずらし、さらに、この値を書いたブロックの中の行どうしの端の位置の違い (字下げ) を保つ。
+   * block: この値のブロックの端を、ブロックの始めに重なる食い込みに重ならないだけずらす (ブロックの中のすべての行が、その幅になる)。
+   * auto は line と同じ
+   */
+  intrusionDisplace?: 'auto' | 'none' | 'line' | 'indent' | 'block';
   /** 字下げを掛ける行を逆にする (1 行目以外を字下げする。CSS の text-indent の hanging。Text 3 §8.1) */
   textIndentHanging?: boolean;
   /** 強制改行の後の行も、1 行目と同じに扱う (CSS の text-indent の each-line。Text 3 §8.1) */
@@ -1010,6 +1045,16 @@ export interface PageMaster {
   rotation?: 90 | 270;
   /** トンボの線の太さ (pt。既定 0.3) */
   trimMarkLineWidth?: number;
+  /** 塗り足しの幅を辺ごとに (mm。アンテナハウスの axf:bleed-top など)。bleed より優先 */
+  bleedSides?: { top: number; right: number; bottom: number; left: number };
+  /** トンボの線の色 (CSS の色。アンテナハウスの axf:printer-marks-line-color)。無ければ既定 (レジストレーションの黒) */
+  trimMarkColor?: string;
+  /** トンボの線を塗り足しの端から外へ伸ばす長さ (mm。axf:printer-marks-line-length)。無ければ 10mm (紙の端まで) */
+  trimMarkLength?: number;
+  /** 塗り足しの無い辺で、仕上がりとトンボの間に空ける幅 (mm。axf:printer-marks-zero-margin)。無ければ角のトンボは空けず、センタートンボの棒は 3mm */
+  trimMarkZeroMargin?: number;
+  /** 仕上がり (塗り足し) の外にはみ出した内容も描く (axf:crop-area-visibility="visible")。無ければ塗り足しの端で切る */
+  cropAreaVisible?: boolean;
   /** 本文領域 (region-body) の余白 (mm) */
   margins: { top: number; right: number; bottom: number; left: number };
   /**
@@ -1037,6 +1082,11 @@ export interface PageMaster {
   sideNotes?: { start?: { x: number; width: number }; end?: { x: number; width: number } };
   /** 本文領域 (region-body) の回転。用紙を横に使うときなど。本文は回転後の寸法で組み、描画時に回す */
   bodyRotation?: Rotation;
+  /**
+   * 本文でない領域へ流す流れ (LPageSequence.regionFlows) の領域。名前ごとに、仕上がりの左上からの位置と大きさ (mm)。
+   * XSL-FO の fo:flow-map などで、region-before・region-start などへ割り当てた fo:flow の置き場所
+   */
+  regions?: Record<string, { x: number; y: number; width: number; height: number }>;
   /** ページ全体の背景 (塗り足しまで届く)。ブロックの背景とは別 */
   backgroundColor?: string;
   /** ページ全体の背景画像 (塗り足しを含む範囲に、背景色の上・本文の下に描く。CSS の @page・根元の要素の背景) */
@@ -1068,6 +1118,33 @@ export interface DocumentInfo {
   author?: string;
   subject?: string;
   keywords?: string;
+  /** 文書に書いた PDF の開き方の設定 (XSL-FO の axf:document-info の pagemode・pagelayout などと axf:printer-duplex)。PdfOptions.viewer の欄が優先する */
+  viewer?: PdfViewerSettings;
+}
+
+/**
+ * PDF を開いたときの表示と印刷の設定 (ISO 32000-2 §7.7.2 の Catalog の PageLayout・PageMode・OpenAction と、§12.2 の ViewerPreferences)。
+ * どれも省略でき、書いていない欄は PDF に書かない (ビューアーの既定)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
+export interface PdfViewerSettings {
+  /** 開いたときのページの並べ方 (Catalog の PageLayout)。TwoPageLeft・TwoPageRight は見開き */
+  pageLayout?: 'SinglePage' | 'OneColumn' | 'TwoColumnLeft' | 'TwoColumnRight' | 'TwoPageLeft' | 'TwoPageRight';
+  /** 開いたときのパネル (Catalog の PageMode)。無ければ、しおりのある PDF は UseOutlines */
+  pageMode?: 'UseNone' | 'UseOutlines' | 'UseThumbs' | 'FullScreen' | 'UseOC' | 'UseAttachments';
+  /** 開いたときのページ (1 から数える)、または決まった名前の動作 (ISO 32000-2 §12.6.4.11 の FirstPage・LastPage・NextPage・PrevPage) */
+  openAction?: { page: number } | { named: 'FirstPage' | 'LastPage' | 'NextPage' | 'PrevPage' };
+  /** ViewerPreferences の欄 (ISO 32000-2 §12.2 の Table 147) */
+  hideToolbar?: boolean;
+  hideMenubar?: boolean;
+  hideWindowUI?: boolean;
+  fitWindow?: boolean;
+  centerWindow?: boolean;
+  displayDocTitle?: boolean;
+  /** 印刷の両面の既定 (ViewerPreferences の Duplex): Simplex (片面)・DuplexFlipLongEdge (長い辺で綴じる)・DuplexFlipShortEdge (短い辺で綴じる) */
+  duplex?: 'Simplex' | 'DuplexFlipLongEdge' | 'DuplexFlipShortEdge';
 }
 
 /** しおり (PDF のアウトライン。fo:bookmark-tree / fo:bookmark) */
@@ -1086,6 +1163,11 @@ export interface LDocument extends BaseNode {
   type: 'document';
   title?: string;
   info?: DocumentInfo;
+  /**
+   * 文書に書いたハイフネーションの例外の語 (XSL-FO の axf:hyphenation-info。アンテナハウスの拡張): 言語 → ハイフンで分け目を示した語の並び
+   * (TypesetOptions.hyphenationExceptions と同じ形)
+   */
+  hyphenationExceptions?: Record<string, string[]>;
   bookmarks?: LBookmark[];
   /** タグ付き PDF の構造の木 (structure.ts。0 番が文書)。読み込みが構造の木を作るとき (HtmlImportOptions.tagged) だけある */
   structure?: import('./structure').StructNode[];
@@ -1224,6 +1306,13 @@ export interface LPageSequence extends BaseNode {
   /** 全ページに繰り返し配置される絶対配置要素 (ヘッダー等)。{pageNumber} {totalPages} を置換 */
   staticContent?: LBlockContainer[];
   flow: LFlow;
+  /**
+   * 本文でない領域へ流す流れ (XSL-FO の fo:flow-map の割り当て、または flow-name が本文でない領域の名前の fo:flow。XSL 1.1 §6.4.1.4)。
+   * region は、ページマスターの regions の名前。流れは、その領域を本文と同じように使ってページを送り、本文と同じ番号のページに重ねる。
+   * 本文より多くのページが要れば、本文の無いページを足す。page-sequence の使うページマスターのどれかに、その名前の領域が無ければ、
+   * 流れを組まずに警告する
+   */
+  regionFlows?: Array<{ region: string; flow: LFlow }>;
   /** 1 ページ目のページ番号 (既定 1) */
   /** 先頭ページの番号。auto-odd / auto-even: 前の続きの番号が偶数 / 奇数なら 1 足す (白ページは挟まない) */
   initialPageNumber?: number | 'auto-odd' | 'auto-even';
@@ -1429,6 +1518,15 @@ export interface LInline extends BaseNode {
   /** ベースラインからの上げ下げ (super / sub / pt。正が上)。文字サイズは別に fontSize で指定する */
   baselineShift?: 'super' | 'sub' | number;
   /**
+   * 基線の揃え (XSL-FO の alignment-baseline・alignment-adjust・dominant-baseline。XSL 1.1 §7.14.1・§7.14.2・§7.14.5。横書きの行だけ)。
+   *  - dominant: この inline の基線の表 (scaled-baseline-table) を決め直す。基線の名前は、その基線とこの inline の字の大きさの表に、
+   *    reset-size は、親の基線のまま字の大きさだけを、この inline のものにする。無ければ親の表のまま (baseline-shift で上げ下げしたときは、字の大きさだけ変える)
+   *  - alignment: 親の表のどの基線にそろえるか (無ければ親の主な基線)
+   *  - adjust: この inline のそろえる点。基線の名前か、主な基線からの長さ (pt。正の値は、そろえる点を下に取るので、箱は上がる)。無ければ alignment と同じ名前の基線
+   * 基線の位置は、書体の基線の表を読まず、最初に使える書体の上下の高さから CSS Inline 3 の付録 A.2 のとおりに作る
+   */
+  baselineAlign?: { dominant?: BaselineName | 'reset-size'; alignment?: BaselineName; adjust?: BaselineName | number };
+  /**
    * CSS の vertical-align のキーワード (置き換えでない行内の箱。CSS 2.1 §10.8.1。横書きの行だけ)。行内の箱は、line-height の高さの箱
    * (最初に使える書体の上下に半行間を足したもの):
    *  - top・bottom: その要素と中身 (aligned subtree) の箱の上端・下端を、行の箱の上端・下端にそろえる
@@ -1625,6 +1723,12 @@ export type RubyAlign = 'start' | 'center' | 'space-between' | 'space-around';
  */
 /** page-number-citation の参照先のうち、文書の総ページ数を返すもの (CSS の本文の中の counter(pages)) */
 export const TOTAL_PAGES_ID = '\u0000kumiori-total-pages';
+/**
+ * 画像に当てた倍率の参照 (XSL-FO の fo:scaling-value-citation。XSL 1.1 §6.6.15) の、LPageNumberCitation.refId の頭。
+ * refId は、この頭に「width か height」・NUL・intrinsic-scale-value の倍率 (1 が 100%)・NUL・画像の id を続けたもの。
+ * 組版は、参照先の画像 (id のある LImage) に当てた倍率に intrinsic-scale-value を掛け、整数のパーセントにして format の書式で出す
+ */
+export const SCALE_CITATION_KEY = '\u0000kumiori-scale\u0000';
 
 export interface LPageNumberCitation extends BaseNode {
   type: 'page-number-citation';
@@ -1704,6 +1808,12 @@ export interface LImage extends BaseNode {
    */
   /** line-bottom・line-top: 行の箱の下端・上端に揃える (CSS の vertical-align: bottom・top。CSS 2.1 §10.8.1) */
   alignmentBaseline?: 'after-edge' | 'before-edge' | 'central' | 'line-bottom' | 'line-top';
+  /**
+   * 枠に合わせて拡大・縮小するとき (XSL-FO の content-width・content-height の scale-to-fit・scale-down-to-fit・scale-up-to-fit) に使ってよい倍率
+   * (XSL-FO の allowed-width-scale・allowed-height-scale。XSL 1.1 §7.15.1・§7.15.2)。values は倍率 (1 が 100%)、any は制約なしを許すか。
+   * 組版は、枠に収まる倍率のうち、使ってよい最大の倍率を使う (§7.15.5 の「the largest scaling-factor permitted」)。any は、ほかの値で収まらないときだけ使う
+   */
+  allowedScale?: { width?: { values: number[]; any: boolean }; height?: { values: number[]; any: boolean } };
   /** 表のセルの最小の幅を測るとき、前後で改行しない (HTML の互換モードの、幅が auto のセルの中の img。Quirks Mode Standard §3.8) */
   noWrapInCellMin?: boolean;
   type: 'image';
@@ -2445,6 +2555,8 @@ export interface LTableColumn {
   widthExtra?: number;
   /** 列の罫線 (罫線を重ねる表 (collapse) でだけ使う。XSL §6.7.4) */
   border?: BorderInput;
+  /** 列の罫線の優先順位 (LTable.collapsePrecedence) */
+  borderPrecedence?: BorderPrecedence;
   /**
    * 列の幅を、組むときに測ったセルの中身の幅 (max-content) にする (width は、測れないときの値)。
    * 中身の幅で決まる flex の項目の列に使う (Flexbox 1 §9.2 の 3 の E): 読み込みのときの見積もり (字の幅の足し算) は、行を組むときの
@@ -2534,6 +2646,8 @@ export interface SubgridOwnGroup {
 }
 
 export interface LTableCell extends BaseNode, BoxStyle {
+  /** 罫線の優先順位 (LTable.collapsePrecedence) */
+  borderPrecedence?: BorderPrecedence;
   type: 'table-cell';
   /**
    * grid の項目のセルで、項目の書字方向がセル (容器) と直交し、容器の行の向き (inline) に伸ばす (justify-self: normal・stretch) もの:
@@ -2594,6 +2708,8 @@ export interface LTableCell extends BaseNode, BoxStyle {
   children: Array<LBlockLevel | LInlineLevel>;
 }
 export interface LTableRow extends BaseNode {
+  /** 罫線の優先順位 (LTable.collapsePrecedence) */
+  borderPrecedence?: BorderPrecedence;
   type: 'table-row';
   cells: LTableCell[];
   /**
@@ -2647,7 +2763,7 @@ export interface LTableRow extends BaseNode {
   /** 行の罫線 (罫線を重ねる表 (collapse) でだけ使う。XSL §6.7.9) */
   border?: BorderInput;
   /** 行グループ (table-header・table-body・table-footer) の罫線と、この行がグループの最初・最後か (collapse でだけ使う) */
-  group?: { border: BorderInput; first: boolean; last: boolean };
+  group?: { border: BorderInput; first: boolean; last: boolean; /** 行グループの罫線の優先順位 (LTable.collapsePrecedence) */ precedence?: BorderPrecedence };
   /**
    * この行を含む fo:table-body の子の fo:marker (XSL 1.1 §6.7.8) と、この行がその本体の最初・最後の行か。
    * 同じ本体の行は、同じ markers の配列を持つ。LRetrieveTableMarker から取り出せる (本体の断片ごとの領域に付く)
@@ -2755,6 +2871,16 @@ export interface LTable extends BaseNode, BoxStyle {
    * separate (既定): セルごとに罫線を描く
    */
   borderCollapse?: 'collapse' | 'separate';
+  /** 回り込み (float) の横に置かず、指定側の float が終わるまで下げる (CSS の clear・XSL-FO の clear。CSS 2.1 §9.5.2・XSL 1.1 §7.19.1) */
+  clear?: 'start' | 'end' | 'both';
+  /**
+   * 罫線を重ねる表 (collapse) で、線分ごとに、優先順位 (borderPrecedence) のいちばん高い罫線を選ぶ (XSL-FO の border-collapse="collapse-with-precedence"。
+   * XSL 1.1 §7.28.3・§6.7.10)。同じ優先順位なら collapse の決め方。優先順位の初期値は、表 6・セル 5・列 4・行 3・本体 2・ヘッダー 1・フッター 0 (§7.28.1)。
+   * 罫線の無い要素は、優先順位によらず、線分の罫線に数えない
+   */
+  collapsePrecedence?: boolean;
+  /** 表の外枠の罫線の優先順位 (collapsePrecedence) */
+  borderPrecedence?: BorderPrecedence;
   /**
    * collapse の内側の罫線を、後ろ (右・下) のセルが全体の太さで持つ (前のセルは罫線の場所を取らない)。
    * 互換モードの組み方。省略時は仕様どおり、隣り合うセルが半分ずつ持つ (XSL §6.7.10・CSS2 §17.6.2)
@@ -2970,6 +3096,8 @@ export interface GlyphArea extends AreaBase {
   italic?: boolean;
   /** 疑似太字 (太字を求めたが、書体に太字が無い。描画時に字の輪郭を太らせる) */
   fakeBold?: boolean;
+  /** 字の輪郭に引く線 (TextStyle.textStroke): 線の幅 (pt) と色。塗りの上に、輪郭の中心に沿って引く */
+  textStroke?: { width: number; color: string };
   /**
    * 字形を差し替える OpenType の機能 (TextStyle.fontFeatures)。
    * '-init' は機能の名前でなく、組版が足す印: ベンガル文字の語の途中の字の単位で、語頭の形 (init) を当てない (fontkitShaping.ts の NOT_WORD_INITIAL)
@@ -3169,6 +3297,13 @@ export interface SheetArea extends AreaBase {
   /** 出力のページを時計回りに回す角度 (PageMaster.rotation) */
   rotation?: 90 | 270;
   trimMarkLineWidth?: number;
+  /** 辺ごとの塗り足しの幅 (pt。PageMaster.bleedSides)。無ければ bleed */
+  bleedSides?: { top: number; right: number; bottom: number; left: number };
+  /** トンボの線の色・長さ (pt)・塗り足しの無い辺のマージン (pt)・仕上がりの外の表示 (PageMaster の同じ名前の欄) */
+  trimMarkColor?: string;
+  trimMarkLength?: number;
+  trimMarkZeroMargin?: number;
+  cropAreaVisible?: boolean;
   backgroundColor?: string;
   /** 用紙全体の背景画像 (PageMaster.backgroundImage。width / height は画像本来の大きさで決めたもの) */
   backgroundImage?: BackgroundImage & { width: number; height: number };

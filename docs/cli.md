@@ -119,7 +119,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 ## オプション一覧
 
 表の「既定」の「—」は、書かなければその働きをしないことです。「何度でも」と書いたものは、同じオプションを何度でも書けます。
-説明に「(実験的)」と書いたオプション (draw.io の図・プラグイン・`--spacing-actual-text`・`--no-spacing-actual-text`・`--perspective-dpi`) は、1.0 の後も minor のバージョンで変わることがあります (`--help` では `[実験的]`)。ほかのオプション・終了ステータス・環境変数・`--diagnostics json` の形は、1.0 からは互換を保ちます ([API の安定性](library.md#api-の安定性-バージョンをまたいだ約束))。
+説明に「(実験的)」と書いたオプション (draw.io の図・プラグイン・`--spacing-actual-text`・`--no-spacing-actual-text`・`--perspective-dpi`・`--font-alias`・`--hyphenation-exceptions`・`--page-layout`・`--page-mode`・`--duplex`・`--open-page`) は、1.0 の後も minor のバージョンで変わることがあります (`--help` では `[実験的]`)。ほかのオプション・終了ステータス・環境変数・`--diagnostics json` の形は、1.0 からは互換を保ちます ([API の安定性](library.md#api-の安定性-バージョンをまたいだ約束))。
 
 ### 基本
 
@@ -154,7 +154,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 | オプション | 引数 / 型 | 既定 | 説明 |
 | --- | --- | --- | --- |
 | `--format` | `pdf` \| `svg` \| `png` | `pdf` (`-o` の拡張子が `.svg`・`.png` ならその形式。`-o` がディレクトリのときは拡張子を見ない) | 出力の形式。`svg`・`png` はページごとに書く |
-| `--pages` | 範囲 (`1-3,5,7-`) | すべてのページ | SVG・PNG に書くページ (1 から数える)。`--format svg`・`png` のときだけ |
+| `--pages` | 範囲 (`1-3,5,7-`) | すべてのページ | 書くページ (1 から数える)。PDF では、書かないページを指すリンク・しおりを飛び先の無いものにし、ページラベルは元のページの番号のまま。`--tagged`・`--pdfua` とは一緒に使えず、タグを付けない。文書に無い範囲は警告に出す (PDF は、ある所だけで書く) |
 | `--dpi` | 数 (0 より大きく 2400 まで) | `96` | PNG の解像度 (1 インチあたりのピクセルの数)。`--format png` のときだけ |
 | `--max-pages` | 1 以上の整数 | すべてのページ | 先頭から N ページまで組んだら止める (長い文書のプレビュー)。PDF・SVG・PNG のどれにも効く |
 
@@ -171,7 +171,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
   - 速くなるのは組版と PDF の書き出しの分で、文書の読み込みとカスケードは全体で行う
   - `--pages` が N より後ろのページを指すと、文書に無いページとしてエラーになる
 - SVG には、リンク (本文のリンクと SVG の画像の中のリンク) を、PDF と同じポリシー (`--link-schemes`・`--link-launch`・`--link-relative`。[リンク](#リンク)) に通して書く。文書の中の別のページへのリンクは、そのページを書くファイルの名前に `#id` を付けたもの (`book-3.svg#id`。同じディレクトリ。`--pages` で選ばなかったページも、その名前)、同じページへのリンクは `#id` (標準出力に書くときは、別のページへのリンクは書かない)。⚠️ 書き出した SVG を HTML の `img` で載せたときは、ブラウザーの規則でリンクは押せない (SVG をそのまま開くか、HTML に直に入れたときに押せる)
-- PNG には、リンクは書かない。SVG・PNG には、注釈・フォームフィールドは書かない。PDF だけの指定 (`--pdfx`・`--pdfa`・`--pdfua`・`--output-profile`・`--output-condition`・`--tagged`・`--image-max-dpi`・`--spacing-actual-text`・`--no-spacing-actual-text`・`--low-memory`・`--encrypt`・`--user-password`・`--owner-password`・`--deny`) とは一緒に使えない
+- PNG には、リンクは書かない。SVG・PNG には、注釈・フォームフィールドは書かない。PDF だけの指定 (`--pdfx`・`--pdfa`・`--pdfua`・`--output-profile`・`--output-condition`・`--tagged`・`--image-max-dpi`・`--spacing-actual-text`・`--no-spacing-actual-text`・`--low-memory`・`--encrypt`・`--user-password`・`--owner-password`・`--deny`・`--date`・`--page-layout`・`--page-mode`・`--duplex`・`--open-page`) とは一緒に使えない
 
 ### スタイルと互換
 
@@ -194,6 +194,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 | --- | --- | --- | --- |
 | `--font` | フォントのファイル (TTF・OTF・TTC・WOFF・WOFF2) | — | フォントを追加する (何度でも)。システムに入れたフォントのように `font-family` から使う |
 | `--generic-font` | `<総称>=<フォント名>` | 欧文 Tinos・Arimo・Cousine、和文 Noto Serif JP・Noto Sans JP | 総称ファミリーに使うフォント (何度でも) |
+| `--font-alias` | `<名前>=<フォント名>` | — | (実験的) 文書の `font-family` の名前を、代わりのフォント名 (渡したフォント・既定のフォント・総称) に置き換える。名前は大文字・小文字・空白の違いを問わない (何度でも。ライブラリの `fontAliases`) |
 | `--font-dir` | ディレクトリ | — | 既定のフォントを読むディレクトリ (無ければキャッシュ、次に Google Fonts から取得する) |
 | `--font-cache` | ディレクトリ | 環境変数 `KUMIORI_FONT_CACHE`、無ければ OS のキャッシュ | Google Fonts から取得した既定のフォントを保存して再利用するディレクトリ |
 | `--no-font-cache` | — | — | フォントのキャッシュを読まず、保存もしない (毎回 Google Fonts から取得する) |
@@ -214,7 +215,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 | --- | --- | --- | --- |
 | `--print` | — | — | トンボと塗り足し (3mm) を付ける |
 | `--spot-colors` | JSON のファイル | — (代わりの RGB で塗る) | 特色の名前と、濃度 100% の代わりの CMYK |
-| `--image-max-dpi` | 数 (1 以上。`300`・`150.5` のように数字と小数点で書く) | 元のまま | 置かれる大きさに対してこれより細かい JPEG の写真を、この解像度に縮めて符号化し直す (PDF を小さくする) |
+| `--image-max-dpi` | 数 (1 以上。`300`・`150.5` のように数字と小数点で書く) | 元のまま | 置かれる大きさに対してこれより細かいラスター画像を、この解像度に縮めて符号化し直す (PDF を小さくする。JPEG は JPEG に、ほかは可逆の圧縮のまま) |
 | `--perspective-dpi` | 数 (0 より大きく 2400 以下) | 300 | (実験的) 透視の入る変換のボックス (`perspective`) を画像にする解像度。PNG では `--dpi` と大きい方 |
 | `--pdfx` | `x1a` \| `x1a:2003` \| `x3` \| `x4` | — | 入稿用の PDF/X-1a:2001・PDF/X-1a:2003・PDF/X-3:2003・PDF/X-4 の印を付ける。⚠️ ページの中のリンク・注釈・フォームフィールドは書かない |
 | `--output-profile` | ICC のファイル | — | 出力の CMYK の ICC プロファイル。`--pdfx x4` では必須 |
@@ -236,6 +237,11 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 | オプション | 引数 / 型 | 既定 | 説明 |
 | --- | --- | --- | --- |
 | `--pdfa` | `2b` \| `3b` | — | 長期保存用の PDF/A-2b・PDF/A-3b の印を付ける |
+| `--date` | ISO 8601 の日付・日時 (`2026-11-29`・`2026-11-29T12:34:56+09:00`) | 組んだ時刻 | PDF の作成日・更新日。時差を書かなければ UTC。環境変数 `SOURCE_DATE_EPOCH` より優先 (ライブラリの `PdfOptions.date`) |
+| `--page-layout` | `SinglePage` \| `OneColumn` \| `TwoColumnLeft` \| `TwoColumnRight` \| `TwoPageLeft` \| `TwoPageRight` | — | (実験的) PDF を開いたときのページの並べ方 (ライブラリの `viewer.pageLayout`) |
+| `--page-mode` | `UseNone` \| `UseOutlines` \| `UseThumbs` \| `FullScreen` \| `UseOC` \| `UseAttachments` | しおりがあれば `UseOutlines` | (実験的) PDF を開いたときのパネル (ライブラリの `viewer.pageMode`) |
+| `--duplex` | `simplex` \| `long-edge` \| `short-edge` | — | (実験的) PDF の印刷の両面の既定 (片面・長い辺で綴じる両面・短い辺で綴じる両面。ライブラリの `viewer.duplex`) |
+| `--open-page` | 整数 (1 以上) | — | (実験的) PDF を開いたときに見せるページ (ライブラリの `viewer.openAction`。PDF/X では書かない) |
 
 - PDF/A-2b・PDF/A-3b は、ISO 19005-2・-3 の、見た目を保存する水準。出力インテントは sRGB (Kumiori が作る ICC プロファイル)、XMP のメタデータにバージョンと水準を書く。透明はそのまま出す。CMYK の色と特色の代わりの色は RGB に直す (CMYK の JPEG は使えない)
 - ファイルを開く動作 (Launch)・フォームフィールド・字形の無い文字は書かずに警告に出し、注釈には印刷の印と外観を付ける。添付ファイルは 3b なら埋め込み (MIME の型・`AFRelationship`・カタログの `AF`)、2b なら埋め込まずにテキストの注釈にする
@@ -272,6 +278,7 @@ kumiori report.html -o report.pdf --user-password 'open-me' --owner-password 'ad
 | `--no-spacing-actual-text` | — | — | (実験的) 広げた字の間の空き (字間・両端揃え・ルビの均等割り・和欧の間の空き・フォントや行内の箱の変わる所) に、元の字の並び (ActualText) を書き添えない。PDF から字を取り出すと、空きに空白が入ることがある。字形と字の対応のために要る ActualText (字形を並べ替える用字・右から左の文字・縦中横・分綴のハイフン) は書く |
 | `--pdfua` | — | — | PDF/UA-1 (ISO 14289-1) の印を付ける (`--tagged` を含む)。`--no-tagged`・`--pdfx x1a`・`x3` とは一緒に使えない |
 | `--document-lang` | 言語のタグ (`ja`・`en-US`) | — | 入力に言語が無いときの文書の言語 |
+| `--hyphenation-exceptions` | `<言語>=<ファイル>` | — | (実験的) ハイフネーションの例外の語。ファイルは、分け目にハイフンを入れた語 (`ta-ble`。ハイフンの無い語は分けない) を空白・改行で区切ったもの。アンテナハウスの例外辞書の XML なら、`exceptions` の要素の中の語を読む (何度でも。ライブラリの `hyphenationExceptions`) |
 
 - `--tagged` (既定)・`--no-tagged`: タグ付き PDF にする (ISO 32000-1 §14.8)。0.5.0 から既定で付ける。組版の結果 (文字・線・画像の位置) は変わらない
   - HTML の要素の構造の型: 見出しの `h1`〜`h6`・`role="heading"` は H1〜H6、`p` は P、`ul`・`ol`・`li` は L・LI と、その記号 (Lbl) と本文 (LBody)、`img`・`svg` と、画像として組む `object` は Figure、`figcaption` は Caption、`a` は Link、`section`・`article`・`div` などは Sect・Art・Div、`table`・`caption`・`thead`・`tbody`・`tfoot`・`tr`・`th`・`td` は Table・Caption・THead・TBody・TFoot・TR・TH・TD、`float: footnote` の脚注は Note。構造ツリーを文書の順 (読む順) に並べる

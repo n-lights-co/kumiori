@@ -212,3 +212,43 @@ export async function loadFoHyphenators(text: string): Promise<void> {
     if (!l.includes('-')) for (const c of countries) rejoin(thisCall(), await loadHyphenator(`${l}-${c}`));
   }
 }
+
+/**
+ * FO の文字列から、フォントの宣言 (アンテナハウスの拡張 axf:font-face。fo:declarations の子) を拾い、同じ意味の CSS の @font-face の並びにする
+ * (無ければ undefined)。製品の公開の説明 (ahf-ext.html の axf:font-face、2026-11-29 取得) のとおり、属性は src (必須)・font-family (必須)・
+ * font-style・font-weight・font-stretch・unicode-range (初期値 all)・size-adjust で、値は CSS Fonts 4 の @font-face の記述子と同じ書き方。
+ * src にはファイルの名前を url() 無しで書いてもよい。文書を読む前にフォントを登録するために、要素を文字列から拾う
+ * (名前空間の接頭辞は axf と決め打ち。属性の値の文字参照と、XML の決まった実体参照は戻す)
+ */
+export function foFontFaceCss(text: string): string | undefined {
+  if (!text.includes('axf:font-face')) return undefined;
+  const unescape = (v: string) =>
+    v.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_m, e: string) => {
+      const k = e.toLowerCase();
+      if (k[0] === '#') return String.fromCodePoint(k[1] === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10));
+      return { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[k]!;
+    });
+  const out: string[] = [];
+  for (const m of text.matchAll(/<axf:font-face\b([^>]*?)\/?>/g)) {
+    const attrs = new Map<string, string>();
+    for (const a of m[1].matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs.set(a[1], unescape(a[2] ?? a[3] ?? ''));
+    const family = attrs.get('font-family')?.trim();
+    let src = attrs.get('src')?.trim();
+    if (!family || !src) continue;
+    // url()・local() の無いファイルの名前は url() に包む (製品の説明: <uri-specification> はファイルの名前でもよい)
+    src = src
+      .split(/,(?![^(]*\))/)
+      .map((s) => s.trim())
+      .map((s) => (/^(url|local)\(/i.test(s) ? s : `url(${JSON.stringify(s.replace(/\s+format\(.*\)$/i, ''))})${(/\s+(format\(.*\))$/i.exec(s) ?? [])[1] ? ' ' + /\s+(format\(.*\))$/i.exec(s)![1] : ''}`))
+      .join(', ');
+    const decl = [`font-family: ${JSON.stringify(family.replace(/^["']|["']$/g, ''))}`, `src: ${src}`];
+    for (const k of ['font-style', 'font-weight', 'font-stretch', 'size-adjust']) {
+      const v = attrs.get(k)?.trim();
+      if (v) decl.push(`${k}: ${v}`);
+    }
+    const ur = attrs.get('unicode-range')?.trim();
+    if (ur && ur.toLowerCase() !== 'all') decl.push(`unicode-range: ${ur}`);
+    out.push(`@font-face { ${decl.join('; ')} }`);
+  }
+  return out.length ? out.join('\n') : undefined;
+}

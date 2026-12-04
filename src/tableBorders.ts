@@ -25,10 +25,11 @@ export function winningBorder(a: BorderSide | undefined, b: BorderSide | undefin
   ]);
 }
 
-/** 罫線の候補 (どの要素の罫線か: 5 セル > 4 行 > 3 行グループ > 2 列 > 1 表。XSL §6.7.10) */
+/** 罫線の候補 (どの要素の罫線か: 5 セル > 4 行 > 3 行グループ > 2 列 > 1 表。XSL §6.7.10)。prec は、collapse-with-precedence の表の優先順位 */
 interface Cand {
   b: BorderSide | undefined;
   rank: number;
+  prec?: number;
 }
 
 /**
@@ -37,6 +38,15 @@ interface Cand {
  * 要素の種類 (セル > 行 > 行グループ > 列 > 表) → 先 (左・上) の順で勝つ。
  */
 function resolve(cands: Cand[]): BorderSide | undefined {
+  // collapse-with-precedence (XSL 1.1 §6.7.10・§7.28.3・§7.28.1): 線分の罫線の指定のうち、優先順位のいちばん高いもの。同じ優先順位で違う罫線は誤りで、
+  // 処理系はどれかを選んでよい (ここでは、collapse の決め方で選ぶ)。罫線の無い要素 (none・太さ 0) は、指定に数えない
+  if (cands.some((c) => c.prec !== undefined)) {
+    const live = cands.filter((c) => c.b && (c.b.width > 0 || c.b.style === 'hidden'));
+    if (!live.length) return undefined;
+    const top = Math.max(...live.map((c) => c.prec ?? -Infinity));
+    const tied = live.filter((c) => (c.prec ?? -Infinity) === top).map((c) => ({ b: c.b, rank: c.rank }));
+    return resolve(tied);
+  }
   if (cands.some((c) => c.b?.style === 'hidden')) return undefined;
   let best: Cand | undefined;
   for (const c of cands) {
@@ -115,6 +125,14 @@ export function collapseTableBorders(table: LTable, wm: WritingMode): LTable {
   const noB: BorderStyle = {};
   const colB = (k: number) => colArr[k] ?? noB;
   const cellB = (p: Placed | undefined, side: Side) => p?.cell.border[side];
+  // collapse-with-precedence の優先順位 (XSL 1.1 §7.28.1・§7.28.2・§7.28.4・§7.28.6 の初期値: 表 6・セル 5・列 4・行 3・本体 2・ヘッダー 1・フッター 0)。
+  // collapse の表では undefined (優先順位を見ない)
+  const P = !!table.collapsePrecedence;
+  const cellP = (p: Placed | undefined, side: Side) => (P ? (p?.cell.borderPrecedence?.[side] ?? 5) : undefined);
+  const rowP = (k: number, side: Side) => (P ? (all[k].borderPrecedence?.[side] ?? 3) : undefined);
+  const grpP = (k: number, side: Side) => (P ? (all[k].group?.precedence?.[side] ?? (k < hRows.length ? 1 : k >= hRows.length + bRows.length ? 0 : 2)) : undefined);
+  const colP = (k: number, side: Side) => (P ? (table.columns[k]?.borderPrecedence?.[side] ?? 4) : undefined);
+  const tblP = (side: Side) => (P ? (table.borderPrecedence?.[side] ?? 6) : undefined);
 
   // 線分ごとの解決結果を、セルの辺へ集める (辺に複数の線分があれば太い方)
   type Acc = Map<Placed, Partial<Record<Side, BorderSide>>>;
@@ -132,6 +150,8 @@ export function collapseTableBorders(table: LTable, wm: WritingMode): LTable {
   };
   const edgeWin: Partial<Record<Side, BorderSide>> = {};
   const edgeAny: Partial<Record<Side, boolean>> = {};
+  // collapse-with-precedence の表の外周の、線分ごとに選んだ罫線 (辺の線分の罫線がそろわなければ、表の外枠でなく、端のセルが線分ごとに持つ)
+  const edgeSegs: Partial<Record<Side, Array<BorderSide | undefined>>> = {};
   // 向こうにセルの無い辺 (行ごとにセルの数が違う表の、欠けたセルとの境目)。表の外周でなくても、セルが全体の太さで描く
   const open = new Map<Placed, Set<Side>>();
   const markOpen = (p: Placed, side: Side) => {
@@ -145,14 +165,14 @@ export function collapseTableBorders(table: LTable, wm: WritingMode): LTable {
   // 表の先頭と末尾の境目だけは、列の指定のある列を 1 本ずつ解決する)。解決して辺へ集める順は、列ごとに見るのと同じ列の順
   const blockStep = (b: number, x: number, above: Placed | undefined, below: Placed | undefined) => {
     const c: Cand[] = [];
-    if (above) c.push({ b: cellB(above, S.be), rank: 5 });
-    if (below) c.push({ b: cellB(below, S.bs), rank: 5 });
-    if (b > 0) c.push({ b: rowB[b - 1][S.be], rank: 4 });
-    if (b < nRows) c.push({ b: rowB[b][S.bs], rank: 4 });
-    if (b > 0 && all[b - 1].group?.last) c.push({ b: grpB[b - 1][S.be], rank: 3 });
-    if (b < nRows && all[b].group?.first) c.push({ b: grpB[b][S.bs], rank: 3 });
-    if (b === 0) c.push({ b: colB(x)[S.bs], rank: 2 }, { b: tb[S.bs], rank: 1 });
-    if (b === nRows) c.push({ b: colB(x)[S.be], rank: 2 }, { b: tb[S.be], rank: 1 });
+    if (above) c.push({ b: cellB(above, S.be), rank: 5, prec: cellP(above, S.be) });
+    if (below) c.push({ b: cellB(below, S.bs), rank: 5, prec: cellP(below, S.bs) });
+    if (b > 0) c.push({ b: rowB[b - 1][S.be], rank: 4, prec: rowP(b - 1, S.be) });
+    if (b < nRows) c.push({ b: rowB[b][S.bs], rank: 4, prec: rowP(b, S.bs) });
+    if (b > 0 && all[b - 1].group?.last) c.push({ b: grpB[b - 1][S.be], rank: 3, prec: grpP(b - 1, S.be) });
+    if (b < nRows && all[b].group?.first) c.push({ b: grpB[b][S.bs], rank: 3, prec: grpP(b, S.bs) });
+    if (b === 0) c.push({ b: colB(x)[S.bs], rank: 2, prec: colP(x, S.bs) }, { b: tb[S.bs], rank: 1, prec: tblP(S.bs) });
+    if (b === nRows) c.push({ b: colB(x)[S.be], rank: 2, prec: colP(x, S.be) }, { b: tb[S.be], rank: 1, prec: tblP(S.be) });
     const w = resolve(c);
     if (above && below) {
       put(above, S.be, w);
@@ -163,6 +183,7 @@ export function collapseTableBorders(table: LTable, wm: WritingMode): LTable {
       if (b === 0 || b === nRows) {
         edgeAny[side] = true;
         edgeWin[side] = wider(edgeWin[side], w);
+        (edgeSegs[side] ??= []).push(w);
       } else markOpen((below ?? above)!, side);
       put(below ?? above, side, w);
     }
@@ -182,14 +203,14 @@ export function collapseTableBorders(table: LTable, wm: WritingMode): LTable {
     if (left && left === right) return;
     if (!left && !right) return;
     const c: Cand[] = [];
-    if (left) c.push({ b: cellB(left, S.ie), rank: 5 });
-    if (right) c.push({ b: cellB(right, S.is), rank: 5 });
-    if (x === 0) c.push({ b: rowB[y][S.is], rank: 4 }, { b: grpB[y][S.is], rank: 3 });
-    if (x === nCols) c.push({ b: rowB[y][S.ie], rank: 4 }, { b: grpB[y][S.ie], rank: 3 });
-    if (x > 0) c.push({ b: colB(x - 1)[S.ie], rank: 2 });
-    if (x < nCols) c.push({ b: colB(x)[S.is], rank: 2 });
-    if (x === 0) c.push({ b: tb[S.is], rank: 1 });
-    if (x === nCols) c.push({ b: tb[S.ie], rank: 1 });
+    if (left) c.push({ b: cellB(left, S.ie), rank: 5, prec: cellP(left, S.ie) });
+    if (right) c.push({ b: cellB(right, S.is), rank: 5, prec: cellP(right, S.is) });
+    if (x === 0) c.push({ b: rowB[y][S.is], rank: 4, prec: rowP(y, S.is) }, { b: grpB[y][S.is], rank: 3, prec: grpP(y, S.is) });
+    if (x === nCols) c.push({ b: rowB[y][S.ie], rank: 4, prec: rowP(y, S.ie) }, { b: grpB[y][S.ie], rank: 3, prec: grpP(y, S.ie) });
+    if (x > 0) c.push({ b: colB(x - 1)[S.ie], rank: 2, prec: colP(x - 1, S.ie) });
+    if (x < nCols) c.push({ b: colB(x)[S.is], rank: 2, prec: colP(x, S.is) });
+    if (x === 0) c.push({ b: tb[S.is], rank: 1, prec: tblP(S.is) });
+    if (x === nCols) c.push({ b: tb[S.ie], rank: 1, prec: tblP(S.ie) });
     const w = resolve(c);
     if (left && right) {
       put(left, S.ie, w);
@@ -199,6 +220,7 @@ export function collapseTableBorders(table: LTable, wm: WritingMode): LTable {
       if (x === 0 || x === nCols) {
         edgeAny[side] = true;
         edgeWin[side] = wider(edgeWin[side], w);
+        (edgeSegs[side] ??= []).push(w);
       } else markOpen((right ?? left)!, side);
       put(right ?? left, side, w);
     }
@@ -215,7 +237,7 @@ export function collapseTableBorders(table: LTable, wm: WritingMode): LTable {
   // 続きのページで繰り返す表ヘッダーの下に来るのは、そのページの最初の行で、元の格子で上にあった行ではない。
   // その境目の線分は、表ヘッダーの最後の行の後ろ側と、その行の前側の指定から選び直す (XSL 1.1 §6.7.3・§6.7.10)。
   // 改ページの手前で繰り返す表フッターと、そのページの最後の行の境目も同じ
-  const own = (cands: Cand[]) => (cands.some((c) => c.b?.style === 'hidden') ? cands.find((c) => c.b?.style === 'hidden')!.b : resolve(cands));
+  const own = (cands: Cand[]) => (!P && cands.some((c) => c.b?.style === 'hidden') ? cands.find((c) => c.b?.style === 'hidden')!.b : resolve(cands));
   const hLast = hRows.length - 1;
   const fFirst = hRows.length + bRows.length;
   // 列ごとの線 (セルの範囲ごとに 1 度だけ選ぶ。範囲の中の列は同じ線)
@@ -225,24 +247,29 @@ export function collapseTableBorders(table: LTable, wm: WritingMode): LTable {
     return out;
   };
   const headerAfter = perColumn(hLast >= 0 ? grid[hLast] : undefined, (p) =>
-    own([{ b: cellB(p, S.be), rank: 5 }, { b: rowB[hLast][S.be], rank: 4 }, ...(all[hLast].group?.last ? [{ b: grpB[hLast][S.be], rank: 3 }] : [])]),
+    own([{ b: cellB(p, S.be), rank: 5, prec: cellP(p, S.be) }, { b: rowB[hLast][S.be], rank: 4, prec: rowP(hLast, S.be) }, ...(all[hLast].group?.last ? [{ b: grpB[hLast][S.be], rank: 3, prec: grpP(hLast, S.be) }] : [])]),
   );
   const footerBefore = perColumn(fRows.length ? grid[fFirst] : undefined, (p) =>
-    own([{ b: cellB(p, S.bs), rank: 5 }, { b: rowB[fFirst][S.bs], rank: 4 }, ...(all[fFirst].group?.first ? [{ b: grpB[fFirst][S.bs], rank: 3 }] : [])]),
+    own([{ b: cellB(p, S.bs), rank: 5, prec: cellP(p, S.bs) }, { b: rowB[fFirst][S.bs], rank: 4, prec: rowP(fFirst, S.bs) }, ...(all[fFirst].group?.first ? [{ b: grpB[fFirst][S.bs], rank: 3, prec: grpP(fFirst, S.bs) }] : [])]),
   );
   const edges = new Map<Placed, { before?: BorderSide; after?: BorderSide }>();
   for (const p of placed) {
     if (p.r < hRows.length || p.r >= fFirst) continue;
     const last = p.r + p.rs - 1;
-    const before = own([{ b: cellB(p, S.bs), rank: 5 }, { b: rowB[p.r][S.bs], rank: 4 }, ...(all[p.r].group?.first ? [{ b: grpB[p.r][S.bs], rank: 3 }] : [])]);
-    const after = own([{ b: cellB(p, S.be), rank: 5 }, { b: rowB[last][S.be], rank: 4 }, ...(all[last].group?.last ? [{ b: grpB[last][S.be], rank: 3 }] : [])]);
+    const before = own([{ b: cellB(p, S.bs), rank: 5, prec: cellP(p, S.bs) }, { b: rowB[p.r][S.bs], rank: 4, prec: rowP(p.r, S.bs) }, ...(all[p.r].group?.first ? [{ b: grpB[p.r][S.bs], rank: 3, prec: grpP(p.r, S.bs) }] : [])]);
+    const after = own([{ b: cellB(p, S.be), rank: 5, prec: cellP(p, S.be) }, { b: rowB[last][S.be], rank: 4, prec: rowP(last, S.be) }, ...(all[last].group?.last ? [{ b: grpB[last][S.be], rank: 3, prec: grpP(last, S.be) }] : [])]);
     edges.set(p, { ...(before ? { before } : {}), ...(after ? { after } : {}) });
   }
 
   // セルの辺へ書き戻す
   const isEdge = (p: Placed, side: Side) =>
     (side === S.bs && p.r === 0) || (side === S.be && p.r + p.rs >= nRows) || (side === S.is && p.c === 0) || (side === S.ie && p.c + p.cs >= nCols);
-  const tableOwns = (side: Side) => !!tb[side] && tb[side]!.style !== 'hidden';
+  const sameSide = (a: BorderSide | undefined, b: BorderSide | undefined) => a === b || (!!a && !!b && a.width === b.width && a.color === b.color && (a.style ?? 'solid') === (b.style ?? 'solid'));
+  const uniform = (side: Side) => {
+    const segs = edgeSegs[side] ?? [];
+    return !P || segs.every((w) => sameSide(w, segs[0]));
+  };
+  const tableOwns = (side: Side) => !!tb[side] && tb[side]!.style !== 'hidden' && uniform(side);
   // 線ごとの、いちばん太い線の太さ。線の中心をそろえる (グリッド線に置く) ために、細い線を内へずらす量を決める。
   //  - 表の外周で、表に罫線の無い辺 (セルが持つ): 辺ごと。外周のセルの箱は、いちばん太い線の外の縁まで広がる (collapsedOuterHalves)
   //  - 互換の組み方 (collapseToAfterCell) の内側の線: 後ろのセルの箱は、行・列の境目で始まる。線ごと (行の境目は行の番号、列の境目は列の番号)

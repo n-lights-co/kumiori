@@ -36,7 +36,7 @@ import { importXslFo, type ImportOptions } from './xslfoImport';
 import { xmlParse } from './xmlParse';
 import { fetchReportedImages, mathOptionsFor, type MathOptions } from './documentResources';
 import { collectionFaces, faceShapeOf, normalizeFamily, sameUserFace, splitFontFile, userFontShape, type FaceTables, type UserFont } from './fontLoader';
-import type { AreaTree, FontSpec, GlyphArea, LDocument, SheetArea, SystemFontMatch, SystemFontSource, TypesetInspection, TypesetIssueKind } from './types';
+import type { AreaTree, FontSpec, GlyphArea, LDocument, PdfViewerSettings, SheetArea, SystemFontMatch, SystemFontSource, TypesetInspection, TypesetIssueKind } from './types';
 import { ISSUE_KINDS } from './inspect';
 import { clearAreaTree, estimateAreaTreeBytes, walkAreas, type AreaNode } from './areaTree';
 import { memoryRuntime } from './memoryEstimate';
@@ -53,9 +53,9 @@ import { bound, checkAbort, currentCall, fetchSignal, pacing, pause, rejoin, rep
 export type { TypesetProgress } from './callContext';
 import { DEFAULT_LIMITS, isStackExhausted, limits, noteLimitReached, raisedLimits, resolveLimits, stackExhaustedError, type KumioriLimits, type LimitName, type Limits } from './limits';
 import { tooComplexTotal } from './htmlPaged';
-import { FO_COMPATS, HTML_STYLES, styleCascadeOptions, compatLayoutOptions, compatPdfOptions, htmlImportCompatOptions, isAhCompat, loadFoHyphenators, type FoCompat } from './compat';
-import { FONT_SPECS, FontNameTable, GENERIC_FONT_KEYS, LATIN_ITALIC_SPECS, applyRegionalFonts, planRegionalFonts, regionalSpecsFor, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, faceFileWeights, hasMissingEmoji, hasMissingGlyphs, missingCharKinds, missingGlyphChars, setGenericFont, setupDefaultFonts, usedItalicWeights, type GenericFontKey } from './fontMapping';
-import { hyphenPositions, loadDocumentHyphenators } from './hyphenation';
+import { FO_COMPATS, HTML_STYLES, styleCascadeOptions, compatLayoutOptions, compatPdfOptions, htmlImportCompatOptions, isAhCompat, foFontFaceCss, loadFoHyphenators, type FoCompat } from './compat';
+import { FONT_SPECS, FontNameTable, GENERIC_FONT_KEYS, LATIN_ITALIC_SPECS, applyRegionalFonts, planRegionalFonts, regionalSpecsFor, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, faceFileWeights, hasMissingEmoji, hasMissingGlyphs, missingCharKinds, missingGlyphChars, setGenericFont, setupDefaultFonts, usedItalicWeights, type FontFile, type GenericFontKey } from './fontMapping';
+import { hyphenationExceptionTable, hyphenPositions, loadDocumentHyphenators, withHyphenationExceptions } from './hyphenation';
 import { xhtmlToHtml } from './xhtml';
 import { collectResources, documentChars, fetchGuarded, refBasename } from './resources';
 import { fetchLimits } from './imageLimits';
@@ -297,6 +297,27 @@ export interface TypesetOptions {
    * @experimental
    */
   inspect?: boolean | { kinds?: readonly TypesetIssueKind[] };
+  /**
+   * ハイフネーションの例外の語: 言語 (BCP 47 の言語タグ。en・en-GB・de など) → 語の並び。語は、分けてよい所にハイフン (-) を入れて書く
+   * (ta-ble は ta と ble の間だけで分け、ハイフンの無い present は分けない)。語は大文字と小文字を区別せずに当てる。
+   * 文の言語に合う言語の語を使う (en-GB の文は、en-GB・en の順に探す)。当たった語は、規則 (パターン) より先に使い、語の最小の字数
+   * (hyphenate-limit-chars の 1 つ目) は当てない (分け目の前後の字数の制限は当てる)。XSL-FO の文書の axf:hyphenation-info の例外の語
+   * (アンテナハウスの拡張) と合わせて使い、同じ語は文書のものを使う。ハイフネーションをする指定 (hyphens: auto・hyphenate="true") の
+   * 文字にだけ効く
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
+   */
+  hyphenationExceptions?: Record<string, readonly string[]>;
+  /**
+   * フォント名の置き換え表: 文書の font-family (CSS・XSL-FO) に書いた名前 → 代わりに使うフォントの名前。手元に無いフォントの名前
+   * (別の環境向けの文書の MS Mincho など) を、渡したフォント・既定のフォント・総称のファミリー (serif・sans-serif・monospace) に置き換える。
+   * 名前は大文字・小文字・空白の違いを問わずに当てる。置き換えは 1 段だけ。置き換えた名前で、ふつうの名前と同じにフォントを選ぶ
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
+   */
+  fontAliases?: Record<string, string>;
 }
 
 /** 組んだ結果 (typeset・Typesetter.typeset の返すもの)。PDF にする (toPdf)・ページを描画する (renderPage)・組んだ結果をたどる (areaTree) */
@@ -646,6 +667,13 @@ function checkOptions(o: TypesetOptions) {
   for (const k of ['tagged', 'print', 'explainBreaks'] as const) if (o[k] !== undefined && typeof o[k] !== 'boolean') throw optionError(msg(`${k} は真偽値にしてください`, `${k} must be a boolean`), k);
   if (o.pdfua !== undefined && typeof o.pdfua !== 'boolean' && (typeof o.pdfua !== 'object' || o.pdfua === null || (o.pdfua.warnings !== undefined && !Array.isArray(o.pdfua.warnings))))
     throw optionError(msg('pdfua は真偽値か、{ warnings?: string[] } のオブジェクトにしてください', 'pdfua must be a boolean or an object { warnings?: string[] }'), 'pdfua');
+  // ハイフネーションの例外の語: 言語 → 文字列の配列 (TypesetOptions.hyphenationExceptions)
+  const he = o.hyphenationExceptions;
+  if (he !== undefined && (typeof he !== 'object' || he === null || Array.isArray(he) || Object.values(he).some((v) => !Array.isArray(v) || v.some((w) => typeof w !== 'string'))))
+    throw optionError(msg('hyphenationExceptions は、言語 → 語 (文字列) の配列のオブジェクトにしてください', 'hyphenationExceptions must be an object mapping a language to an array of words (strings)'), 'hyphenationExceptions');
+  const fa = o.fontAliases;
+  if (fa !== undefined && (typeof fa !== 'object' || fa === null || Array.isArray(fa) || Object.values(fa).some((v) => typeof v !== 'string')))
+    throw optionError(msg('fontAliases は、フォント名 → フォント名 (文字列) のオブジェクトにしてください', 'fontAliases must be an object mapping a font name to a font name (string)'), 'fontAliases');
   if (o.name !== undefined && typeof o.name !== 'string') throw optionError(msg('name は文字列 (入力のファイルの名前) にしてください', 'name must be a string (the input file name)'), 'name');
   // 文書の言語: 言語タグ (BCP 47。RFC 5646 §2.1 の形。コマンドの --document-lang と同じ照らし方)。型の外の値 (123 など) を、
   // そのまま構造の木の言語にすると、PDF の Lang が文字列でなくなり、読めない PDF になっていた
@@ -769,6 +797,27 @@ function checkPdfOnlyOptions(pdf: TypesetPdfOptions): void {
   if (pdf.date !== undefined) pdfDocumentDate(pdf.date);
   if (pdf.spacingActualText !== undefined && typeof pdf.spacingActualText !== 'boolean') throw optionError(msg('spacingActualText は真偽値にしてください', 'spacingActualText must be a boolean'), 'pdf.spacingActualText');
   checkPdfEncrypt(pdf, 'pdf.');
+  checkPdfViewer(pdf, 'pdf.');
+}
+
+/** PDF を開いたときの設定 (PdfOptions.viewer) の形を確認する。読めない値はオプションのエラー (option は path + 'viewer.' + 欄の名前) */
+function checkPdfViewer(pdf: Pick<PdfOptions, 'viewer'>, path: string): void {
+  const v = pdf.viewer;
+  if (v === undefined) return;
+  const bad = (k: string, ja: string, en: string): never => {
+    throw optionError(msg(`viewer.${k} は${ja}にしてください`, `viewer.${k} must be ${en}`), `${path}viewer${k ? `.${k}` : ''}`);
+  };
+  if (typeof v !== 'object' || v === null) bad('', 'オブジェクト', 'an object');
+  if (v.pageLayout !== undefined && !['SinglePage', 'OneColumn', 'TwoColumnLeft', 'TwoColumnRight', 'TwoPageLeft', 'TwoPageRight'].includes(v.pageLayout)) bad('pageLayout', ' SinglePage・OneColumn・TwoColumnLeft・TwoColumnRight・TwoPageLeft・TwoPageRight のどれか', 'one of SinglePage, OneColumn, TwoColumnLeft, TwoColumnRight, TwoPageLeft, TwoPageRight');
+  if (v.pageMode !== undefined && !['UseNone', 'UseOutlines', 'UseThumbs', 'FullScreen', 'UseOC', 'UseAttachments'].includes(v.pageMode)) bad('pageMode', ' UseNone・UseOutlines・UseThumbs・FullScreen・UseOC・UseAttachments のどれか', 'one of UseNone, UseOutlines, UseThumbs, FullScreen, UseOC, UseAttachments');
+  if (v.duplex !== undefined && !['Simplex', 'DuplexFlipLongEdge', 'DuplexFlipShortEdge'].includes(v.duplex)) bad('duplex', ' Simplex・DuplexFlipLongEdge・DuplexFlipShortEdge のどれか', 'one of Simplex, DuplexFlipLongEdge, DuplexFlipShortEdge');
+  for (const k of ['hideToolbar', 'hideMenubar', 'hideWindowUI', 'fitWindow', 'centerWindow', 'displayDocTitle'] as const) if (v[k] !== undefined && typeof v[k] !== 'boolean') bad(k, '真偽値', 'a boolean');
+  const oa = v.openAction as { page?: unknown; named?: unknown } | undefined;
+  if (oa !== undefined) {
+    const okPage = typeof oa === 'object' && oa !== null && 'page' in oa && Number.isInteger(oa.page) && (oa.page as number) >= 1;
+    const okNamed = typeof oa === 'object' && oa !== null && 'named' in oa && ['FirstPage', 'LastPage', 'NextPage', 'PrevPage'].includes(oa.named as string);
+    if (!okPage && !okNamed) bad('openAction', ' { page: 1 以上の整数 } か { named: FirstPage・LastPage・NextPage・PrevPage のどれか }', '{ page: an integer of 1 or more } or { named: one of FirstPage, LastPage, NextPage, PrevPage }');
+  }
 }
 
 /**
@@ -866,8 +915,9 @@ export interface PdfOptions {
    */
   pdfa?: PdfAOptions;
   /**
-   * JPEG の画像の解像度の上限 (dpi)。置かれる大きさに対してこれより細かい JPEG は、この解像度に縮めて符号化し直す
-   * (PDF が小さくなるときだけ)。既定は指定なし (元の JPEG をそのまま埋め込む)
+   * ラスター画像の解像度の上限 (dpi)。置かれる大きさに対してこれより細かい画像は、この解像度に縮めて符号化し直す
+   * (PDF が小さくなるときだけ)。JPEG は JPEG に、ほかのラスター画像 (PNG・GIF・TIFF・WebP・BMP など) は可逆の圧縮のまま縮める。
+   * 既定は指定なし (元の画像をそのまま埋め込む)
    */
   imageMaxDpi?: number;
   /**
@@ -896,6 +946,25 @@ export interface PdfOptions {
    * 権限に従うかどうかは PDF を読むソフトによる (守らないソフトもある)。暗号の方式 (いまは AES-256) は、互換の約束の外
    */
   encrypt?: PdfEncryptOptions;
+  /**
+   * PDF を開いたときの表示と印刷の設定 (ページの並べ方・パネル・開いたときのページ・ViewerPreferences・両面印刷の既定)。
+   * 文書に書いた設定 (XSL-FO の axf:document-info の pagelayout など) に、欄ごとに重ねる。PDF/X では、開いたときの動作 (openAction) を書かない
+   * (動作を許さない。ISO 15930-7 §6.6)。PDF/UA では displayDocTitle を false にできない (ISO 14289-1 §7.1)
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
+   */
+  viewer?: PdfViewerSettings;
+  /**
+   * PDF に書くページ (1 から数えるページの番号の並び。例: [1, 2, 3, 7])。無ければすべて。選ばないページは書かず、文書の中のリンク・しおりのうち、
+   * 書かないページを指すものは飛び先の無いものにする。ページラベル (PDF のページの番号の表示) は、元のページの番号のまま。
+   * タグ付き PDF・PDF/UA とは一緒に使えない (オプションのエラー。tagged を指定していなければ、タグを付けずに書く)。
+   * 文書のページの数を超える番号は無視する
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
+   */
+  pages?: readonly number[];
 }
 /**
  * typesetToPdf の設定: PDF の設定 (PdfOptions) と、組み方。止めるシグナル・進捗 (signal・onProgress) は、組む設定 (options) の側に渡す
@@ -1737,7 +1806,7 @@ async function typesetDocumentBody(
     }
   }
   // FO の font-family は、files の書体 (document) を先に、次に fonts で足した書体 (installed) を探す。HTML は @font-face の書体 (face) の次に fonts の書体を探す (FontNameTable)
-  const mapping = createFontMapping(fonts, fontNames, { canvas: false });
+  const mapping = createFontMapping(fonts, fontNames, { canvas: false, ...(options.fontAliases ? { aliases: options.fontAliases } : {}) });
 
   // 画像 (と、FO の external-graphic が指す MathML の文字のファイル)。文書と CSS (と、そこから参照された SVG) に名前が出てくるものだけを読む。
   // 画像の突き合わせはファイル名 (basename) でも当たるので、ファイル名で選ぶ
@@ -1818,7 +1887,7 @@ async function typesetDocumentBody(
   // XHTML は XML の構文で読み、名前空間に従って HTML に書き直してから組む
   const html = kind === 'xhtml' ? xhtmlToHtml(text) : text;
   reportProgress({ phase: 'import' });
-  let res = isFo ? rejoin(thisCall(), await importFo(text, options, compat, mapping, assets, mathOpts)) : rejoin(thisCall(), await importHtmlText(html, options, style, files, mapping, assets, measurer, mathOpts, kind === 'xhtml', { ...(options.name !== undefined ? { name: options.name } : {}), original: kind !== 'xhtml' }, sharedLines ? cascadeMemos.get(sharedLines) : undefined));
+  let res = isFo ? rejoin(thisCall(), await importFo(text, options, compat, mapping, assets, mathOpts, files)) : rejoin(thisCall(), await importHtmlText(html, options, style, files, mapping, assets, measurer, mathOpts, kind === 'xhtml', { ...(options.name !== undefined ? { name: options.name } : {}), original: kind !== 'xhtml' }, sharedLines ? cascadeMemos.get(sharedLines) : undefined));
   // ブラウザの既定のスタイル (line-height: normal を既定の書体の値でも決める。compat.ts の BROWSER_HTML_IMPORT_OPTIONS): 等幅の書体 (Cousine) は、
   // 読み込みの中で等幅の指定が分かってから読むので、読み込みの時点では normal の値を引けない (和文の書体の値になる)。読んでから読み込み直す
   if (!isFo && htmlImportCompatOptions(style).normalLineHeightAllFonts && mapping.usesMono() && !fonts.has('Cousine')) {
@@ -1874,6 +1943,16 @@ async function typesetDocumentBody(
     // 中へ戻る道も、文書の場所の外を指すものとして扱う)
     else if (outside) report(diag('resource/attachment-not-found', msg(`添付するファイルの参照が文書の場所の外を指すので、添付しません: ${src}`, `the attachment reference points outside the document's location, so it is not attached: ${src}`), { file: src }));
     else report(diag('resource/attachment-not-found', msg(`添付するファイルが見つかりません: ${src}`, `attachment file not found: ${src}`), { file: src }));
+  }
+  // 色のプロファイル (fo:color-profile の src): 添付ファイルと同じく、呼ぶ側が files に渡したものだけを、パスか名前で探す (文書の場所の外を指す参照は探さない)。
+  // 見つからなければ、PDF を書くときに代わりの sRGB で描いて知らせる (pdf/color-profile-unavailable)
+  for (const src of (res.report as { colorProfiles?: string[] }).colorProfiles ?? []) {
+    if (src.startsWith('data:')) continue;
+    const norm = tidyRelPath(src);
+    const base = norm.split('/').pop()!.toLowerCase();
+    const outside = /^[a-z][a-z0-9+.-]*:/i.test(src) || /^[\\/]/.test(src) || norm === '..' || norm.startsWith('../');
+    const f = outside ? undefined : (attachable.find((x) => tidyRelPath(x.path) === norm) ?? attachable.find((x) => !tidyRelPath(x.path).includes('/') && x.name.toLowerCase() === base));
+    if (f) assets.registerFile(src, bytesOf(rejoin(thisCall(), await f.data())));
   }
   // 動作を書かなかった、文書の外へのリンク (links の設定で通さないもの)
   const dropped = summarizeDroppedLinks(res.report.droppedLinks);
@@ -1973,7 +2052,7 @@ async function typesetDocumentBody(
     : undefined;
   // アンテナハウス互換の幅の照合 (font-stretch で近い幅の書体を選び、残りを字形の拡縮で埋める。FontManager.widthMatchAh)
   fonts.widthMatchAh = ah;
-  let engine = new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, parseXml: svgParse, hyphenate: hyphenPositions, ...compatLayoutOptions(ah), ...(ignore.size ? { ignoreDiagnostics: ignore } : {}), ...(sharedLines ? { sharedLineMemo: sharedLines, layoutReuse: sharedLines.layout } : {}), ...(control ? { control } : {}), ...(options.maxPages !== undefined ? { maxPages: options.maxPages } : {}), ...(options.explainBreaks ? { explainBreaks: true } : {}) });
+  let engine = new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, parseXml: svgParse, hyphenate: withHyphenationExceptions(hyphenPositions, hyphenationExceptionTable(options.hyphenationExceptions, res.document.hyphenationExceptions)), ...compatLayoutOptions(ah), ...(ignore.size ? { ignoreDiagnostics: ignore } : {}), ...(sharedLines ? { sharedLineMemo: sharedLines, layoutReuse: sharedLines.layout } : {}), ...(control ? { control } : {}), ...(options.maxPages !== undefined ? { maxPages: options.maxPages } : {}), ...(options.explainBreaks ? { explainBreaks: true } : {}) });
   /**
    * SVG の foreignObject の中身 (HTML・MathML) を、本文と同じ HTML の組版で、幅 width・高さ height (CSS px) の余白の無いページとして組む
    * (SVG 2 の foreignObject: 中身は CSS の組版で、foreignObject の枠を初めの包含ブロックとして組む)。中身の文書の警告は出さない。
@@ -2242,10 +2321,10 @@ async function typesetDocumentBody(
     layoutMs,
     truncated: !!tree.truncated,
     ...(inspection ? { inspection } : {}),
-    toPdf: (o = {}) => track(() => runInCall(laterCall(call, optionsObject(o, 'options'), ''), () => (checkPdfEncrypt(o, ''), laterPdf(o)))),
+    toPdf: (o = {}) => track(() => runInCall(laterCall(call, optionsObject(o, 'options'), ''), () => (checkPdfEncrypt(o, ''), checkPdfViewer(o, ''), laterPdf(o)))),
     toPdfStream: (output, o = {}) =>
       track(async () => {
-        const { bytes } = rejoin(thisCall(), await streamTo(output, (port) => runInCall(laterCall(call, optionsObject(o, 'options'), ''), () => (checkStreamablePdf(o, ''), checkPdfEncrypt(o, ''), laterPdf(o, port)))));
+        const { bytes } = rejoin(thisCall(), await streamTo(output, (port) => runInCall(laterCall(call, optionsObject(o, 'options'), ''), () => (checkStreamablePdf(o, ''), checkPdfEncrypt(o, ''), checkPdfViewer(o, ''), laterPdf(o, port)))));
         return { bytes };
       }),
     // renderPage も、組んだときの言語で書く (toPdf と同じ)。描画の前に、そのページの画像を画像のキャッシュから引き (無ければデコードし)、
@@ -2354,10 +2433,20 @@ type Imported = { document: LDocument; report: { images: string[]; unsupported?:
 type MathOpts = MathOptions;
 
 /** XSL-FO を論理ツリーにする (画面の XSL-FO の読み込みと同じ) */
-async function importFo(text: string, o: TypesetOptions, compat: FoCompat, mapping: Mapping, assets: AssetStore, extra: Partial<ImportOptions> = {}): Promise<Imported> {
+async function importFo(text: string, o: TypesetOptions, compat: FoCompat, mapping: Mapping, assets: AssetStore, extra: Partial<ImportOptions> = {}, files: FontFile[] = []): Promise<Imported> {
   // 分綴 (hyphenate="true") を使う文書なら、文書に出てくる言語の分綴の規則を先に読み込む
   rejoin(thisCall(), await loadFoHyphenators(text));
-  return importXslFo(text, (t) => xmlParse(t, o.name), {
+  // FO の中のフォントの宣言 (アンテナハウスの拡張 axf:font-face。fo:declarations の子): HTML の @font-face と同じく、渡したファイル (files) から
+  // 読み込み、名前の表の face に登録する (font-family の名前で引ける。fontMapping の DOCUMENT_SOURCES)。読み込みの前に登録するので、
+  // 文書を読む前に、文字列から宣言を拾う (foFontFaceCss)
+  const faceCss = foFontFaceCss(text);
+  const faceWarnings: Diagnostic[] = [];
+  if (faceCss) {
+    const fontFiles = files.filter((f) => /\.(ttf|otf|woff2?)$/i.test(f.name));
+    const faces = rejoin(thisCall(), await mapping.loadFontFaces(faceCss, fontFiles));
+    for (const m of faces.missing) faceWarnings.push(diag('font/face-not-found', msg(`axf:font-face のフォントのファイルが見つかりません: ${m.family} (${m.src.slice(0, 200)})`, `font file of axf:font-face not found: ${m.family} (${m.src.slice(0, 200)})`), { font: m.family, url: m.src.slice(0, 200) }));
+  }
+  const imported = importXslFo(text, (t) => xmlParse(t, o.name), {
     ...(o.name !== undefined ? { sourceName: o.name } : {}),
     mapFont: mapping.mapFoFont,
     compat,
@@ -2369,6 +2458,7 @@ async function importFo(text: string, o: TypesetOptions, compat: FoCompat, mappi
     ...(o.tagged ? { tagged: true } : {}),
     ...extra,
   });
+  return faceWarnings.length ? { ...imported, warnings: [...faceWarnings] } : imported;
 }
 
 /**

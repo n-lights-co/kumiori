@@ -113,7 +113,7 @@ const DOCS: Array<{ name: string; text: string; options: TypesetOptions; pdf?: R
   { name: 'PNG (α 付き・α 無し)・JPEG・中に画像と文字のある SVG・グラデーションのある HTML', text: imageHtml(), options: { kind: 'html', files: IMAGE_FILES }, expect: 'all' },
   { name: '同じ画像を、ファイル名と別の書き方で指す HTML', text: imageHtml('<img src="./sub/../a.png" style="width: 1cm"><div style="background: url(b.png); height: 1cm"></div>'), options: { kind: 'html', files: IMAGE_FILES }, expect: 'all' },
   // 置く大きさ・置いた所の言語で中身が変わる画像は、文書の全部の置き方を見てから用意するので、それを初めて使うページから後ろは、組み終えてから描く
-  { name: '置く大きさで縮める JPEG のある HTML (imageMaxDpi。JPEG を初めて使うページから後ろは、組み終えてから描く)', text: imageHtml().replace('<body>', `<body>${Array.from({ length: 12 }, () => `<p>${para}</p>`).join('')}`), options: { kind: 'html', files: IMAGE_FILES }, pdf: { imageMaxDpi: 30 }, expect: 'some' },
+  { name: '置く大きさで縮める画像のある HTML (imageMaxDpi。ラスター画像を初めて使うページから後ろは、組み終えてから描く)', text: imageHtml().replace('<body>', `<body>${Array.from({ length: 40 }, () => `<p>${para}</p>`).join('')}`), options: { kind: 'html', files: IMAGE_FILES }, pdf: { imageMaxDpi: 30 }, expect: 'some' },
   {
     name: '画素で計算する filter の SVG のある HTML (SVG を初めて使うページから後ろは、組み終えてから描く)',
     text: `<!doctype html><html lang="ja"><body>${Array.from({ length: 40 }, (_, i) => `<p>${para}</p>${i === 25 || i === 35 ? '<img src="t.svg" style="width: 3cm">' : ''}`).join('')}</body></html>`,

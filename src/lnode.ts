@@ -24,6 +24,8 @@ export interface GlyphPayload {
   italic?: boolean;
   /** 書体に太字が無いときの擬似太字 (GlyphArea.fakeBold) */
   fakeBold?: boolean;
+  /** 字の輪郭に引く線 (GlyphArea.textStroke) */
+  textStroke?: { width: number; color: string };
   /** OpenType の機能 (GlyphArea.features) */
   features?: string[];
   /** 色つきの字形のパレット (GlyphArea.fontPalette) */
@@ -249,6 +251,7 @@ export interface ResolvedStyle {
   latinLigatures?: boolean;
   forcedLigatures?: string[];
   looseLineStart?: boolean;
+  kinsoku?: import('./types').TextStyle['kinsoku'];
   lineBreakAutoAh?: boolean;
   punctuationSpacing?: number;
   lineStackingStrategy?: 'max-height' | 'line-height' | 'font-height';
@@ -305,6 +308,7 @@ export interface ResolvedStyle {
   textAlign: TextAlign;
   textAlignLast?: TextAlign;
   textJustify?: import('./types').TextStyle['textJustify'];
+  textStroke?: import('./types').TextStyle['textStroke'];
   textShadow?: import('./types').BoxShadow[];
   fontLanguageOverride?: string;
   fontSizeAdjust?: import('./types').FontSizeAdjust | null;
@@ -323,6 +327,10 @@ export interface ResolvedStyle {
   textIndent: number;
   textIndentHanging?: boolean;
   lastLineEndIndent?: number;
+  /** 基線の表 (XSL-FO の scaled-baseline-table。主な基線の名前と、表の字の大きさ・書体の書式)。無ければ、行の書式の alphabetic の表 */
+  baselineTable?: { dom: import('./types').BaselineName; st: ResolvedStyle };
+  /** 回り込みの食い込みのずらし方 (TextStyle.intrusionDisplace) */
+  intrusionDisplace?: 'auto' | 'none' | 'line' | 'indent' | 'block';
   textIndentEachLine?: boolean;
   letterSpacing: number;
   wordSpacing?: number;
@@ -477,6 +485,8 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     latinLigatures: n.latinLigatures ?? parent.latinLigatures,
     forcedLigatures: n.forcedLigatures ?? parent.forcedLigatures,
     looseLineStart: n.looseLineStart ?? parent.looseLineStart,
+    // 禁則の文字の 4 つの名前は、それぞれ継承され、書いた名前だけを上書きする
+    kinsoku: n.kinsoku ? { ...parent.kinsoku, ...n.kinsoku } : parent.kinsoku,
     lineBreakAutoAh: n.lineBreakAutoAh ?? parent.lineBreakAutoAh,
     punctuationSpacing: n.punctuationSpacing ?? parent.punctuationSpacing,
     lineStackingStrategy: n.lineStackingStrategy ?? parent.lineStackingStrategy,
@@ -531,6 +541,7 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     textAlignLast: n.textAlignLast ?? parent.textAlignLast,
     textJustify: n.textJustify ?? parent.textJustify,
     textShadow: n.textShadow ?? parent.textShadow,
+    textStroke: n.textStroke !== undefined ? n.textStroke : parent.textStroke,
     fontLanguageOverride: n.fontLanguageOverride ?? parent.fontLanguageOverride,
     fontSizeAdjust: n.fontSizeAdjust !== undefined ? n.fontSizeAdjust : parent.fontSizeAdjust,
     noWrap: n.noWrap ?? parent.noWrap,
@@ -542,9 +553,12 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     wordBreak: n.wordBreak ?? parent.wordBreak,
     lineBreak: n.lineBreak ?? parent.lineBreak,
     breakClear: n.breakClear,
+    // 基線の表 (XSL 1.1 §7.14.5): 子の auto の要素へ伝わる (inlineFlatten.ts の flattenInlineElement が、決め直した inline で書く)
+    baselineTable: parent.baselineTable,
     textIndent: n.textIndent ?? parent.textIndent,
     textIndentHanging: n.textIndentHanging ?? parent.textIndentHanging,
     lastLineEndIndent: n.lastLineEndIndent ?? parent.lastLineEndIndent,
+    intrusionDisplace: n.intrusionDisplace ?? parent.intrusionDisplace,
     textIndentEachLine: n.textIndentEachLine ?? parent.textIndentEachLine,
     letterSpacing: n.letterSpacing ?? parent.letterSpacing,
     wordSpacing: n.wordSpacing ?? parent.wordSpacing,

@@ -282,9 +282,12 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
 }
 
 /**
- * アンテナハウス拡張のトンボの指定 (simple-page-master の axf:printer-marks・axf:crop-offset・axf:bleed・
- * axf:printer-marks-line-width)。printer-marks の crop は角のトンボ、cross はセンタートンボ。
- * crop-offset は紙の端から仕上がり位置まで (1〜4 値。上・右・下・左)。カラーバーなどの画像 (url(...)) は描かない
+ * アンテナハウス拡張のトンボの指定 (simple-page-master の axf:printer-marks・axf:crop-offset・axf:bleed と、その辺ごとの名前・
+ * axf:printer-marks-line-width・-line-color・-line-length・-zero-margin・-over-content・-spine-width・axf:crop-area-visibility)。
+ * printer-marks の crop は角のトンボ、cross はセンタートンボ。crop-offset は紙の端から仕上がり位置まで (1〜4 値。上・右・下・左)。
+ * 辺ごとの名前 (axf:bleed-top・axf:crop-offset-top など) は、まとめた名前より優先する (製品の公開の説明 ahf-ext.html のトンボの節)。
+ * カラーバーなどの画像 (url(...))、line-length の 2 つ目の値 (塗り足しの中へはみ出させる長さ)、spine-width (見開きの背のトンボ) は描かずに報告する。
+ * over-content (トンボを内容の上に描く) は読むが、トンボは塗り足しの外に描き、内容は塗り足しの端で切るので、どちらでも同じに見える
  */
 function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
   const marks = fo.attr(m, 'axf:printer-marks');
@@ -292,8 +295,19 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
   const bl = fo.attr(m, 'axf:bleed');
   const lw = fo.attr(m, 'axf:printer-marks-line-width');
   const out: Partial<PageMaster> = {};
+  const lenMm = (v: string | undefined) => {
+    const pt = v !== undefined ? fo.len(v.trim(), fs) : undefined;
+    return pt !== undefined && pt >= 0 ? pt / PT_PER_MM : undefined;
+  };
+  const SIDES = ['top', 'right', 'bottom', 'left'] as const;
   const bleedPt = bl !== undefined ? fo.len(bl, fs) : undefined;
   if (bleedPt !== undefined) out.bleed = bleedPt / PT_PER_MM;
+  // 辺ごとの塗り足し (axf:bleed-top など)。どれかがあれば、ほかの辺は axf:bleed (無ければ既定) の幅
+  const bleedSide = SIDES.map((k) => lenMm(fo.attr(m, `axf:bleed-${k}`)));
+  if (bleedSide.some((x) => x !== undefined)) {
+    const d = out.bleed ?? fo.opts.bleedMm ?? 0;
+    out.bleedSides = { top: bleedSide[0] ?? d, right: bleedSide[1] ?? d, bottom: bleedSide[2] ?? d, left: bleedSide[3] ?? d };
+  }
   if (marks && marks !== 'none') {
     const toks = marks.replace(/url\([^)]*(?:\)|$)/g, ' ').split(/\s+/).filter(Boolean);
     const crop = toks.includes('crop');
@@ -305,25 +319,70 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
     }
     if (/url\(/.test(marks)) fo.miss(msg('axf:printer-marks の画像 (url)', 'axf:printer-marks images (url)'));
   }
+  // 紙の端から仕上がりまで (axf:crop-offset と辺ごとの axf:crop-offset-top など。辺ごとの名前が優先)
+  let offs: Array<number | undefined> = [undefined, undefined, undefined, undefined];
   if (off) {
     const v = off.trim().split(/\s+/).map((t) => fo.len(t, fs));
     if (v.every((x) => x !== undefined)) {
       const [t, r = t, b = t, l = r] = v as number[];
-      const bleedMm = out.bleed ?? fo.opts.bleedMm ?? 0;
-      const side = (x: number) => Math.max(x / PT_PER_MM - bleedMm, 0);
-      out.trimMarkMargins = { top: side(t), right: side(r), bottom: side(b), left: side(l) };
-      // crop-offset があれば、トンボを描かなくても紙は大きくする (仕上がりの外側に余白を取る)
-      if (!out.trimMarks) {
-        out.trimMarks = true;
-        out.cornerMarks = false;
-        out.centerMarks = false;
-      }
+      offs = [t, r, b, l];
+    }
+  }
+  const offSide = SIDES.map((k) => {
+    const v = fo.attr(m, `axf:crop-offset-${k}`);
+    return v !== undefined ? fo.len(v.trim(), fs) : undefined;
+  });
+  offs = offs.map((x, i) => offSide[i] ?? x);
+  if (offs.some((x) => x !== undefined)) {
+    const bleedMm = out.bleed ?? fo.opts.bleedMm ?? 0;
+    const bsd = out.bleedSides;
+    const bOf = (i: number) => (bsd ? [bsd.top, bsd.right, bsd.bottom, bsd.left][i] : bleedMm);
+    // 書いていない辺は、既定のトンボの領域 (トンボを描くとき) か 0
+    const dflt = out.trimMarks ? 10 + bleedMm : 0;
+    const side = (i: number) => Math.max((offs[i] !== undefined ? offs[i]! / PT_PER_MM : dflt) - bOf(i), 0);
+    out.trimMarkMargins = { top: side(0), right: side(1), bottom: side(2), left: side(3) };
+    // crop-offset があれば、トンボを描かなくても紙は大きくする (仕上がりの外側に余白を取る)
+    if (!out.trimMarks) {
+      out.trimMarks = true;
+      out.cornerMarks = false;
+      out.centerMarks = false;
     }
   }
   if (lw) {
     const w = fo.len(lw, fs);
     if (w !== undefined && w > 0) out.trimMarkLineWidth = w;
   }
+  // トンボの線の色 (auto はレジストレーションの色 = 既定の黒)
+  const lc = fo.attr(m, 'axf:printer-marks-line-color')?.trim();
+  if (lc && lc !== 'auto') {
+    const c = fo.color(lc);
+    if (c) out.trimMarkColor = c;
+    else fo.miss(`axf:printer-marks-line-color="${lc.slice(0, 20)}"`);
+  }
+  // トンボの線の長さ (auto は既定の 10mm)。2 つ目の値 (塗り足しの中へはみ出させる長さ) は描かない
+  const ll = fo.attr(m, 'axf:printer-marks-line-length')?.trim();
+  if (ll && ll !== 'auto') {
+    const parts = ll.split(/\s+/);
+    const v = lenMm(parts[0]);
+    if (v !== undefined && v > 0) out.trimMarkLength = v;
+    else fo.miss(`axf:printer-marks-line-length="${ll.slice(0, 20)}"`);
+    if (parts.length > 1) fo.miss(msg('axf:printer-marks-line-length の 2 つ目の値 (塗り足しの中へはみ出させる長さ)', 'the second value of axf:printer-marks-line-length (extending into the bleed)'));
+  }
+  // 塗り足しの無い辺の、仕上がりとトンボの間のマージン (auto は既定)
+  const zm = fo.attr(m, 'axf:printer-marks-zero-margin')?.trim();
+  if (zm && zm !== 'auto') {
+    const v = lenMm(zm);
+    if (v !== undefined) out.trimMarkZeroMargin = v;
+    else fo.miss(`axf:printer-marks-zero-margin="${zm.slice(0, 20)}"`);
+  }
+  // トンボを内容の上に描くか: トンボは塗り足しの外に描くので、どちらでも同じ (読んだ印だけ)
+  fo.attr(m, 'axf:printer-marks-over-content');
+  const sw = fo.attr(m, 'axf:printer-marks-spine-width')?.trim();
+  if (sw && (fo.len(sw, fs) ?? 0) > 0) fo.miss(msg('axf:printer-marks-spine-width (見開きの背のトンボ)', 'axf:printer-marks-spine-width (spine marks of a spread)'));
+  // 仕上がり (塗り足し) の外にはみ出した内容を描く (visible)。hidden (初期値) は塗り足しの端で切る
+  const cav = fo.attr(m, 'axf:crop-area-visibility')?.trim();
+  if (cav === 'visible') out.cropAreaVisible = true;
+  else if (cav && cav !== 'hidden') fo.miss(`axf:crop-area-visibility="${cav.slice(0, 20)}"`);
   return out;
 }
 

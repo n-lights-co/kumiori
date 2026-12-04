@@ -693,7 +693,12 @@ class SvgPainter implements Painter {
     const { hex, a } = rgbOf(g.color);
     tf.push(`scale(${coef(k)} ${coef(-k)})`);
     // 疑似太字: 輪郭を、字の大きさの FAKE_BOLD 倍の太さでなぞる (Canvas・PDF と同じ)。太さは書体の単位 (字の大きさ ÷ k = unitsPerEm)
-    const bold = g.fakeBold ? ` stroke="${hex}"${a < 1 ? ` stroke-opacity="${num(a)}"` : ''} stroke-width="${num(f.unitsPerEm * FAKE_BOLD)}"` : '';
+    let bold = g.fakeBold ? ` stroke="${hex}"${a < 1 ? ` stroke-opacity="${num(a)}"` : ''} stroke-width="${num(f.unitsPerEm * FAKE_BOLD)}"` : '';
+    // 縁取り (GlyphArea.textStroke): 指定の色と幅の線 (幅は書体の単位に直す)。疑似太字の線より優先する
+    if (g.textStroke && g.textStroke.width > 0) {
+      const sc = rgbOf(g.textStroke.color);
+      bold = ` stroke="${sc.hex}"${sc.a < 1 ? ` stroke-opacity="${num(sc.a)}"` : ''} stroke-width="${num(g.textStroke.width / k)}" stroke-linejoin="round"`;
+    }
     const paint = ` transform="${tf.join(' ')}" fill="${hex}"${a < 1 ? ` fill-opacity="${num(a)}"` : ''}${bold}`;
     // 字形が 1 つなら use に直に書く (和文の字は、ふつう 1 字ずつの字の領域)
     this.out.push(uses.length === 1 ? `${uses[0]}${paint}/>` : `<g${paint}>${uses.map((u) => `${u}/>`).join('')}</g>`);
