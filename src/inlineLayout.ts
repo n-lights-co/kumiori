@@ -667,6 +667,18 @@ const FR_RUN = new Set([';', '!', '?', ':']);
 const frBefore = (ch: string): number | undefined => (ch === ';' || ch === '!' || ch === '?' || ch === '»' ? FR_THIN : ch === ':' ? FR_WORD : undefined);
 
 /**
+ * フランス語の約物の : の前に空きを入れる所か: 前の字が文字 (一般カテゴリ L) か、閉じ括弧・終わりの引用符 (Pe・Pf) で、後ろの字が数字・/ でない所。
+ * 時刻 (12:30)・URL (http://a.fr)・数字の比 (3:2) のコロンは、約物でなく区切りの記号なので空けない
+ * (CSS Text 4 §8.4 は、どこに空けるかを内容の言語の組版の決まりに任せる。フランス語の決まりでは、語の後ろの句読点の : の前に空ける)
+ */
+const colonAfterWord = (prev: string, next: string | undefined): boolean => /[\p{L}\p{Pe}\p{Pf}]/u.test(prev) && !(next !== undefined && /[\p{Nd}/]/u.test(next));
+/** atoms[k] の次の字 (次の atom の最初の字。字の atom でなければ undefined) */
+function nextChar(atoms: readonly Atom[], k: number): string | undefined {
+  const n = atoms[k + 1];
+  return n && n.kind === 'glyph' ? n.first : undefined;
+}
+
+/**
  * text-autospace の punctuation (フランス語の約物の前後の空き) と replace (CSS Text 4 §8.4):
  *  - punctuation: 内容の言語がフランス語の所 (TextStyle.textAutospacePunct) で、; ! ? » の前・« の後ろに細い空き (U+202F の幅)、: の前に語間の空き
  *    (U+00A0 の幅) を入れる (insert: 間に空白の字があれば入れない)。その空きは改行しない空白なので、そこでは行を分けない (glue)。
@@ -686,7 +698,7 @@ function autospaceReplaceAndPunct(atoms: Atom[]) {
       // insert: 間に空白の字 (一般カテゴリ Z。フランス語の文に書いた U+00A0・U+202F など) があれば入れない (CSS Text 4 §8.4)
       if (SPACE_Z.test(a.last) || SPACE_Z.test(b.first)) continue;
       // 続く約物 (!!・?! など) の間には入れない (空きは約物の並びの前に 1 つ)
-      const before = b.st.textAutospacePunct && !FR_RUN.has(a.last) ? frBefore(b.first) : undefined;
+      const before = b.st.textAutospacePunct && !FR_RUN.has(a.last) && !(b.first === ':' && !colonAfterWord(a.last, nextChar(atoms, k + 1))) ? frBefore(b.first) : undefined;
       const after = a.st.textAutospacePunct && a.last === '«' ? FR_THIN : undefined;
       const r = before ?? after;
       if (r !== undefined && !(before !== undefined && a.last === '«')) {

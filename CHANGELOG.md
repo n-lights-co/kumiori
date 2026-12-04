@@ -13,6 +13,9 @@
 - 貼った PDF の図の書体の記述子の CIDSet を、記述子に `/Type /FontDescriptor` を書かない作成元の PDF からも外す (前は `/Type` のある記述子からだけ外していたので、PDF/UA-1・PDF/A の検査の失敗が残った)
 - `measureText`・`breakLines` の `style` で、型の外の値 (`writingMode: 'sideways-rl'` など)・CSS として読めない値 (負の `fontSize`・閉じない引用符の `fontFamily` など) を、黙って既定の値や横書きとして測っていたのを、`KumioriOptionError` にする。`whiteSpace` の大文字を小文字と同じに読み、`measureText` の `pre-line` は行の長さで折り返さない。`releaseCaches` の知らない種類の名前も `KumioriOptionError` にする
 - Typesetter を使わない `typeset` の結果の `memoryUsage()` の `images` に、その結果だけが持つ描画 (`renderPage`) のための画像のキャッシュを数える (前はどの見積もりにも数えなかった。`dispose` で手放す分)
+- `text-autospace: punctuation` (フランス語の約物の前後の空き) で、時刻・URL・数字の比のコロン (`12:30`・`http://`・`3:2`) の前にも空きを入れていたのを直す。コロンの前に空けるのは、前が文字か閉じ括弧・終わりの引用符で、後ろが数字・`/` でない所だけにする (**組版の結果が変わる**: `lang` がフランス語で `text-autospace: punctuation` を書いた文書の、そのようなコロン)
+- `@page` の `marks` の構文 (`none | [ crop || cross ]`) を確かめ、合わない値 (`cropx` など) ではトンボの塗り足しの余白も付けない。`column-fill: balance-all` を読む (`balance` と同じに組む)。`:nth()`・`:nth-child()` の An+B の空白は、B の符号の前後だけに書ける (`2 n+1` は読めない)。`footnote-display`・`footnote-policy` の読めない値を、知らないプロパティでなく読めない値として警告する
+- `Intl.Segmenter` の無い環境で、タイ文字の SARA AM (U+0E33)・ラオ文字の AM (U+0EB3) の前でも折り返していた (字の単位の中で分けていた) のを直す
 
 ## 0.8.0 (2026-11-26)
 

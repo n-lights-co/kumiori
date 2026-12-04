@@ -354,14 +354,15 @@ function findClose(s: string, from: number, open: string, close: string): number
 
 /** an+b (odd・even を含む) → [a, b] */
 export function parseNth(t: string): [number, number] | undefined {
-  const s = t.replace(/\s+/g, '').toLowerCase();
+  // 空白は、前後と、B の符号の前後 (2n + 1・2n- 1・2n -1) だけに書ける (CSS Syntax 3 §6.2 の An+B の文法。2 n+1・- n+1・+ 5 は読めない)
+  const s = t.trim().toLowerCase();
   if (s === 'odd') return [2, 1];
   if (s === 'even') return [2, 0];
   if (/^[+-]?\d+$/.test(s)) return [0, parseInt(s, 10)];
-  const m = /^([+-]?\d*)n([+-]\d+)?$/.exec(s);
+  const m = /^([+-]?\d*)n(?:\s*([+-])\s*(\d+))?$/.exec(s);
   if (!m) return undefined;
   const a = m[1] === '' || m[1] === '+' ? 1 : m[1] === '-' ? -1 : parseInt(m[1], 10);
-  return [a, m[2] ? parseInt(m[2], 10) : 0];
+  return [a, m[3] ? parseInt(m[2] + m[3], 10) : 0];
 }
 
 const nthOk = ([a, b]: [number, number], pos: number) => (a === 0 ? pos === b : (pos - b) / a >= 0 && (pos - b) % a === 0);

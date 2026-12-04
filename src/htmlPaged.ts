@@ -844,7 +844,7 @@ function pageMarginSides(prop: string, wm: string, dir: string): Array<'top' | '
  * wm・dir はページの書字方向と向き (論理的な余白を物理の辺に写す基準。省略は横書き・左から右)
  */
 export function resolvePageRules(pages: PageRule[], sel: PageSelect, wm = 'horizontal-tb', dir = 'ltr'): { decls: Record<string, string>; boxes: Record<string, Record<string, string>> } {
-  // :nth() の詳細度は :first と同じ (CSS GCPM 3 §3.1)
+  // :nth() の詳細度: CSS GCPM 3 §3.1 には詳細度の文が無いので、ページを番号で選ぶ似た擬似クラスの :first と同じにする (仕様に無く、:first に揃えた)
   const spec = (r: PageRule) => (r.name ? 100 : 0) + r.pseudos.reduce((a, p) => a + (p === 'first' || p === 'blank' || p.startsWith('nth(') ? 10 : 1), 0);
   const matched = pages.filter((r) => {
     if (r.name && r.name !== sel.name) return false;
@@ -1145,6 +1145,12 @@ export function validPagedValue(prop: string, value: string): boolean {
   if (/^(inherit|initial|unset|revert|revert-layer)$/.test(v)) return true;
   const ws = v.split(/\s+/).filter(Boolean);
   switch (prop) {
+    case 'footnote-policy':
+      // auto | line | block (CSS GCPM 3 §2.8)
+      return /^(auto|line|block)$/.test(v);
+    case 'footnote-display':
+      // block | inline | compact (CSS GCPM 3 §2.3)
+      return /^(block|inline|compact)$/.test(v);
     case 'page':
       // auto | <custom-ident> (CSS Paged Media 3 §10.1 Using Named Pages)
       return ws.length === 1 && /^(--|-?[a-z_\u0080-\uffff])[-\w\u0080-\uffff]*$/i.test(ws[0]);
@@ -1204,9 +1210,9 @@ function isAhFloatValue(v: string): boolean {
 export function isPagedDecl(prop: string, value: string): boolean {
   if (prop === 'string-set' || prop === 'page' || prop === 'bookmark-level' || prop === 'bookmark-label' || prop === 'bookmark-state') return true;
   // 脚注が入らないときの扱い (CSS GCPM 3 §2.8。auto | line | block。継承しない)
-  if (prop === 'footnote-policy') return /^(auto|line|block)$/i.test(value.trim());
-  // 脚注の置き方 (CSS GCPM 3 §2.3。block | inline | compact。継承しない)
-  if (prop === 'footnote-display') return /^(block|inline|compact)$/i.test(value.trim());
+  // 脚注の置き方 (CSS GCPM 3 §2.3。block | inline | compact。継承しない)。
+  // どちらも、どの値でも自前で読む宣言にする (値は validPagedValue で確かめる。読めない値を、知らないプロパティでなく読めない値として警告する)
+  if (prop === 'footnote-policy' || prop === 'footnote-display') return true;
   // アンテナハウスの拡張の長さの単位 gr (段組の段・段の間の幅。float: multicol の幅) は、ブラウザが読めないので自前で読む
   // (アンテナハウス互換のスタイルのときだけ使う。compatOnlyValue)
   if (prop === 'width' && /\dgr\b/i.test(value)) return true;

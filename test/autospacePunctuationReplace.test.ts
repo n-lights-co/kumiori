@@ -54,6 +54,16 @@ describe('text-autospace の punctuation・replace', () => {
     expect(at(q2, 'x') - at(p2, 'x')).toBeCloseTo(2, 1);
     expect(at(q2, 'y') - at(p2, 'y')).toBeCloseTo(4, 1);
   });
+  it('時刻・URL のコロン (前が数字・約物、後ろが数字・/) の前には入れない。語の後ろのコロンには入れる', async () => {
+    const [plain, punct] = await xs('<p>a 12:30 http://a.fr x3:b Non:Si</p><p style="text-autospace:punctuation">a 12:30 http://a.fr x3:b Non:Si</p>');
+    const all = (row: Array<[string, number]>, ch: string) => row.filter(([t]) => t === ch).map(([, x]) => x);
+    // 12:30 の 3、http:// の /、x3:b の b は動かない (コロンの前に空きが無い)
+    expect(all(punct, '3')).toEqual(all(plain, '3'));
+    expect(all(punct, '/')).toEqual(all(plain, '/'));
+    expect(at(punct, 'b')).toBe(at(plain, 'b'));
+    // Non:Si のコロンの前には、語間の空き (0.25em = 2.5pt)
+    expect(at(punct, 'S') - at(plain, 'S')).toBeCloseTo(2.5, 1);
+  });
   it('フランス語でなければ効かない', async () => {
     const [plain, punct] = await xs('<p lang="en">Oui!Non</p><p lang="en" style="text-autospace:punctuation">Oui!Non</p>');
     expect(at(punct, '!')).toBe(at(plain, '!'));

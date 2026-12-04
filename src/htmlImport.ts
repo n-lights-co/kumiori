@@ -1071,9 +1071,14 @@ function pageBox(
       }
     } else if (prop === 'marks') {
       // none | [ crop || cross ] (CSS Paged Media 3 §7.2): crop は角のトンボ (仕上がりの角)、cross は十字のトンボ (各辺の中央の見当合わせ)
-      out.marks = /crop|cross/.test(val);
-      out.marksCrop = /\bcrop\b/.test(val);
-      out.marksCross = /\bcross\b/.test(val);
+      // 構文に合わない値 (cropx・crop crop・none crop など) は、宣言ごと読まない (トンボも、トンボのための塗り足しの余白も付けない)
+      const ws = val.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const valid = (ws.length === 1 && ws[0] === 'none') || (ws.length > 0 && ws.length <= 2 && new Set(ws).size === ws.length && ws.every((w) => w === 'crop' || w === 'cross'));
+      if (valid) {
+        out.marks = ws.includes('crop') || ws.includes('cross');
+        out.marksCrop = ws.includes('crop');
+        out.marksCross = ws.includes('cross');
+      }
     } else if (prop === 'page-orientation') {
       // upright | rotate-left | rotate-right (CSS Paged Media 3 §7.1.2)。組版の後に、出力のページを左 (反時計回り)・右 (時計回り) に 1/4 回す。
       // 組み方は変えない

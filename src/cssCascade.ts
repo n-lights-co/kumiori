@@ -3128,7 +3128,9 @@ const KEYWORDS: Record<string, Set<string>> = Object.fromEntries(
     'table-layout': 'auto fixed',
     'empty-cells': 'show hide',
     'column-span': 'none all',
-    'column-fill': 'auto balance',
+    // column-fill: auto | balance | balance-all (CSS Multicol 1 §7.1)。balance-all は、ページをまたぐ段組の全部の断片を揃える値で、
+    // Kumiori は balance と同じに組む (最後の断片だけでなく、どの断片も揃える組み方は無い)
+    'column-fill': 'auto balance balance-all',
     'writing-mode': 'horizontal-tb vertical-rl vertical-lr sideways-rl sideways-lr lr lr-tb rl rl-tb tb tb-rl',
     'text-transform': 'none capitalize uppercase lowercase full-width full-size-kana math-auto',
     // 以下は、値の検査が無かった性質 (読めない値でも受け付けていた)。語は、それぞれの仕様の値の定義のとおり
