@@ -145,7 +145,7 @@ PDF のオブジェクトの形と描画の命令 (`src/pdfObjects.ts`・`src/pd
 | `src/assets.ts`, `src/linkPolicy.ts`, `src/messages.ts` | 画像のレジストリ (組版・Canvas・PDF で共有)、文書の外へのリンクを PDF のどの動作にするかの方針、利用者に見せる文言 (日本語・英語) |
 | `src/imageCache.ts`, `src/imageEmbed.ts`, `src/exifOrientation.ts` | Canvas への描画でデコードした画像のキャッシュ (タイプセッター全体で共有)、PDF への PNG・JPEG の埋め込み、画像の EXIF の向き (画面の描画と、大きさの読み取り) |
 | `src/pdfEncrypt.ts` | PDF の暗号化 (`PdfOptions.encrypt`) |
-| `src/textMeasure.ts`, `src/memoryEstimate.ts` | 文書を作らずに文字列を測る (タイプセッターの `measureText`・`breakLines`)、結果とタイプセッターのメモリの見積もり (`memoryUsage`) |
+| `src/textMeasure.ts`, `src/memoryEstimate.ts`, `src/inspect.ts` | 文書を作らずに文字列を測る (タイプセッターの `measureText`・`breakLines`)、結果とタイプセッターのメモリの見積もり (`memoryUsage`)、組んだ結果の組版の検品の報告 (`inspect`。Area Tree の行を読む) |
 | `src/callContext.ts` | 呼び出しごとの文脈 (警告・エラーの文の言語など、1 回の `typeset`・`toPdf` の間だけ効く設定)。Node では AsyncLocalStorage で持ち、ブラウザーではモジュールの変数で持つ。そのため、呼び出しの途中の async の関数の await は、どれも `rejoin(thisCall(), await …)` と書いて、await の後で文脈を置き直す (`test/callContextAwait.test.ts` が書き忘れを拾う) |
 | `tools/api-docs/`, `scripts/build-api-docs.mjs` | API リファレンス (`npm run docs:api`。型定義のコメントから TypeDoc で作る一覧の頁。GitHub Pages の画面の下の `/api/` に置く。TypeDoc は、直下の依存と分けて `tools/api-docs` に入れる) |
 | `src/drawio/` | draw.io の図 (`.drawio`・`.dio`) を読んで SVG にする (draw.io と mxGraph のソースから移した形・線の描画の仕方。図が出てきたときだけ読み込む。[`docs/drawio.md`](drawio.md)) |

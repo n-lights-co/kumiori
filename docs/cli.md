@@ -318,6 +318,8 @@ kumiori report.html -o report.pdf --user-password 'open-me' --owner-password 'ad
 | オプション | 引数 / 型 | 既定 | 説明 |
 | --- | --- | --- | --- |
 | `--low-memory` | — | — | メモリを節約して組む (数千ページの文書で、使うメモリが 4 割ほど、時間は 1.5 倍ほど。PDF は同じ) |
+| `--explain-breaks` | — | — | (実験的) 改ページの説明 (区切りごとの規則と入力の場所) を、出力の名前の拡張子を替えた `.breaks.json` (`a.pdf` → `a.breaks.json`。標準出力のときは入力の名前から) に書く。JSON は `{ "version": 1, "input", "pageBreaks": [...] }` ([`docs/library.md`](library.md) の「改ページの説明と組版の検品の報告」)。PDF は、組んでから書く (ストリームで書き出さない) |
+| `--inspect` | — | — | (実験的) 組版の検品の報告 (組版の傷とページ・入力の場所) を、`.inspect.json` に書く。JSON は `{ "version": 1, "input", "issues": [...] }` |
 | `--limit` | `<名前>=<値>` (何度でも) | 既定の上限 | 入力の上限を変える (`--limit imagePixels=200000000`・`--limit fileBytes=1GB`)。名前は API の `limits` と同じ。値は 1 以上の整数で、`…Bytes` は `K`・`M`・`G` (1,024 倍) を付けられる。入れ子の深さの上限は下げることだけができる |
 | `--list-limits` | — | — | 上限の名前・既定の値・上げられるかを書いて終わる |
 

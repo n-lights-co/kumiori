@@ -496,6 +496,17 @@ export interface TextStyle {
    */
   textWrapStyle?: 'auto' | 'balance' | 'pretty';
   /**
+   * 段落の最後の行に 1 語 (和文は 1 文字) だけを残さない (アンテナハウスの拡張 axf:avoid-widow-words。継承する)。
+   * minLength (pt) か minRatio (行の長さに対する比) があれば、最後の行にその長さの中身を残す (axf:avoid-widow-words の長さ・パーセント値)。
+   * false は、親の指定を打ち消す
+   */
+  avoidWidowWords?: { minLength?: number; minRatio?: number } | false;
+  /**
+   * avoidWidowWords で和文の最後の行の字を数えるときに、閉じ括弧・句読点 (UAX #14 の CL・CP と ’ ”) と extra の字を数えない
+   * (axf:avoid-widow-words-cjk-punctuation。継承する)
+   */
+  avoidWidowPunctuation?: { extra?: string } | false;
+  /**
    * 行に収まらない中身も、text-align の center・end でそろえる (はみ出した分を始めの側へ出す)。
    * CSS のリストの外側の目印 (::marker の箱は、項目の始めの端の外に置かれ、長ければ外へはみ出す。CSS Lists 3 §3.5) に使う
    */
@@ -1177,6 +1188,11 @@ export interface LBlock extends BaseNode, BoxStyle {
   keepWithNext?: boolean;
   /** 直前のブロックの末尾と同じページに置く (直前のブロックに keepWithNext を付けるのと同じ) */
   keepWithPrevious?: boolean;
+  /**
+   * keep の指定 (keepTogether・keepWithNext・keepWithPrevious) のうち、同じページに置けばよいもの (XSL-FO の keep-*.within-page だけの指定。
+   * XSL 1.1 §7.20.3〜§7.20.5)。段組のページでは、段の区切りを許す (ページの区切りだけを避ける)。無ければ同じ段に置く (within-column)
+   */
+  keepPageOnly?: { together?: true; next?: true; previous?: true };
   /** 回り込み (float) の下へ回り込ませず、指定側の float が終わるまで下げる */
   clear?: 'start' | 'end' | 'both';
   /**
@@ -2803,6 +2819,56 @@ export interface AreaTree {
   structure?: import('./structure').AreaStructure;
   /** 先頭から maxPages ページで止めた木 (TypesetOptions.maxPages) だけにある。止めない木には無い */
   truncated?: { maxPages: number };
+  /**
+   * 改ページ (改段) の説明: 区切りごとに、どの規則で区切ったか (区切りの順)。TypesetOptions.explainBreaks のときだけある
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
+   */
+  pageBreaks?: PageBreakInfo[];
+}
+
+/**
+ * 改ページ (改段) の区切りを決めた規則 (PageBreakInfo.rule)。
+ *  - forced: 強制の区切り (CSS の break-before・break-after。CSS Fragmentation 3 §3.1。XSL 1.1 §7.20.1・§7.20.2)
+ *  - keep-with-next・keep-with-previous: 前後の箱と同じページ (段) に置く指定で、並びの前で区切った
+ *    (CSS の break-after・break-before: avoid。XSL 1.1 §7.20.4・§7.20.5)
+ *  - keep-together: 箱を分けない指定で、箱の前で区切った (CSS の break-inside: avoid。XSL 1.1 §7.20.3。表の行の塊も)
+ *  - orphans・widows: 段落の前のページ (段) に残す行・次へ送る行の数の下限で、行の区切りを前へずらした (CSS Fragmentation 3 §3.3。XSL 1.1 §7.20.6・§7.20.7)
+ *  - footnote: 脚注を参照する行と、その脚注が同じページに入らず、参照の行の前で区切った (footnote-policy も。CSS GCPM 3 §2.8)
+ *  - float: 回り込み・先頭の大きな文字の箱・送った浮動がページの残りに入らず、前で区切った
+ *  - unbreakable: 分けられない箱 (画像・表の行・行内のブロックなど) がページ (段) の残りに入らず、次へ送った
+ *  - fill: ふつうの区切り (ページ・段が埋まり、次の行・箱が入らない)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
+export type PageBreakRule = 'forced' | 'keep-with-next' | 'keep-with-previous' | 'keep-together' | 'orphans' | 'widows' | 'footnote' | 'float' | 'unbreakable' | 'fill';
+
+/**
+ * 改ページ (改段) の説明の 1 件 (AreaTree.pageBreaks。TypesetOptions.explainBreaks のときだけ集める)。1 件は、ページか段の 1 つの区切り
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
+export interface PageBreakInfo {
+  /** 区切りの前のページ (シートの番号。0 から) */
+  sheet: number;
+  /** page: ページの区切り。column: 同じページの中の段の区切り */
+  level: 'page' | 'column';
+  /** 段組のページの区切りの前の段 (0 から)。段組でないページには無い */
+  column?: number;
+  /** 区切りを決めた規則 */
+  rule: PageBreakRule;
+  /** 強制の区切り (rule が forced) の種類 (page・column・odd-page・even-page。CSS の left・right は偶奇のページ) */
+  kind?: 'page' | 'column' | 'odd-page' | 'even-page';
+  /**
+   * keep-together・orphans・widows を守れずに分けた区切り (箱や段落の行が、新しいページ (段) にも入りきらないので、指定を緩めて分けた。
+   * CSS Fragmentation 3 §4.4・XSL 1.1 §4.8)。rule はその規則
+   */
+  violated?: true;
+  /** 規則を持つ要素 (区切りの前後の、規則の指定のある箱。fill では次へ送った中身) の入力の場所 (診断の source と同じ形) */
+  source?: import('./diagnostics').DiagnosticSource;
 }
 
 /** 木が使う書体と画像の一覧 (AreaTree.resources) */
@@ -2933,4 +2999,61 @@ export interface SystemFontMatch {
   embeddable: boolean;
   /** 書体の中身 (TTC なら、取り出した 1 つの書体の sfnt)。初めて使うときに 1 度だけ呼ぶ */
   data(): Promise<ArrayBuffer>;
+}
+
+// ───────────────────────── 組版の検品の報告 ─────────────────────────
+
+/**
+ * 組版の検品の報告の傷の種類 (TypesetIssue.kind)。基準は JLREQ (W3C の日本語組版処理の要件)・JIS X 4051 と、欧文の組版の慣習。
+ * 和文:
+ *  - short-last-line: 段落の最後の行が 1 文字だけ (句読点・閉じ括弧は数えない。JLREQ §3.5.4 の段落末尾処理)。欧文の段落は、最後の行が 1 語だけ
+ *  - stranded-heading: 見出しが、後ろの本文を伴わずにページの末に残る (JLREQ §4.1.7。見出しの後に本文が 1 行も入らなければ次のページへ送る)
+ *  - stacked-punctuation: 段落の中で、行頭か行末の約物 (括弧・句読点) が 3 行以上続く (edge で行頭・行末を分ける)
+ *  - stacked-line-start: 段落の中で、行頭の同じ文字 (欧文は同じ語) が 3 行以上続く
+ * 欧文:
+ *  - river: 段落の中で、広げた語間が 3 行以上、上下に重なってつながる (語間の川)
+ *  - consecutive-hyphens: ハイフネーションで終わる行が 3 行以上続く (欧文の慣習: 続けるのは 2 行まで)
+ *  - page-end-hyphen: ページの最後の行がハイフネーションで終わる (語がページをまたぐ)
+ *  - loose-line: 両端揃えの行の語間が開きすぎ (行の悪さ 100 × (広げた量 / 広げてよい量)^3 が 200 を超える。広げてよい量は空白の幅の 1/2。
+ *    段落全体で行を分ける組み方 (text-wrap: pretty) と同じ式。200 は TeX の既定の \tolerance と同じ値)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
+export type TypesetIssueKind = 'short-last-line' | 'stranded-heading' | 'stacked-punctuation' | 'stacked-line-start' | 'river' | 'consecutive-hyphens' | 'page-end-hyphen' | 'loose-line';
+
+/**
+ * 組版の検品の報告の傷の 1 件 (TypesetInspection.issues)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
+export interface TypesetIssue {
+  /** 傷の種類 */
+  kind: TypesetIssueKind;
+  /** 傷のあるページ (シートの番号。0 から) */
+  sheet: number;
+  /** 傷の行の箱 (シートの座標。pt)。続く行の傷は、最初の行から最後の行までを囲む */
+  rect: Rect;
+  /** 傷の行の文字 (続く行の傷は、行を改行でつないだもの) */
+  text: string;
+  /** 続く行の傷 (stacked-*・river・consecutive-hyphens) の行の数 */
+  lines?: number;
+  /** stacked-punctuation の、行頭 (start) か行末 (end) か */
+  edge?: 'start' | 'end';
+  /** loose-line の行の悪さ */
+  badness?: number;
+  /** 傷の段落 (見出し) の入力の場所 (診断の source と同じ形) */
+  source?: import('./diagnostics').DiagnosticSource;
+}
+
+/**
+ * 組版の検品の報告 (TypesetResult.inspection。TypesetOptions.inspect のときだけある)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
+export interface TypesetInspection {
+  /** 見つけた傷 (ページの順、ページの中は見つけた順) */
+  issues: TypesetIssue[];
 }

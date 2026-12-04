@@ -1,6 +1,6 @@
 {
  "kumiori-html-css.html": {
-  "sha256": "8b97d9b93f44c86084ddf292959b360f2d0122db0ab570c1f8dd2fe615d225de",
+  "sha256": "3d6e1f8aa2b5f7150e10ff43b67ddb6933065c0a832461c687a3a868e2a5f1ca",
   "pages": [
    "c6a89b01bd2de4c14ba8e5b96737e6d3bdfbd47f0de1fd71d7f92ea5ec59ebc4",
    "494a2b804deb841cbc36649f7fd6bc6883e8d934446536e4a0ad837c0c382426",
@@ -645,7 +645,7 @@
   ]
  },
  "kumiori-html-css.html#table": {
-  "sha256": "d7aec7b6cf7408601a4fdda55decb8e2eb6d63cabdf2769fe239576860b6d050",
+  "sha256": "c0388033f3e545f112d07d77d8e23caa3d300153f2c00d4954088a1025b1fc62",
   "pages": [
    "e2338aca69b2d916fe6c62a59d1aeca2ae79aacb627b2c6238c2d8f64814d2fb"
   ]
@@ -741,7 +741,7 @@
   ]
  },
  "kumiori-xsl-fo.fo": {
-  "sha256": "981eb379ffc397e481a084a2466a76e3548aec525f524496eecdd22b1acbbf7c",
+  "sha256": "5711118e7101cbfcc72a6aef3137ef8d89760d48e39a0b5066bad7e5bb20faf8",
   "pages": [
    "08ca36ffcd4aba744a0504a9581ca26283e5157ecbc59820e92ef63b3112f9de",
    "77096cc8d9a4192d83a29a8947574dc0ce359485147fab766ae545b6ef191181",
@@ -1099,7 +1099,7 @@
   ]
  },
  "kumiori-xsl-fo.fo#table": {
-  "sha256": "efe46504c579e5b057bddb4ed8e15d169669618260f68e4620d7a132b74fb965",
+  "sha256": "e9371400db62dd5208928cace5849f9202b7a4fc451c6571564f1c416bfa5928",
   "pages": [
    "7a1bf719f1dca2343781b40fe28eb10375a5cbcc98b571432c884706219cbe48"
   ]

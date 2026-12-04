@@ -107,6 +107,8 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `lang` | `warnings` とエラーの文の言語。`ja` か `en`。既定は日本語。違う `lang` の呼び出しを同時に (待たずに) 走らせても、それぞれの呼び出しの言語になる | `--lang` |
 | `diagnostics` | 診断の扱い。`{ ignore: [...] }` に、出さない診断の名前 (`css/unknown-property` など。[`docs/diagnostics.md`](diagnostics.md)) を並べる。その名前の警告は、`warnings` にも `diagnostics` にも入れない (PDF を書く途中の警告も)。知らない名前は、止めずに `api/unknown-diagnostic-code` の警告に出す | `--ignore-warning` |
 | `maxPages` | 先頭から何ページまで組むか (1 以上の整数。既定は全体。[先頭の数ページだけを組む](#先頭の数ページだけを組む-maxpages)) | `--max-pages` |
+| `explainBreaks` | (実験的) 改ページの説明を集める (`areaTree.pageBreaks`。[改ページの説明と組版の検品の報告](#改ページの説明と組版の検品の報告-explainbreaksinspect)) | `--explain-breaks` |
+| `inspect` | (実験的) 組版の検品の報告を作る (`inspection`。`true` か `{ kinds }`) | `--inspect` |
 
 ### スタイルとフォント
 
@@ -166,6 +168,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `diagnostics` | `warnings` と同じイベントを、種類の名前と場所で持つもの ([エラーと診断](#エラーと診断)) |
 | `layoutMs` | 組版にかかった時間 (ミリ秒。読み込みと PDF の書き出しは含まない) |
 | `truncated` | `maxPages` で途中で止めたか ([先頭の数ページだけを組む](#先頭の数ページだけを組む-maxpages)) |
+| `inspection` | (実験的) 組版の検品の報告 (`inspect` のときだけ。[改ページの説明と組版の検品の報告](#改ページの説明と組版の検品の報告-explainbreaksinspect)) |
 | `toPdf(options)` | PDF のバイト列 (`Uint8Array`) を返す |
 | `toPdfStream(output, options)` | `toPdf` と同じ PDF を書き出し先へストリームで書き出し、`{ bytes }` (書いたバイト数) を返す ([PDF をストリームで書き出す](#pdf-をストリームで書き出す-typesettopdfstream)) |
 | `renderPage(canvas, i, options)` | ページを canvas に描画する (ブラウザー)。描画し終えたときに解決する `Promise<void>` を返す |
@@ -637,6 +640,46 @@ r.truncated; // 途中で止めたら true
 - タイプセッター (`createTypesetter`) で組むと、止めた文書でも、段落の行分けなどのキャッシュは残しますが、キャッシュの世代 (前の文書で使ったものを残す数え方) は進めません。
   プレビューを何度組んでも、前に全体を組んだ文書のキャッシュを捨てません。
 - `maxPages` は上限 (`limits`) ではありません。超えてもエラーにせず、そこまでの結果を返します。決まったページ数を超える文書を拒否したいときは、`truncated` を見て拒否します。
+
+## 改ページの説明と組版の検品の報告 (explainBreaks・inspect)
+
+(実験的) 1.0 の後も minor のバージョンで変わることがあります。
+
+`explainBreaks: true` で組むと、ページ (段) の区切りごとに、どの規則で区切ったかを `areaTree.pageBreaks` に入れます。`inspect: true` で組むと、組んだ結果から組版の傷を探し、`inspection.issues` に入れます。どちらも既定では集めず、頼まないときの組版の時間とメモリは変わりません。
+
+```js
+const r = await typeset(html, { explainBreaks: true, inspect: true });
+for (const b of r.areaTree.pageBreaks) console.log(b.sheet, b.level, b.rule, b.source?.line);
+for (const i of r.inspection.issues) console.log(i.kind, i.sheet, i.text, i.source?.line);
+```
+
+改ページの説明 (`PageBreakInfo`) の 1 件は、1 つの区切りです。
+
+| 欄 | 中身 |
+| --- | --- |
+| `sheet` | 区切りの前のページ (0 から) |
+| `level` | `page` (ページの区切り) か `column` (同じページの中の段の区切り) |
+| `column` | 段組のページの、区切りの前の段 (0 から) |
+| `rule` | 区切りを決めた規則: `forced` (`break-before`・`break-after` などの強制の区切り。種類は `kind`)・`keep-with-next`・`keep-with-previous`・`keep-together` (`break-inside: avoid` も)・`orphans`・`widows`・`footnote` (参照する行と脚注が一緒に入らない)・`float` (浮動・先頭の大きな文字の箱が入らない)・`unbreakable` (分けられない箱がページの残りに入らない)・`fill` (ふつうの区切り) |
+| `violated` | `keep-together`・`orphans`・`widows` を守れずに分けた区切り (箱や行が新しいページにも入りきらないので、指定を緩めた) だけに `true` |
+| `source` | 規則を持つ要素 (`fill` では次へ送った中身) の入力の場所 (診断の `source` と同じ形: `file`・`line`・`column`・`element`・`sourceRef`) |
+
+組版の傷 (`TypesetIssue`) は、`kind`・`sheet`・`rect` (傷の行の箱。シートの座標の pt)・`text` (行の文字)・`lines` (続く行の数)・`source` (段落の入力の場所) を持ちます。`inspect: { kinds: ['river', 'loose-line'] }` のように、探す種類を絞れます。
+
+| `kind` | 傷 | 基準 |
+| --- | --- | --- |
+| `short-last-line` | 段落の最後の行が 1 文字だけ (句読点・閉じ括弧は数えない)。欧文の段落は 1 語だけ | JLREQ §3.5.4 (段落末尾処理)・欧文の組版の慣習 |
+| `stranded-heading` | 見出しが、後ろの本文を伴わずにページの末に残る | JLREQ §4.1.7 |
+| `stacked-punctuation` | 段落の中で、行頭か行末の約物が 3 行以上続く (`edge` が `start`・`end`) | 組版の慣習 |
+| `stacked-line-start` | 段落の中で、行頭の同じ文字 (欧文は同じ語) が 3 行以上続く | 組版の慣習 |
+| `river` | 広げた語間が 3 行以上、上下につながる (語間の川) | 欧文の組版の慣習 |
+| `consecutive-hyphens` | ハイフネーションで終わる行が 3 行以上続く | 欧文の組版の慣習 (2 行まで) |
+| `page-end-hyphen` | ページの最後の行がハイフネーションで終わる | 欧文の組版の慣習 |
+| `loose-line` | 両端揃えの行の語間の開きすぎ (行の悪さ `badness` が 200 を超える。`text-wrap: pretty` の段落全体の組み方と同じ式) | 欧文の組版の慣習 |
+
+見出しは、HTML の `h1`〜`h6`、タグ付き PDF の構造の見出し、keep-with-next の付いたブロック (XSL-FO の見出しの書き方) です。読むのは本文の領域の行だけです (柱・ノンブルは読みません)。
+
+コマンドの `--explain-breaks`・`--inspect` は、出力の名前の拡張子を替えた `.breaks.json`・`.inspect.json` に書きます ([`docs/cli.md`](cli.md))。
 
 ## ファイルと外部のリソース
 
@@ -1216,8 +1259,10 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 | `PdfOptions.spacingActualText` | 広げた字の間の空きに、元の字の並び (ActualText) を書き添えるか ([PDF にする](#pdf-にする-topdf)) |
 | `KumioriLimits.svgFilterWorkTotal` | SVG の filter をピクセルで計算する計算量の、文書の全体の上限 ([入力の上限](#入力の上限-limits)) |
 | `AreaTree.structure`・`AreaStructure`・`StructNode`・`ArtifactKind` | タグ付き PDF の構造の木 |
+| `TypesetOptions.explainBreaks`・`AreaTree.pageBreaks`・`PageBreakInfo`・`PageBreakRule` | 改ページの説明 ([改ページの説明と組版の検品の報告](#改ページの説明と組版の検品の報告-explainbreaksinspect)) |
+| `TypesetOptions.inspect`・`TypesetResult.inspection`・`TypesetInspection`・`TypesetIssue`・`TypesetIssueKind` | 組版の検品の報告 (同じ節) |
 
-コマンドでは、`--no-drawio`・`--drawio-stencils`・`--drawio-stencils-url`・`--fetch-drawio-stencils`・`--plugin`・`--plugin-option`・`--spacing-actual-text`・`--no-spacing-actual-text` が実験的です。
+コマンドでは、`--no-drawio`・`--drawio-stencils`・`--drawio-stencils-url`・`--fetch-drawio-stencils`・`--plugin`・`--plugin-option`・`--spacing-actual-text`・`--no-spacing-actual-text`・`--explain-breaks`・`--inspect` が実験的です。
 
 ### 約束の外のもの
 

@@ -318,6 +318,8 @@ By default, the network and files outside the input's directory are read, as whe
 | Option | Argument / type | Default | Description |
 | --- | --- | --- | --- |
 | `--low-memory` | — | — | typeset with less memory (about 40% of the memory for documents of thousands of pages, about 1.5 times the time; the PDF is the same) |
+| `--explain-breaks` | — | — | (experimental) write the page break explanations (the rule and input location of each break) to `.breaks.json` named after the output (`a.pdf` → `a.breaks.json`; from the input name when writing to standard output). The JSON is `{ "version": 1, "input", "pageBreaks": [...] }` ("Explaining page breaks and inspecting the typesetting" in [`docs/library.md`](library.md)). The PDF is written after layout (not streamed) |
+| `--inspect` | — | — | (experimental) write the typesetting inspection (the flaws with their pages and input locations) to `.inspect.json`. The JSON is `{ "version": 1, "input", "issues": [...] }` |
 | `--limit` | `<name>=<value>` (repeatable) | default limits | change an input limit (`--limit imagePixels=200000000`, `--limit fileBytes=1GB`). The names are those of `limits` in the API. Values are integers of 1 or more; `…Bytes` values may end with `K`, `M` or `G` (multiples of 1,024). Nesting-depth limits can only be lowered |
 | `--list-limits` | — | — | print the limit names, defaults and whether each can be raised, and exit |
 

@@ -16,7 +16,7 @@ import { messageLang, msg } from './messages';
 import { cssBaselineRatio, type LoadedFont } from './fontManager';
 import { gradientSvg } from './cssGradient';
 import { AREA_TREE_SCHEMA_VERSION, walkAreas, type AreaNode } from './areaTree';
-import { copySourceRef, documentNodes, gridCopies, indexDocument, sourceRef, sourceRefEnd } from './sourceRef';
+import { copySourceRef, documentNodes, gridCopies, indexDocument, sourceRef, sourceRefEnd, nodeSource } from './sourceRef';
 import { areaStructure } from './structure';
 import { applyPaintEffects, collectPaintEffects, PAINT_EFFECT_MARK, PAINT_REF_MARK, paintEffectState, type PaintEffectEntry } from './paintEffect';
 import type { PaintEffect } from './types';
@@ -143,6 +143,7 @@ import { maxOf, minOf, pushAll } from './arrayLoop';
 import { prepareWarichu } from './warichu';
 import { diag, mergeDiagnostics, type Diagnostic } from './diagnostics';
 import { withSource } from './sourceLocation';
+import { inspectAreaTree } from './inspect';
 import { rejoin, thisCall } from './callContext';
 import { hrefOfTag } from './xmlAttr';
 
@@ -232,6 +233,11 @@ async function runPaced<R>(g: Generator<void, R>, boundary: () => void | Promise
 export interface LayoutOptions {
   /** 組版の見張り (LayoutControl。止める合図・進み具合) */
   control?: LayoutControl;
+  /**
+   * 改ページ (改段) の説明を集める (TypesetOptions.explainBreaks)。区切りごとの規則を AreaTree.pageBreaks に入れる。
+   * 集めないとき (既定) は、区切りの所で規則を覚えるだけで、配列も作らない
+   */
+  explainBreaks?: boolean;
   /**
    * 先頭から maxPages ページまで組んだら、組むのをやめる (TypesetOptions.maxPages)。1 以上の整数。無ければ全体を組む。
    * ページ maxPages + 1 (見張りのページ) まで組み、その次のページを作る所で止め、見張りのページは捨てる (LayoutEngine.notePage)
@@ -1595,6 +1601,34 @@ interface PageHost {
    * (境目の記録を取る。design/resumable-flow.md の 4.2)
    */
   boundary?(level: 'column' | 'page' | 'blank'): void;
+  /**
+   * 改ページ (改段) の説明を受ける (LayoutOptions.explainBreaks のときだけ渡す)。breakPage が、いまのページを閉じる前に、区切りを決めた規則を知らせる。
+   * ページを作る流れ (page-sequence の流れ・段組の群の流れ) だけが受け、区切りの前のページ (段) に記録する
+   */
+  explain?(why: BreakWhy, level: 'column' | 'page' | 'blank'): void;
+  /**
+   * 段組のページで、いまの段の後ろに同じページの段がいくつ残るか (段の区切りが、ページの区切りでない数)。段組でない流れには無い (0 とみなす)。
+   * XSL-FO の keep-*.within-page だけの指定 (LBlock.keepPageOnly) が、段の区切りを許すかを決めるのに使う
+   */
+  columnsLeft?(): number;
+}
+
+/** 改ページ (改段) を決めた規則と、規則を持つ入力の節の番号 (PageHost.explain。AreaTree.pageBreaks の元) */
+interface BreakWhy {
+  rule: import('./types').PageBreakRule;
+  /** 強制の区切りの種類 */
+  kind?: BreakKind;
+  /** 規則を持つ入力の節の通し番号 (sourceRef) */
+  ref?: number;
+  /** keep・widows・orphans を守れずに分けた (ページ・段に入りきらない) */
+  violated?: true;
+}
+
+/** 入力の節か、組版の節 (LNode の ref) の通し番号 */
+function refOf(x: unknown): number | undefined {
+  if (!x || typeof x !== 'object') return undefined;
+  const r = (x as { ref?: unknown }).ref;
+  return typeof r === 'number' ? r : sourceRef(x);
 }
 
 /** 段組のページで、脚注・前方 float を「全段を貫く」ページ単位の領域に集めるための窓口 */
@@ -2211,6 +2245,14 @@ class Flow {
   private pageItems = 0;
   private headerOnly = false;
   private breakNext: BreakKind | null = null;
+  /** breakNext の区切りを書いた箱 (改ページの説明の source) */
+  private breakNextRef?: number;
+  /** 次の breakPage の区切りを決めた規則 (改ページの説明。PageHost.explain のある流れだけが使う。無ければ fill) */
+  private why?: BreakWhy;
+  /** keepWithNextBreak が区切ると決めたときの規則 (keep-with-next か keep-with-previous) */
+  private keepWhy?: BreakWhy;
+  /** 分けない指定 (keep-together) を守れずに分けると決めた箱の入力の節の番号 (改ページの説明。PageHost.explain のある流れだけ) */
+  private keepSplitRefs?: Set<number>;
   /** 続きの位置の記録 (FlowInit.record。外から順。design/resumable-flow.md の 2.2) */
   private rs?: ResumeStep[];
   /** 続きから組むときの、続きの位置と、境目の改ページの種類 (resumeFrom が置き、続きの所で openPage したら外す) */
@@ -2563,7 +2605,10 @@ class Flow {
       // (頭字の箱・行と同じく、領域の頭で捨てる余白は数えない: flushValue)
       if (prev > this.cursor + this.flushValue()) this.pendMin = Math.max(this.pendMin, prev - this.cursor);
       // 字の箱がページ・段の残りに入らなければ、先に次へ送る (字だけを次のページへ送らない)
-      if (this.paginating && this.pageHasContent && this.cursor + this.pendingValue() + il.outerB + this.footReserve > this.room + EPS) this.breakPage();
+      if (this.paginating && this.pageHasContent && this.cursor + this.pendingValue() + il.outerB + this.footReserve > this.room + EPS) {
+        if (this.pages?.explain) this.why = { rule: 'float', ref: refOf(node) };
+        this.breakPage();
+      }
     }
     const desc = describeBox(node, this.wm);
     const horizontal = this.wm === 'horizontal-tb';
@@ -3475,21 +3520,21 @@ class Flow {
   // ── 改ページ ──
 
   /** 強制改ページ (break-before / break-after)。odd-page / even-page は、偶奇が合うまで白ページを挟む */
-  forceBreak(kind: BreakKind = 'page') {
+  forceBreak(kind: BreakKind = 'page', ref?: number) {
     // 続きの位置の記録 (ForceStep)。続きから組むときは、記録の区切りの、改ページの後から組む
     const r = this.takeStep('force');
-    if (!r && !this.rs) return this.forceBreakIn(kind, undefined, undefined);
+    if (!r && !this.rs) return this.forceBreakIn(kind, undefined, undefined, ref);
     const depth = this.rs!.length;
     const step: ForceStep = r ?? { k: 'force', kind, phase: '' };
     this.rs!.push(step);
     try {
-      this.forceBreakIn(r ? r.kind : kind, step, r?.phase || undefined);
+      this.forceBreakIn(r ? r.kind : kind, step, r?.phase || undefined, ref);
     } finally {
       this.rs!.length = depth;
     }
   }
 
-  private forceBreakIn(kind: BreakKind, step: ForceStep | undefined, entry: ForceStep['phase'] | undefined) {
+  private forceBreakIn(kind: BreakKind, step: ForceStep | undefined, entry: ForceStep['phase'] | undefined, ref?: number) {
     /** 改ページを呼ぶ所 (続きから組むときは、ここで次のページを開く) */
     const brk = (phase: ForceStep['phase'], level: 'column' | 'page' | 'blank') => {
       if (entry === phase) {
@@ -3503,6 +3548,7 @@ class Flow {
         step.phase = phase;
         step.kind = kind;
       }
+      if (this.pages?.explain) this.why = { rule: 'forced', kind, ref };
       this.breakPage(level);
       if (step) step.phase = '';
     };
@@ -3575,15 +3621,17 @@ class Flow {
    * 箱の後ろの強制の区切りを、次の中身を置く前に効かせるものとして覚える。CSS では、まだ効かせていない値 (入れ子の最後の子の break-after) と
    * 合わせる (同じ区切りの所の値。CSS Fragmentation 3 §4.3: 左右のページの指定は、流れの中で後ろ = 外の箱の値が勝つ)
    */
-  private setBreakNext(kind: BreakKind) {
+  private setBreakNext(kind: BreakKind, ref?: number) {
     this.breakNext = !this.host.xslSpace && this.breakNext ? (combineBreaks(this.breakNext, kind) as BreakKind) : kind;
+    // 合わせた値は、後ろ (外) の箱の値が勝つ (上の §4.3) ので、規則を持つ箱も後ろの箱にする
+    if (this.pages?.explain) this.breakNextRef = ref;
   }
 
   private applyPendingBreak() {
     if (this.breakNext) {
       const k = this.breakNext;
       this.breakNext = null;
-      this.forceBreak(k);
+      this.forceBreak(k, this.breakNextRef);
     }
   }
 
@@ -3593,6 +3641,21 @@ class Flow {
    */
   breakPage(level: 'column' | 'page' | 'blank' = 'column') {
     if (!this.pages) return;
+    let why = this.why;
+    this.why = undefined;
+    if (this.pages.explain) {
+      // ふつうの区切りが、分けない指定を守れずに分けた箱の中なら、その箱の keep-together を破った区切りとする
+      if ((!why || why.rule === 'fill') && this.keepSplitRefs?.size) {
+        for (let k = this.stack.length - 1; k >= 0; k--) {
+          const r = this.stack[k].desc.ref;
+          if (this.stack[k].opened && r !== undefined && this.keepSplitRefs.has(r)) {
+            why = { rule: 'keep-together', ref: r, violated: true };
+            break;
+          }
+        }
+      }
+      this.pages.explain(why ?? { rule: 'fill' }, level);
+    }
     this.closePage();
     this.pages.boundary?.(level);
     this.openPage(level);
@@ -3983,6 +4046,7 @@ class Flow {
             const anon = { type: 'block', ...(firstRun ? {} : { textIndent: 0 }), children: run } as LBlock;
             if (this.keepWithNextBreak([anon, ...children.slice(ci)], 0, style)) {
               mark('kwp');
+              this.why = this.keepWhy;
               this.breakPage();
               mark('');
             }
@@ -4008,6 +4072,7 @@ class Flow {
               mark('');
             } else {
               mark('kwn');
+              this.why = this.keepWhy;
               this.breakPage();
               mark('');
             }
@@ -4166,9 +4231,15 @@ class Flow {
       this.noteRead(c);
       return typeof c !== 'string' && (c?.type === 'block' || c?.type === 'table' || (c?.type === 'block-container' && !c.absolutePosition)) ? c : undefined;
     };
+    // within-page だけの keep (keepPageOnly) は、段組のページの後ろに段が残れば (次の区切りが同じページの段の区切りなら) 効かない
+    // (XSL 1.1 §7.20.4・§7.20.5: within-page は同じページに置けばよい)
+    const colFree = (this.pages?.columnsLeft?.() ?? 0) > 0;
+    const po = (b: LBlock | LTable | LBlockContainer | undefined) => (b as { keepPageOnly?: LBlock['keepPageOnly'] } | undefined)?.keepPageOnly;
     const linked = (k: number) => {
       const a = blockAt(k);
-      return !!a && (!!a.keepWithNext || !!blockAt(k + 1)?.keepWithPrevious);
+      if (!a) return false;
+      const b = blockAt(k + 1);
+      return (!!a.keepWithNext && !(colFree && po(a)?.next)) || (!!b?.keepWithPrevious && !(colFree && po(b)?.previous));
     };
     if (!linked(i) || (i > 0 && linked(i - 1))) return false; // 並びの先頭だけが調べる
     let end = i;
@@ -4288,7 +4359,13 @@ class Flow {
     const keptM = (limit0: number, seed = false) =>
       this.memoMeasure('keep', children, ps, [i, end, limit0, seed, pageLimit, reserve, this.contentI(), this.wm, JSON.stringify(g0 ?? null), ...(seed ? seedState() : [])], this.foot, () => kept(limit0, seed));
     if (keptM(here, true)) return false;
-    return keptM(Math.max(pageLimit - reserve, 1)); // 新しいページなら一緒に入る場合だけ、改ページする
+    const brk = keptM(Math.max(pageLimit - reserve, 1)); // 新しいページなら一緒に入る場合だけ、改ページする
+    // 改ページの説明: 並びの先頭の箱が keep-with-next を持てばそれ、無ければ次の箱の keep-with-previous
+    if (brk && this.pages?.explain) {
+      const a = blockAt(i);
+      this.keepWhy = a?.keepWithNext ? { rule: 'keep-with-next', ref: refOf(a) } : { rule: 'keep-with-previous', ref: refOf(blockAt(i + 1)) };
+    }
+    return brk;
   }
 
   /** 幅を中身で決める箱・段組を 1 段深く組む (入れ子の深さを数える) */
@@ -4626,7 +4703,7 @@ class Flow {
     if (node.breakBefore && (!resuming || step!.phase === 'pre')) {
       if (step) step.phase = 'pre';
       try {
-        this.forceBreak(node.breakBefore);
+        this.forceBreak(node.breakBefore, refOf(node));
       } finally {
         if (step) step.phase = '';
       }
@@ -4881,7 +4958,7 @@ class Flow {
           n.b += this.wm === 'vertical-rl' ? -node.relativeOffset.x : node.relativeOffset.x;
         }
       }
-    if (node.breakAfter) this.setBreakNext(node.breakAfter);
+    if (node.breakAfter) this.setBreakNext(node.breakAfter, refOf(node));
   }
 
   /**
@@ -5206,6 +5283,9 @@ class Flow {
   /** 直列化して高さを測り、現ページに収まらなければ先に改ページする */
   private keepTogetherCheck(node: LBlock | LTable | LBlockContainer, ps: ResolvedStyle) {
     if (this.keepHold) return; // holdKeepTogether: 並びの後ろに置く (改ページしない)
+    // within-page だけの keep-together (XSL 1.1 §7.20.3): 段組のページで後ろに段が残れば、同じページの段に分けてよい。
+    // ページの残りの段 (いまの段の残りと、後ろの段の高さ) に収まるかは、下で測る高さで決める
+    const colsLeft = (node as { keepPageOnly?: LBlock['keepPageOnly'] }).keepPageOnly?.together ? (this.pages?.columnsLeft?.() ?? 0) : 0;
     // 結果を捨てる試しの組みなので、警告は出さない (本番の組みが出す。ほかの測る組みと同じ)
     const sub = new Flow({ ...this.host, warn: () => {} }, {
       wm: this.wm,
@@ -5226,11 +5306,17 @@ class Flow {
     // 空のページ (段) の頭に置くときに、収まるか: 頭で捨てる余白 (§4.3.1) は数えない
     const retainLead = !!(node as { retainSpaceBefore?: boolean }).retainSpaceBefore;
     const overAtTop = this.discardLeading && !retainLead ? this.cursor + this.flushValue() + Math.max(h - lead, 0) > this.room + EPS : over;
+    if (colsLeft > 0 && this.cursor + need <= this.room + colsLeft * this.nextLimit + EPS) return;
     if (this.pageHasContent && over && h <= this.room) {
+      if (this.pages?.explain) this.why = { rule: 'keep-together', ref: refOf(node) };
       this.breakPage();
       // 送ったブロックの先頭の余白は、強制でない改ページに接するので捨てる (keep-with-next で送るときと同じ。retain の余白は残す)
       if (!(node as { retainSpaceBefore?: boolean }).retainSpaceBefore) this.discardLeading = true;
-    } else if (this.pageHasContent ? over : overAtTop) this.splitKeepTogether++;
+    } else if (this.pageHasContent ? over : overAtTop) {
+      this.splitKeepTogether++;
+      const r = this.pages?.explain ? refOf(node) : undefined;
+      if (r !== undefined) (this.keepSplitRefs ??= new Set()).add(r);
+    }
   }
 
   /** 根元の書式 (行グリッドの root)。最初に組んだ並びの書式 */
@@ -5503,7 +5589,9 @@ class Flow {
       // 1 行目を切り出してあるので、切り直さない (1 行目の中身が変わると、書式を当てた字と食い違う)。回り込みの経路
       // (layoutInlineRunFloating) も、行ごとに長さが変わるので、1 行ずつ先から決める
       const wrapStyle = st.textWrapStyle === 'balance' || st.textWrapStyle === 'pretty' ? st.textWrapStyle : undefined;
-      const wrap = wrapStyle && !this.intrinsic && !this.minContent && !this.gridItemMin && !(fl && first) ? { style: wrapStyle, st } : undefined;
+      // 段落の最後の行の 1 語を避ける (アンテナハウスの拡張 axf:avoid-widow-words) も、同じ切り直しの所で行う (inlineLayout.ts の avoidWidowLines)
+      const avoidWidow = !!st.avoidWidowWords;
+      const wrap = (wrapStyle || avoidWidow) && !this.intrinsic && !this.minContent && !this.gridItemMin && !(fl && first) ? { ...(wrapStyle ? { style: wrapStyle } : {}), st, ...(avoidWidow ? { avoidWidow } : {}) } : undefined;
       raws = breakLines(atoms, L, 0, true, { st, first }, st.hyphenLimits, this.wm, wrap);
       pls = raws.map((r) => positionLine(r, L, st, !this.host.xslSpace));
       for (const pl of pls) reorderLine(pl, L, this.wm === 'horizontal-tb' && st.direction === 'rtl');
@@ -5580,6 +5668,8 @@ class Flow {
       let simOrigin: number | undefined;
       /** footnote-policy: block の脚注が入らないので、行の前で切った (段落がこのページで始まっていれば、段落の前で改ページする) */
       let policyBlock = false;
+      /** 行は入るが、参照する脚注が入らないので、行の前で切った (改ページの説明の footnote) */
+      let footStop = false;
       const inGrid = this.inGrid();
       for (let k = idx; k < n; k++) {
         const lm = lms[k];
@@ -5608,12 +5698,16 @@ class Flow {
         }
         const tol = this.host.lineFitTolerance ?? EPS;
         if (c + h - gridTrail + tail + resv + inc > this.limit + tol) {
-          if (block && c + h - gridTrail + tail + resv <= this.limit + tol) policyBlock = true;
+          if (c + h - gridTrail + tail + resv <= this.limit + tol) {
+            footStop = true;
+            if (block) policyBlock = true;
+          }
           break;
         }
         // footnote-policy: line・block の脚注が、上限で分けないと入らないときも、参照の行の前で改ページする (ページに内容があるときだけ。
         // 空のページでも入らない脚注は、auto と同じに上限で後のページへ送る)
         if (full > inc && this.pageHasContent && c + h - gridTrail + tail + resv + full > this.limit + tol) {
+          footStop = true;
           if (block) policyBlock = true;
           break;
         }
@@ -5626,25 +5720,44 @@ class Flow {
       }
       let take = fit;
       const remaining = n - idx - fit;
+      /** 改ページの説明: 行の区切りを決めた規則 (PageHost.explain のある流れだけ) */
+      let lineWhy: BreakWhy['rule'] = footStop ? 'footnote' : 'fill';
       if (remaining > 0) {
         // widows / orphans
         if (remaining < st.widows) take = Math.max(0, n - idx - st.widows);
-        if (take < st.orphans) take = 0;
+        if (take < fit) lineWhy = 'widows';
+        if (take < st.orphans) {
+          // 入る行の数そのものが orphans より少ないか、widows で減らした行が orphans より少なくなったか
+          if (take > 0 || fit > 0) lineWhy = fit < st.orphans ? 'orphans' : 'widows';
+          take = 0;
+        }
         // footnote-policy: block (CSS GCPM 3 §2.8): 参照を含む段落の前で改ページする。段落の前のページで始まった段落は、行の前で切る (line と同じ)
-        if (policyBlock && idx === 0) take = 0;
+        if (policyBlock && idx === 0) {
+          take = 0;
+          lineWhy = 'footnote';
+        }
       }
+      const lineRef = this.pages?.explain ? (this.stack[this.stack.length - 1]?.desc.ref ?? refOf(firstNode(run))) : undefined;
+      /** 守れずに分けた orphans・widows (空のページに入るだけの行を置いたとき) */
+      let brokeLine: 'orphans' | 'widows' | undefined;
       if (take === 0) {
         if (this.pageHasContent) {
           if (step) {
             step.phase = 'top';
             step.idx = idx;
           }
+          if (this.pages?.explain) this.why = { rule: lineWhy, ref: lineRef };
           this.breakPage();
           if (step) step.phase = '';
           if (this.relayoutIfWidthChanged(L, atoms, raws[idx], st, first && idx === 0)) return;
           continue;
         }
         take = Math.max(1, fit);
+        // 改ページの説明: 空のページでも orphans・widows を守れずに、入るだけの行で分ける
+        if (take < n - idx && this.pages?.explain) {
+          if (take < st.orphans) brokeLine = 'orphans';
+          else if (n - idx - take < st.widows) brokeLine = 'widows';
+        }
         // widows / orphans を守れずに分けた (段の釣り合わせでは、この高さを採らない)
         if (take < n - idx) {
           this.brokeKeep = true;
@@ -5670,6 +5783,7 @@ class Flow {
           step.phase = 'bottom';
           step.idx = idx;
         }
+        if (this.pages?.explain) this.why = brokeLine ? { rule: brokeLine, ref: lineRef, violated: true } : { rule: lineWhy, ref: lineRef };
         this.breakPage();
         if (step) step.phase = '';
         if (this.relayoutIfWidthChanged(L, atoms, raws[idx], st, false)) return;
@@ -5984,6 +6098,7 @@ class Flow {
             firstLine = back.first;
           }
           placedHere = [];
+          if (this.pages?.explain) this.why = { rule: k > 0 ? 'widows' : policyOver || lineEnd <= lim ? 'footnote' : 'fill', ref: this.stack[this.stack.length - 1]?.desc.ref };
           this.breakPage();
           continue; // 新ページでは回り込みの状況が変わるので、行を組み直す
         }
@@ -6468,7 +6583,10 @@ class Flow {
   private placeBox(node: LNode, mbs: number, mbe: number, mis: number, extent: number, precBs: number | 'force' = 0, precBe: number | 'force' = 0, retainBe = false) {
     this.applyPendingBreak();
     this.addMargin(mbs, precBs);
-    if (this.paginating && this.pageHasContent && this.cursor + this.pendingValue() + extent + this.heldFootCost([node]) > this.room + EPS) this.breakPage();
+    if (this.paginating && this.pageHasContent && this.cursor + this.pendingValue() + extent + this.heldFootCost([node]) > this.room + EPS) {
+      if (this.pages?.explain) this.why = { rule: 'unbreakable', ref: refOf(node) };
+      this.breakPage();
+    }
     // 改ページした後の (または元から空の) ページにも入らなければ、溢れる (else にすると、改ページした経路では警告が出ない)
     if (this.paginating && !this.pageHasContent && extent > this.room + EPS) {
       this.host.warn(withSource(diag('layout/box-overflow', msg('ボックスがページより大きいため溢れます', 'a box is larger than the page and overflows')), node));
@@ -6571,6 +6689,7 @@ class Flow {
     // keep-together (XSL 1.1 §7.20.3。CSS の break-inside: avoid = Fragmentation 3 §3.2): ページの残りでは分かれ、
     // 次のページなら 1 つに収まるなら、次のページから始める (書字方向の同じブロックの keepTogetherCheck と同じ決まり)
     if (node.keepTogether && this.pageHasContent && Number.isFinite(this.limit) && pieces(lay(lineLen, false)) > 1 && pieces(lay(fitLen(this.limit), false)) === 1) {
+      if (this.pages?.explain) this.why = { rule: 'keep-together', ref: refOf(node) };
       this.breakPage();
       lineLen = fitLen(Math.max(this.room - this.cursor - this.pendingValue(), minLine));
     }
@@ -6704,7 +6823,7 @@ class Flow {
     // 強制の区切り (break-before・break-after) は、書字方向が親と違っても、親の流れの中の箱として効く
     // (XSL 1.1 §7.20.1・§7.20.2: この箱の最初の領域・次の箱の最初の領域を、ページ・段の最初に置く。書字方向による例外は無い。
     // CSS Fragmentation 3 §3.1: 通常の流れの block-level の箱に当てる)。中の Flow には渡さない (ここで済ませる)
-    if (node.breakBefore) this.forceBreak(node.breakBefore);
+    if (node.breakBefore) this.forceBreak(node.breakBefore, refOf(node));
     const after = node.breakAfter;
     if (node.breakBefore || after) node = withRef(node, { ...node, breakBefore: undefined, breakAfter: undefined });
     const desc = describeBox(node, wmC);
@@ -6712,7 +6831,7 @@ class Flow {
     // 子の block 方向 (親の inline 方向) に親の幅まで積み、入りきらない行は次ページへ続ける
     if (desc.isizeExplicit == null && this.paginating && !this.measureOnly) {
       this.layoutOrthogonalPaged(node, st, ps, fillB);
-      if (after) this.setBreakNext(after);
+      if (after) this.setBreakNext(after, refOf(node));
       return;
     }
     // 親の block 方向の余白 (横書きの親なら上下) は、箱の外に出して前後の余白と相殺する (CSS と同じ)。箱の中には含めない
@@ -6760,7 +6879,7 @@ class Flow {
     const free = node.type === 'block' && node.autoMargins ? this.contentI() - bsize : 0;
     const mis = free > EPS ? (node.autoMargins === 'center' ? free / 2 : node.autoMargins === 'start' ? free : 0) : 0;
     this.placeBox(wrap, outer.m.bs, outer.m.be, mis, this.extentAlongBlock(wrap), outer.precBs, outer.precBe, outer.retainBe);
-    if (after) this.setBreakNext(after);
+    if (after) this.setBreakNext(after, refOf(node));
   }
 
   /** fo:block-container 相当 */
@@ -6903,10 +7022,10 @@ class Flow {
       !(node.columns && node.columns.count > 1) &&
       ((desc.bpI === 0 && desc.bpStart + desc.bpEnd === 0) || this.host.xslSpace)
     ) {
-      if (node.breakBefore) this.forceBreak(node.breakBefore);
+      if (node.breakBefore) this.forceBreak(node.breakBefore, refOf(node));
       const bare = desc.bpI === 0 && desc.bpStart + desc.bpEnd === 0;
       this.layoutRotatedPaged(bare ? node : boxIntoBlock(node), st, node.rotation, bare ? undefined : desc);
-      if (node.breakAfter) this.setBreakNext(node.breakAfter);
+      if (node.breakAfter) this.setBreakNext(node.breakAfter, refOf(node));
       return;
     }
     // 高さの指定の無いコンテナは、内容があふれたらページをまたいで続ける (枠付きのブロックと同じに組む)。
@@ -6957,7 +7076,7 @@ class Flow {
       breakBefore = combinePageBreaks(breakBefore, columnEdgeBreak(node.children, 'before'));
       breakAfter = combinePageBreaks(columnEdgeBreak(node.children, 'after'), breakAfter);
     }
-    if (breakBefore) this.forceBreak(breakBefore);
+    if (breakBefore) this.forceBreak(breakBefore, refOf(node));
     // 段組のコンテナ (高さの指定・枠・回転の無いもの) は、ページに収まらなければ、ページをまたいで段を続ける (CSS の段組と同じ)
     if (
       this.paginating &&
@@ -6970,7 +7089,7 @@ class Flow {
       st.wm === this.wm &&
       this.layoutColumnsPaged(node, st, desc, ps)
     ) {
-      if (breakAfter) this.setBreakNext(breakAfter);
+      if (breakAfter) this.setBreakNext(breakAfter, refOf(node));
       return;
     }
     this.columnRaised = false;
@@ -7022,6 +7141,7 @@ class Flow {
       // ページの型から求める (nextLimit)。箱の中の絶対配置の箱も、送った先のページに積み直す (holdEffects の move)。前は、いまのページで分けた
       const nextRoom = this.nextLimit - (this.limit - this.room);
       if (over > EPS && this.pageHasContent && !node.keepWithPrevious && !chained && n.bsize <= nextRoom + EPS) {
+        if (this.pages?.explain) this.why = { rule: 'unbreakable', ref: refOf(node) };
         this.breakPage();
         if (!(node as { retainSpaceBefore?: boolean }).retainSpaceBefore) this.discardLeading = true;
         held('move');
@@ -7044,7 +7164,7 @@ class Flow {
       if (free > EPS) mis += node.autoMargins === 'center' ? free / 2 : node.autoMargins === 'start' ? free : 0;
     }
     this.placeBox(n, outer.m.bs, outer.m.be, mis, this.extentAlongBlock(n), outer.precBs, outer.precBe, outer.retainBe);
-    if (breakAfter) this.setBreakNext(breakAfter);
+    if (breakAfter) this.setBreakNext(breakAfter, refOf(node));
   }
 
   /**
@@ -7281,7 +7401,7 @@ class Flow {
       // 段の行の前の強制のページの区切り (段の中の break-before: page など): 外の流れで区切る (left・right は、偶奇が合うまで白ページを挟む。
       // 段組の外の流れも段組の段なら、その段の流れに知らせる)
       const lead = rowKinds[r];
-      if (lead) this.forceBreak(lead);
+      if (lead) this.forceBreak(lead, refOf(node));
       else if (r > 0) this.breakPage();
       // この行の段のマーカーは、この行を置くページに記録する (placeBox が記録する)
       for (let k = 0; k < n; k++) pushAll(this.markerSink, colMarkers[r * n + k] ?? []);
@@ -7998,6 +8118,7 @@ class Flow {
       if (!guard.next(this.host, this.carry, this.deferredFloats.length)) break;
       // 送る float があれば、そのページは脚注だけのページではない
       this.footnoteOnlyPage = !this.deferredFloats.length;
+      if (this.pages?.explain) this.why = { rule: this.deferredFloats.length ? 'float' : 'footnote' };
       this.breakPage();
     }
     this.footnoteOnlyPage = false;
@@ -9087,7 +9208,7 @@ class Flow {
     if (node.breakBefore && (!resuming || step!.phase === 'pre')) {
       if (step) step.phase = 'pre';
       try {
-        this.forceBreak(node.breakBefore);
+        this.forceBreak(node.breakBefore, refOf(node));
       } finally {
         if (step) step.phase = '';
       }
@@ -9164,7 +9285,7 @@ class Flow {
       // CSS Fragmentation 3 §3.1.1: 最初の行の前の区切りは、表の箱の前に伝わる)。区切ったら、行の前では区切らない
       const firstRow = node.header?.rows[0] ?? node.body.rows[0];
       if (this.paginating && !this.host.xslSpace && firstRow?.breakBefore) {
-        this.forceBreak(firstRow.breakBefore === true ? 'page' : firstRow.breakBefore);
+        this.forceBreak(firstRow.breakBefore === true ? 'page' : firstRow.breakBefore, refOf(firstRow));
         node = withoutFirstRowBreak(node, firstRow);
       }
     }
@@ -9452,11 +9573,11 @@ class Flow {
     if (bottomCaptions) {
       // 表の最後の行の後ろの強制の区切り: 表の箱と下の見出しの間で区切る (上の見出しと同じ)
       const lastRow = node.footer?.rows.length ? node.footer.rows[node.footer.rows.length - 1] : node.body.rows[node.body.rows.length - 1];
-      if (this.paginating && !this.host.xslSpace && lastRow?.breakAfter) this.forceBreak(lastRow.breakAfter === true ? 'page' : lastRow.breakAfter);
+      if (this.paginating && !this.host.xslSpace && lastRow?.breakAfter) this.forceBreak(lastRow.breakAfter === true ? 'page' : lastRow.breakAfter, refOf(lastRow));
       // 見出しの左右の位置は、表を開く前に取った capIs・capTableI (外枠の罫線の外へ出る分を引く前の余白) で決める (上の見出しと同じ)
       this.placeTableCaptions(caps, 'bottom', { bs: 0, be: bottomMargin }, st, capIs, capTableI);
     }
-    if (node.breakAfter) this.setBreakNext(node.breakAfter);
+    if (node.breakAfter) this.setBreakNext(node.breakAfter, refOf(node));
   }
 
   /**
@@ -9647,17 +9768,22 @@ class Flow {
             // 次のページの偶奇が合わなければ、白ページを挟む (表の枠・見出しは、白ページには置かない: 空の断片は breakPage が外す)
             else if (pageNo !== undefined && !parityOk(pageNo + 1)) {
               if (site) rec!.phase = 'fblank';
+              if (this.pages?.explain) this.why = { rule: 'forced', kind: forcedKind, ref: refOf(group[0]) };
               this.breakPage('blank');
               if (rec) rec.phase = '';
             }
             this.pages!.forcedBreak?.(forcedKind);
             if (site) rec!.phase = 'fpage';
+            if (this.pages?.explain) this.why = { rule: 'forced', kind: forcedKind, ref: refOf(group[0]) };
             this.breakPage('page');
             if (rec) rec.phase = '';
           } else {
             if (forcedKind) this.pages!.forcedBreak?.(forcedKind);
             // 表の行の塊を置く所 (layoutTableRows が記録した所) の改ページは、続きから組める (placeRowsAfterBreak から入る)
             if (rec?.rs?.site) rec.phase = 'break';
+            // 改ページの説明: 強制の段の区切り、行の続き (分けた行の残り) の送り、いくつかの行の塊 (keep・行のまたぎ)、分けない 1 つの行
+            if (this.pages?.explain)
+              this.why = forcedKind ? { rule: 'forced', kind: forcedKind, ref: refOf(group[0]) } : opts.forceNewPage ? { rule: 'fill', ref: refOf(group[0]) } : { rule: group.length > 1 ? 'keep-together' : 'unbreakable', ref: refOf(group[0]) };
             this.breakPage();
             if (rec) rec.phase = '';
           }
@@ -9690,6 +9816,7 @@ class Flow {
       const kind = opts.forceNewPage as BreakKind;
       this.pages!.forcedBreak?.(kind);
       if (rec) rec.phase = 'fpage';
+      if (this.pages?.explain) this.why = { rule: 'forced', kind, ref: refOf(group[0]) };
       this.breakPage('page');
       if (rec) rec.phase = '';
     }
@@ -11385,6 +11512,8 @@ interface PageBuild {
   abs: LNode[];
   /** 行番号・改訂バーの箱を root に足したか (前回の組版のページを使い回すとき、2 度足さない) */
   lineMarked?: boolean;
+  /** このページの区切りの説明 (LayoutOptions.explainBreaks。区切りの順。段組なら段ごと) */
+  breaks?: Array<BreakWhy & { level: 'page' | 'column'; column?: number }>;
 }
 
   interface RunOpts {
@@ -14092,7 +14221,61 @@ export class LayoutEngine {
       // 診断は、あるときだけ書く (警告の無い文書の木は、診断を足す前と同じ)
       ...(diagnostics?.length ? { diagnostics } : {}),
       ...(this.cutInfo ? { truncated: { maxPages: this.options.maxPages! } } : {}),
+      ...(this.options.explainBreaks ? { pageBreaks: this.pageBreakInfos(pages) } : {}),
     };
+  }
+
+  /**
+   * 組版の検品の報告 (TypesetOptions.inspect): 組んだ結果 tree (この器で組んだ最後の文書のもの) の傷を探す。
+   * 見出しは、入力の節が HTML の h1〜h6・タグ付き PDF の構造の H・H1〜H6・XSL-FO の keep-with-next の付いたブロックのもの。
+   * 空白と改行をそのまま組む節 (pre・折り返さない・行末の空白を残す・空白を詰めない) の行は、傷を探さない
+   */
+  inspect(tree: AreaTree, kinds?: readonly import('./types').TypesetIssueKind[]): import('./types').TypesetInspection {
+    const nodes = this.docNodes ?? [];
+    const st = tree.structure;
+    return inspectAreaTree(
+      tree,
+      {
+        source: (ref) => (nodes[ref] ? nodeSource(nodes[ref]) : undefined),
+        heading: (ref) => {
+          const n = nodes[ref] as { type?: string; keepWithNext?: boolean } | undefined;
+          if (!n || (n.type !== 'block' && n.type !== 'block-container')) return false;
+          const role = st ? st.nodes[st.tags[ref] ?? -1]?.role : undefined;
+          if (role && /^H\d?$/.test(role)) return true;
+          const el = nodeSource(n)?.element ?? '';
+          // XSL-FO は見出しの要素を持たないので、keep-with-next の付いたブロックを見出しとみなす (HTML の keep は、見出しのほかにも付く)
+          return /^h[1-6]\b/i.test(el) || (!!n.keepWithNext && el.startsWith('fo:'));
+        },
+        preformatted: (ref) => {
+          const n = nodes[ref] as { type?: string; noWrap?: boolean; keepLineEndSpace?: boolean; collapseSpaces?: boolean } | undefined;
+          if (!n) return false;
+          return !!n.noWrap || !!n.keepLineEndSpace || n.collapseSpaces === false || /^pre\b/i.test(nodeSource(n)?.element ?? '');
+        },
+      },
+      kinds,
+    );
+  }
+
+  /** ページごとの区切りの説明 (PageBuild.breaks) を、シートの番号と入力の場所を付けた並びにする (AreaTree.pageBreaks) */
+  private pageBreakInfos(pages: readonly PageBuild[]): import('./types').PageBreakInfo[] {
+    const out: import('./types').PageBreakInfo[] = [];
+    const nodes = this.docNodes ?? [];
+    pages.forEach((p, sheet) => {
+      for (const b of p.breaks ?? []) {
+        const node = b.ref !== undefined ? nodes[b.ref] : undefined;
+        const src = node ? nodeSource(node) : undefined;
+        out.push({
+          sheet,
+          level: b.level,
+          ...(b.column !== undefined ? { column: b.column } : {}),
+          rule: b.rule,
+          ...(b.kind ? { kind: b.kind } : {}),
+          ...(b.violated ? { violated: true as const } : {}),
+          ...(b.ref !== undefined ? { source: { ...src, sourceRef: b.ref } } : {}),
+        });
+      }
+    });
+    return out;
   }
 
   /** 領域の木の、ページ (sheets) のほかの情報: しおり (飛び先をシートの番号に解決したもの)・文書内リンクの飛び先・警告 */
@@ -14410,6 +14593,17 @@ export class LayoutEngine {
         },
         atPageStart: () => col === 0 && top <= (reserves.top.get(abs) ?? 0) + EPS,
         columnIndex: () => col,
+        columnsLeft: () => (o.span ? 0 : Math.max(geoAt(abs).n - col - 1, 0)),
+        ...(this.options.explainBreaks && !o.trial
+          ? {
+              explain: (why: BreakWhy, level: 'column' | 'page' | 'blank') => {
+                const n = o.span ? 1 : geoAt(abs).n;
+                // 段の区切りが同じページの次の段へ進むときは column、ページを改めるときは page (段組なら区切りの前の段を書く)
+                const inPage = level !== 'page' && level !== 'blank' && col + 1 < n;
+                (ensurePage(abs).breaks ??= []).push({ ...why, level: inPage ? 'column' : 'page', ...(n > 1 ? { column: col } : {}) });
+              },
+            }
+          : {}),
         nextPage: (level) => {
           const n = o.span ? 1 : geoAt(abs).n;
           if (level !== 'page' && level !== 'blank' && col + 1 < n) col++;
@@ -15183,6 +15377,7 @@ export class LayoutEngine {
           // 段組を次のページへ送るか (layoutColumnsPaged・layoutBlockContainer) と、表の行を送るかを決めるのに使う
           nextLimit: () => nextPageLimit(),
           ...(keep ? { boundary: onBoundary } : {}),
+          ...(this.options.explainBreaks ? { explain: (why: BreakWhy) => (cur.breaks ??= []).push({ ...why, level: 'page' }) } : {}),
         },
         abs: () => cur.abs,
         pageSize,

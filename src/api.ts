@@ -36,7 +36,8 @@ import { importXslFo, type ImportOptions } from './xslfoImport';
 import { xmlParse } from './xmlParse';
 import { fetchReportedImages, mathOptionsFor, type MathOptions } from './documentResources';
 import { collectionFaces, faceShapeOf, normalizeFamily, sameUserFace, splitFontFile, userFontShape, type FaceTables, type UserFont } from './fontLoader';
-import type { AreaTree, FontSpec, GlyphArea, LDocument, SheetArea, SystemFontMatch, SystemFontSource } from './types';
+import type { AreaTree, FontSpec, GlyphArea, LDocument, SheetArea, SystemFontMatch, SystemFontSource, TypesetInspection, TypesetIssueKind } from './types';
+import { ISSUE_KINDS } from './inspect';
 import { clearAreaTree, estimateAreaTreeBytes, walkAreas, type AreaNode } from './areaTree';
 import { memoryRuntime } from './memoryEstimate';
 import { splitVariation } from './fontVariation';
@@ -271,6 +272,22 @@ export interface TypesetOptions {
    * createTypesetter の設定に書けば、タイプセッターのフォントの読み込みに当て、文書ごとの既定になる (文書ごとの設定の limits は、名前ごとに上に重ねる)
    */
   limits?: KumioriLimits;
+  /**
+   * 改ページ (改段) の説明を集める: 区切りごとに、どの規則 (強制の区切り・keep・widows/orphans・脚注・浮動・入りきらない箱・ふつうの区切り) で
+   * 区切ったかを、結果のエリアツリーの pageBreaks (PageBreakInfo) に入れる。既定 false (集めない。組版の時間とメモリは、集めないときと同じ)
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
+   */
+  explainBreaks?: boolean;
+  /**
+   * 組版の検品の報告を作る: 組んだ結果から組版の傷を探し、結果の inspection (TypesetInspection) に入れる。
+   * true ならすべての種類、{ kinds } なら、その種類 (TypesetIssueKind) だけを探す。既定 false (探さない)
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
+   */
+  inspect?: boolean | { kinds?: readonly TypesetIssueKind[] };
 }
 
 /** 組んだ結果 (typeset・Typesetter.typeset の返すもの)。PDF にする (toPdf)・ページを描画する (renderPage)・組んだ結果をたどる (areaTree) */
@@ -294,6 +311,14 @@ export interface TypesetResult {
   layoutMs: number;
   /** 先頭から maxPages ページで止めたか (TypesetOptions.maxPages。文書が maxPages ページ以下なら false) */
   truncated: boolean;
+  /**
+   * 組版の検品の報告 (TypesetOptions.inspect のときだけある): 組んだ結果の組版の傷 (段落の最後の行の 1 文字・ページの末の見出し・
+   * 行頭行末の約物の続き・語間の川・ハイフネーションの続きなど) を、ページと入力の場所を付けて並べたもの
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
+   */
+  inspection?: TypesetInspection;
   /** PDF にする */
   toPdf(options?: PdfOptions): Promise<Uint8Array>;
   /**
@@ -609,7 +634,7 @@ function oneOf<T extends string>(name: string, v: unknown, allowed: readonly T[]
 function checkOptions(o: TypesetOptions) {
   oneOf('kind', o.kind, KINDS);
   oneOf('unreferencedCss', o.unreferencedCss, ['user-stylesheet', 'ignore'] as const);
-  for (const k of ['tagged', 'print'] as const) if (o[k] !== undefined && typeof o[k] !== 'boolean') throw optionError(msg(`${k} は真偽値にしてください`, `${k} must be a boolean`), k);
+  for (const k of ['tagged', 'print', 'explainBreaks'] as const) if (o[k] !== undefined && typeof o[k] !== 'boolean') throw optionError(msg(`${k} は真偽値にしてください`, `${k} must be a boolean`), k);
   if (o.pdfua !== undefined && typeof o.pdfua !== 'boolean' && (typeof o.pdfua !== 'object' || o.pdfua === null || (o.pdfua.warnings !== undefined && !Array.isArray(o.pdfua.warnings))))
     throw optionError(msg('pdfua は真偽値か、{ warnings?: string[] } のオブジェクトにしてください', 'pdfua must be a boolean or an object { warnings?: string[] }'), 'pdfua');
   if (o.name !== undefined && typeof o.name !== 'string') throw optionError(msg('name は文字列 (入力のファイルの名前) にしてください', 'name must be a string (the input file name)'), 'name');
@@ -623,6 +648,12 @@ function checkOptions(o: TypesetOptions) {
   const dg = o.diagnostics;
   if (dg !== undefined && (typeof dg !== 'object' || dg === null)) throw optionError(msg('diagnostics はオブジェクトにしてください', 'diagnostics must be an object'), 'diagnostics');
   if (dg?.ignore !== undefined && !(Array.isArray(dg.ignore) && dg.ignore.every((x) => typeof x === 'string'))) throw optionError(msg('diagnostics.ignore は診断の名前 (文字列) の配列にしてください', 'diagnostics.ignore must be an array of diagnostic codes (strings)'), 'diagnostics.ignore');
+  const ins = o.inspect;
+  if (ins !== undefined && typeof ins !== 'boolean') {
+    const ks = typeof ins === 'object' && ins !== null ? (ins as { kinds?: unknown }).kinds : null;
+    if (ks === null || (ks !== undefined && !(Array.isArray(ks) && ks.every((k) => (ISSUE_KINDS as readonly unknown[]).includes(k)))))
+      throw optionError(msg(`inspect は真偽値か、{ kinds?: 傷の種類の配列 } のオブジェクトにしてください (種類: ${ISSUE_KINDS.join('・')})`, `inspect must be a boolean or an object { kinds?: an array of issue kinds } (kinds: ${ISSUE_KINDS.join(', ')})`), 'inspect');
+  }
   const mp = o.maxPages;
   if (mp !== undefined && !(typeof mp === 'number' && Number.isSafeInteger(mp) && mp >= 1)) throw optionError(msg(`maxPages は 1 以上の整数にしてください: ${String(mp)}`, `maxPages must be an integer of 1 or more: ${String(mp)}`), 'maxPages');
   if (o.pageSize !== undefined && (typeof o.pageSize !== 'string' || !parsePageSize(o.pageSize)))
@@ -1886,7 +1917,7 @@ async function typesetDocumentBody(
   const control: LayoutControl | undefined = paced
     ? { page: (pass, pages) => reportProgress({ phase: 'layout', pass, pages }, layoutCall), boundary: () => pause(layoutCall) }
     : undefined;
-  let engine = new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, hyphenate: hyphenPositions, ...compatLayoutOptions(ah), ...(ignore.size ? { ignoreDiagnostics: ignore } : {}), ...(sharedLines ? { sharedLineMemo: sharedLines, layoutReuse: sharedLines.layout } : {}), ...(control ? { control } : {}), ...(options.maxPages !== undefined ? { maxPages: options.maxPages } : {}) });
+  let engine = new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, hyphenate: hyphenPositions, ...compatLayoutOptions(ah), ...(ignore.size ? { ignoreDiagnostics: ignore } : {}), ...(sharedLines ? { sharedLineMemo: sharedLines, layoutReuse: sharedLines.layout } : {}), ...(control ? { control } : {}), ...(options.maxPages !== undefined ? { maxPages: options.maxPages } : {}), ...(options.explainBreaks ? { explainBreaks: true } : {}) });
   /**
    * SVG の foreignObject の中身 (HTML・MathML) を、本文と同じ HTML の組版で、幅 width・高さ height (CSS px) の余白の無いページとして組む
    * (SVG 2 の foreignObject: 中身は CSS の組版で、foreignObject の枠を初めの包含ブロックとして組む)。中身の文書の警告は出さない。
@@ -2040,6 +2071,8 @@ async function typesetDocumentBody(
   }
   const tree = paced ? rejoin(thisCall(), await engine.layoutPaced(res.document)) : engine.layout(res.document);
   const layoutMs = Date.now() - t0;
+  // 組版の検品の報告 (頼んだときだけ。組版の時間に数えない)
+  const inspection = options.inspect ? engine.inspect(tree, typeof options.inspect === 'object' ? options.inspect.kinds : undefined) : undefined;
   // 読み込んだ文書 (論理の木) は、組み終えたら使わない。結果のメソッドの閉じた変数の表 (このスコープの変数) から外す
   // (外さないと、結果を持つ間、論理の木の全体と読み込みの報告を持ち続ける。Typesetter の再利用は、自分で前の文書を持つ)
   res = undefined as unknown as Imported;
@@ -2151,6 +2184,7 @@ async function typesetDocumentBody(
     diagnostics: resultDiags.list,
     layoutMs,
     truncated: !!tree.truncated,
+    ...(inspection ? { inspection } : {}),
     toPdf: (o = {}) => track(() => runInCall(laterCall(call, optionsObject(o, 'options'), ''), () => (checkPdfEncrypt(o, ''), laterPdf(o)))),
     toPdfStream: (output, o = {}) =>
       track(async () => {

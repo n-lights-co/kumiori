@@ -317,6 +317,36 @@ describe('タグ付き PDF: 表', () => {
     expect(pdf.context.lookup(names[1])).toBe(th1.dict);
   });
 
+  it('Scope だけで見出しが決まる表 (見出しの行と列が 1 段ずつ) には、Headers を書かない', async () => {
+    const pdf = await pdfOf('<table><tr><th>-</th><th>A</th><th>B</th></tr><tr><th>x</th><td>1</td><td>2</td></tr></table>');
+    expect(find(structTree(pdf), 'TD').map((t) => attr(t, 'Headers'))).toEqual([undefined, undefined]);
+  });
+
+  it('見出しの行が 2 段で、列をまたぐ見出しのある表は、セルに Headers (列の見出しと行の見出しの ID) を補う (HTML §4.9.12.2 の決め方)', async () => {
+    const pdf = await pdfOf(
+      '<table><thead><tr><th rowspan="2">品</th><th colspan="2">価格</th></tr><tr><th>税抜</th><th>税込</th></tr></thead>' +
+        '<tbody><tr><th>りんご</th><td>100</td><td>110</td></tr><tr><th>みかん</th><td>50</td><td>55</td></tr></tbody></table>',
+    );
+    const tree = structTree(pdf);
+    const ths = find(tree, 'TH');
+    const id = (k: number) => idOf(ths[k]);
+    const tds = find(tree, 'TD');
+    // 1 つ目のセル (100): 列の見出し 価格・税抜、行の見出し りんご
+    expect(attr(tds[0], 'Headers')).toBe([id(1), id(2), id(4)].join(' '));
+    expect(attr(tds[3], 'Headers')).toBe([id(1), id(3), id(5)].join(' '));
+    // 指されたセルは ID を持ち、IDTree から引ける
+    const root = pdf.catalog.lookup(PDFName.of('StructTreeRoot'), PDFDict);
+    const names = root.lookup(PDFName.of('IDTree'), PDFDict).lookup(PDFName.of('Names'), PDFArray).asArray();
+    expect(names.length).toBeGreaterThanOrEqual(10);
+  });
+
+  it('headers 属性を書いたセルは、補わずに書いたものだけ (指す id が無いセルも)', async () => {
+    const pdf = await pdfOf('<table><tr><th colspan="2">AB</th></tr><tr><th>a</th><th>b</th></tr><tr><td headers="nai">1</td><td>2</td></tr></table>');
+    const tds = find(structTree(pdf), 'TD');
+    expect(attr(tds[0], 'Headers')).toBeUndefined();
+    expect(attr(tds[1], 'Headers')).toBeDefined();
+  });
+
   it('見出し (thead) のある表の、tbody に入っていない行は TBody に入れる', async () => {
     const pdf = await pdfOf('<table><thead><tr><th>見出し</th></tr></thead><tr><td>一</td></tr><tr><td>二</td></tr></table>');
     expect(shape(structTree(pdf))).toBe('Document(Table(THead(TR(TH)),TBody(TR(TD),TR(TD))))');

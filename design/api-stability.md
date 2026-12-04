@@ -40,7 +40,7 @@
 | メモリの見積もりと手放す API (`TypesetResult.memoryUsage`・`dispose`・`disposed`・`Typesetter.memoryUsage`・`releaseCaches`・`MemoryUsage`・`TypesetterMemoryUsage`・`TypesetterCacheDetail`・`ReleaseCacheKinds`) | 形は安定。`memoryUsage` の数え方と係数は約束の外 (Q2) | 0.8.0 で追加。Tigral・Drupal の印刷プレビューが使い始めた |
 | `decodeDocumentText` | 安定 | 小さく、意味が決まっている (BOM・meta charset・XML 宣言) |
 | `snapshotDocument`・`SnapshotOptions`・`DocumentSnapshot` | 実験的 | ブラウザーの DOM・シャドウツリー・CSSOM の挙動に追随する。使う人が少ない。診断 `snapshot/*` も持つ |
-| 改ページの説明・組版の検品の報告 (0.9.0 の束 F で追加する API と、その結果の型) | 実験的 | 決め D-117 (初めは実験的)。作りが新しい |
+| 改ページの説明・組版の検品の報告 (0.9.0 の束 F で追加: `TypesetOptions.explainBreaks`・`AreaTree.pageBreaks`・`PageBreakInfo`・`PageBreakRule`・`TypesetOptions.inspect`・`TypesetResult.inspection`・`TypesetInspection`・`TypesetIssue`・`TypesetIssueKind`) | 実験的 | 決め D-117 (初めは実験的)。作りが新しい。`AreaTree.pageBreaks` は無くてもよい欄なので、`AREA_TREE_SCHEMA_VERSION` は上げない (`diagnostics`・`structure` と同じ扱い) |
 
 ### 2.2 組んだ結果 (`TypesetResult`・`TypesetPdfResult`)
 
@@ -95,6 +95,7 @@
 | `walkAreaTree`・`walkAreas`・`childrenOf`・`documentNodes`・`serializeAreaTree`・`parseAreaTree`・`AreaTreeFormatError`・`AreaNode`・`AREA_TREE_SCHEMA_VERSION` | 安定 | いまも安定 |
 | `AreaTree` の下の型 (`SheetArea`・`PageArea`・`BlockArea`・`LineArea`・`GlyphArea`・`ImageArea` など、`AreaTree` を除く 36 の型) | 主な形 (`AreaTree.sheets` の並び・`type`・`x`・`y`・`width`・`height`・子の持ち方・`GlyphArea.text`) は安定、ほかは `AREA_TREE_SCHEMA_VERSION` (Q7) | いまは「フィールドの細部は変わりうる (`AREA_TREE_SCHEMA_VERSION` を上げる)」 |
 | `AreaStructure`・`StructNode`・`ArtifactKind` (タグ付き PDF の構造) | 実験的 | PDF/UA の直しと一緒に、構造の持ち方を変えることがある |
+| `AreaTree.pageBreaks`・`PageBreakInfo`・`PageBreakRule` (改ページの説明。`explainBreaks` のときだけある) | 実験的 | 0.9.0 の束 F で追加 (決め D-117・D-141)。無くてもよい欄なので `AREA_TREE_SCHEMA_VERSION` は 3 のまま (`diagnostics`・`structure` と同じ扱い) |
 
 ### 2.7 フォントと Node のモジュール
 
@@ -130,7 +131,7 @@
 | `--system-fonts` | 安定 (Q5) | 使う側 |
 | `--plugin`・`--plugin-option` | 実験的 (Q6) | |
 | `--no-drawio`・`--drawio-stencils`・`--drawio-stencils-url`・`--fetch-drawio-stencils` | 実験的 | ライブラリの `drawio` と同じ |
-| 0.9.0 で追加する改ページの説明・検品の報告の JSON の書き出し | 実験的 | 決め D-117 |
+| 0.9.0 で追加した改ページの説明・検品の報告の JSON の書き出し (`--explain-breaks`・`--inspect`。`.breaks.json`・`.inspect.json`) | 実験的 | 決め D-117 |
 | 変換の報告の文 (`a.pdf: 3 ページ …`)・`--list-limits`・`--help` の文の書き方 | 約束の外 | 人が読む文 |
 
 ## 4. 約束の外 (いまの「変わりうるもの」から引き継ぐもの)

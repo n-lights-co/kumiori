@@ -13,6 +13,7 @@ This document collects the rules for the `AreaTree` returned by `LayoutEngine.la
   - 3: sides whose `paintWidth` is smaller than `width` (the line is painted inset from the box edge) were added (to align the centers of collapsed table borders of different widths).
 - `parseAreaTree` also reads version 1 trees and returns them converted to the current shape. Version 2 trees are read as trees of the current version as they are.
 - `diagnostics` ([diagnostics.md](diagnostics.md)), which holds the same events as `warnings` (the texts of the layout warnings) with codes and severities, is present only on trees that have diagnostics (it is an optional field, so the version was not changed; the shape of a tree without diagnostics is the same as before).
+- (Experimental) The page break explanations `pageBreaks` are present only on trees typeset with `explainBreaks` (per break: `sheet`, `level`, `column`, `rule`, `kind`, `violated`, `source`; see "Explaining page breaks and inspecting the typesetting" in [library.md](library.md)). It is an optional field, so the version was not changed.
 
 ## Units and coordinates
 

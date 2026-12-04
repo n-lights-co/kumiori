@@ -274,6 +274,10 @@ export interface ResolvedStyle {
   noWrap?: boolean;
   /** 行の並べ方の選び方 (TextStyle.textWrapStyle) */
   textWrapStyle?: 'auto' | 'balance' | 'pretty';
+  /** 段落の最後の行の 1 語を避ける (TextStyle.avoidWidowWords) */
+  avoidWidowWords?: { minLength?: number; minRatio?: number } | false;
+  /** 段落の最後の行の字に数えない約物 (TextStyle.avoidWidowPunctuation) */
+  avoidWidowPunctuation?: { extra?: string } | false;
   alignOverflow?: boolean;
   overflowWrap?: 'normal' | 'break-word' | 'anywhere';
   wordBreak?: 'normal' | 'break-all' | 'keep-all';
@@ -485,6 +489,8 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     textAlignLast: n.textAlignLast ?? parent.textAlignLast,
     noWrap: n.noWrap ?? parent.noWrap,
     textWrapStyle: n.textWrapStyle ?? parent.textWrapStyle,
+    avoidWidowWords: n.avoidWidowWords ?? parent.avoidWidowWords,
+    avoidWidowPunctuation: n.avoidWidowPunctuation ?? parent.avoidWidowPunctuation,
     alignOverflow: n.alignOverflow ?? parent.alignOverflow,
     overflowWrap: n.overflowWrap ?? parent.overflowWrap,
     wordBreak: n.wordBreak ?? parent.wordBreak,

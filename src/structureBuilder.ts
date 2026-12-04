@@ -40,6 +40,8 @@ export interface StructHost<E> {
 const TABLE_CELLS = new Set(['TH', 'TD']);
 /** 行のセルの数をそろえるために足す空のセルの、文書全体の数の上限の下限 (文書のセルの数がこれより少なくても、ここまでは足す) */
 export const PAD_CELLS_MIN = 10000;
+/** 見出しのセルを補う (autoHeaders) 表の格子の大きさ (行の数 × 列の数) の上限。超える表は補わない */
+const AUTO_HEADERS_MAX_SLOTS = 1_000_000;
 
 export class StructureBuilder<E extends object> {
   /** 構造の節の並び (0 番が文書) */
@@ -272,6 +274,88 @@ export class StructureBuilder<E extends object> {
     return true;
   }
 
+  /**
+   * 表 t の、Scope だけでは見出しのセルを結び付けられないセル (TD) に、見出しのセルの並び (Headers。ISO 32000-1 §14.8.5.7 の Table 349) を補う。
+   * 見出しのセルは、HTML の見出しのセルを決める算法 (HTML Living Standard §4.9.12.2 の internal algorithm for scanning and assigning header cells) に
+   * ならい、表の格子 (行・列とまたぎ) で、セルの上の列の見出し (Scope が Column・Both) と、左の行の見出し (Row・Both) を集める。同じ位置と幅の見出しは、
+   * セルに近いものだけ (算法の opaque headers: 近い見出しの段が、遠い段の同じ列の見出しを隠す)。
+   * 書くのは、集めた見出しが、行と列のそれぞれで 1 つまでで、またがない見出しのとき (Scope で決まる形) の外だけ。headers 属性で書いたセルは変えない。
+   * 見出しのセルには ID を付ける。格子の大きさ (行の数 × 列の数) が上限を超える表は、手間を抑えるために補わない
+   */
+  private autoHeaders(t: number) {
+    const st = this.nodes;
+    const rows: number[] = [];
+    for (const k of st[t].kids) {
+      const r = st[k].role;
+      if (r === 'TR') rows.push(k);
+      else if (r === 'THead' || r === 'TBody' || r === 'TFoot') for (const x of st[k].kids) if (st[x].role === 'TR') rows.push(x);
+    }
+    if (!rows.some((tr) => st[tr].kids.some((c) => st[c].role === 'TH'))) return;
+    // 格子にセルを置く (またぐ行は、同じ行のまとまりの中だけ。padRows と同じ数え方)
+    type Cell = { id: number; x: number; y: number; w: number; h: number };
+    const cells: Cell[] = [];
+    const busy = new Map<number, Set<number>>();
+    let width = 0;
+    for (let y = 0; y < rows.length; y++) {
+      let x = 0;
+      const taken = busy.get(y);
+      for (const c of st[rows[y]].kids) {
+        if (!TABLE_CELLS.has(st[c].role)) continue;
+        while (taken?.has(x)) x++;
+        const w = Math.max(st[c].colSpan ?? 1, 1);
+        const h = Math.min(Math.max(st[c].rowSpan ?? 1, 1), rows.length - y);
+        cells.push({ id: c, x, y, w, h });
+        for (let dy = 1; dy < h; dy++) {
+          let b = busy.get(y + dy);
+          if (!b) busy.set(y + dy, (b = new Set()));
+          for (let dx = 0; dx < w; dx++) b.add(x + dx);
+        }
+        x += w;
+        width = Math.max(width, x);
+      }
+      busy.delete(y);
+      if (width * rows.length > AUTO_HEADERS_MAX_SLOTS) return;
+    }
+    const isHead = (c: Cell, dir: 'Column' | 'Row') => st[c.id].role === 'TH' && (st[c.id].scope === dir || st[c.id].scope === 'Both');
+    // 列ごと・行ごとに、上 (左) からセルの順に見て、いまのセルより前 (上・左) の見出しを、位置と幅の鍵で近いものだけ残す
+    const byCol = new Map<number, Cell[]>();
+    const byRow = new Map<number, Cell[]>();
+    // 列ごと・行ごとの表には、向きの合う見出しだけを入れる (見出しは少ないので、セルごとに見る数が小さい)
+    for (const c of cells) {
+      if (isHead(c, 'Column')) for (let dx = 0; dx < c.w; dx++) (byCol.get(c.x + dx) ?? byCol.set(c.x + dx, []).get(c.x + dx)!).push(c);
+      if (isHead(c, 'Row')) for (let dy = 0; dy < c.h; dy++) (byRow.get(c.y + dy) ?? byRow.set(c.y + dy, []).get(c.y + dy)!).push(c);
+    }
+    // 見る数の上限 (列の見出しの多い細工した表で、セルの数 × 見出しの数が膨らまないように)
+    let budget = AUTO_HEADERS_MAX_SLOTS;
+    const heads = (lines: Map<number, Cell[]>, from: number, span: number, before: (h: Cell) => boolean, dir: 'Column' | 'Row', target: Cell): Cell[] => {
+      const found = new Map<string, Cell>();
+      for (let k = from; k < from + span; k++) {
+        const list = lines.get(k) ?? [];
+        budget -= list.length + 1;
+        for (const h of list) {
+          if (h === target || !before(h)) continue;
+          const key = dir === 'Column' ? `${h.x}:${h.w}` : `${h.y}:${h.h}`;
+          const cur = found.get(key);
+          // 近いもの (下・右にあるもの) が勝つ
+          if (!cur || (dir === 'Column' ? h.y > cur.y : h.x > cur.x)) found.set(key, h);
+        }
+      }
+      return [...found.values()];
+    };
+    for (const c of cells) {
+      if (budget < 0) return;
+      // headers 属性を書いたセル (指す id が無くても) は変えない (HTML §4.9.12.2: headers 属性があれば、その見出しのセルだけを使う)
+      if (st[c.id].role !== 'TD' || st[c.id].headers || this.cellHeaders.has(c.id)) continue;
+      const col = heads(byCol, c.x, c.w, (h) => h.y + h.h <= c.y, 'Column', c);
+      const row = heads(byRow, c.y, c.h, (h) => h.x + h.w <= c.x, 'Row', c);
+      const spanning = (hs: Cell[]) => hs.some((h) => h.w > 1 || h.h > 1);
+      if (col.length <= 1 && row.length <= 1 && !spanning(col) && !spanning(row)) continue;
+      const list = [...col.sort((a, b) => a.y - b.y || a.x - b.x), ...row.sort((a, b) => a.x - b.x || a.y - b.y)].map((h) => h.id);
+      for (const h of list) st[h].sid ??= `th-${h}`;
+      st[c.id].headers = list;
+    }
+  }
+
   /** 行のセルの数をそろえるために足す空のセル (TD) の、文書全体の残りの数 (finish で、文書のセルの数か PAD_CELLS_MIN の大きい方にする) */
   private padBudget = 0;
   /** 足す空のセルが予算を超えたので、空のセルを行ごとに 1 つにまとめた表の数 (limitDiagnostics) */
@@ -337,6 +421,8 @@ export class StructureBuilder<E extends object> {
       }
       if (hs.length) st[cell].headers = hs;
     }
+    // Scope だけでは見出しのセルが決まらない表 (見出しの行・列が 2 段以上・列や行をまたぐ見出し) のセルに、Headers を補う (autoHeaders)
+    for (let t = 0, n = st.length; t < n; t++) if (st[t].role === 'Table') this.autoHeaders(t);
     const pagination = this.artifact('pagination');
     const layout = this.artifact('layout');
     const seen = new Set<object>();

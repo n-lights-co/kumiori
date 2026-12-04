@@ -24,6 +24,7 @@ export { documentNodes } from "./sourceRef";
  *  - 2: 表の罫線の重ね合わせの描き方 (paintWidth・noPaint・tableEdge) を、BorderSide の欄から BorderSide.collapse の下に移した
  *  - 3: collapse.paintWidth が width より小さい辺 (線を箱の縁から内へずらして描く) を足した (表の太さの違う罫線の中心をそろえる)。
  *       版 2 の木は、そのまま版 3 の木として読める
+ * 無くてもよい欄を足すだけのとき (diagnostics・structure・実験的な pageBreaks) は上げない (前の版の木の形は変わらない)
  */
 export const AREA_TREE_SCHEMA_VERSION = 3;
 
