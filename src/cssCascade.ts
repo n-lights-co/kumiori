@@ -18,6 +18,7 @@ import { UNSUPPORTED_CSS_PROPERTIES, UNSUPPORTED_CSS_VALUES } from './cssUnsuppo
 import { is3dTransformValue } from './cssTransform';
 import { asciiLower, createSelectorMemo, matches, matchesAbove, matchesRightmost, parentDecides, parseSelectorList, selectorIndex, setDocumentMode, splitsAtParent, type Selector } from './cssSelector';
 import type { StyleSource } from './htmlImport';
+import { addSelectorDeps, diffDomShapes, domShape, type DomShape, type SelectorDeps } from './cascadeReuse';
 import { blockLevelDisplay, bodyPageSwitchHolder, ownPageName, pageSwitchBox, pageSwitchHolder } from './pageFlow';
 
 /** 計算値を持つ疑似要素 */
@@ -360,6 +361,100 @@ interface Computed {
   sizeFrom?: Map<string, SizeOrigin>;
   /** style() が返す読み手 (1 度作って使い回す) */
   view?: { getPropertyValue(name: string): string };
+}
+
+// 計算値に入れる関数 (cwAt・style() の読み手) は、カスケードの関数 (cascadeStyles) の外で作る。中で作ると、クロージャーがカスケードの全体
+// (要素ごとの計算値の表・DOM) をつかみ、タイプセッターが前の文書の計算値を持つ (reuse) と、前の文書の DOM まで残る
+
+/** 内容の幅の見積もり (包含ブロックの幅 cb → 内容の幅)。hb は左右の padding と罫線の和 */
+function contentFromCb(v: ComputedValues, floated: boolean, abs: boolean): { hb: number; fromCb: (cb: number) => number } {
+  const pxOf = (p: string) => parseFloat(v.get(p) ?? '0') || 0;
+  const hb = pxOf('padding-left') + pxOf('padding-right') + pxOf('border-left-width') + pxOf('border-right-width');
+  const w = v.get('width')!;
+  const fromCb = (cb: number) => {
+    if (w !== 'auto' && /px$/.test(w)) return Math.max(0, parseFloat(w) - (v.get('box-sizing') === 'border-box' ? hb : 0));
+    if (/^(block|list-item|flex|grid|table|flow-root)$/.test(v.get('display')!) && !floated && !abs) return Math.max(0, cb - pxOf('margin-left') - pxOf('margin-right') - hb);
+    return cb;
+  };
+  return { hb, fromCb };
+}
+
+/** max-width・min-width で内容の幅を抑える式 (CSS 2.1 §10.4。値は box-sizing に従う) */
+function contentLimit(v: ComputedValues, hb: number): (c: number) => number {
+  const bs = v.get('box-sizing') === 'border-box' ? hb : 0;
+  const mx = v.get('max-width') ?? 'none';
+  const mn = v.get('min-width') ?? 'auto';
+  return (c: number) => {
+    if (/px$/.test(mx)) c = Math.min(c, Math.max(0, parseFloat(mx) - bs));
+    if (/px$/.test(mn)) c = Math.max(c, Math.max(0, parseFloat(mn) - bs));
+    return c;
+  };
+}
+
+/** ほかのページの領域の幅での内容の幅 (Computed.cwAt) */
+function widthAt(limit: (c: number) => number, fromCb: (cb: number) => number, cbwAt: (w: number) => number): (x: number) => number {
+  return (x: number) => limit(fromCb(cbwAt(x)));
+}
+/** 根元の要素の包含ブロックの幅は、ページの領域の幅そのもの */
+const sameWidth = (x: number) => x;
+/** ページの幅によらない幅 */
+function fixedWidth(w: number): () => number {
+  return () => w;
+}
+/** style() が返す読み手 (1 度作って使い回す) */
+function viewOf(c: Computed): { getPropertyValue(name: string): string } {
+  return (c.view ??= { getPropertyValue: (name: string) => c.v.get(name) ?? '' });
+}
+
+/** 計算値の欄のうち、値で比べるもの (sameComputed)。ここに無い欄を持つ計算値は、同じとしない (欄を足したときに比べ漏らさない) */
+const COMPUTED_SCALAR = new Set(['lhNumber', 'fs', 'lh', 'fsKeyword', 'emphasisCurrent', 'cw', 'pcw', 'pw', 'pf', 'ch']);
+
+const sameMap = <V>(a: ReadonlyMap<string, V> | undefined, b: ReadonlyMap<string, V> | undefined, eq: (x: V, y: V) => boolean = (x, y) => x === y): boolean => {
+  if (!a || !b) return a === b;
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) {
+    if (!b.has(k)) return false;
+    if (!eq(v, b.get(k)!)) return false;
+  }
+  return true;
+};
+
+/**
+ * 2 つの計算値が、読み込みが読むどの欄でも同じか (カスケードの再利用の打ち切り。design/incremental-cascade.md の 3.4)。
+ * 関数の欄 (cwAt: ほかのページの幅での見積もり) は、自分の計算値 (v) と、親の計算値の cwAt・cw で決まるので、
+ * 親の計算値が同じオブジェクト (sameParent) のときだけ、ほかの欄が同じなら同じとする
+ */
+function sameComputed(a: Computed, b: Computed, sameParent: boolean): boolean {
+  if (a === b) return true;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const k of keys) {
+    if (k === 'view') continue;
+    if (k === 'cwAt') {
+      if (!sameParent || !a.cwAt !== !b.cwAt) return false;
+      continue;
+    }
+    const x = (a as unknown as Record<string, unknown>)[k];
+    const y = (b as unknown as Record<string, unknown>)[k];
+    if (COMPUTED_SCALAR.has(k)) {
+      if (x !== y) return false;
+    } else if (k === 'v') {
+      if (!a.v.sameAs(b.v)) return false;
+    } else if (k === 'vars') {
+      if (!a.vars.sameAs(b.vars)) return false;
+    } else if (k === 'specified') {
+      if (!sameMap(a.specified, b.specified)) return false;
+    } else if (k === 'sizeFrom') {
+      if (!sameMap(a.sizeFrom, b.sizeFrom)) return false;
+    } else if (k === 'svgFrom') {
+      if (!sameMap(a.svgFrom, b.svgFrom, (p, q) => p.prop === q.prop && p.value === q.value && p.rank === q.rank && p.lay === q.lay && p.spec === q.spec && p.order === q.order)) return false;
+    } else if (k === 'pct') {
+      const pa = a.pct ?? {};
+      const pb = b.pct ?? {};
+      const names = new Set([...Object.keys(pa), ...Object.keys(pb)]);
+      for (const n of names) if (pa[n]?.f !== pb[n]?.f || pa[n]?.px !== pb[n]?.px) return false;
+    } else return false;
+  }
+  return true;
 }
 
 // ───────────────────────── 性質の表 ─────────────────────────
@@ -1781,7 +1876,93 @@ export interface CascadeOptions {
   onSelectorBudget?: () => void;
   /** 照合の手間を数える (試験で、規則と要素の組を照合した回数 (selectorMatches) を確かめる) */
   stats?: { selectorMatches: number };
+  /**
+   * 前の文書のカスケードの結果の再利用 (タイプセッターの再組版。design/incremental-cascade.md)。渡すと、結果の snapshot() で、
+   * この文書の結果を次の文書に渡せる形にする。prev は前の文書の snapshot() の結果。key は、呼び出し側が決める、カスケードの全体に効く入力のうち、
+   * このオプションの値から読めないもの (relativeWeight の元になった @font-face の太さなど) の文字列 (前と違えば、再利用しない)
+   */
+  reuse?: CascadeReuseOptions;
 }
+
+/** CascadeOptions.reuse */
+export interface CascadeReuseOptions {
+  prev?: CascadeSnapshot;
+  key: string;
+  /** 数える (試験と確かめの道具) */
+  stats?: CascadeReuseStats;
+  /** 再利用した計算値を、計算し直したものと比べ、違えば例外にする (確かめの道具。遅い) */
+  verify?: boolean;
+}
+
+/** 再利用の数 (CascadeReuseOptions.stats) */
+export interface CascadeReuseStats {
+  /** 前の文書の計算値を使った要素 (計算し直して前と同じだったものを含む) */
+  reused: number;
+  /** 計算した要素 */
+  computed: number;
+  /** 汚れた要素 (前の文書の要素との対応で決めたもの) */
+  dirty: number;
+  /** 全部を計算し直した理由 (再利用しなかったとき) */
+  full?: string;
+}
+
+/** 要素 1 つ分の、前の文書のカスケードの結果 (読み込みが DOM を書き換える前に決めたものだけ) */
+interface StyleEntry {
+  c?: Computed;
+  /** c を計算したときの attr() の通知 (再利用するときに、同じ順に出し直す) */
+  ev?: Array<[string, string]>;
+  pseudo?: Partial<Record<PseudoName, Computed>>;
+  pev?: Partial<Record<PseudoName, Array<[string, string]>>>;
+  has?: Partial<Record<string, boolean>>;
+  svg?: SvgComputed;
+}
+
+/** SVG の表示の性質の計算値 (svgStyle) */
+interface SvgComputed {
+  v: Map<string, string>;
+  own: string[];
+}
+
+/** 前の文書のカスケードの結果 (cascadeStyles の snapshot()。DOM そのものは持たない) */
+export interface CascadeSnapshot {
+  key: string;
+  shape: DomShape;
+  entries: Array<StyleEntry | undefined>;
+}
+
+/**
+ * snapshot のメモリの見積もり (バイト。Typesetter.memoryUsage)。要素の形 (名前・属性の文字列と番号の表) と、計算値の表の項目の数から見積もる
+ * (対応仕様説明書の HTML で実測と合わせた係数。おおよその値)
+ */
+export function cascadeSnapshotBytes(s: CascadeSnapshot): number {
+  let bytes = 0;
+  const seen = new Set<Computed>();
+  const computed = (c: Computed | undefined) => {
+    if (!c || seen.has(c)) return;
+    seen.add(c);
+    const items = c.v.entryCount() + c.specified.size + c.vars.ownCount() + (c.svgFrom?.size ?? 0) + (c.sizeFrom?.size ?? 0);
+    bytes += 800 + 92 * items;
+  };
+  for (let i = 0; i < s.shape.n; i++) {
+    bytes += 64 + 2 * (s.shape.names[i].length + s.shape.attrs[i].length);
+    const e = s.entries[i];
+    if (!e) continue;
+    bytes += 64;
+    computed(e.c);
+    if (e.pseudo) for (const c of Object.values(e.pseudo)) computed(c);
+    if (e.svg) bytes += 120 + 56 * e.svg.v.size;
+  }
+  return bytes;
+}
+
+/** cascadeStyles の結果 */
+export interface CascadeStyleSource extends StyleSource {
+  /** 次の文書の CascadeOptions.reuse.prev に渡すもの (reuse を渡したときだけ。読み込みを終えてから呼ぶ) */
+  snapshot(): CascadeSnapshot | undefined;
+}
+
+/** カスケードの関数のオプションのうち、key で覆うもの (値から読めない関数)。ほかの関数のオプションがあれば、再利用しない */
+const REUSE_FN_OPTIONS = new Set(['relativeWeight', 'onInvalidAttr', 'onSelectorBudget']);
 
 /**
  * 要素のカスタム プロパティの表 (名前 → 計算値)。自分で定義した分 (own) と、親の表への参照 (parent) で持つ。
@@ -1805,6 +1986,18 @@ class VarTable {
   }
   delete(name: string): void {
     this.own.set(name, null);
+  }
+  /** 自分で持つ値の数 (メモリの見積もり) */
+  ownCount(): number {
+    return this.own.size;
+  }
+  /** 引いた値が、どの名前でも o と同じか (カスケードの再利用の比べ。design/incremental-cascade.md の 3.4) */
+  sameAs(o: VarTable): boolean {
+    if (o === this) return true;
+    const names = new Set<string>();
+    for (const x of [this, o]) for (let t: VarTable | undefined = x; t; t = t.parent) for (const k of t.own.keys()) names.add(k);
+    for (const k of names) if (this.get(k) !== o.get(k)) return false;
+    return true;
   }
   compact(): this {
     while (this.parent && this.parent.own.size <= 2 * this.own.size) {
@@ -1832,6 +2025,14 @@ class InheritedValues {
       if (v !== undefined) return v;
     }
     return undefined;
+  }
+  /** 引いた値が、どの名前でも o と同じか (VarTable.sameAs と同じ) */
+  sameAs(o: InheritedValues): boolean {
+    if (o === this) return true;
+    const names = new Set<string>();
+    for (const x of [this, o]) for (let t: InheritedValues | undefined = x; t; t = t.parent) for (const k of t.own.keys()) names.add(k);
+    for (const k of names) if (this.get(k) !== o.get(k)) return false;
+    return true;
   }
   compact(): void {
     while (this.parent && this.parent.own.size <= 2 * this.own.size) {
@@ -1899,6 +2100,17 @@ class ComputedValues {
   /** 作り終えたとき: 継承する性質の表の鎖を短くする */
   done(): void {
     if (this.inhOwn) this.inh.compact();
+  }
+  /** 持っている値の数 (メモリの見積もり。継承する性質の表は、この要素の分だけ) */
+  entryCount(): number {
+    return this.own.size + (this.inhOwn ? this.inh.own.size : 0);
+  }
+  /** 引いた値が、どの性質でも o と同じか (カスケードの再利用の比べ。継承しない性質の宣言の無いときの値は、同じ表から引くので own と inh で比べられる) */
+  sameAs(o: ComputedValues): boolean {
+    if (o === this) return true;
+    if (this.own.size !== o.own.size) return false;
+    for (const [k, v] of this.own) if (o.own.get(k) !== v) return false;
+    return this.inh.sameAs(o.inh);
   }
 }
 
@@ -2136,7 +2348,7 @@ const sheetOf = (css: string | ParsedCss, ah?: AhFlags): ParsedCss => {
  * 文書と作成者スタイルシート (文書の CSS をまとめたもの。文字列か、parseCss で読んだもの (prepareHtml の authorSheet)) から、
  * 計算値を返す StyleSource を作る。既定のスタイルシートは opts.uaCss・uaExtraCss
  */
-export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts: CascadeOptions = {}): StyleSource {
+export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts: CascadeOptions = {}): CascadeStyleSource {
   prepareNonInheritedDefaults();
   const vw = opts.viewport?.width ?? 794;
   const vh = opts.viewport?.height ?? 1123;
@@ -2145,8 +2357,11 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
   const rules: RuleEntry[] = [];
   const selCache = new Map<string, Selector[]>();
   let order = 0;
+  /** 再利用のキーの、規則の部分 (reuse のときだけ) */
+  const ruleKey: string[] | undefined = opts.reuse ? [] : undefined;
   const addSheet = (css: string | ParsedCss, origin: Origin) => {
     for (const r of sheetOf(css, ah).rules) {
+      ruleKey?.push(`${origin}\u0001${r.layer ?? ''}\u0001${r.selector}\u0001${JSON.stringify(r.list)}`);
       let sels = selCache.get(r.selector);
       if (!sels) selCache.set(r.selector, (sels = parseSelectorList(r.selector)));
       // 書いた順の宣言 (list)。同じ性質が並ぶときは、それぞれの !important で比べる
@@ -2296,7 +2511,11 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     let m = pseudoHas.get(el);
     if (!m) pseudoHas.set(el, (m = {}));
     let h = m[which];
-    if (h === undefined) m[which] = h = declsFor(el, which).length > 0;
+    if (h === undefined) {
+      const old = cleanSeed(el)?.e.has?.[which];
+      m[which] = h = old ?? declsFor(el, which).length > 0;
+      if (!mutated) (keep(el).has ??= {})[which] = h;
+    }
     return h;
   };
   const rootEl = doc.documentElement;
@@ -2316,6 +2535,68 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
       }
     }
     return pageScheme;
+  };
+
+  // ── 前の文書のカスケードの結果の再利用 (design/incremental-cascade.md)
+  const reuse = opts.reuse;
+  /** この文書の DOM の形と、文書順の要素 (reuse のときだけ) */
+  const shaped = reuse && rootEl ? domShape(rootEl) : undefined;
+  let reuseKey = '';
+  /** この文書の要素 → 前の文書の対応する要素の結果 (e)・その親の計算値 (parentC)・SVG の性質 (parentSvg)・汚れていないか (clean) */
+  let seeds: Map<Element, { e: StyleEntry; parentC: Computed | undefined; parentSvg: SvgComputed | undefined; clean: boolean }> | undefined;
+  /** 読み込みが DOM を書き換えた後か (StyleSource.domMutated)。書き換えた後は再利用せず、書き換えた後に決めた結果は次の文書に渡さない */
+  let mutated = false;
+  /** 読み込みが DOM を書き換える前に決めた結果 (snapshot に入れるもの) */
+  const kept = new Map<Element, StyleEntry>();
+  const keep = (el: Element): StyleEntry => kept.get(el) ?? kept.set(el, {}).get(el)!;
+  /** いま計算している要素の attr() の通知の行き先 */
+  let evSink: Array<[string, string]> | undefined;
+  /** 確かめのための計算の間は、通知を外に出さない */
+  let quiet = false;
+  const invalidAttr = (p: string, v: string) => {
+    evSink?.push([p, v]);
+    if (!quiet) opts.onInvalidAttr?.(p, v);
+  };
+  if (reuse && shaped) {
+    const fnBad = Object.entries(opts).some(([k, v]) => typeof v === 'function' && !REUSE_FN_OPTIONS.has(k));
+    const optKey = JSON.stringify(opts, (k, v) => (k === 'reuse' || k === 'stats' || k === 'uaCss' || k === 'uaExtraCss' || typeof v === 'function' ? undefined : v instanceof Map ? [...v] : v));
+    reuseKey = [reuse.key, limitsKey() ?? '', optKey, (doc as { contentType?: string }).contentType ?? '', pageColorScheme(), ...ruleKey!].join('\u0000');
+    const deps: SelectorDeps = { sibling: false, empty: false, dir: false, has: false };
+    let mixed = false;
+    for (const r of rules) {
+      addSelectorDeps(r.sel, deps);
+      if (r.sel.btMixed) mixed = true;
+    }
+    const prev = reuse.prev;
+    const why = !prev ? 'no previous document' : fnBad ? 'function option' : prev.key !== reuseKey ? 'style sheets or options' : quirks ? 'quirks mode' : mixed ? 'selector budget' : undefined;
+    if (why) {
+      if (reuse.stats) reuse.stats.full = why;
+    } else {
+      const bodyIdx = shaped.els.indexOf(bodyEl);
+      const diff = diffDomShapes(prev!.shape, shaped.shape, deps, bodyEl === rootEl ? -1 : bodyIdx);
+      if (diff.full) {
+        if (reuse.stats) reuse.stats.full = diff.reason;
+      } else {
+        if (reuse.stats) reuse.stats.dirty = diff.dirtyCount;
+        seeds = new Map();
+        const pe = prev!.entries;
+        const pp = prev!.shape.parent;
+        for (let i = 0; i < shaped.els.length; i++) {
+          const o = diff.corr[i];
+          if (o < 0) continue;
+          const e = pe[o];
+          if (!e) continue;
+          const po = pp[o];
+          seeds.set(shaped.els[i], { e, parentC: po >= 0 ? pe[po]?.c : undefined, parentSvg: po >= 0 ? pe[po]?.svg : undefined, clean: !diff.dirty[i] });
+        }
+      }
+    }
+  }
+  /** 種 (前の文書の結果) をそのまま使える要素か: 汚れておらず、書き換えの前 */
+  const cleanSeed = (el: Element) => {
+    if (mutated || !seeds) return undefined;
+    const s = seeds.get(el);
+    return s?.clean ? s : undefined;
   };
 
   /** 要素 (と疑似要素) に当たる宣言を、優先度の高い順に */
@@ -2547,7 +2828,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
             noteSvg(p, d);
             won = true;
           }
-        if (won && hasAttr) opts.onInvalidAttr?.(d.prop, d.value);
+        if (won && hasAttr) invalidAttr(d.prop, d.value);
         continue;
       }
       // 一括指定は、どれか 1 つでも読めなければ宣言ごと捨てる
@@ -2602,13 +2883,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
   const estimateBoxSizes = (out: Computed, cbw: number, parent: Computed | undefined, isRoot: boolean, floated: boolean, abs: boolean, rootFs: number, cbwAt?: (w: number) => number) => {
     // 内容の幅 (百分率の基準) の見積もり
     const pxOf = (p: string) => parseFloat(out.v.get(p) ?? '0') || 0;
-    const hb = pxOf('padding-left') + pxOf('padding-right') + pxOf('border-left-width') + pxOf('border-right-width');
-    const w = out.v.get('width')!;
-    const fromCb = (cb: number) => {
-      if (w !== 'auto' && /px$/.test(w)) return Math.max(0, parseFloat(w) - (out.v.get('box-sizing') === 'border-box' ? hb : 0));
-      if (/^(block|list-item|flex|grid|table|flow-root)$/.test(out.v.get('display')!) && !floated && !abs) return Math.max(0, cb - pxOf('margin-left') - pxOf('margin-right') - hb);
-      return cb;
-    };
+    const { hb, fromCb } = contentFromCb(out.v, floated, abs);
     out.cw = fromCb(cbw);
     // text-indent の百分率: 基準は自分の内側の幅 (Text 3 §8.1)
     {
@@ -2624,20 +2899,13 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     // max-width・min-width (CSS 2.1 §10.4): 幅を上限で抑え、下限まで広げる (下限が勝つ)。
     // 値は box-sizing に従う (border-box なら padding・border を含む)
     {
-      const bs = out.v.get('box-sizing') === 'border-box' ? hb : 0;
-      const mx = out.v.get('max-width') ?? 'none';
-      const mn = out.v.get('min-width') ?? 'auto';
-      const limit = (c: number) => {
-        if (/px$/.test(mx)) c = Math.min(c, Math.max(0, parseFloat(mx) - bs));
-        if (/px$/.test(mn)) c = Math.max(c, Math.max(0, parseFloat(mn) - bs));
-        return c;
-      };
+      const limit = contentLimit(out.v, hb);
       out.cw = limit(out.cw);
       // ほかのページの領域の幅での内容の幅: そのページでの包含ブロックの幅から同じ式で、上限・下限 (max-width・min-width) で抑える。
       // 幅の指定のある箱は、その幅のまま (百分率の幅は、計算値で、置いたページの幅から決めた長さになっている)。上限・下限の効いた auto の幅の
       // 箱は、組むときに、置く場所の幅を上限・下限で抑えた幅になる (読み込み (htmlImport の boxStyle) の estimatedSize。CSS 2.1 §10.4) ので、
       // そのページの幅から同じく抑える
-      if (cbwAt) out.cwAt = (x: number) => limit(fromCb(cbwAt(x)));
+      if (cbwAt) out.cwAt = widthAt(limit, fromCb, cbwAt);
     }
     out.pcw = out.v.get('position') !== 'static' ? out.cw + pxOf('padding-left') + pxOf('padding-right') : (parent?.pcw ?? vw);
     // 互換モードの表のセルの高さ (Quirks Mode Standard §3.13。https://quirks.spec.whatwg.org/ 、2026-11-04 取得)。
@@ -2799,7 +3067,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     const flowBox = !pseudo && !isRoot && !isBody && !!parent?.pf && pageSwitchBox(blockLevelDisplay(shortDisplay(valueOf('display').trim().toLowerCase())), posv, valueOf('float').trim().toLowerCase());
     const pgName = isRoot || isBody || flowBox ? ownPageName(cascaded.get('page')) : undefined;
     out.pw = pgName !== undefined ? (opts.pageWidths?.get(pgName) ?? vw) : ppw;
-    const cbwAt = isRoot ? (x: number) => x : isBody || flowBox ? (parent?.cwAt ?? (() => parent?.cw ?? vw)) : undefined;
+    const cbwAt = isRoot ? sameWidth : isBody || flowBox ? (parent?.cwAt ?? fixedWidth(parent?.cw ?? vw)) : undefined;
     const flowCbw = isRoot ? out.pw : !parent ? vw : out.pw !== ppw && cbwAt ? cbwAt(out.pw) : parent.cw;
     const cbw = posv === 'fixed' ? out.pw : posv === 'absolute' ? (parent?.pcw ?? vw) : flowCbw;
     // 宣言の無いプロパティの近道: 継承するものは親の計算値をそのまま、継承しないものは初期値の計算値 (要素によらないもの) をそのまま使う。
@@ -2980,25 +3248,84 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     return out;
   };
 
+  /** 計算する (attr() の通知を集める) */
+  const computeNoting = (el: Element, parent: Computed | undefined, pseudo?: PseudoName): { c: Computed; ev: Array<[string, string]> } => {
+    const ev: Array<[string, string]> = [];
+    const prevSink = evSink;
+    evSink = ev;
+    try {
+      return { c: compute(el, parent, pseudo), ev };
+    } finally {
+      evSink = prevSink;
+    }
+  };
+  /** 確かめ (reuse.verify): 再利用した計算値を、計算し直したものと比べる */
+  const verifyReused = (el: Element, parent: Computed | undefined, used: Computed, pseudo?: PseudoName) => {
+    quiet = true;
+    let fresh: Computed;
+    try {
+      fresh = computeNoting(el, parent, pseudo).c;
+    } finally {
+      quiet = false;
+    }
+    if (!sameComputed(fresh, used, true)) throw new Error(`カスケードの再利用の結果が、計算し直したものと違います: <${(el.localName ?? el.nodeName).toLowerCase()}>${pseudo ? `::${pseudo}` : ''}`);
+  };
   const get = (el: Element): Computed => {
     const hit = cache.get(el);
     if (hit) return hit;
     const p = el.parentNode && el.parentNode.nodeType === 1 ? get(el.parentNode as Element) : undefined;
-    const c = compute(el, p);
+    const seed = !mutated ? seeds?.get(el) : undefined;
+    let c: Computed;
+    let ev: Array<[string, string]>;
+    if (seed?.clean && seed.e.c && p === seed.parentC) {
+      // 汚れていない要素で、親の計算値も前の文書と同じ: 前の計算値をそのまま使い、計算したときの通知を出し直す
+      c = seed.e.c;
+      ev = seed.e.ev ?? [];
+      for (const [pp, v] of ev) invalidAttr(pp, v);
+      if (reuse?.stats) reuse.stats.reused++;
+      if (reuse?.verify) verifyReused(el, p, c);
+    } else {
+      ({ c, ev } = computeNoting(el, p));
+      if (reuse?.stats) reuse.stats.computed++;
+      // 計算し直した値が前と同じなら、前の計算値 (同じオブジェクト) を使う (子が、前の計算値を使えるように)
+      if (seed?.e.c && sameComputed(c, seed.e.c, p === seed.parentC)) {
+        c = seed.e.c;
+        if (reuse?.stats) reuse.stats.reused++;
+      }
+    }
     cache.set(el, c);
+    if (shaped && !mutated) {
+      const k = keep(el);
+      k.c = c;
+      if (ev.length) k.ev = ev;
+    }
     return c;
   };
   const getPseudo = (el: Element, which: PseudoName): Computed => {
     const m = pseudoCache.get(el) ?? {};
     let c = m[which];
     if (c === undefined) {
-      c = compute(el, get(el), which);
+      const base = get(el);
+      const seed = cleanSeed(el);
+      const old = seed && seed.e.c === base ? seed.e.pseudo?.[which] : undefined;
+      let ev: Array<[string, string]>;
+      if (old) {
+        c = old;
+        ev = seed!.e.pev?.[which] ?? [];
+        for (const [pp, v] of ev) invalidAttr(pp, v);
+        if (reuse?.verify) verifyReused(el, base, c, which);
+      } else ({ c, ev } = computeNoting(el, base, which));
       m[which] = c;
       pseudoCache.set(el, m);
+      if (shaped && !mutated) {
+        const k = keep(el);
+        (k.pseudo ??= {})[which] = c;
+        if (ev.length) (k.pev ??= {})[which] = ev;
+      }
     }
     return c;
   };
-  const view = (c: Computed) => (c.view ??= { getPropertyValue: (name: string) => c.v.get(name) ?? '' });
+  const view = viewOf;
   // 当たる規則の無い ::before / ::after は content: none。読み込みはまず content を見るので、ほかの性質は読まれたときに計算する
   const NO_CONTENT = { getPropertyValue: (name: string) => (name === 'content' ? 'none' : '') };
   const pseudoView = (el: Element, which: PseudoName) => {
@@ -3017,11 +3344,17 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
   const svgCache = new Map<Element, { v: Map<string, string>; own: string[] }>();
   const SVG_UNREADABLE = /\b(hwb|lab|lch|oklab|oklch|color|color-mix)\(/i;
   const fromSheet = (d: DeclaredValue | undefined) => !!d && (((d.rank === 1 || d.rank === 3) && d.spec >= 0) || ((d.rank === 2 || d.rank === 4) && /var\(/i.test(d.value)) || (d.rank >= 1 && d.rank <= 4 && SVG_UNREADABLE.test(d.value)));
-  const svgOf = (el: Element): { v: Map<string, string>; own: string[] } => {
+  const svgOf = (el: Element): SvgComputed => {
     const hit = svgCache.get(el);
     if (hit) return hit;
     const parent = el.parentNode && el.parentNode.nodeType === 1 ? svgOf(el.parentNode as Element) : undefined;
     const c = get(el);
+    const seed = cleanSeed(el);
+    if (seed?.e.svg && seed.e.c === c && parent === seed.parentSvg) {
+      svgCache.set(el, seed.e.svg);
+      if (!mutated) keep(el).svg = seed.e.svg;
+      return seed.e.svg;
+    }
     const ctx: LenCtx = { fs: c.fs, rootFs: cache.get(rootEl)?.fs ?? 16, vw, vh };
     const v = new Map<string, string>();
     const own: string[] = [];
@@ -3041,6 +3374,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     }
     const out = { v, own };
     svgCache.set(el, out);
+    if (shaped && !mutated) keep(el).svg = out;
     return out;
   };
   /** opacity の計算値 (数か百分率) → 数 ([0, 1] に丸める。Color 4 §4.2) */
@@ -3067,6 +3401,17 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
 
   let selIndex: ((text: string) => Element[]) | undefined;
   return {
+    snapshot: () => {
+      if (!shaped) return undefined;
+      const { shape, els } = shaped;
+      const entries: Array<StyleEntry | undefined> = new Array(shape.n);
+      // 形は書き換えの前の DOM のもので、結果も書き換えの前に決めたものだけ (kept) なので、書き換えた後の DOM は見ない
+      for (let i = 0; i < shape.n; i++) entries[i] = kept.get(els[i]);
+      return { key: reuseKey, shape, entries };
+    },
+    domMutated: () => {
+      mutated = true;
+    },
     svgStyle,
     style: (el, pseudo) => (pseudo ? pseudoView(el, pseudo.slice(2) as PseudoName) : view(get(el))),
     hasPseudo: (el, pseudo) => hasRules(el, pseudo.slice(2)),
@@ -4075,3 +4420,6 @@ export function fontFaceWeights(css: string | ParsedCss): Map<string, number[]> 
 // 入力の名前 (プロパティ・値・属性の値) で引く定数の表は、原型を持たないものにする: 原型があると、constructor・__proto__・toString などの名前で
 // Object.prototype の関数を拾い、30 バイトほどの入力 (p { constructor: 1 }) で、文書の全体が TypeError で組めなくなる
 for (const t of [PROPS, SVG_STYLE_PROPS, SVG_STYLE_KEYWORDS, KEYWORDS]) Object.setPrototypeOf(t, null);
+
+/** 性質の表の名前の全部 (試験で、カスケードの再利用の計算値を、全部の性質で比べる) */
+export const CASCADE_PROPERTY_NAMES: readonly string[] = Object.keys(PROPS);

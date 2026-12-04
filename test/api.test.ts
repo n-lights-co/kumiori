@@ -1244,18 +1244,22 @@ describe('組んだ結果のメモリの見積もりと手放す (memoryUsage・
     expect(r1.memoryUsage().fonts).toBe(tableBytes(font));
     // 内訳の和が caches。Node では画像のキャッシュは使わない (描画のための画像のデコードはブラウザーだけ)
     const d = u.cacheDetail;
-    expect(d.images + d.lines + d.pages + d.fontPrep).toBe(u.caches);
+    expect(d.images + d.lines + d.pages + d.fontPrep + d.styles).toBe(u.caches);
     expect(d.images).toBe(0);
     expect(d.lines).toBeGreaterThan(0);
     expect(d.pages).toBeGreaterThan(0);
     expect(d.fontPrep).toBeGreaterThan(font.byteLength - 1);
-    // 種類を選んで手放す: 行分けだけ、次にページだけ (ほかの種類は残る)
+    // 前の文書の HTML のカスケードの結果 (要素の形と計算値)
+    expect(d.styles).toBeGreaterThan(0);
+    // 種類を選んで手放す: 行分けだけ、次にページだけ、次にカスケードの結果だけ (ほかの種類は残る)
     t.releaseCaches({ lines: true });
     expect(t.memoryUsage().cacheDetail).toEqual({ ...d, lines: 0 });
     t.releaseCaches({ pages: true, images: true });
     expect(t.memoryUsage().cacheDetail).toEqual({ ...d, lines: 0, pages: 0 });
+    t.releaseCaches({ styles: true });
+    expect(t.memoryUsage().cacheDetail).toEqual({ ...d, lines: 0, pages: 0, styles: 0 });
     t.releaseCaches();
-    expect(t.memoryUsage()).toEqual({ total: u.fonts, fonts: u.fonts, caches: 0, cacheDetail: { images: 0, lines: 0, pages: 0, fontPrep: 0 } });
+    expect(t.memoryUsage()).toEqual({ total: u.fonts, fonts: u.fonts, caches: 0, cacheDetail: { images: 0, lines: 0, pages: 0, fontPrep: 0, styles: 0 } });
     const r2 = await t.typeset(html, { files: [{ name: 'doc.ttf', data: font }] });
     expect(serializeAreaTree(r2.areaTree)).toBe(serializeAreaTree(r1.areaTree));
     expect(t.memoryUsage().caches).toBeGreaterThan(0);

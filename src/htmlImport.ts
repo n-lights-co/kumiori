@@ -377,6 +377,11 @@ export interface StyleSource {
    * 無ければ、<svg> を書かれたとおりの単独の SVG として扱う
    */
   svgStyle?(el: Element, isRoot: boolean): Array<[string, string]>;
+  /**
+   * 読み込みが DOM を書き換える (しおりの要素に id を付ける) 前に呼ぶ。カスケードは、書き換えの後には前の文書の計算値を再利用しない
+   * (前の文書の計算値は、書き換えの前の DOM で決めたもの。cssCascade.ts の reuse)
+   */
+  domMutated?(): void;
 }
 
 export interface HtmlImportOptions {
@@ -1666,6 +1671,8 @@ class HtmlImporter {
   /** position: running() の要素を組んでいる */
   private inRunning = false;
   private autoId = 0;
+  /** onePass のときの kumiori-page-N の番号 (2 回の変換の 2 回目の番号。2 回目では、しおりの id は 1 回目に付いているので、ページの印だけを数える) */
+  private pageAutoId = 0;
   /** line-height: normal の値を引くときの指定 (ブラウザの既定のスタイルでは、既定の書体も書体の値。HtmlImportOptions.normalLineHeightAllFonts) */
   private get normalOpts(): { defaultFonts?: boolean } | undefined {
     return this.opts.normalLineHeightAllFonts ? { defaultFonts: true } : undefined;
@@ -1757,8 +1764,20 @@ class HtmlImporter {
     /** 文書の CSS を読んだもの (opts.sheet か、opts.css を読んだもの。importHtml が 2 回の変換で使い回す) */
     private sheet: ParsedCss,
     private lookup?: Map<string, TargetInfo>,
+    /**
+     * 2 回の変換の 2 回目と同じ結果を、1 回の変換で作る (importHtml の onePassTargets。1 回目の結果 (参照先のカウンターの値と文字) を使わない文書)。
+     * しおりの id は 1 回目と同じ番号 (ページの印と通しの番号) で付け、ページの印 (kumiori-page-N) は 2 回目と同じ番号 (ページの印だけの番号) にし、
+     * 参照先の記録 (record) は作らない
+     */
+    private onePass = false,
   ) {
-    this.wantText = !lookup && /target-text\(/.test(opts.css ?? '');
+    this.wantText = !lookup && !onePass && /target-text\(/.test(opts.css ?? '');
+  }
+
+  /** 本文の中のページ番号の印の id (kumiori-page-N) */
+  private pageMarkId(): string {
+    const n = ++this.autoId;
+    return `kumiori-page-${this.onePass ? ++this.pageAutoId : n}`;
   }
 
   /**
@@ -4055,7 +4074,7 @@ class HtmlImporter {
               // counter(page physical) (アンテナハウスの拡張): 囲むブロックの置かれたページの、物理的なページ番号
               if (!this.blockStack.length) break;
               const b = this.blockStack[this.blockStack.length - 1];
-              b.id ??= `kumiori-page-${++this.autoId}`;
+              b.id ??= this.pageMarkId();
               out.push({ type: 'page-number-citation', refId: b.id, physical: true, format: pageNumberFormatOf(a[1] ?? 'decimal') ?? '1' });
             } else if (this.inRunning && (a[0] === 'page' || a[0] === 'pages')) {
               // 柱に出す要素 (running()) の中: 柱と同じく、置いたページの番号・総ページ数
@@ -4064,7 +4083,7 @@ class HtmlImporter {
               // 本文の中のページ番号: 囲むブロックの置かれたページ番号を参照する。書式は counter() の計数の書式 (既定 decimal)。
               // ページの柱の書式 (@page の counter の書式) ではない
               const b = this.blockStack[this.blockStack.length - 1];
-              b.id ??= `kumiori-page-${++this.autoId}`;
+              b.id ??= this.pageMarkId();
               out.push({ type: 'page-number-citation', refId: b.id, format: pageNumberFormatOf(a[1] ?? 'decimal') ?? '1' });
             } else if (a[0] === 'pages') {
               // 本文の中の総ページ数
@@ -4389,7 +4408,10 @@ class HtmlImporter {
     const level = parseInt(pg['bookmark-level'] ?? '', 10);
     if (!(level >= 1)) return;
     let id = el.getAttribute('id');
-    if (!id) el.setAttribute('id', (id = `kumiori-bookmark-${++this.autoId}`));
+    if (!id) {
+      this.src.domMutated?.();
+      el.setAttribute('id', (id = `kumiori-bookmark-${++this.autoId}`));
+    }
     const label = pg['bookmark-label'];
     const title = (label ? this.textValue(el, parseContent(label)) : this.plainText(el)).replace(/\s+/g, ' ').trim();
     if (!title) return;
@@ -5909,7 +5931,7 @@ class HtmlImporter {
     let snap: Record<string, number> | undefined;
     let stacks: Record<string, number[]> | undefined;
     const elId = el.getAttribute?.('id');
-    if (elId && !this.lookup && !part) {
+    if (elId && !this.lookup && !this.onePass && !part) {
       // カウンターの名前で引く (target-counter(…, constructor) など) ので、原型を持たない表にする
       snap = Object.create(null) as Record<string, number>;
       stacks = Object.create(null) as Record<string, number[]>;
@@ -10527,19 +10549,70 @@ function collapseAcrossInlines(list: Array<LBlockLevel | LInlineLevel>): void {
 export function importHtml(doc: Document, src: StyleSource, opts: HtmlImportOptions = {}): ImportResult {
   // 文書の CSS は 1 度だけ読む (prepareHtml が読んであれば、それを使う)
   const sheet = opts.sheet ?? parseCss(opts.css ?? '', opts.defaultPage ? mediaPageOf(opts.defaultPage) : undefined, opts.ahCssExtensions ? ALL_AH : undefined);
-  // target-counter()・target-counters()・target-text() を使う文書は、2 回変換する (1 回目で、参照先の番号・文字を集める)
+  // target-counter()・target-counters()・target-text() を使う文書は、2 回変換する (1 回目で、参照先の番号・文字を集める)。
+  // 参照先のページ番号だけを引く文書 (目次など。page のカウンターは組版で決まる) は、1 回目の結果を使わないので、2 回目と同じ結果を 1 回の変換で作る
   let lookup: Map<string, TargetInfo> | undefined;
+  let onePass = false;
   if (/target-(counters?|text)\(/.test(opts.css ?? '')) {
-    const first = new HtmlImporter(src, opts, sheet);
-    first.run(doc);
-    lookup = first.record;
+    if (onePassTargets(doc, opts.css ?? '')) onePass = true;
+    else {
+      const first = new HtmlImporter(src, opts, sheet);
+      first.run(doc);
+      lookup = first.record;
+    }
   }
-  const imp = new HtmlImporter(src, opts, sheet, lookup);
+  const imp = new HtmlImporter(src, opts, sheet, lookup, onePass);
   const document = imp.run(doc);
   finishSegmentBreaks(document);
   // 同じ画像は 1 度だけ報告する (XSL-FO の読み込みの報告と同じ。同じ URL を何度も取りに行かせない)
   imp.report.images = [...new Set(imp.report.images)];
   return { document, report: imp.report };
+}
+
+/**
+ * target-counter()・target-counters() が、どれも page のカウンターを引き、target-text() が無いか (2 回の変換の 1 回目の結果 (参照先の
+ * page 以外のカウンターの値と文字) を使わない文書。importHtml)。CSS の字の中の全部の target-counter(s) を見る (宣言の値でない所や、
+ * 当たらない規則の中のものも数えて、使うかもしれない側に倒す)。次のときも 2 回変換する: style 属性に target- の関数があるとき
+ * (2 回目は、style 属性の target-counter の値も、1 回目の記録から引く)、飛び先の fragment に % の符号化があるとき
+ * (fragmentId が文書の id の全部を集める。2 回目では、1 回目が付けたしおりの id も入る)
+ */
+export function onePassTargets(doc: Document, css: string): boolean {
+  if (/target-text\(/i.test(css)) return false;
+  const re = /target-counters?\(/gi;
+  for (let m = re.exec(css); m; m = re.exec(css)) {
+    let depth = 1;
+    let j = m.index + m[0].length;
+    for (; j < css.length && depth > 0; j++) {
+      if (css[j] === '"' || css[j] === "'") j = skipQuoted(css, j) - 1;
+      else if (css[j] === '(') depth++;
+      else if (css[j] === ')') depth--;
+    }
+    if (splitTop(css.slice(m.index + m[0].length, j - 1), ',')[1] !== 'page') return false;
+  }
+  if (/%[0-9a-f]{2}/i.test(css)) return false;
+  // 要素を文書順にたどる (linkedom の getElementsByTagName('*') は要素を返さない。再帰を使わない)
+  const stack: Element[] = doc.documentElement ? [doc.documentElement] : [];
+  while (stack.length) {
+    const el = stack.pop()!;
+    const a = el.attributes;
+    for (let k = 0; k < (a?.length ?? 0); k++) {
+      const { name, value } = a[k];
+      if (name === 'style' && /target-/i.test(value)) return false;
+      if (/#[^]*%[0-9a-f]{2}/i.test(value)) return false;
+    }
+    for (let c = el.firstChild; c; c = c.nextSibling) if (c.nodeType === 1) stack.push(c as Element);
+  }
+  return true;
+}
+
+/** 引用符で囲んだ文字列の終わりの次の位置 (s[k] が引用符。閉じなければ終わり) */
+function skipQuoted(s: string, k: number): number {
+  const q = s[k];
+  for (let j = k + 1; j < s.length; j++) {
+    if (s[j] === '\\') j++;
+    else if (s[j] === q) return j + 1;
+  }
+  return s.length;
 }
 
 /**

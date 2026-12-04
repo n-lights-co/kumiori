@@ -51,6 +51,7 @@
 | `RenderPageOptions.scale`・`devicePixelRatio`、`RenderPagePngOptions.dpi`・`signal`、`RenderPageSvgOptions.signal`・`idPrefix` | 安定 | 値の意味が単純 (`idPrefix` はいまどちらにも挙げていないので、安定と明記する) |
 | `guides` (`RenderPageOptions`・`RenderPageSvgOptions`・`RenderPagePngOptions`) | 安定 (いまの説明書から変える) | 真偽値 1 つで意味は「仕上がり・塗り足しの線を描画する」。線の色・太さは約束の外にする。いまは「変わりうる」だが、変える理由が見当たらない |
 | `RenderPageSvgOptions.pageHref` と、ページの SVG のリンクの書き方 | 実験的 | SVG の中の作りと一緒に変わりうる。使う人が少ない |
+| `TypesetterCacheDetail.styles` (`releaseCaches({ styles: true })` の種類の名前も) | 実験的 | 0.9.0 の束 E で追加 (決め D-140)。前の文書の HTML のカスケードの結果の見積もり。カスケードの再利用の作り (何を持つか) と一緒に変わりうる |
 | `TypesetPdfResult` の `pdf`・`pageCount`・`warnings`・`diagnostics`・`layoutMs`・`truncated` | 安定 | いまも安定 |
 
 ### 2.3 組み方のオプション (`TypesetOptions`・`TypesetterOptions`・`DocumentOptions`)

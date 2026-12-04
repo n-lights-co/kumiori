@@ -128,7 +128,7 @@ const FIGURES = [
   {
     id: '02-import', W: 1080, H: 420,
     title: ['読み込み: 文書から論理ツリーへ', 'Import: from a document to the logical tree'],
-    refs: ['FontManager', 'AssetStore', 'kindOf', 'htmlPrepare.ts', 'cssCascade.ts', 'htmlImport.ts', 'xmlParse', 'xslfoImport.ts', 'foExpr.ts', 'foPageMaster.ts', 'LDocument'],
+    refs: ['FontManager', 'AssetStore', 'kindOf', 'htmlPrepare.ts', 'cssCascade.ts', 'cascadeReuse.ts', 'htmlImport.ts', 'xmlParse', 'xslfoImport.ts', 'foExpr.ts', 'foPageMaster.ts', 'LDocument'],
     body: (T) => [
       box(20, 145, 100, 80, [T('入力', 'Input'), T('文書のテキスト', 'document text'), T('CSS・画像', '+ files'), T('フォント', '')]),
       box(142, 145, 140, 80, [T('フォント・画像の用意', 'Fonts and images'), 'FontManager', 'AssetStore']),
@@ -139,6 +139,8 @@ const FIGURES = [
       box(610, 50, 150, 56, [T('カスケード', 'Cascade'), T('cssCascade ほか', 'cssCascade etc.')]),
       box(780, 50, 150, 56, [T('論理ツリーにする', 'Build logical tree'), 'htmlImport']),
       arrow([[590, 78], [608, 78]]), arrow([[760, 78], [778, 78]]),
+      box(610, 150, 150, 52, [T('前の文書の計算値', 'Previous computed values'), 'cascadeReuse']),
+      arrow([[685, 150], [685, 108]], { dash: true }), label(693, 132, T('createTypesetter のとき', 'with createTypesetter'), 'start'),
       label(440, 254, 'XSL-FO', 'start', 'lane'),
       box(440, 264, 150, 56, [T('XML の解析', 'Parse XML'), 'xmlParse']),
       box(610, 264, 320, 56, [T('属性を読み、論理ツリーにする', 'Read attributes, build logical tree'), 'xslfoImport・foExpr・foPageMaster']),

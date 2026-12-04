@@ -972,12 +972,21 @@ function directionality(el: Element): 'ltr' | 'rtl' {
   for (let e: Element | null = el; e; e = parentEl(e)) {
     const d = (e.getAttribute('dir') ?? '').toLowerCase();
     if (d === 'ltr' || d === 'rtl') return d;
-    if (d === 'auto' || (nameOf(e) === 'bdi' && !d)) {
-      const m = /[A-Za-z\u00C0-\u02AF\u0370-\u058F\u0900-\u1FFF\u3040-\u9FFF]|[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.exec(e.textContent ?? '');
-      return m && /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(m[0]) ? 'rtl' : 'ltr';
-    }
+    if (isAutoDirection(e)) return autoDirection(e);
   }
   return 'ltr';
+}
+
+/** 書字の向きを中の文字で決める要素か (dir="auto" か、dir の無い bdi。HTML 5.2 §3.2.5.5) */
+export function isAutoDirection(e: Element): boolean {
+  const d = (e.getAttribute('dir') ?? '').toLowerCase();
+  return d === 'auto' || (nameOf(e) === 'bdi' && !d);
+}
+
+/** 中の文字で決まる書字の向き (中の文字の最初の強い向きの字。無ければ ltr)。isAutoDirection の要素の向き */
+export function autoDirection(e: Element): 'ltr' | 'rtl' {
+  const m = /[A-Za-z\u00C0-\u02AF\u0370-\u058F\u0900-\u1FFF\u3040-\u9FFF]|[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.exec(e.textContent ?? '');
+  return m && /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(m[0]) ? 'rtl' : 'ltr';
 }
 
 /**
