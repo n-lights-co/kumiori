@@ -366,7 +366,7 @@ SOFTWARE.
 
 - package.json の license: `(MIT AND Zlib)`
 - 場所: `node_modules/pako`
-- Kumiori の本体が、draw.io の図の圧縮を解くのに使う (draw.io の図を描く処理のチャンクに入る)。Zlib の条文は下の 1.2。
+- Kumiori の本体が、書き出す PDF のストリームの既定の圧縮 (FlateDecode)・画像のストリームの圧縮の最後のフォールバック・埋め込むフォントの圧縮を解くこと・draw.io の図の圧縮を解くことに使う。Zlib の条文は下の 1.2。
 
 `node_modules/pako/LICENSE` の本文:
 
@@ -398,7 +398,7 @@ THE SOFTWARE.
 
 - package.json の license: `(MIT AND Zlib)`
 - 場所: `node_modules/pdf-lib/node_modules/pako` (npm は、同じ版を `node_modules/@pdf-lib/standard-fonts/node_modules/pako`・`node_modules/@pdf-lib/upng/node_modules/pako`・`node_modules/utif/node_modules/pako` にも置く。ビルドでは 1 つにまとめて取り込む)
-- pdf-lib・@pdf-lib/standard-fonts・@pdf-lib/upng・utif を通して使われる。Zlib の条文は下の 1.2。
+- pdf-lib (PDF を貼る画像の読み込みと、PDF/X・PDF/A の検査に使う、PDF の読み手)・@pdf-lib/standard-fonts・@pdf-lib/upng・utif を通して使われる。Kumiori の本体は直に使わない (書き出す PDF の圧縮は、上の pako 3 で行う)。Zlib の条文は下の 1.2。
 
 `node_modules/pdf-lib/node_modules/pako/LICENSE` の本文:
 
@@ -836,7 +836,7 @@ pako の LICENSE ファイル (上。3.0.3 と 1.0.11 で同じ本文) は MIT �
 
 元の AFM に添えられた Adobe の配布条件 (Core 14 AFM Files の ReadMe。`MustRead.html`) は、パッケージの中にはありません。下は、その本文です。
 条件のとおり、この文書で AFM のファイルに添えて配布し、上の変換をここに記します。
-Kumiori の `src/standardFontWidths.ts` も、このデータのうち Helvetica と Helvetica-Bold の字の送り (CharMetrics の WX) だけを、WinAnsiEncoding の符号位置ごとの表に書き直して持っています (変更の記載と、2 つの書体の `Notice` の文言は、そのファイルの先頭にあります)。
+Kumiori の `src/standardFontWidths.ts` も、このデータのうち Helvetica と Helvetica-Bold の字の送り (CharMetrics の WX) を、WinAnsiEncoding の符号位置ごとの表に書き直して持っています。フォームの欄の見た目のために、Helvetica のカーニングの対 (KPX) のうち WinAnsiEncoding の字どうしのものと、字の高さ (Ascender・Descender・FontBBox)、ZapfDingbats の 5 つの字の送り (WX) と FontBBox も持っています (変更の記載と、3 つの書体の `Notice` の文言は、そのファイルの先頭にあります)。
 
 - 取得元: https://raw.githubusercontent.com/apache/pdfbox/trunk/pdfbox/src/main/resources/org/apache/pdfbox/resources/afm/MustRead.html (Apache PDFBox が AFM のファイルと一緒に収めているもの。取得日 2026-11-08)
 - HTML から本文の段落だけを取り出しました (語句は書き換えていません。白い字で書かれた段落の外の語は含めていません)。
@@ -4744,11 +4744,15 @@ litigation is filed.
 ```
 
 
-### 3.5 PDF の書き手 (`src/pdfWriter.ts`) と pdf-lib 1.17.1
+### 3.5 PDF の書き手とオブジェクトの形 (`src/pdfWriter.ts` ほか) と pdf-lib 1.17.1
 
-- `src/pdfWriter.ts` (PDF のオブジェクトを並べ、相互参照の表・流れと trailer を書く所。ライブラリ `dist-lib/`・Node のコマンド `dist-cli/`・ブラウザ向けの配布物にも入る) は、pdf-lib 1.17.1 の書き手 `src/core/writers/PDFWriter.ts`・`src/core/writers/PDFStreamWriter.ts` (パッケージの中では `cjs/core/writers/PDFWriter.js`・`PDFStreamWriter.js` など) から派生しています。オブジェクトを並べる順、オブジェクトの流れ (object stream) に入れるものの選び方と 1 つの流れに入れる数 (50)、相互参照の表・流れと trailer の辞書の書き方が、pdf-lib と同じ手順です。2026-11-23 に、pdf-lib 1.17.1 のパッケージのソースと比べて確かめました。
-- pdf-lib は MIT ライセンスです。著作権表示とライセンスの本文は、1 節の「pdf-lib 1.17.1」にあります。`src/pdfWriter.ts` の冒頭のコメントが、pdf-lib の書き手を写したことと pdf-lib の著作権の表示を載せ、この文書を指しています。
-- 書き手は pdf-lib の部品 (`sizeInBytes`・`copyBytesInto`・`PDFCrossRefStream` など) の書き方を前提にするので、`package.json` の pdf-lib は 1.17.1 に止めています (版を上げるときの確かめは `.github/dependabot.yml` の npm の項のコメント)。
+- PDF を書き出す次のモジュール (ライブラリ `dist-lib/`・Node のコマンド `dist-cli/`・ブラウザ向けの配布物にも入る) は、pdf-lib 1.17.1 の対応する部分から派生しています。どれも、pdf-lib と同じバイト列の PDF を書くように、pdf-lib のパッケージのソースと比べて写しました。
+  - `src/pdfWriter.ts`・`src/pdfFileParts.ts` (オブジェクトを並べ、相互参照の表・流れ、オブジェクトの流れと trailer を書く所): `src/core/writers/PDFWriter.ts`・`PDFStreamWriter.ts`、`src/core/document/PDFHeader.ts`・`PDFTrailer.ts`・`PDFTrailerDict.ts`・`PDFCrossRefSection.ts`、`src/core/structures/PDFCrossRefStream.ts`・`PDFObjectStream.ts`。オブジェクトを並べる順、オブジェクトの流れに入れるものの選び方と 1 つの流れに入れる数 (50)、相互参照の表・流れと trailer の辞書の書き方が、pdf-lib と同じ手順です (2026-11-23 と 2026-11-26 に確かめました)。
+  - `src/pdfObjects.ts` (名前・数・文字列・配列・辞書・ストリーム・参照などのオブジェクトの形と、その書き方。数を指数の形にしない書き方 (numberToString)・名前の #XX の書き方・文字列の符号の読み方 (PDFDocEncoding・UTF-16) を含む。描画の命令)・`src/pdfOperators.ts` (描画の命令を作る関数と色)・`src/pdfDocument.ts` (文書・ページの木・ページ・情報の辞書): `src/core/objects/`・`src/core/operators/`・`src/core/PDFContext.ts`・`src/core/structures/PDFContentStream.ts`・`PDFFlateStream.ts`・`PDFPageLeaf.ts`・`PDFPageTree.ts`・`PDFCatalog.ts`・`src/api/operators.ts`・`src/api/colors.ts`・`src/api/PDFDocument.ts`・`src/api/PDFPage.ts`・`src/utils/` の該当する所 (2026-11-26)。
+  - `src/pdfForm.ts` (フォームの欄): `src/api/form/` (PDFForm・PDFField と欄の種類ごとのもの・appearances.ts)・`src/api/text/layout.ts`・`src/api/operations.ts` の欄の見た目を描く所・`src/core/acroform/`・`src/core/annotation/`・`src/core/embedders/StandardFontEmbedder.ts` (2026-11-26)。
+  - `src/pdfImport.ts` (読んだ PDF のオブジェクトを書き出す文書へ写す所): `src/core/PDFObjectCopier.ts` (2026-11-26)。
+- pdf-lib は MIT ライセンスです。著作権表示とライセンスの本文は、1 節の「pdf-lib 1.17.1」にあります。上のファイルの冒頭のコメントが、pdf-lib を写したことを書き、`src/pdfWriter.ts` の冒頭のコメントが pdf-lib の著作権の表示を載せ、この文書を指しています。
+- PDF を読む所 (PDF の画像を貼るときと、PDF/X・PDF/A の確かめ) は、いまも pdf-lib の読み手を使うので、`package.json` の pdf-lib は 1.17.1 に止めています (版を上げるときの確かめは `.github/dependabot.yml` の npm の項のコメント)。
 
 ## 4. Kumiori のコードに写した W3C の文書の表 (MathML の演算子辞書)
 

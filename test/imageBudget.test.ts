@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { DOMParser } from '@xmldom/xmldom';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument } from '../src/pdfDocument';
 import { brotliCompressSync, deflateSync } from 'node:zlib';
 import {
   CCITT_2D_PIXELS_PER_BYTE,

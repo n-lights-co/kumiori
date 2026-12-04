@@ -14,6 +14,7 @@ import { MAX_PIXELS, WEBFONT_MAX_SFNT_BYTES, fetchLimits, gifPixelBudget, maxPix
 import { MAX_FILE_BYTES } from '../src/assets';
 import { COLLECTION_MAX_BYTES } from '../src/fontLoader';
 import { MAX_DEPTH, MAX_REFS } from '../src/resources';
+import { MAX_DEPTH as DRAWIO_MAX_DEPTH } from '../src/drawio/drawioXml';
 import { MAX_IMPORTED_CSS_LENGTH, MAX_IMPORTS } from '../src/htmlPrepare';
 import { EPUB_MAX_ENTRY_BYTES } from '../src/imageLimits';
 import { encodePngStored } from '../src/pixels';
@@ -25,7 +26,7 @@ import { metafilePixelBudget, metafileSvgBudget } from '../src/imageLimits';
 import { readZip } from '../src/epub';
 import { makeZip } from './makeZip';
 import { drawioToSvg } from '../src/drawio/drawio';
-import { nestLimit } from '../src/limits';
+import { nestLimit, NESTING_DEPTHS } from '../src/limits';
 import { MAX_TREE_DEPTH } from '../src/htmlPrepare';
 import { MAX_FO_NEST, MAX_TABLE_COLUMNS as FO_MAX_TABLE_COLUMNS } from '../src/xslfoImport';
 import { MAX_TABLE_COLUMNS as HTML_MAX_TABLE_COLUMNS } from '../src/htmlImport';
@@ -280,6 +281,16 @@ describe('文書の木・CSS・XML・組版・SVG の上限', () => {
 
   it('既定の値は、前から決め打ちしていた定数と同じ。入れ子の深さは、種類ごとの既定との小さい方', () => {
     expect(DEFAULT_LIMITS.nestingDepth).toBe(Math.max(MAX_TREE_DEPTH, MAX_FO_NEST, SVG_MAX_NEST, MAX_MATH_NEST, MAX_NESTED_ORIENTATIONS));
+    // 種類ごとの既定は、limits.ts の NESTING_DEPTHS の 1 か所 (draw.io の部品は単独で読めるように、同じ値を drawioXml.ts にも書く)
+    expect([MAX_TREE_DEPTH, MAX_FO_NEST, SVG_MAX_NEST, MAX_MATH_NEST, MAX_NESTED_ORIENTATIONS, DRAWIO_MAX_DEPTH]).toEqual([
+      NESTING_DEPTHS.html,
+      NESTING_DEPTHS.fo,
+      NESTING_DEPTHS.svg,
+      NESTING_DEPTHS.math,
+      NESTING_DEPTHS.transform,
+      NESTING_DEPTHS.drawio,
+    ]);
+    expect(DEFAULT_LIMITS.nestingDepth).toBe(Math.max(...Object.values(NESTING_DEPTHS)));
     expect(DEFAULT_LIMITS.cssNesting).toBe(MAX_CSS_NESTING);
     expect(DEFAULT_LIMITS.entityDepth).toBe(ENTITY_MAX_DEPTH);
     expect(DEFAULT_LIMITS.entityChars).toBe(ENTITY_MAX_ADDED);

@@ -13,7 +13,8 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFRef } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFRef } from '../src/pdfObjects';
+import { PDFDocument } from '../src/pdfDocument';
 import { PNG } from 'pdf-lib/cjs/utils/png';
 import { embedCmykImage, embedPngAsIs, embedPngChecked } from '../src/imageEmbed';
 import { imageDeflater, inflateZlib } from '../src/imageDeflate';

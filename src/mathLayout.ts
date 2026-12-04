@@ -9,7 +9,7 @@
  * MathML Core に無い要素・属性 (mtable の属性・mfenced・menclose・maligngroup・mstack など) は、MathML 3 の要素として、
  * 形の決まりの無いところは Kumiori の決めた値で組む。
  */
-import { nestLimit, limits } from './limits';
+import { nestLimit, limits, NESTING_DEPTHS } from './limits';
 import type { FkFont, FkGlyph, MathConstantName, MathFont } from './mathFont';
 import { isFenceOperator, isSeparatorOperator, operatorProps, stretchesInline, type OpForm } from './mathOperators';
 import { mathVariantChar } from './mathVariants';
@@ -33,6 +33,12 @@ export interface MathLayoutOptions {
   font: MathFont;
   /** 数式の書体に無い字 (和字など) を描く書体 */
   fallback?: (ch: string) => FkFont | undefined;
+  /**
+   * 字形を SVG の文字 (text) として書くときの font-family: 書体の管理 (FontManager) で、字 ch を書体 fk に引く名前 (引けなければ undefined)。
+   * 字形が書体の字そのもの (cmap の字を 1 字で組んだ字形) なら、輪郭の path でなく text にする (PDF の書き出しが、PDF の文字として描き、
+   * テキストとして取り出せる)。名前の無い字と、伸ばした記号などの字形の異体は、輪郭の path にする
+   */
+  family?: (fk: FkFont, ch: string) => string | undefined;
   /** 字の大きさ (pt) */
   size: number;
   /** 字の色 (CSS の色) */
@@ -177,7 +183,7 @@ export function virtual(name: string, attrs: Record<string, string>, children: M
  * 要素の入れ子の深さの上限。JS の呼び出しの深さを使い切らないよう、これより深い要素は空にする (layout・Content MathML の置き換え・
  * mstack の行の読み取りに共通)。実在の数式の入れ子は数十段まで
  */
-export const MAX_MATH_NEST = 300;
+export const MAX_MATH_NEST = NESTING_DEPTHS.math;
 /**
  * math-depth (scriptlevel) の絶対値の上限。MathML Core 4.5 (The math-depth property) は、深さの差 1 つごとに字の大きさを
  * 0.71 倍 (書体の scriptPercentScaleDown など) にするので、深さが数千になると、大きさが 0 や Infinity になる。
@@ -1820,6 +1826,31 @@ class MathLayouter {
 
   // ── SVG ──
 
+  private charMemo = new Map<FkFont, Map<number, string | undefined>>();
+
+  /**
+   * 字形 gid が、書体 fk の字そのもの (cmap でその字形に写り、その字を 1 字で組むと同じ字形になる字) なら、その字。そうでなければ undefined
+   * (伸ばした記号の異体・組み立ての部品・添え字の形 (ssty) など)。空白・制御の字・XML に書けない字・既定で無視する字も undefined (SVG の文字で描けない)。
+   * 組み方は、SVG の文字を描く outlineText (pdfRenderer.ts) と同じ (カーニング・合字なし)
+   */
+  private charOf(fk: FkFont, gid: number): string | undefined {
+    let m = this.charMemo.get(fk);
+    if (!m) this.charMemo.set(fk, (m = new Map()));
+    if (m.has(gid)) return m.get(gid);
+    let out: string | undefined;
+    for (const cp of fk.getGlyph(gid).codePoints ?? []) {
+      const ch = String.fromCodePoint(cp);
+      if (!SVG_TEXT_CHAR.test(ch)) continue;
+      const run = fk.layout(ch, { kern: false, liga: false });
+      if (run.glyphs.length === 1 && run.glyphs[0].id === gid && !run.positions[0].xOffset && !run.positions[0].yOffset) {
+        out = ch;
+        break;
+      }
+    }
+    m.set(gid, out);
+    return out;
+  }
+
   private pathCache = new Map<FkFont, Map<number, Array<{ command: string; args: number[] }>>>();
 
   private glyphCommands(fk: FkFont, gid: number) {
@@ -1838,6 +1869,8 @@ class MathLayouter {
     const H = Math.max(A + D, 0.01);
     const r = (v: number) => (Math.round(v * 100) / 100).toString();
     const byColor = new Map<string, string[]>();
+    /** 文字 (text) にする字形: 色 → font-family → text 要素 */
+    const texts = new Map<string, Map<string, string[]>>();
     const strokes: string[] = [];
     const push = (c: string, d: string) => {
       let l = byColor.get(c);
@@ -1852,6 +1885,18 @@ class MathLayouter {
         // 字の数の上限 (MAX_MATH_GLYPHS の説明)
         if (++glyphs > maxGlyphs) {
           truncated = true;
+          continue;
+        }
+        // 書体の字そのものの字形は、SVG の文字 (text) にする (MathLayoutOptions.family)。基線の上の原点に、字の大きさ (書体の単位 × s) で置く
+        const ch = this.o.family ? this.charOf(it.fk, it.gid) : undefined;
+        const fam = ch !== undefined ? this.o.family!(it.fk, ch) : undefined;
+        if (fam !== undefined && ch !== undefined) {
+          if (!byColor.has(it.c)) byColor.set(it.c, []);
+          let ts = texts.get(it.c);
+          if (!ts) texts.set(it.c, (ts = new Map()));
+          let list = ts.get(fam);
+          if (!list) ts.set(fam, (list = []));
+          list.push(`<text x="${r(it.x)}" y="${r(A - it.y)}" font-size="${Math.round(it.s * it.fk.unitsPerEm * 1e4) / 1e4}">${escapeXml(ch)}</text>`);
           continue;
         }
         const X = (v: number) => r(it.x + v * it.s);
@@ -1898,11 +1943,26 @@ class MathLayouter {
       }
     }
     let body = '';
-    for (const [c, ds] of byColor) body += `<path fill="${c}" d="${ds.join('')}"/>`;
+    for (const [c, ds] of byColor) {
+      if (ds.length) body += `<path fill="${c}" d="${ds.join('')}"/>`;
+      const ts = texts.get(c);
+      if (ts) for (const [fam, list] of ts) body += `<g fill="${c}" font-family="${escapeXml(fam)}">${list.join('')}</g>`;
+    }
     body += strokes.join('');
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${r(W)}pt" height="${r(H)}pt" viewBox="0 0 ${r(W)} ${r(H)}">${body}</svg>`;
     return { svg, width: W, ascent: A, descent: D, ...(truncated ? { truncated } : {}) };
   }
+}
+
+/**
+ * SVG の文字 (text) にできる字: 空白・制御の字・既定で無視する字 (SVG の text の空白の扱いと、outlineText が飛ばす字)・サロゲートの片割れ・
+ * XML に書けない字 (XML 1.0 §2.2 の Char の外) でないもの
+ */
+const SVG_TEXT_CHAR = /^(?![\s\p{Cc}\p{Cs}\p{Default_Ignorable_Code_Point}\uFFFE\uFFFF])[\s\S]$/u;
+
+/** XML の文字データ・属性の値に書く (& < > " ') */
+function escapeXml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
 /** 積分記号 (∫ U+222B〜U+2233・U+2A0B〜U+2A1C) */

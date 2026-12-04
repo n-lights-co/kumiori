@@ -214,7 +214,7 @@ interface Diagnostic {
 | `input/zip-entry` | `KumioriInputError` | zip の項目が読めない |
 | `input/not-epub` | `KumioriInputError` | EPUB でない・OPF が読めない |
 | `area-tree/format` | `KumioriInputError` | Area Tree (JSON) の形のエラー |
-| `limit/nesting-depth` | `KumioriLimitError` | XSL-FO の要素の入れ子が深すぎる |
+| `limit/nesting-depth` | `KumioriLimitError` | XSL-FO の要素の入れ子が深すぎる。呼び出しのスタックが尽きた (実行環境のスタックが小さく、深い入れ子を組めない。既定の上限までの入れ子は 512KB のスタックで組める。`limits.nestingDepth` を下げる) |
 | `limit/entity-expansion` | `KumioriLimitError` | XML の内部実体の展開が大きすぎる・深すぎる |
 | `limit/transform-nesting` | `KumioriLimitError` | 回転・変換した領域の入れ子が深すぎる |
 | `limit/zip-size` | `KumioriLimitError` | zip を展開した大きさが上限を超える |
@@ -230,5 +230,6 @@ interface Diagnostic {
 | `pdfx/not-conforming` | `KumioriPdfError` | PDF/X の要件に合わないので、PDF/X の PDF にできない |
 | `pdfx/flatten-failed` | `KumioriPdfError` | フラット化できない透明が残った |
 | `pdfa/not-conforming` | `KumioriPdfError` | PDF/A の要件に合わないので、PDF/A の PDF にできない |
-| `internal/patch-mismatch` | `KumioriError` | pdf-lib・fontkit のバージョンが変わり、差し替え (`pdfLibPatches.ts`・`fontkitCffFlex.ts`) か、pdf-lib のライターをコピーした PDF のライター (`pdfWriter.ts`) が合わない (pdf-lib の中のフィールドが無い・数えた大きさと書いた大きさが違う) |
+| `internal/patch-mismatch` | `KumioriError` | fontkit のバージョンが変わり、差し替え (`fontkitCffFlex.ts`・`pdfFont.ts` の部分フォントの差し替えなど) が合わない (fontkit の中のフィールドが無い)。PDF のライター (`pdfWriter.ts`) で、オブジェクトの数えた大きさと書いた大きさが違う |
 | `internal/page-sealed` | `KumioriError` | 描画し終えたページに命令を追加しようとした (中のエラー) |
+| `internal/pdf-object-type` | `KumioriError` | PDF を書く途中で、オブジェクトの型が求めたものと違った (中のエラー) |

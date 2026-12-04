@@ -15,7 +15,7 @@ import { hrefOfTag } from './xmlAttr';
 import { rejoin, thisCall } from './callContext';
 
 /** 読み込み (importXslFo・importHtml) に渡す数式の設定 */
-export type MathOptions = { mathFont?: MathFont; mathFallback?: (ch: string) => FkFont | undefined };
+export type MathOptions = { mathFont?: MathFont; mathFallback?: (ch: string) => FkFont | undefined; mathFamily?: (fk: FkFont, ch: string) => string | undefined };
 
 /**
  * MathML のある文書 (MATHML_HINT) なら、数式用の書体 (MATH_SPEC) を load で読み込み、数式の設定を返す。
@@ -28,6 +28,9 @@ export async function mathOptionsFor(text: string, fonts: FontManager, load: () 
   return {
     mathFont: readMathFont(fonts.get(MATH_SPEC.family).fk as unknown as FkFont),
     mathFallback: (ch: string) => fonts.getForChar(SERIF, 400, ch).fk as unknown as FkFont,
+    // 数式の字を SVG の文字 (text) として書くときの名前: 数式の書体か本文の明朝の名前のうち、SVG の文字を描くときと同じ引き方 (太さ 400) で、
+    // その字がその書体に引けるもの (引けなければ、輪郭の path で書く)
+    mathFamily: (fk: FkFont, ch: string) => [MATH_SPEC.family, SERIF].find((f) => (fonts.getForChar(f, 400, ch).fk as unknown) === fk),
   };
 }
 

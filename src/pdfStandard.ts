@@ -25,7 +25,8 @@
  * (§6.2.3: 出力意図が 2 つ以上なら、DestOutputProfile は同じ間接オブジェクト)。書き出した PDF は pdfaVerify.ts で調べる。
  * 規格の本文は手元に無く、節の番号は ISO 19005-2・-3 の目次と公開の説明 (veraPDF の検査の規則の一覧など) による。
  */
-import { PDFDict, PDFDocument, PDFHexString, PDFName, PDFString } from 'pdf-lib';
+import { PDFDict, PDFHexString, PDFName, PDFString } from './pdfObjects';
+import { PDFDocument } from './pdfDocument';
 import { GWG_SHEET_CMYK, type GwgVariant } from './pdfCheck';
 import { msg } from './messages';
 import { verifyPdfX1a, verifyPdfX3, verifyPdfX4 } from './pdfxVerify';

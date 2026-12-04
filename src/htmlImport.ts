@@ -422,6 +422,8 @@ export interface HtmlImportOptions {
   pageBorderKeywords?: { thin: number; medium: number; thick: number };
   /** 数式の書体に無い字 (和字など) を描く書体 */
   mathFallback?: (ch: string) => FkFont | undefined;
+  /** 数式の字を SVG の文字 (text) として書くときの font-family (mathLayout.ts の MathLayoutOptions.family) */
+  mathFamily?: (fk: FkFont, ch: string) => string | undefined;
   /** CSS の font-family の並びと太さから、使う書体を決める (XSL-FO の読み込みと同じ) */
   /** lang は要素が属する言語 (lang / xml:lang を祖先から受け継いだもの。無ければ undefined) */
   mapFont?: (families: string[], bold: boolean, lang?: string) => string | undefined;
@@ -2096,8 +2098,20 @@ class HtmlImporter {
    * 位置が分からない (rect が無い)・縦書きの容器・容器の直下に文字があるときは undefined (ふつうのブロックとして組む)
    */
   private flexGrid(el: Element, parent: Element): LBlock | undefined {
-    // ブラウザの配置が無いとき (自前のカスケード): CSS の指定から項目の幅を決める
-    if (!this.src.rect) return this.flexNoRect(el, parent);
+    // ブラウザの配置が無いとき (自前のカスケード): CSS の指定から項目の幅を決める。縦に並べる flex は、ここで組む
+    // (flexNoRect・flexGridRect の大きなスタックフレームを、中身を読む間に積まないため。入れ子の段ごとに積むと、深い入れ子で、
+    // スタックの小さい環境 (ブラウザーの worker など) の限りに早く当たる)
+    if (!this.src.rect) {
+      const kind = this.flexNoRectKind(el);
+      if (kind === 'none') return undefined;
+      if (kind === 'column') return this.flexColumn(el, parent) ?? (this.block(el, parent, true) as LBlock | undefined);
+      return this.flexNoRect(el, parent);
+    }
+    return this.flexGridRect(el, parent);
+  }
+
+  /** ブラウザの配置で決めた項目の位置から組む flex・grid (flexGrid) */
+  private flexGridRect(el: Element, parent: Element): LBlock | undefined {
     const box = this.src.rect?.(el);
     const c = this.cs(el);
     if (!box || /vertical|tb-rl|sideways-rl/.test(c('writing-mode'))) return undefined;
@@ -2192,6 +2206,41 @@ class HtmlImporter {
   }
 
   /**
+   * ブラウザの配置を使わない flex・grid の組み方の振り分け (flexGrid): 'none' は幅の分からない容器 (ふつうのブロックとして組む)、
+   * 'column' は縦に並べる flex (ふつうのブロックとして組み、項目の揃えは項目の文字の揃えにする。揃えをここで決める)、'row' は flexNoRect で組むもの
+   */
+  private flexNoRectKind(el: Element): 'none' | 'column' | 'row' {
+    // 縦書きの容器: 行の向き (主軸) が縦になる。プロパティの名前を読み替えて、横書きと同じに組む (行の表は縦書きでは上から下へ列を並べる)
+    const wm = this.cs(el)('writing-mode');
+    const vert = /^(vertical|sideways|tb)/.test(wm);
+    const L = vert ? axisMapper(wm) : (n: string) => n;
+    const c0 = this.cs(el);
+    const c = (n: string) => c0(L(n));
+    const W = vert ? this.verticalInlineSize(el) : (this.src.contentWidth?.(el) ?? 0) * PT_PER_PX;
+    const isGrid = /grid$/.test(this.display(el));
+    if (!W) return 'none';
+    // 縦に並べる flex: ふつうのブロックとして組み、項目の揃えは項目の文字の揃えにする (幅が中身で決まる項目を中央・終わりに寄せるのと同じ)。
+    // 高さが決まっていれば、justify-content を中身の上下の揃えにする
+    if (!isGrid && /^column/.test(c('flex-direction'))) {
+      // 項目の要素 (display: contents の子は、その子。CSS Display 3 §2.5)
+      for (const k of this.flexItemSources(el).filter((x) => !x.ps).map((x) => x.el)) {
+        const kc0 = this.cs(k);
+        const kc = (n: string) => kc0(L(n));
+        const al = kc('align-self') && kc('align-self') !== 'auto' ? kc('align-self') : c('align-items');
+        // 交差軸 (横) の margin: auto は揃えより先に空きを取る (Flexbox 1 §8.1)。wrap-reverse は交差軸が右から左
+        const ml = kc('margin-left') === 'auto';
+        const mr = kc('margin-right') === 'auto';
+        // 縦並びでは交差軸が行の向きなので、基線では揃えられない: last baseline は代わりの end (first baseline は start)
+        const x0 = ml && mr ? 'center' : ml ? 'end' : mr ? 'start' : flexCross(al, c('flex-wrap') === 'wrap-reverse');
+        const x = x0 === 'last-baseline' ? 'end' : x0;
+        if (x === 'center' || x === 'end') this.flexItemAlign.set(k, x);
+      }
+      return 'column';
+    }
+    return 'row';
+  }
+
+  /**
    * ブラウザの配置 (rect) を使わない flex・grid: 項目を行に分け、行ごとに 1 行の表にする (列の幅は CSS の指定から決める)。
    *  - flex (横並び): flex-basis・width で項目の幅を決め、flex-wrap なら容器の幅で行を折る。余りは flex-grow で分け、
    *    伸びる項目が無ければ justify-content (center・flex-end・space-between・space-around・space-evenly) で空きの列にする。幅の分からない項目は、余りを等分する
@@ -2220,24 +2269,7 @@ class HtmlImporter {
     const isGrid = /grid$/.test(this.display(el));
     if (!W) return undefined;
     // 直下の文字は、続いた文字の並びごとに無名の項目にする (下の flexItemSources。目次の <a> の題とページ番号など)
-    // 縦に並べる flex: ふつうのブロックとして組み、項目の揃えは項目の文字の揃えにする (幅が中身で決まる項目を中央・終わりに寄せるのと同じ)。
-    // 高さが決まっていれば、justify-content を中身の上下の揃えにする
-    if (!isGrid && /^column/.test(c('flex-direction'))) {
-      // 項目の要素 (display: contents の子は、その子。CSS Display 3 §2.5)
-      for (const k of this.flexItemSources(el).filter((x) => !x.ps).map((x) => x.el)) {
-        const kc0 = this.cs(k);
-        const kc = (n: string) => kc0(L(n));
-        const al = kc('align-self') && kc('align-self') !== 'auto' ? kc('align-self') : c('align-items');
-        // 交差軸 (横) の margin: auto は揃えより先に空きを取る (Flexbox 1 §8.1)。wrap-reverse は交差軸が右から左
-        const ml = kc('margin-left') === 'auto';
-        const mr = kc('margin-right') === 'auto';
-        // 縦並びでは交差軸が行の向きなので、基線では揃えられない: last baseline は代わりの end (first baseline は start)
-        const x0 = ml && mr ? 'center' : ml ? 'end' : mr ? 'start' : flexCross(al, c('flex-wrap') === 'wrap-reverse');
-        const x = x0 === 'last-baseline' ? 'end' : x0;
-        if (x === 'center' || x === 'end') this.flexItemAlign.set(k, x);
-      }
-      return this.flexColumn(el, parent) ?? (this.block(el, parent, true) as LBlock | undefined);
-    }
+    // 縦に並べる flex は、flexGrid が組む (flexNoRectKind)
     const srcs = this.flexItemSources(el);
     const extra: LBlockLevel[] = [];
     /** 項目: 子の要素か ::before・::after (ps)。node は組んだ中身 (文書の順に組む: カウンターの値が文書の順になるように) */
@@ -6740,6 +6772,7 @@ class HtmlImporter {
     const r = layoutMathML(el as unknown as MNode, {
       font: this.opts.mathFont!,
       fallback: this.opts.mathFallback,
+      ...(this.opts.mathFamily ? { family: this.opts.mathFamily } : {}),
       size: cssLen(c('font-size')) ?? 10.5,
       lineWidth: this.area.width,
       color: cssColor(c('color')) ?? '#000000',
@@ -6995,7 +7028,18 @@ class HtmlImporter {
 
   /** ブロックの箱を組む。<a href> なら箱にリンクを付ける (ブロック・flex・表の <a> も、箱の全体が飛び先へのリンクになる) */
   private block(el: Element, parent: Element, plain = false): LBlockLevel | undefined {
-    return this.located(el, () => this.block0(el, parent, plain));
+    // located と同じ (入れ子の要素の段ごとに呼ばれるので、スタックフレームを増やさないように、クロージャーを通さずに書く。深い入れ子で、
+    // スタックの小さい環境 (ブラウザーの worker など) の限りに早く当たる)
+    const prev = this.curEl;
+    this.curEl = el;
+    let out: LBlockLevel | undefined;
+    try {
+      out = this.block0(el, parent, plain);
+    } finally {
+      this.curEl = prev;
+    }
+    if (out) tagNodeSource(out, elementSource(el, this.opts.sourceName));
+    return out;
   }
   private block0(el: Element, parent: Element, plain = false): LBlockLevel | undefined {
     const b = this.tagNode(this.blockBox(el, parent, plain), el);
@@ -8475,76 +8519,81 @@ class HtmlImporter {
       if (rb) row.border = rb;
       return this.tagNode(row, tr);
     };
-    const rowOf0 = (tr: Element, anonCells?: CellPart[]): LTableRow => ({
-      type: 'table-row',
-      // 行の書式 (表との差分)。セルの書式は行との差分なので、行に付けた font-size などをセルへ受け継がせる
-      ...(anonCells ? {} : this.textStyle(tr, el)),
-      // 描くときだけの効果 (tr の transform・opacity)
-      ...(!anonCells && this.paintEffectOf(tr) ? { paintEffect: this.paintEffectOf(tr) } : {}),
-      // 行の height は、行の高さの最小値 (CSS 2.1 §17.5.3)
-      ...(() => {
-        if (anonCells || this.src.isAuto?.(tr, 'height') !== false) return {};
-        const h = this.cs(tr)('height');
-        const v = /%$/.test(h) ? undefined : cssLen(h);
-        return v ? { minHeight: v } : {};
-      })(),
-      cells: (anonCells ?? rowParts(tr))
-        .filter((td) => Array.isArray(td) || (this.display(td) !== 'none' && isCell(td)))
-        .map((td): LTableCell => {
-          // 無名のセル: 書式を持たず、行から継承する値だけで組む。中身は、包んだ節の並び
-          if (Array.isArray(td)) {
-            const pre = takeMarks();
-            return { type: 'table-cell', keepEdgeSpace: true, children: [...pre, ...this.flowChildren(tr, false, td)] };
-          }
-          const tc = this.cs(td);
-          enter(td, tr);
+    const rowOf0 = (tr: Element, anonCells?: CellPart[]): LTableRow => {
+      const row: LTableRow = {
+        type: 'table-row',
+        // 行の書式 (表との差分)。セルの書式は行との差分なので、行に付けた font-size などをセルへ受け継がせる
+        ...(anonCells ? {} : this.textStyle(tr, el)),
+        // 描くときだけの効果 (tr の transform・opacity)
+        ...(!anonCells && this.paintEffectOf(tr) ? { paintEffect: this.paintEffectOf(tr) } : {}),
+        // 行の height は、行の高さの最小値 (CSS 2.1 §17.5.3)
+        ...(() => {
+          if (anonCells || this.src.isAuto?.(tr, 'height') !== false) return {};
+          const h = this.cs(tr)('height');
+          const v = /%$/.test(h) ? undefined : cssLen(h);
+          return v ? { minHeight: v } : {};
+        })(),
+        cells: [],
+      };
+      // セルは、ループで組む (map のコールバックにすると、入れ子の表の段ごとにスタックフレームが 2 つ増え、深い入れ子で、スタックの小さい環境
+      // (ブラウザーの worker など) の限りに早く当たる)
+      for (const td of (anonCells ?? rowParts(tr)).filter((x) => Array.isArray(x) || (this.display(x) !== 'none' && isCell(x)))) {
+        // 無名のセル: 書式を持たず、行から継承する値だけで組む。中身は、包んだ節の並び
+        if (Array.isArray(td)) {
           const pre = takeMarks();
-          // セルの中の最初・最後のブロックの margin は捨てない (CSS 2.1 §17.5: セルは新しい整形文脈で、中の margin はセルの外と重ならない。<td><p> の上下の margin)
-          // タグ付き PDF: セルの構造の節 (TH・TD) を、中身より先に決める (中身の構造の節は、その子)
-          const cell: LTableCell = this.tagNode({ type: 'table-cell', keepEdgeSpace: true, ...this.textStyle(td, tr), ...this.paragraphStyle(td, tr), ...this.boxStyle(td), children: [] } as LTableCell, td);
-          cell.children = this.flowChildren(td);
-          if (pre.length) cell.children.unshift(...pre);
-          // アンテナハウスの行グリッド (-ah-baseline-grid。継承する): セル・行・行グループ・表に new・root の指定があれば、セルの中身も
-          // 行グリッドの領域にする (中身を、その指定のブロックで包む)。行グリッドの領域では、最初の行の前と最後の行の後ろに半行間を
-          // 付けない (AH Formatter の「XSL/CSS 拡張仕様」の axf:baseline-grid。見本の PDF: CSS-Print 第 4 版の表は
-          // table { -ah-baseline-grid: new } で、行の高さが字の大きさ + padding + 罫線 = line-height 1 つ分)
-          const cellGrid = this.tableCellGrid(td, el);
-          // new の格子では、セルの中の行を格子に載せず、em の箱を積む (LBlock.baselineGridStack。
-          // 見本の PDF: CSS-Print 第 4 版の「PDF/A の大きな特徴」の表の、折り返したセルの行の送りは字の大きさ (8.5pt) で、21q の格子に載せない)
-          if (cellGrid) cell.children = [{ type: 'block', baselineGrid: cellGrid, ...(cellGrid === 'new' ? { baselineGridStack: true } : {}), children: cell.children } as LBlock];
-          // position が static でないセル・変換の付いたセルは、中の絶対配置の箱の基準 (CSS 2.1 §10.1)
-          if (this.makesCb(td)) cell.containingBlock = true;
-          // position: relative のセルのずらし (CSS 2.1 §9.4.3): 表を組んだ後のセルの箱を動かす (行の高さ・ほかのセルは変えない)
-          const tdRel = this.relativeOffsetOf(td);
-          if (tdRel) cell.relativeOffset = tdRel;
-          const cs = capSpan(parseInt(td.getAttribute('colspan') ?? '1', 10));
-          let rs = Math.min(MAX_ROW_SPAN, parseInt(td.getAttribute('rowspan') ?? '1', 10));
-          // rowspan="0" は、行のまとまり (thead・tbody・tfoot。表の直下の tr の並びは、その並び) の残りの行すべて
-          // (HTML §4.9.11 の rowspan・§4.9.12.1 の「cell grows downward」。前は 1 行として扱っていた)
-          if (rs === 0) rs = Math.min(MAX_ROW_SPAN, this.rowsFrom(tr));
-          if (cs > 1) cell.colSpan = cs;
-          if (rs > 1) cell.rowSpan = rs;
-          const va = tc('vertical-align');
-          if (va === 'middle') cell.blockAlign = 'center';
-          else if (va === 'bottom') cell.blockAlign = 'end';
-          else if (va === 'baseline') cell.blockAlign = 'baseline';
-          delete (cell as { margin?: unknown }).margin;
-          // empty-cells: hide (CSS 2.1 §17.6.1.1): 罫線を分ける表の、見える中身の無いセルは、罫線も背景も描かない。中身が無いのは、
-          // 回り込みも流れの中の内容 (空の要素も内容に数える) も無く、あるのは white-space の処理で消える空白だけのセル。
-          // 罫線は、太さを残して透明にする (表の組み方は変えない)。背景は、行・行グループの背景を塗った後で消す (下)
-          // visibility: hidden のセルも、見える中身の無いセル (行の背景も、その後ろには描かない)
-          if (!collapse && tc('empty-cells') === 'hide') {
-            const empty = cell.children.every((k) => typeof k === 'string' && /^(normal|nowrap|pre-line)$/.test(tc('white-space') || 'normal') && /^[ \t\n\r\f]*$/.test(k));
-            if (empty || /^(hidden|collapse)$/.test(tc('visibility'))) {
-              hiddenCells.add(cell);
-              if (empty) emptyCells.add(cell);
-              delete cell.boxShadow;
-              if (cell.border) for (const sd of Object.values(cell.border as Record<string, BorderSide | undefined>)) if (sd) sd.color = 'transparent';
-            }
+          row.cells.push({ type: 'table-cell', keepEdgeSpace: true, children: [...pre, ...this.flowChildren(tr, false, td)] });
+          continue;
+        }
+        const tc = this.cs(td);
+        enter(td, tr);
+        const pre = takeMarks();
+        // セルの中の最初・最後のブロックの margin は捨てない (CSS 2.1 §17.5: セルは新しい整形文脈で、中の margin はセルの外と重ならない。<td><p> の上下の margin)
+        // タグ付き PDF: セルの構造の節 (TH・TD) を、中身より先に決める (中身の構造の節は、その子)
+        const cell: LTableCell = this.tagNode({ type: 'table-cell', keepEdgeSpace: true, ...this.textStyle(td, tr), ...this.paragraphStyle(td, tr), ...this.boxStyle(td), children: [] } as LTableCell, td);
+        cell.children = this.flowChildren(td);
+        if (pre.length) cell.children.unshift(...pre);
+        // アンテナハウスの行グリッド (-ah-baseline-grid。継承する): セル・行・行グループ・表に new・root の指定があれば、セルの中身も
+        // 行グリッドの領域にする (中身を、その指定のブロックで包む)。行グリッドの領域では、最初の行の前と最後の行の後ろに半行間を
+        // 付けない (AH Formatter の「XSL/CSS 拡張仕様」の axf:baseline-grid。見本の PDF: CSS-Print 第 4 版の表は
+        // table { -ah-baseline-grid: new } で、行の高さが字の大きさ + padding + 罫線 = line-height 1 つ分)
+        const cellGrid = this.tableCellGrid(td, el);
+        // new の格子では、セルの中の行を格子に載せず、em の箱を積む (LBlock.baselineGridStack。
+        // 見本の PDF: CSS-Print 第 4 版の「PDF/A の大きな特徴」の表の、折り返したセルの行の送りは字の大きさ (8.5pt) で、21q の格子に載せない)
+        if (cellGrid) cell.children = [{ type: 'block', baselineGrid: cellGrid, ...(cellGrid === 'new' ? { baselineGridStack: true } : {}), children: cell.children } as LBlock];
+        // position が static でないセル・変換の付いたセルは、中の絶対配置の箱の基準 (CSS 2.1 §10.1)
+        if (this.makesCb(td)) cell.containingBlock = true;
+        // position: relative のセルのずらし (CSS 2.1 §9.4.3): 表を組んだ後のセルの箱を動かす (行の高さ・ほかのセルは変えない)
+        const tdRel = this.relativeOffsetOf(td);
+        if (tdRel) cell.relativeOffset = tdRel;
+        const cs = capSpan(parseInt(td.getAttribute('colspan') ?? '1', 10));
+        let rs = Math.min(MAX_ROW_SPAN, parseInt(td.getAttribute('rowspan') ?? '1', 10));
+        // rowspan="0" は、行のまとまり (thead・tbody・tfoot。表の直下の tr の並びは、その並び) の残りの行すべて
+        // (HTML §4.9.11 の rowspan・§4.9.12.1 の「cell grows downward」。前は 1 行として扱っていた)
+        if (rs === 0) rs = Math.min(MAX_ROW_SPAN, this.rowsFrom(tr));
+        if (cs > 1) cell.colSpan = cs;
+        if (rs > 1) cell.rowSpan = rs;
+        const va = tc('vertical-align');
+        if (va === 'middle') cell.blockAlign = 'center';
+        else if (va === 'bottom') cell.blockAlign = 'end';
+        else if (va === 'baseline') cell.blockAlign = 'baseline';
+        delete (cell as { margin?: unknown }).margin;
+        // empty-cells: hide (CSS 2.1 §17.6.1.1): 罫線を分ける表の、見える中身の無いセルは、罫線も背景も描かない。中身が無いのは、
+        // 回り込みも流れの中の内容 (空の要素も内容に数える) も無く、あるのは white-space の処理で消える空白だけのセル。
+        // 罫線は、太さを残して透明にする (表の組み方は変えない)。背景は、行・行グループの背景を塗った後で消す (下)
+        // visibility: hidden のセルも、見える中身の無いセル (行の背景も、その後ろには描かない)
+        if (!collapse && tc('empty-cells') === 'hide') {
+          const empty = cell.children.every((k) => typeof k === 'string' && /^(normal|nowrap|pre-line)$/.test(tc('white-space') || 'normal') && /^[ \t\n\r\f]*$/.test(k));
+          if (empty || /^(hidden|collapse)$/.test(tc('visibility'))) {
+            hiddenCells.add(cell);
+            if (empty) emptyCells.add(cell);
+            delete cell.boxShadow;
+            if (cell.border) for (const sd of Object.values(cell.border as Record<string, BorderSide | undefined>)) if (sd) sd.color = 'transparent';
           }
-          return cell;
-        }),
-    });
+        }
+        row.cells.push(cell);
+      }
+      return row;
+    };
     // 行グループ: 中の行を読み、グループの背景 (行より下) と、罫線を重ねる表ではグループの罫線を付ける
     const group = (g: Element, into: LTableRow[], owner: Element) => {
       const start = into.length;

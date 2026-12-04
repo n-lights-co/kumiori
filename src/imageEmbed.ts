@@ -2,7 +2,7 @@
  * imageEmbed — ラスター画像 (PNG・JPEG) を、PDF の画像の XObject (ISO 32000-2 §8.9.5) として埋め込む。
  *
  * pdf-lib の画像の埋め込み (embedJpg・embedPng・PngEmbedder・JpegEmbedder・PDFImage) を使わずに、画像の辞書と流れを直に作り、
- * pdf-lib の文脈 (PDFContext) に入れる。辞書の鍵と並びは、pdf-lib の埋め込みの作るものと同じ (同じ画素なら、同じバイト列の PDF になる)。
+ * 書き出す文書の文脈 (pdfObjects.ts の PDFContext) に入れる。辞書の鍵と並びは、pdf-lib の埋め込みの作るものと同じ (同じ画素なら、同じバイト列の PDF になる)。
  *  - JPEG: 頭 (SOF。ITU-T T.81 §B.2.2) から幅・高さ・成分の数・精度を読み、ファイルをそのまま DCTDecode の流れにする (ISO 32000-2 §7.4.8)
  *  - PNG: 展開せずに入れられる形 (灰・RGB・色の表で、飛び越しと tRNS の無いもの) は、IDAT をそのまま FlateDecode (Predictor 15) の流れにする。
  *    ほかの形 (α・tRNS・飛び越し・16 ビットなど) は、展開して (pixels.ts の decodePngForPdf) 8 ビットの RGB と α (SMask) にし、
@@ -10,7 +10,8 @@
  *  - 入稿用 (PDF/X) の CMYK・灰の画像 (embedCmykImage)
  * 番号の取り方も pdf-lib の埋め込みと同じ: 画像の番号を先に取り、SMask はその後に足す。
  */
-import { PDFHexString, type PDFContext, type PDFDocument, type PDFRawStream, type PDFRef } from 'pdf-lib';
+import { type PDFContext, PDFHexString, type PDFRawStream, type PDFRef } from './pdfObjects';
+import { type PDFDocument } from './pdfDocument';
 import { decodeJpeg } from './jpeg';
 import { decodePngForPdf, pngFilterBytesOk, pngWithinLimits, type PngPixelsForPdf } from './pixels';
 import { imageDeflater, inflateZlib, type ImageDeflate } from './imageDeflate';

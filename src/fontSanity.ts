@@ -672,7 +672,7 @@ type GlyphDataFont = {
 };
 
 /**
- * 組んだ字の字形 ids (と、複合の字形の部品) のデータを、PDF の部分書体に書くとき (pdfLibPatches.ts の addGlyphOrEmpty) と同じように読んでみる。
+ * 組んだ字の字形 ids (と、複合の字形の部品) のデータを、PDF の部分書体に書くとき (pdfFont.ts の patchFontkitSubset の addGlyphOrEmpty) と同じように読んでみる。
  * 読めない字形があれば、書体ごとに 1 度だけ知らせる (その字形は、部分書体では輪郭の無い字形になり、字が描かれない)。
  * 登録のとき (probeFont) に全部の字形を読むと、正当な書体の登録が重くなるので、使った字形だけを、使うときに確かめる。
  * TrueType の輪郭 (glyf) の字形だけ (_decode を持つ。CFF の字形の読みの上限は patchFontkitCffBudget)。

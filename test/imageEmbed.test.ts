@@ -6,7 +6,8 @@
  *  - 頭の読めない JPEG・成分の数が 1・3・4 でない JPEG・幅か高さが 0・精度が 8 か 12 でない・ピクセルの数が上限を超える JPEG は投げる
  */
 import { describe, expect, it } from 'vitest';
-import { PDFDocument, PDFRawStream, type PDFRef } from 'pdf-lib';
+import { PDFDocument as LibDocument } from 'pdf-lib';
+import { PDFDocument } from '../src/pdfDocument';
 import { embedJpeg } from '../src/imageEmbed';
 
 const seg = (marker: number, body: number[]) => [0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 255, ...body];
@@ -27,9 +28,9 @@ function jpeg(o: { sof?: number; comps?: number; width?: number; height?: number
 }
 
 /** 文書の中の流れの、番号・辞書・中身 */
-function streamOf(pdf: PDFDocument, ref: PDFRef) {
-  const s = pdf.context.lookup(ref) as PDFRawStream;
-  expect(s).toBeInstanceOf(PDFRawStream);
+function streamOf(pdf: { context: { lookup(ref: never): unknown } }, ref: { toString(): string }) {
+  const s = pdf.context.lookup(ref as never) as { dict: { toString(): string }; contents: Uint8Array };
+  expect(s.contents).toBeInstanceOf(Uint8Array);
   return { ref: ref.toString(), dict: s.dict.toString(), contents: Buffer.from(s.contents).toString('hex') };
 }
 
@@ -37,10 +38,10 @@ describe('JPEG の埋め込み (embedJpeg)', () => {
   for (const [name, comps] of [['灰', 1], ['RGB', 3], ['CMYK', 4]] as const)
     it(`${name} の JPEG: pdf-lib の embedJpg と同じ番号・辞書・流れ`, async () => {
       const b = jpeg({ comps });
-      const theirs = await PDFDocument.create();
+      const theirs = await LibDocument.create();
       const img0 = await theirs.embedJpg(b);
       await img0.embed();
-      const ours = await PDFDocument.create();
+      const ours = PDFDocument.create();
       const img = embedJpeg(ours, b);
       expect([img.width, img.height]).toEqual([321, 123]);
       expect([img.width, img.height]).toEqual([img0.width, img0.height]);
@@ -50,7 +51,7 @@ describe('JPEG の埋め込み (embedJpeg)', () => {
 
   it('SOF の前の詰め物の 0xFF・長さの無い印 (RST)・SOF でない C4 (DHT)・CC (DAC) を飛ばし、プログレッシブ (C2) の頭も読む', () => {
     const before = [0xff, 0xff, ...seg(0xc4, [0, 1, 2]), 0xff, 0xd0, ...seg(0xcc, [0, 0x10])];
-    const pdf = PDFDocument.create();
+    const pdf = Promise.resolve(PDFDocument.create());
     return pdf.then((doc) => {
       const img = embedJpeg(doc, jpeg({ sof: 0xc2, before, width: 77, height: 55 }));
       expect([img.width, img.height]).toEqual([77, 55]);

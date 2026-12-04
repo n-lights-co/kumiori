@@ -1,9 +1,9 @@
 /**
  * imageDeflate — PDF に入れる画像の画素を、埋め込むときに圧縮する関数 (zlib の形。RFC 1950)。
  *
- * pdf-lib は、画像の流れを作るとき (PDFContext.flateStream) に、JavaScript の pako で圧縮する。
+ * 前の pdf-lib は、画像の流れを作るとき (PDFContext.flateStream) に、JavaScript の pako で圧縮していた。
  * 画素の多い画像 (画面写真の PNG など) では、PDF を書く時間の大半がこの圧縮になり、PDF の圧縮の関数 (選択肢の deflate) は、
- * 書く前に差し替える (pdfLibPatches.ts の useDeflate) ので、作るときに圧縮の済む画像の流れには効かなかった。
+ * 書く前に当てる (pdfWriter.ts) ので、作るときに圧縮の済む画像の流れには効かない。
  * そこで、画像の流れは、作る前に、ここで決めた関数で圧縮してから、圧縮したバイト列の流れ (FlateDecode) として入れる。
  *
  * 使う関数は、次の順に決める:

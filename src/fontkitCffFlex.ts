@@ -43,7 +43,7 @@ import type { CffFont, Type2Info } from './psCff';
 import { msg } from './messages';
 import { KumioriError } from './errors';
 
-/** 差し替え済みの印 (原型に付ける。pdfLibPatches.ts と同じく、同じ fontkit を複数回読み込んでも二重に包まない) */
+/** 差し替え済みの印 (原型に付ける。pdfFont.ts の patchFontkitSubset と同じく、同じ fontkit を複数回読み込んでも二重に包まない) */
 const PATCHED = Symbol.for('kumiori.fontkitCffFlexPatched');
 
 interface FkPath {

@@ -23,6 +23,19 @@ const page = (css: string, body: string) => `<!DOCTYPE html><html><head><title>t
 const reached = (r: { diagnostics: TypesetResult['diagnostics'] }) => r.diagnostics.filter((d) => d.code === 'limit/reached').map((d) => [d.severity, d.args, d.count ?? 1]);
 
 describe('limit/reached', () => {
+  // SVG-29: 画素で計算する filter の予算は、1 つの SVG ごと (svgFilterWork) のほかに、文書の全体 (svgFilterWorkTotal) でも縛る。
+  // 使い切った後の SVG の filter は計算せず (1 つの SVG の予算が尽きたときと同じ)、文書の全体の上限に当たったことを知らせる
+  it('SVG の filter の計算量の、文書の全体の上限 (svgFilterWorkTotal) に当たったら知らせる', async () => {
+    const svg = (k: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><filter id="f${k}"><feTurbulence baseFrequency="0.0${k + 1}" numOctaves="2"/></filter><rect width="60" height="60" filter="url(#f${k})"/></svg>`;
+    const html = page('', Array.from({ length: 6 }, (_, k) => svg(k)).join(''));
+    const ok = await typesetToPdf(html, { loadFont });
+    expect(reached(ok)).toEqual([]);
+    // 1 つの SVG の予算はそのままで、全体の上限を小さくすると、後ろの SVG の filter を計算しない
+    const r = await typesetToPdf(html, { loadFont, limits: { svgFilterWorkTotal: 500_000 } });
+    expect(reached(r)).toEqual([['warning', { limit: 'svgFilterWorkTotal', value: 500_000 }, 1]]);
+    expect(r.warnings.some((w) => /svgFilterWorkTotal/.test(w))).toBe(true);
+  }, 120_000);
+
   const grid = page('.g { display: grid; grid-template-columns: repeat(20, 1fr) }', '<div class="g"><div>a</div><div>b</div></div><div class="g"><div>c</div></div>');
   it('grid の列の並びを上限で切ったら、名前ごとに 1 件', async () => {
     const r = await typesetHtml(grid, { loadFont, limits: { gridTracks: 5 } });

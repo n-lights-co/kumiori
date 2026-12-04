@@ -11,6 +11,8 @@
  *      css-print          … 『CSSページ組版入門』第 4 版 (.cache/samples/css-print/src。--style ah)
  *      text[:<節の数>]    … 文だけの文書 (作る。既定 6,000 節で 860 ページほど。11,200 節で 1,600 ページほど)
  *      images[:<枚数>]    … 画像の多い文書 (作る。圧縮の効かない 600×600 の PNG。既定 200 枚)
+ *      svg-text[:<字の数>] … 1 つの SVG の text に和字を並べた文書 (作る。既定 96,000 字。SVG の字を PDF の文字で描く所の確かめ)
+ *      math[:<桁の数>]    … 長い数の数式 (mn) の文書 (作る。既定 40,000 桁。数式の字を PDF の文字で描く所の確かめ)
  *      book[:<ページ>:<枚数>] … Tigral の書籍に近い文書 (既定 197 ページ・1600×1000 の 8 ビット RGBA の PNG 333 枚。画像は scripts/measure-png-embed.mjs が
  *                           .cache/measure-png-embed/images に作ったもの。先に node scripts/measure-png-embed.mjs --env node を 1 度走らせる)
  *  - --mode: 測る形 (何度でも)。pdf (typesetToPdf)・stream (typesetToPdfStream。書き出し先は fs.writeSync)・pdf-low・stream-low (メモリ節約)。既定は 4 つとも
@@ -223,6 +225,19 @@ async function loadDoc(name) {
     const para = 'これは、流し書きのメモリを測るための文だけの文書です。同じ文を繰り返して、段落の行を作ります。'.repeat(3);
     const body = Array.from({ length: n }, (_, i) => `<h2>節 ${i + 1}</h2><p>${para}</p>`).join('\n');
     return { text: `<!doctype html><html lang="ja"><head><title>文だけの文書</title></head><body>${body}</body></html>`, setup: {}, options: {} };
+  }
+  if (kind === 'svg-text') {
+    // 1 つの SVG の text に和字を並べる (字は PDF の文字として描く。前は字ごとに輪郭の線分も作っていた)
+    const n = size ? Number(size) : 96000;
+    const text = '漢字の多い文書を組む試し'.repeat(Math.ceil(n / 12)).slice(0, n);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><text x="0" y="20" font-size="2">${text}</text></svg>`;
+    return { text: `<!doctype html><html lang="ja"><head><title>SVG の text の多い文書</title></head><body>${svg}</body></html>`, setup: {}, options: {} };
+  }
+  if (kind === 'math') {
+    // 長い数の数式 (数式の字は、数式の書体の文字として描く。前は字ごとに輪郭の path にしていた)
+    const n = size ? Number(size) : 40000;
+    const digits = '1234567890'.repeat(Math.ceil(n / 10)).slice(0, n);
+    return { text: `<!doctype html><html lang="ja"><head><title>数式の文書</title></head><body><p><math><mn>${digits}</mn></math></p></body></html>`, setup: {}, options: {} };
   }
   if (kind === 'images') {
     // 画像の多い文書: 圧縮の効かない (乱数の画素の) 600×600 の PNG を、1 ページに 1 枚ずつ

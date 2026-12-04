@@ -131,7 +131,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `print` | 塗り足しとトンボ | `--print` |
 | `spotColors` | 特色の代わりの CMYK | `--spot-colors` |
 | `links` | 文書の外へのリンクのうち、PDF に動作を書くもの (下。ページの SVG の書き出しのリンクも同じポリシー) | `--link-schemes`・`--link-launch`・`--link-relative` |
-| `deflate` | 圧縮の関数 (zlib の形)。ページの中身・フォント・画像のストリームの圧縮に使う。Node なら `zlib.deflateSync` を渡すと PDF の書き出しが速い。省くと、画像のストリームは Node では Node の zlib、ブラウザー・Web Worker では `CompressionStream` で圧縮し、ほかのストリームは pdf-lib の圧縮 (pako) で圧縮する | |
+| `deflate` | 圧縮の関数 (zlib の形)。ページの中身・フォント・画像のストリームの圧縮に使う。Node なら `zlib.deflateSync` を渡すと PDF の書き出しが速い。省くと、画像のストリームは Node では Node の zlib、ブラウザー・Web Worker では `CompressionStream` で圧縮し、ほかのストリームは pako (JavaScript) で圧縮する | |
 
 `links` は `{ schemes?: string[]; launch?: boolean; relative?: 'file' | 'uri' }` です。
 
@@ -381,16 +381,18 @@ if (used() > budget) typesetter.releaseCaches();
 - `pdfOptions` の型は `TypesetPdfOptions` で、`toPdf` の `PdfOptions` に `lowMemory` を追加したものです。`lowMemory: true` で、メモリを節約して組みます (コマンドの `--low-memory` と同じ)。
 - ページを 1 枚ずつ組んだ結果 (Area Tree) にして PDF に書き、書いたページを手放します。文書全体の組んだ結果を持たないので、数千ページの文書で使うメモリが少なくなります。
   その代わり、ページの組んだ結果を、使うフォント・画像を集めるときと描画するときの 2 度作ります。
-- 組みながら、確定したページを PDF に描画し、そのページの組版の途中の結果を手放します
-  (確定したページは、そのページまでの本文と柱が、まだ組んでいない所への参照 (目次などの前向きのページ番号の参照・総ページ数) を引いていないページです)。
-  画像は、組む前に PDF に入れる形に用意しておき (PNG の展開と圧縮など)、初めて使うページを描画する直前に PDF に入れます (0.8.0 から。前は、画像・カラーフォントのある文書は組みながら描画しませんでした)。
-  置く大きさで中身が変わる画像 (`imageMaxDpi` で縮める JPEG・ブラウザーで PNG に直してから入れる GIF・BMP・WebP・TIFF・filter をピクセルで計算する SVG・`systemLanguage` のある SVG) と、
-  PDF の画像のある文書は、組み終えてから描画します。ビットマップの色つきの字形 (CBDT・sbix など) のある字のページから後ろも、組み終えてから描画します (使う字形は、組み終えるまで分からないため)。
+- 組みながら、確定したページを PDF に描画し、そのページの組版の途中の結果を手放します。
+  目次などの前向きのページ番号の参照のある文書は、再組版の 2 回目からの回で、そのページまでの本文の引いた参照の値がその回の参照先と同じで、参照先もそのページまでにあれば、確定したページとして描画します (0.9.0 から)。
+  最後のページ (`page-number-citation-last`)・物理的なページ番号・総ページ数・索引の並びを引いたページから後ろと、柱が総ページ数を引くページから後ろは、組み終えてから描画します。
+  段組の page-sequence と、最後のページのマスターのある page-sequence は、page-sequence を組み終えた所で描画します。
+  画像は、組む前に PDF に入れる形に用意しておき (PNG の展開と圧縮・PDF の画像の読み込みと確認など。文書が参照する画像だけ)、初めて使うページを描画する直前に PDF に入れます。
+  置く大きさ・置いた所の言語で中身が変わる画像 (`imageMaxDpi` で縮める JPEG・ブラウザーで PNG に直してから入れる GIF・BMP・WebP・TIFF・filter をピクセルで計算する SVG・`systemLanguage` のある SVG) は、
+  文書の全部の置き方を見てから作るので、それを初めて使うページから後ろは、組み終えてから描画します。ビットマップの色つきの字形 (CBDT・sbix など) のある字のページから後ろも、組み終えてから描画します (使う字形は、組み終えるまで分からないため)。
   文の多い文書で、組版の間のメモリが少なくなります (文だけの 1,600 ページの文書で、組版の間の生きているヒープの山が 525MB から 127MB に、RSS の山が 1,054MB から 564MB に下がりました。`scripts/measure-memory.mjs`、Node 22)。組みながら描画したページの組んだ結果は、1 度だけ作ります。
-  前向きの参照を引いたページから後ろと、段組・最後のページのマスター・ページごとの脚注番号の page-sequence から後ろは、組み終えてから描画します。
-  索引のある文書・PDF/X・PDF/A・OS のフォント (`systemFonts`) を使う文書・`maxPages`・メモリ節約 (`lowMemory`) と、Typesetter が `typeset` で前の文書の組版をキャッシュしているとき
+  PDF/X・PDF/A・OS のフォント (`systemFonts`) を使う文書・`maxPages`・メモリ節約 (`lowMemory`) と、Typesetter が `typeset` で前の文書の組版をキャッシュしているとき
   (前の文書のページを再利用します) は、組みながら描画しません。出来る PDF は、組みながら描画してもしなくても同じです
-  (どの書き出しでも、フォントと画像は、初めて使うページの直前で PDF に入れます。PDF/X・PDF/A と、上の、組み終えてから描画する画像のある文書は、描画する前に全部を入れます)。
+  (どの書き出しでも、フォントと画像は、初めて使うページの直前で PDF に入れます。PDF/X・PDF/A は、描画する前に全部を入れます)。
+- `typesetToPdfStream` で、書き出し先 (`WritableStream`・Promise を返す関数) が待たせるときは、page-sequence と再組版の回の境目ごとに待ち、待たせている量が 4MB を超えたら、組みながらの描画を休みます (組版は 1 つの page-sequence の中では待てないため)。
 - PDF だけを作るときは、用意し終えた画像の中身を、画像の格納先から手放します (`files`・`resolveResource` で渡した中身は、コピーせずに持つので、呼ぶ側が持つ分は残ります)。
 - `layoutMs` は、ページを組んだ結果にする時間を含みません (PDF を書く時間に入ります)。組みながら描画したときは、そのページを描画する時間を含みます。
 - Node のコマンドも、これで PDF を作ります。`createTypesetter()` のタイプセッターにも `typesetter.typesetToPdf(text, options, pdfOptions)` があります。
@@ -686,6 +688,11 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
   組まずに `KumioriOptionError` (`option` は `limits.<名前>`) になります。
 - `nestingDepth` の既定の 300 は、いちばん大きい種類 (MathML・変換の入れ子) の値です。**実際の既定は種類ごと**で、HTML は 128、XSL-FO と SVG は 250、
   draw.io の図の XML は 256 です (HTML が 300 段まで組めるわけではありません)。値を渡すと、種類ごとの既定とその値の小さい方を使うので、下げると全部の種類に効きます。
+  HTML は、上限より深い要素を上限の段の要素の後ろに並べて組み、警告 `limit/nesting-depth` を出します。XSL-FO は、上限より深い入れ子をエラー (`KumioriLimitError`、code は `limit/nesting-depth`) にします。
+- 既定の上限いっぱいの入れ子は、どの形 (ブロック・表・リスト・flex・grid・float・行内の箱・XSL-FO の表やリスト・SVG・MathML など) でも、
+  **512KB の呼び出しのスタック** (Node と Chrome の既定の 984KB の約半分) で組め、PDF にでき、描画できます。ブラウザーの worker など、スタックがもっと小さい環境で、
+  深い入れ子のためにスタックが尽きたときは、生の `RangeError` ではなく `KumioriLimitError` (code は `limit/nesting-depth`) になります。
+  そのときは、`nestingDepth` を下げると組めます (HTML は、下げた深さより深い要素を平らにして組みます)。
   `cssNesting` も同じで、既定の 64 はいちばん大きい種類 (規則の入れ子・`@supports`・`calc()`) の値です。`@layer` の名前・数学の関数・セレクター・SVG の `calc()` の入れ子は 32 です。
 - 上げても、ファイルの大きさによる制約 (形式ごとの符号の密度・展開の比) は変わりません。上げた上限まで使えるのは、それに見合う大きさのファイルだけです
   (`imagePixels` を上げても、数十バイトの GIF から 1 億ピクセルの画像は作れません)。
@@ -752,6 +759,7 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 | `svgPathSegments` | 5,000,000 | 上げ下げ | SVG の広げたパスの区間の数の絶対の上限 (ファイルの大きさによる制約は変えない) |
 | `svgCssMatches` | 500,000 | 上げ下げ | SVG の中の CSS の照合の回数 |
 | `svgFilterWork` | 400,000,000 | 上げ下げ | SVG の filter をピクセルで計算する計算量 (1 つの SVG) |
+| `svgFilterWorkTotal` | 4,000,000,000 | 上げ下げ | SVG の filter をピクセルで計算する計算量 (文書の全体。1 回の呼び出しの全部の SVG の合計) (実験的) |
 | `svgLinksPerPage` | 5,000 | 上げ下げ | 1 ページの SVG のリンク (a) の注釈の数 |
 | `pngPixels` | 40,000,000 | 上げ下げ | PNG に書き出す 1 枚のピクセルの数 |
 | `pngImageCachePixels` | (説明のとおり) | 上げ下げ | PNG に書き出すときにキャッシュする画像のピクセルの合計 (既定は imagePixels と同じ) |
@@ -1201,6 +1209,7 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 | `SystemFontSource`・`SystemFontRequest`・`SystemFontMatch`・`SystemFontKind` | OS のフォントを探す受け口を自分で作るとき (`createSystemFonts()` を渡す使い方は安定) |
 | `RenderPageSvgOptions.pageHref` | ページの SVG の、別のページへのリンクの書き先 (リンクの書き方も) |
 | `PdfOptions.spacingActualText` | 広げた字の間の空きに、元の字の並び (ActualText) を書き添えるか ([PDF にする](#pdf-にする-topdf)) |
+| `KumioriLimits.svgFilterWorkTotal` | SVG の filter をピクセルで計算する計算量の、文書の全体の上限 ([入力の上限](#入力の上限-limits)) |
 | `AreaTree.structure`・`AreaStructure`・`StructNode`・`ArtifactKind` | タグ付き PDF の構造の木 |
 
 コマンドでは、`--no-drawio`・`--drawio-stencils`・`--drawio-stencils-url`・`--fetch-drawio-stencils`・`--plugin`・`--plugin-option`・`--spacing-actual-text`・`--no-spacing-actual-text` が実験的です。

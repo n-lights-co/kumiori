@@ -26,3 +26,7 @@ export const REUSE_SIZES: Record<ReuseShape, number>;
 export const SHAPES: Record<Shape, { make: (n: number, seed?: number) => string; ext: 'html' | 'fo' }>;
 export const STANDARD_SIZES: Record<Shape, number>;
 export function standardSet(scale?: number): Array<{ name: string; text: string; shape: Shape; n: number }>;
+/** 閉じない要素を並べた深い入れ子の文書 (閉じない <ul><li>・<table><tr><td> を並べたもの、<table> を開き続けるもの) */
+export type DeepShape = 'deepli' | 'deeptd' | 'deeptable';
+export const DEEP_SHAPES: Record<DeepShape, { make: (n: number) => string; ext: 'html' }>;
+export const DEEP_SIZES: Record<DeepShape, number>;

@@ -19,7 +19,9 @@
  * 止まり点の不透明度は、同じ形の灰色の網かけを輝度のソフトマスク (§11.6.5.2) にする。合成 (PaintComposite) は、透明のグループ
  * (§11.6.6) と、描画モード (§11.3.5)・不透明度のソフトマスクで表す。
  */
-import { PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFOperator, PDFOperatorNames as Ops, PDFPage, PDFRef, popGraphicsState, pushGraphicsState } from 'pdf-lib';
+import { PDFDict, PDFHexString, PDFName, PDFNumber, PDFOperator, PDFOperatorNames as Ops, PDFRef } from './pdfObjects';
+import { PDFDocument, PDFPage } from './pdfDocument';
+import { popGraphicsState, pushGraphicsState } from './pdfOperators';
 import type { FontManager, LoadedFont } from './fontManager';
 import { walkAreaTree, type AreaNode } from './areaTree';
 import { parseColor } from './color';
@@ -48,7 +50,7 @@ export interface PdfColorGlyphOptions {
   alphaWarning?: string;
   /** XML を読む関数 (SVG の表の字形を読むのに使う。無ければブラウザの DOMParser。どちらも無ければ、SVG だけの字形は輪郭で描く) */
   parseXml?: (xml: string) => XmlNode;
-  /** 字形の PNG の埋め込み方 (16 ビットをそのまま入れるか・展開した画素の圧縮。pdfLibPatches.ts の embedPngChecked) */
+  /** 字形の PNG の埋め込み方 (16 ビットをそのまま入れるか・展開した画素の圧縮。imageEmbed.ts の embedPngChecked) */
   png?: PngEmbedOptions;
 }
 

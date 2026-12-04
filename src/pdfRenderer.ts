@@ -1,5 +1,5 @@
 /**
- * pdfRenderer — Area Tree → PDF (pdf-lib + fontkit)
+ * pdfRenderer — Area Tree → PDF (pdfDocument.ts・pdfObjects.ts の自前の PDF の型 + fontkit)
  *
  * 座標系変換:
  *   Area Tree : 原点 = Sheet 左上, y 下向き, pt
@@ -21,23 +21,9 @@ import type { PdfOutputPort } from './pdfOutput';
 import { DOCUMENT_ID_MARK, DocumentIdStream, finishDocumentId, markPdfStandard, pdfAOf, pdfDocumentDate, pdfStandardOf, pdfText, type PdfA, type PdfAOptions, type PdfStandard, type PdfXOptions } from './pdfStandard';
 import { verifyPdfA } from './pdfaVerify';
 import { LINK_DESCRIPTION_MAX, PdfTagger, sameTag, type PdfTag } from './pdfTags';
+import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFOperator, PDFOperatorNames as Ops, PDFRawStream, PDFRef, PDFString } from './pdfObjects';
+import { PDFDocument, PDFPage, sealContentStream } from './pdfDocument';
 import {
-  PDFDocument,
-  PDFFont,
-  PDFArray,
-  PDFRawStream,
-  decodePDFRawStream,
-  PDFDict,
-  PDFHexString,
-  PDFString,
-  PDFName,
-  PDFRef,
-  PDFNumber,
-  PDFOperator,
-  PDFOperatorNames as Ops,
-  PDFPage,
-  PDFWidgetAnnotation,
-  StandardFonts,
   beginText,
   cmyk,
   grayscale,
@@ -55,7 +41,8 @@ import {
   setTextRenderingMode,
   TextRenderingMode,
   type Color,
-} from 'pdf-lib';
+} from './pdfOperators';
+import { inflate } from 'pako';
 import type { FontManager } from './fontManager';
 import { variationSuffix } from './fontVariation';
 import { resolveRef } from './resources';
@@ -67,22 +54,23 @@ import { alphaOf, parseColor, type SpotColor } from './color';
 import { walkAreas, type AreaNode } from './areaTree';
 import { MONO_GENERIC, SANS } from './sampleData';
 import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, type Line, type Matrix, type PaintTag, type Painter, type PathSeg } from './paint';
-import { checkPdfPages, embedPdfPage, pdfEmbedCache, pdfImageMatrix, pdfPageProblems, pdfStreamBudget, type PdfPageGate } from './pdfImageEmbed';
+import { checkPdfPages, commitPdfPlacement, embedPdfPage, pdfEmbedCache, pdfImageMatrix, pdfPageProblems, pdfPlanCache, pdfStreamBudget, preparePdfPlacement, type PdfPageGate, type PdfPagePlan, type PdfPageRefusal } from './pdfImageEmbed';
 import type { PdfRect } from './pdfImage';
 import { AssetStore, type ImageAsset } from './assets';
 import { msg } from './messages';
 import { countDroppedLink, decodePath, droppedLinkWarning, judgeExternalLink, referencePath, summarizeDroppedLinks, type DroppedLinks, type LinkPolicy } from './linkPolicy';
 import { iccRgbToCmyk, type CmykConverter } from './icc';
 import { embedCmykImage, embedJpeg, embedPngChecked, embedPrepared, prepareJpeg, preparePng, type PdfImage, type PngEmbedOptions, type PreparedImage } from './imageEmbed';
-import { pageOperators, patchSmallNumbers, PDF_REAL_MAX, sealContentStream, sealPageContents } from './pdfLibPatches';
+import { PDF_REAL_MAX } from './pdfObjects';
 import { flushPdf, patchFontkitSubset, PdfFont, widthOfHex } from './pdfFont';
+import { PdfForm, type FormFont, type RadioGroup, type Widget } from './pdfForm';
 import { shrinkJpeg } from './jpeg';
 import { PdfColorGlyphs, type PdfColorGlyphOptions, type PreparedGlyphImages } from './colorGlyphPdf';
 import { colorFontOf } from './colorGlyph';
 import { imageDeflater } from './imageDeflate';
 import { apply, invert, mul, transformSegs, type Seg } from './matrix';
 import { shapesOverlap, segsBox, blendNormal, exactBox, flatColorOf, flatCss, FlatPage, flattenPpi, intersect, meets, openPlainGroups, processCmyk, rasterCmyk, shapeBox, shapesBox, shapeUsesAlpha, coveredPolygon, transformBox, union, type Box, type FlatItem } from './pdfFlatten';
-import { clipRuns, eachSvgShape, flattenGroups, foreignObjectContexts, parseSvg, resolveNonScaling, systemLanguageKey, transformShape, type SvgClip, type SvgDoc, type SvgGradient, type SvgMask, type SvgPattern, type SvgShape, type TextChars, type XmlNode, type ParseSvgOptions } from './svg';
+import { clipRuns, eachSvgShape, flattenGroups, foreignObjectContexts, parseSvg, resolveNonScaling, shapeSegs, systemLanguageKey, transformShape, type SvgClip, type SvgDoc, type SvgGradient, type SvgMask, type SvgPattern, type SvgShape, type TextChars, type TextOutliner, type XmlNode, type ParseSvgOptions } from './svg';
 import { diag, type Diagnostic } from './diagnostics';
 import type { Annotation, Area, AreaTree, BookmarkArea, FormField, GlyphArea, ImageArea, LinkTarget, Rect, SheetArea, TateChuYokoArea } from './types';
 import { KumioriOptionError, KumioriPdfError } from './errors';
@@ -198,7 +186,7 @@ export interface PdfRenderOptions {
   pdfa?: PdfAOptions;
   /**
    * ページの中身・書体・画像などの圧縮 (Flate) に使う関数。省略時は、画像の流れは imageDeflate.ts の既定 (Node の zlib・CompressionStream)、
-   * ほかの流れは pdf-lib の pako (JavaScript)。Node のコマンドでは、組み込みの zlib (ネイティブで速い) を渡す。展開した中身は同じ
+   * ほかの流れは pako (JavaScript。pdfDeflate.ts)。Node のコマンドでは、組み込みの zlib (ネイティブで速い) を渡す。展開した中身は同じ
    */
   deflate?: (data: Uint8Array) => Uint8Array;
   /**
@@ -292,7 +280,7 @@ const cmykToRgb = (c: number, m: number, y: number, k: number): [number, number,
 function toPdfColor(input: string, toCmyk?: CmykConverter, rgbOnly?: RgbOnly): Color {
   const c = parseColor(input);
   // 成分は 0〜1 に収める (有限でない値は、正の無限大なら 1、ほかは 0)。XSL-FO の rgb(1e999,0,0) のような値が Infinity のまま届くと、
-  // pdf-lib の色の検査が投げて、文書の全体が PDF にならない
+  // 色の検査 (pdfOperators.ts の rgb・cmyk。pdf-lib と同じ) が投げて、文書の全体が PDF にならない
   const u = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : v === Infinity ? 1 : 0);
   if (c.mode === 'rgb') {
     c.r = u(c.r);
@@ -370,7 +358,7 @@ function spotColorSpace(sp: SpotColor, spotPage: SpotPage | undefined): PDFName 
 
 /**
  * 文字の名前 (特色の名前など) の名前オブジェクト。名前のバイト列は UTF-8 (ISO 32000-2 §7.3.5)。
- * pdf-lib の PDFName.of は字の UTF-16 の値の下位バイトを書くので、UTF-8 のバイトを 1 字ずつの文字列にしてから渡す
+ * PDFName.of (pdfObjects.ts。pdf-lib と同じ) は字の UTF-16 の値の下位バイトを書くので、UTF-8 のバイトを 1 字ずつの文字列にしてから渡す
  * (0x21〜0x7E 以外と区切りの字・# は #xx で書かれる)
  */
 function textName(s: string): PDFName {
@@ -393,7 +381,7 @@ function pdfUri(u: string): PDFString {
 /**
  * バイト列の文字列 (名前付きの飛び先の名前など、テキスト文字列でないもの)。0x20〜0x7E の字だけなら、括弧と \ を逃がした字句の文字列
  * (ISO 32000-2 §7.3.4.2)、ほかの字があれば、UTF-8 のバイト列を 16 進の文字列 (§7.3.4.3) にする。
- * pdf-lib の PDFString.of は、値をそのまま ( ) で囲み、字の番号の下位 8 ビットだけを書く。文書に書かれた字をそのまま渡すと、括弧で文字列を
+ * PDFString.of (pdfObjects.ts。pdf-lib と同じ) は、値をそのまま ( ) で囲み、字の番号の下位 8 ビットだけを書く。文書に書かれた字をそのまま渡すと、括弧で文字列を
  * 閉じて、続きを辞書の項目 (/S /JavaScript /JS (…) など) として書ける。逃がした括弧の代わりに、下位 8 ビットが括弧になる字 (U+0128・U+0129) を
  * 使っても同じ。辞書の同じ名前の項目は、後のものを読む実装が多いので、リンクの動作を、許していない動作 (linkPolicy) に書き換えられる
  */
@@ -410,7 +398,7 @@ const asciiName = (s: string) => s.replace(/[^\x20-\x7e]/g, '_');
  * ファイル指定の辞書 (§7.11.3 Table 43) にして、UF に Unicode のテキスト文字列 (UTF-16BE、BOM 付き) で名前を書く。F は、UF を読まない
  * 実装のための名前で、同じ名前の UTF-8 のバイト列 (16 進の文字列) にする (ファイル指定の文字列はバイト列で、ファイルの名前を UTF-8 で持つ
  * 環境では、そのまま名前に当たる。_ に置き換えた名前では、どの環境でも開けない)。
- * 文字列のままでは、pdf-lib は字の番号の下位 8 ビットを書く (pdfByteString)
+ * 文字列のままでは、字の番号の下位 8 ビットを書く (pdfByteString)
  */
 function pdfFileSpec(file: string): PDFString | PDFHexString | Record<string, unknown> {
   if (/^[\x20-\x7e]*$/.test(file)) return pdfByteString(file);
@@ -547,7 +535,7 @@ const VERTICAL_MAX_TIGHTEN = 20;
 const round4 = (v: number) => Math.round(v * 10000) / 10000;
 /**
  * 数を、指数の表記にならない 10 進の文字列にする (PDF の数に指数の表記は無い。ISO 32000-1 §7.3.3)。
- * PDFNumber.of の差し替え (pdfLibPatches.ts の patchSmallNumbers) と同じく、有限でない数・PDF の実数の範囲を超える数は抑え、
+ * PDFNumber.of (pdfObjects.ts) と同じく、有限でない数・PDF の実数の範囲を超える数は抑え、
  * 最も小さい正規の値より小さい数は 0 にする。1e21 以上は、String が指数で書くので、整数として書く
  */
 function decimal(v: number): string {
@@ -694,7 +682,7 @@ function solidOf(shapes: SvgShape[], toCmyk: CmykConverter, css?: string): FlatI
   if (alphaOf(color) < 1 || /^\s*(transparent|none)\s*$/i.test(color)) return undefined;
   // 輪郭の覆う凸の多角形と、切り抜きの覆う凸の多角形 (どれかが凸の形でなければ使わない)。下の色は、そのすべての中にある所
   const regions: number[][] = [];
-  for (const segs of [sh.segs, ...(sh.clips ?? []).map((c) => c.segs)]) {
+  for (const segs of [shapeSegs(sh), ...(sh.clips ?? []).map((c) => c.segs)]) {
     const poly = coveredPolygon(segs);
     if (!poly) return undefined;
     regions.push(poly);
@@ -946,7 +934,7 @@ class PdfPainter implements Painter {
       out.push(popGraphicsState());
       return out;
     }
-    pushAll(out, segOps(sh.segs));
+    pushAll(out, segOps(shapeSegs(sh)));
     const paint = fill && stroke ? (sh.evenOdd ? Ops.FillEvenOddAndStroke : Ops.FillNonZeroAndStroke) : fill ? (sh.evenOdd ? Ops.FillEvenOdd : Ops.FillNonZero) : stroke ? Ops.StrokePath : Ops.EndPath;
     out.push(PDFOperator.of(paint), popGraphicsState());
     return out;
@@ -1116,7 +1104,7 @@ class PdfPainter implements Painter {
     memo.forms.set(key, form);
     return form;
   }
-  /** 内容の流れを圧縮する関数 (renderPdf の opts.deflate。無ければ pdf-lib の圧縮) */
+  /** 内容の流れを圧縮する関数 (renderPdf の opts.deflate。無ければ文脈の圧縮 (pdfDeflate.ts)) */
   deflate?: (data: Uint8Array) => Uint8Array;
 
   /**
@@ -1172,7 +1160,7 @@ class PdfPainter implements Painter {
     // タグ付き PDF: グループ (Form) の中の内容にも印を書く。MCID は Form ごとに数え、構造の木からは MCR の Stm で Form を指す
     // (ISO 32000-1 §14.7.4.2。Form に StructParents を付ける)。置く命令 (Do) は印で包まない
     const formTag = this.tags ? this.tags.tagger.pushForm(this.tags.page) : undefined;
-    const ops = pageOperators(this.page);
+    const ops = this.page.operators();
     const start = ops.length;
     // 模様の行列は、Form の中では Form の座標から (ISO 32000-1 §8.7.3.1): いまの変換を、Form の始まりの変換からの分にする
     const savedBase = this.formBase;
@@ -2810,7 +2798,7 @@ function svgLinkPoints(shapes: SvgShape[]): Array<[string, number[][]]> {
     if (!sh.link) continue;
     const pts: number[][] = sh.image
       ? [[0, 0], [1, 0], [0, 1], [1, 1]].map(([px, py]) => apply(sh.image!.matrix, px, py))
-      : sh.segs.flatMap((g) => (g.op === 'Z' ? [] : g.op === 'C' ? [[g.x1, g.y1], [g.x2, g.y2], [g.x, g.y]] : [[g.x, g.y]]));
+      : shapeSegs(sh).flatMap((g) => (g.op === 'Z' ? [] : g.op === 'C' ? [[g.x1, g.y1], [g.x2, g.y2], [g.x, g.y]] : [[g.x, g.y]]));
     out.push([sh.link, pts]);
   }
   return out;
@@ -2826,7 +2814,7 @@ function rectClipOps(x: number, y: number, w: number, h: number): PDFOperator[] 
 
 /** 文書の情報 (Info 辞書: 題名・著者・主題・キーワード・作成したソフト) */
 function setDocumentInfo(pdf: PDFDocument, tree: Pick<AreaTree, 'title' | 'info'>, opts: PdfRenderOptions, date: Date) {
-  // 作った日時と変えた日時 (pdf-lib の PDFDocument.create は、いまの時刻を書く。PDF/X・PDF/A でも、markPdfStandard が同じ値を書く)
+  // 作った日時と変えた日時 (PDFDocument.create は、pdf-lib と同じく、いまの時刻を書く。PDF/X・PDF/A でも、markPdfStandard が同じ値を書く)
   pdf.setCreationDate(date);
   pdf.setModificationDate(date);
   if (tree.title ?? opts.title) pdf.setTitle(tree.title ?? opts.title ?? '');
@@ -3153,7 +3141,7 @@ async function embedImages(
     const toVectors = async (approximateFilters: boolean): Promise<boolean> => {
       const parseAt = (lang?: string) =>
         parseSvg(svgText!, xml!, {
-          outline: (t, fam, w, size, style, vertical) => outlineText(fonts, t, fam, w, size, !!opts.svgFontUniqueNames, style, vertical),
+          outline: svgOutliner(fonts, !!opts.svgFontUniqueNames),
           image,
           resource,
           ...(foreign.length ? { foreignShapes: (i: number) => foreign[i] } : {}),
@@ -3194,7 +3182,7 @@ async function embedImages(
             opts.typesetForeign,
             fonts,
             opts.assets,
-            (b) => parseSvg(new TextDecoder().decode(b), xml, { outline: (t, fam, w, size, style, vertical) => outlineText(fonts, t, fam, w, size, !!opts.svgFontUniqueNames, style, vertical), approximateFilters: true, rasterFilter }),
+            (b) => parseSvg(new TextDecoder().decode(b), xml, { outline: svgOutliner(fonts, !!opts.svgFontUniqueNames), approximateFilters: true, rasterFilter }),
             warn,
             { resource, ...(opts.svgLanguages?.length ? { languages: opts.svgLanguages.map(svgLanguageTag) } : {}) },
           ))
@@ -3235,9 +3223,11 @@ async function embedImages(
  * (番号の並びは、ページの順だけで決まるので、組みながら描画しても、しなくても、同じバイト列になる)。
  * 用意 (非同期) は、PDF のオブジェクトを作らない: ラスター画像 (PNG・JPEG) は、画像の流れの中身を作り (imageEmbed.ts の preparePng・prepareJpeg)、
  * SVG は、図形にして (embedImages の toVectors と同じ選択肢)、中の画像を用意し、@font-face と foreignObject を読む。
- * 置く大きさで中身が変わる画像 (imageMaxDpi で縮める JPEG・PNG に直してから入れる画像・filter を画素で計算する SVG・systemLanguage のある SVG)
- * と PDF の画像があれば、ok は false (呼ぶ側が embedImages で、組み終えてから先に全部を埋め込む)。どの書き出しでも、画像の格納先にある画像で決める
- * (使うかどうかは、組み終えるまで分からないので、使わない画像も見る)
+ * PDF の画像は、元の PDF を読んで検査し、写すものを確かめる (pdfImageEmbed.ts の preparePdfPlacement)。埋め込みで Form XObject に写す (commitPdfPlacement)。
+ * 置く大きさ・置いた所の言語で中身が変わる画像 (imageMaxDpi で縮める JPEG・PNG に直してから入れる画像・filter を画素で計算する SVG・systemLanguage のある SVG)
+ * は、文書の全部の置き方を見てから用意する (prepareLate。組みながら描画するときは、その画像を初めて使うページを断り、そこから後ろを組み終えてから)。
+ * 組みながら描画するときに組む前に用意するのは、文書が参照する画像だけ (使わないファイルを用意しない)。どの画像も、初めて使うページの直前で埋め込む
+ * (design/pdf-writer.md の 17)
  */
 function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions, warn: (d: Diagnostic) => void) {
   const assets = opts.assets;
@@ -3249,18 +3239,31 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
   /** 用意した画像の流れ (中身ごと。同じ中身の画像は 1 つの XObject にする: embedImages の embedOnce と同じ) と、埋め込んだもの */
   type Raster = { prepared?: PreparedImage; image?: PdfImage };
   const rasters = new WeakMap<Uint8Array, Partial<Record<'png' | 'jpg', Raster>>>();
+  type Inner = Array<{ shape: object; raster: Raster }>;
   type Prep =
     | { kind: 'raster'; raster: Raster }
-    | { kind: 'svg'; doc: SvgDoc; inner: Array<{ shape: object; raster: Raster }>; uses: string[] }
+    | { kind: 'svg'; doc: SvgDoc; inner: Inner; uses: string[]; variants?: Array<{ lang: string; doc: SvgDoc; inner: Inner }> }
+    | { kind: 'pdf'; ps: NonNullable<ImageAsset['pdfSource']>; result: { plans: PdfPagePlan[] } | { error: string } | { refused: PdfPageRefusal } }
     | { kind: 'none' };
   /** 画像の格納先の画像ごとの用意 */
   const preps = new Map<ImageAsset, Prep>();
+  /** 組み終えてから用意した、置く大きさ・置いた所の言語で中身が変わる画像の用意 (src ごと。embedImages と同じく、参照ごとに作る) */
+  const late = new Map<string, Prep>();
   /** 埋め込んだ参照 (src ごと。2 度目からは何もしない) */
   const committed = new Set<string>();
-  let ok = true;
-  /** 用意できない (置く大きさで中身が変わる) 画像か (用意する前に分かるもの) */
+  /** PDF の画像の、用意と埋め込みの覚え (同じページを 1 つの Form XObject にする) */
+  const pdfPlans = pdfPlanCache();
+  const pdfForms = new Map<string, PdfFormPlacement | null>();
+  /** PDF の画像の、埋め込む前の検査 (PDF/UA-1 では、埋め込んでいないフォントのあるページを断る。ISO 14289-1 §7.21.4.1。embedImages の pdfGate と同じ) */
+  const pdfGate: PdfPageGate | undefined = opts.pdfua
+    ? async (p) => (p.unembeddedFonts.length ? { which: 'pdfua', detail: msg(`埋め込まれていないフォントがあります (${p.unembeddedFonts.join('・')})`, `there are fonts that are not embedded (${p.unembeddedFonts.join(', ')})`) } : undefined)
+    : undefined;
+  /**
+   * 組む前には用意できない (置く大きさ・置いた所の言語で中身が変わる) 画像か (用意する前に分かるもの)。組み終えて、全部の置き方を見てから用意する
+   * (prepareLate。組みながら描画するときは、その画像を初めて使うページを断る)
+   */
   const unpreparable = (a: ImageAsset): boolean => {
-    if (a.pdfSource) return true;
+    if (a.pdfSource) return false;
     if (a.bytes && a.mime === 'image/jpeg') return !!opts.imageMaxDpi;
     if (a.bytes && a.mime === 'image/png') return false;
     if (a.bytes && a.mime === 'image/svg+xml') return !xml || /systemLanguage/.test(new TextDecoder().decode(a.bytes));
@@ -3309,7 +3312,7 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
     return { image, resource };
   };
   const parseOptions = (image: ReturnType<typeof svgParts>['image'], resource: ReturnType<typeof svgParts>['resource'], foreign: Array<SvgShape[] | undefined>): ParseSvgOptions => ({
-    outline: (t, fam, w, size, style, vertical) => outlineText(fonts, t, fam, w, size, !!opts.svgFontUniqueNames, style, vertical),
+    outline: svgOutliner(fonts, !!opts.svgFontUniqueNames),
     image,
     resource,
     ...(foreign.length ? { foreignShapes: (i: number) => foreign[i] } : {}),
@@ -3330,7 +3333,7 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
     const { image, resource } = svgParts(a.key, uses);
     const foreign: Array<SvgShape[] | undefined> =
       xml && opts.typesetForeign
-        ? rejoin(thisCall(), await typesetForeignObjects(text, xml, opts.typesetForeign, fonts, assets, (b) => parseSvg(new TextDecoder().decode(b), xml, { outline: (t, fam, w, size, style, vertical) => outlineText(fonts, t, fam, w, size, !!opts.svgFontUniqueNames, style, vertical), approximateFilters: true, rasterFilter }), warn, { resource, ...(opts.svgLanguages?.length ? { languages: opts.svgLanguages.map(svgLanguageTag) } : {}) }))
+        ? rejoin(thisCall(), await typesetForeignObjects(text, xml, opts.typesetForeign, fonts, assets, (b) => parseSvg(new TextDecoder().decode(b), xml, { outline: svgOutliner(fonts, !!opts.svgFontUniqueNames), approximateFilters: true, rasterFilter }), warn, { resource, ...(opts.svgLanguages?.length ? { languages: opts.svgLanguages.map(svgLanguageTag) } : {}) }))
         : [];
     rejoin(thisCall(), await registerSvgFonts(fonts, text));
     let doc = parseSvg(text, xml!, parseOptions(image, resource, foreign));
@@ -3344,7 +3347,11 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
       // 近似しても図形にできない SVG は、描画しない (embedImages と同じ)
       if (!doc) return { kind: 'none' };
     }
-    const inner: Array<{ shape: object; raster: Raster }> = [];
+    return { kind: 'svg', doc, inner: rejoin(thisCall(), await prepareInner(doc)), uses };
+  };
+  /** SVG の中の画像 (data: の PNG・JPEG と、外の画像のファイル。filter を画素で計算した画像も) を用意する */
+  const prepareInner = async (doc: SvgDoc): Promise<Inner> => {
+    const inner: Inner = [];
     for (const sh of innerOf(doc)) {
       const im = sh.image!;
       try {
@@ -3358,7 +3365,115 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
         /* 埋め込めない画像は描画しない */
       }
     }
-    return { kind: 'svg', doc, inner, uses };
+    return inner;
+  };
+  /**
+   * 組み終えてから、置く大きさ・置いた所の言語で中身が変わる画像を用意する (src ごと。embedImages の 1 つの画像の作り方と同じ選び方: SVG は図形にし、
+   * systemLanguage は置いた所の言語ごとに図形にする。図形にできなければ、置く大きさで PNG に直すか、filter を置く大きさの解像度で計算する。
+   * JPEG は imageMaxDpi で縮める。埋め込めない JPEG・PNG は PNG に直して入れ直す)。scan は、文書の全部の置き方 (組みながら描画するときは、
+   * この画像を初めて使うページを断るので、残りのページの置き方が全部の置き方)
+   */
+  const prepareLate = async (src: string, a: ImageAsset, scan: ImageScan): Promise<Prep> => {
+    const wPt = scan.sizes.get(src) ?? 0;
+    const dpi = opts.imageDpi ?? 300;
+    const svgText = xml && a.bytes && a.mime === 'image/svg+xml' ? new TextDecoder().decode(a.bytes) : undefined;
+    const uses: string[] = [];
+    const { image, resource } = svgParts(src, uses);
+    const foreign: Array<SvgShape[] | undefined> =
+      svgText && opts.typesetForeign
+        ? rejoin(thisCall(), await typesetForeignObjects(svgText, xml!, opts.typesetForeign, fonts, assets, (b) => parseSvg(new TextDecoder().decode(b), xml!, { outline: svgOutliner(fonts, !!opts.svgFontUniqueNames), approximateFilters: true, rasterFilter }), warn, { resource, ...(opts.svgLanguages?.length ? { languages: opts.svgLanguages.map(svgLanguageTag) } : {}) }))
+        : [];
+    const toVectors = async (approximateFilters: boolean): Promise<Prep | undefined> => {
+      const parseAt = (lang?: string) =>
+        parseSvg(svgText!, xml!, {
+          ...parseOptions(image, resource, foreign),
+          ...(lang ? { languages: [svgLanguageTag(lang)] } : {}),
+          ...(approximateFilters ? { approximateFilters: true, rasterFilter, filterResolution: Math.max(1, Math.min(8, ((wPt / 72) * dpi) / Math.max(1, a.width ?? wPt))) } : {}),
+        });
+      const doc = parseAt();
+      if (!doc) return undefined;
+      const inner = rejoin(thisCall(), await prepareInner(doc));
+      const variants: Array<{ lang: string; doc: SvgDoc; inner: Inner }> = [];
+      if (/systemLanguage/.test(svgText!)) {
+        // systemLanguage の照らし方の結果が同じ言語は、組んだものを使い回す (embedImages と同じ)
+        const baseKey = systemLanguageKey(svgText!, opts.svgLanguages?.length ? opts.svgLanguages.map(svgLanguageTag) : undefined);
+        const byKey = new Map<string, { doc: SvgDoc; inner: Inner } | null>();
+        if (baseKey !== undefined) byKey.set(baseKey, { doc, inner });
+        for (const lang of scan.langs.get(src) ?? []) {
+          const key = baseKey === undefined ? undefined : systemLanguageKey(svgText!, [svgLanguageTag(lang)]);
+          let d = key !== undefined ? byKey.get(key) : undefined;
+          if (d === undefined) {
+            const pd = parseAt(lang);
+            d = pd ? { doc: pd, inner: rejoin(thisCall(), await prepareInner(pd)) } : null;
+            if (key !== undefined) byKey.set(key, d);
+          }
+          if (d) variants.push({ lang, ...d });
+        }
+      }
+      return { kind: 'svg', doc, inner, uses, ...(variants.length ? { variants } : {}) };
+    };
+    if (svgText) {
+      rejoin(thisCall(), await registerSvgFonts(fonts, svgText));
+      const v = rejoin(thisCall(), await toVectors(false));
+      if (v) return v;
+    }
+    const data = rejoin(thisCall(), await assets?.forPdf(src, (wPt / 72) * dpi));
+    if (!data) return (svgText && rejoin(thisCall(), await toVectors(true))) || { kind: 'none' };
+    const raster = async (bytes: Uint8Array, kind: 'png' | 'jpg'): Promise<Prep> => {
+      const r = rasterOf(bytes, kind);
+      if (!r.prepared && !r.image) r.prepared = kind === 'png' ? rejoin(thisCall(), await preparePng(bytes, pngOpts)) : prepareJpeg(bytes);
+      return { kind: 'raster', raster: r };
+    };
+    try {
+      // 置かれる大きさに対して解像度の高すぎる JPEG は、縮めて符号化し直す (imageMaxDpi を指定したときだけ)
+      const jpg = data.type === 'jpg' && opts.imageMaxDpi ? (shrinkJpeg(data.bytes, wPt, scan.heights.get(src) ?? 0, opts.imageMaxDpi) ?? data.bytes) : data.bytes;
+      return rejoin(thisCall(), await raster(data.type === 'png' ? data.bytes : jpg, data.type === 'png' ? 'png' : 'jpg'));
+    } catch {
+      // 埋め込めない JPEG (CMYK 等) は PNG に変換して再試行
+      const r = rejoin(thisCall(), await assets?.rasterize(a, (wPt / 72) * dpi));
+      if (r)
+        try {
+          return rejoin(thisCall(), await raster(r.bytes, 'png'));
+        } catch {
+          /* 埋め込めない画像は描画しない */
+        }
+      return { kind: 'none' };
+    }
+  };
+  /** PDF の画像を、初めて使うページの直前で埋め込む (Form XObject を写す。知らせは embedImages と同じもの) */
+  const commitPdf = (src: string, p: Extract<Prep, { kind: 'pdf' }>) => {
+    const shown = src.slice(0, 200);
+    const r = p.result;
+    if ('refused' in r) {
+      const { detail } = r.refused;
+      const d = diag('pdfua/embedded-pdf', msg(`PDF の画像 ${shown} は PDF/UA-1 の要件に合わないので、埋め込まずにプレースホルダーで描画します: ${detail}`, `PDF image ${shown} does not meet the PDF/UA-1 requirements, so it is not embedded and a placeholder frame is drawn: ${detail}`), { src: shown, detail });
+      if (!opts.ignoreDiagnostics?.has(d.code)) {
+        if (opts.pdfua?.warnings) {
+          opts.pdfua.warnings.push(d.message);
+          opts.diagnostics?.push(d);
+        } else warn(d);
+      }
+      pdfForms.set(src, null);
+      return;
+    }
+    if ('error' in r) {
+      const detail = r.error;
+      warn(diag('image/pdf-invalid', msg(`PDF の画像 ${shown} を埋め込めません (${detail})。プレースホルダーで描画します`, `PDF image ${shown} cannot be embedded (${detail}); a placeholder frame is drawn`), { src: shown, detail }));
+      pdfForms.set(src, null);
+      return;
+    }
+    const ps = p.ps;
+    const got = r.plans.map((plan) => commitPdfPlacement(pdf, pdfPlans, plan));
+    const annots = got.reduce((n, g) => n + g.annots, 0);
+    const unembeddedFonts = [...new Set(got.flatMap((g) => g.unembeddedFonts))];
+    const row = ps.row?.map((pg, k) => ({ ref: got[k].ref, box: pg.box, rotate: pg.rotate, width: pg.width, height: pg.height }));
+    pdfForms.set(src, { ref: got[0].ref, box: ps.box, rotate: ps.rotate, ...(row ? { row, W: row.reduce((n, q) => n + q.width, 0), H: Math.max(...row.map((q) => q.height)) } : {}) });
+    if (annots) {
+      const detail = msg(`注釈 ${annots} 個`, `${annots} annotation(s)`);
+      warn(diag('image/pdf-dropped', msg(`PDF の画像 ${shown} の注釈 (リンク・注記・フォームフィールドなど) ${annots} 個は持ち込みません`, `the ${annots} annotation(s) (links, notes, form fields and so on) of PDF image ${shown} are not carried over`), { src: shown, detail }));
+    }
+    for (const font of unembeddedFonts)
+      warn(diag('image/pdf-font', msg(`PDF の画像 ${shown} のフォント ${font} は埋め込まれていません (ビューアーが代わりのフォントで描画します)`, `the font ${font} in PDF image ${shown} is not embedded (viewers draw it with a substitute font)`), { src: shown, font }));
   };
   /** 待たずに用意できる SVG (@font-face・foreignObject・中の画像の無いもの。組版の途中で足す背景のグラデーションの SVG など) なら用意する */
   const prepareSvgSync = (a: ImageAsset): Prep | undefined => {
@@ -3371,27 +3486,45 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
     if (!doc || innerOf(doc).length) return undefined;
     return { kind: 'svg', doc, inner: [], uses };
   };
+  /** 用意しようとして、組む前には用意できないと分かった画像 (prepareLate で用意する) */
+  const deferred = new Set<ImageAsset>();
+  /**
+   * PDF の画像を用意する (embedImages と同じ選び方: ページの範囲は、まず全部のページを、分け合った予算で確かめ、通ったら、ページごとの予算で用意する)。
+   * 出力の PDF には何も写さない
+   */
+  const preparePdf = async (ps: NonNullable<ImageAsset['pdfSource']>): Promise<Prep> => {
+    const pages = ps.row ?? [ps];
+    const checked = ps.row ? rejoin(thisCall(), await checkPdfPages(pages.map((pg) => ({ bytes: ps.bytes, page: pg.page, box: pg.box })), pdfGate, pdfStreamBudget())) : undefined;
+    if (checked) return { kind: 'pdf', ps, result: checked };
+    const plans: PdfPagePlan[] = [];
+    for (const pg of pages) {
+      const r = rejoin(thisCall(), await preparePdfPlacement(pdfPlans, { bytes: ps.bytes, page: pg.page, box: pg.box }, pdfGate));
+      if (!('plan' in r)) return { kind: 'pdf', ps, result: r };
+      plans.push(r.plan);
+    }
+    return { kind: 'pdf', ps, result: { plans } };
+  };
   const prepare = async (a: ImageAsset): Promise<void> => {
-    if (preps.has(a) || !ok) return;
+    if (preps.has(a) || deferred.has(a)) return;
+    if (a.pdfSource) {
+      preps.set(a, rejoin(thisCall(), await preparePdf(a.pdfSource)));
+      return;
+    }
     if (unpreparable(a)) {
-      ok = false;
+      deferred.add(a);
       return;
     }
     if (a.bytes && (a.mime === 'image/png' || a.mime === 'image/jpeg')) {
       const kind = a.mime === 'image/png' ? 'png' : 'jpg';
       const r = rasterOf(a.bytes, kind);
-      if (!rejoin(thisCall(), await prepareRaster(r, a.bytes, kind, !!a.element || !!a.deferred))) {
-        ok = false;
-      }
+      if (!rejoin(thisCall(), await prepareRaster(r, a.bytes, kind, !!a.element || !!a.deferred))) deferred.add(a);
       else preps.set(a, { kind: 'raster', raster: r });
       return;
     }
     if (a.bytes && a.mime === 'image/svg+xml') {
       const p = rejoin(thisCall(), await prepareSvg(a));
       if (p) preps.set(a, p);
-      else {
-        ok = false;
-      }
+      else deferred.add(a);
       return;
     }
     // 入れない画像 (大きさだけの画像・読めない形式・グラデーションの無い画像など)
@@ -3401,10 +3534,10 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
   const ready = (src: string): boolean => {
     if (committed.has(src)) return true;
     const a = assets?.peek(src);
-    if (!a || preps.has(a)) return true;
+    if (!a || preps.has(a) || late.has(src)) return true;
     const p = a.mime === 'image/svg+xml' ? prepareSvgSync(a) : undefined;
     if (p) preps.set(a, p);
-    return !!p || (!unpreparable(a) && !a.bytes);
+    return !!p || (!unpreparable(a) && !a.bytes && !a.pdfSource);
   };
   const embedRaster = (r: Raster): PdfImage | undefined => {
     if (!r.image && r.prepared) {
@@ -3432,25 +3565,43 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
     images,
     vectors,
     svgImages,
-    /** どの画像も、用意して初めて使うページで埋め込める (false なら、embedImages で先に全部を埋め込む) */
-    get ok() {
-      return ok && !!assets;
-    },
-    /** 画像の格納先の画像を全部用意する (PDF だけを作るときは、用意したラスター画像の、格納先の中身を手放す) */
-    async prepareAll(): Promise<void> {
+    pdfForms,
+    /**
+     * 組む前に、文書が参照する画像 (used。無ければ画像の格納先の全部) を用意する (PDF だけを作るときは、用意したラスター画像の、格納先の中身を手放す)。
+     * 組む前には用意できない画像と、参照を見つけられなかった画像は、組み終えてから用意する (prepareSrcs)
+     */
+    async prepareAll(used?: (a: ImageAsset) => boolean): Promise<void> {
       if (!assets) return;
       // SVG を先に用意する (中から参照する画像のファイルの中身を読む)
-      const list = [...new Set(assets.values())];
-      for (const a of list) if (a.mime === 'image/svg+xml') rejoin(thisCall(), await prepare(a));
-      for (const a of list) if (a.mime !== 'image/svg+xml') rejoin(thisCall(), await prepare(a));
-      if (ok && opts.releaseImageBytes) assets.releaseImageBytes(list.filter((a) => preps.get(a)?.kind === 'raster').map((a) => a.key));
+      const list = [...new Set(assets.values())].filter((a) => !used || used(a));
+      // 画像ごとに、止める合図を確かめる (止める合図・進み具合を渡した呼び出しでは、間をあけて、待つ間に来た合図も見る)
+      const paced = pacing();
+      for (const svg of [true, false])
+        for (const a of list) {
+          if ((a.mime === 'image/svg+xml') !== svg) continue;
+          checkAbort();
+          if (paced) rejoin(thisCall(), await pause());
+          prepareProbe.each?.(a.key);
+          rejoin(thisCall(), await prepare(a));
+        }
+      if (opts.releaseImageBytes) assets.releaseImageBytes(list.filter((a) => preps.get(a)?.kind === 'raster').map((a) => a.key));
     },
-    /** 組み終えてから描画するページで使う画像のうち、まだ用意していないもの (組版の途中で足した画像) を用意する */
-    async prepareSrcs(srcs: Iterable<string>): Promise<void> {
-      for (const src of srcs) {
+    /**
+     * 組み終えてから描画するページで使う画像 (scan。そのページの置き方) のうち、まだ用意していないもの (組版の途中で足した画像・組む前に参照を見つけられなかった画像・
+     * 組む前には用意できない画像) を用意する。どれも、初めて使うページの直前で埋め込む (commit)
+     */
+    async prepareSrcs(scan: ImageScan): Promise<void> {
+      const done: string[] = [];
+      for (const src of scan.sizes.keys()) {
+        if (committed.has(src) || late.has(src)) continue;
         const a = assets?.peek(src);
-        if (a) rejoin(thisCall(), await prepare(a));
+        if (!a) continue;
+        checkAbort();
+        if (!preps.has(a)) rejoin(thisCall(), await prepare(a));
+        if (!preps.has(a) && deferred.has(a)) late.set(src, rejoin(thisCall(), await prepareLate(src, a, scan)));
+        else if (preps.get(a)?.kind === 'raster') done.push(a.key);
       }
+      if (opts.releaseImageBytes && done.length) assets?.releaseImageBytes(done);
     },
     /** ページの画像を、待たずに埋め込めるか (組みながら描画するページ) */
     ready: (sheet: SheetArea) => srcsOf(sheet).every(ready),
@@ -3463,12 +3614,16 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
         // 引いたことを数える (コマンドが、使った画像を知る)
         const a = assets?.get(src);
         if (!a) continue;
-        let p = preps.get(a);
+        let p = late.get(src) ?? preps.get(a);
         if (!p && a.mime === 'image/svg+xml') p = prepareSvgSync(a);
         if (!p || p.kind === 'none') continue;
         if (p.kind === 'raster') {
           const im = embedRaster(p.raster);
           if (im) images.set(src, im);
+          continue;
+        }
+        if (p.kind === 'pdf') {
+          commitPdf(src, p);
           continue;
         }
         for (const u of p.uses) assets?.get(u);
@@ -3478,12 +3633,24 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
         }
         vectors.set(src, p.doc);
         docs.push(p.doc);
+        // 置いた所の言語ごとに図形にした SVG (systemLanguage。描き手は src と言語で引く)
+        for (const v of p.variants ?? []) {
+          for (const { shape, raster } of v.inner) {
+            const im = embedRaster(raster);
+            if (im) svgImages.set(shape, im);
+          }
+          vectors.set(`${src}\0${v.lang}`, v.doc);
+          docs.push(v.doc);
+        }
       }
       return docs;
     },
   };
 }
 type LazyImages = ReturnType<typeof lazyImages>;
+
+/** 試しの口: 組む前の画像の用意 (lazyImages の prepareAll) で、画像を 1 つ用意する前に呼ぶ */
+export const prepareProbe: { each?: (key: string) => void } = {};
 
 /**
  * PDF に書くページの出どころ (renderPdfPages): ページを 1 枚ずつ作るもの (LayoutEngine.layoutSheets・layoutLowMemory) か、文書全体の領域の木 (renderPdf)。
@@ -3515,8 +3682,31 @@ export interface PdfPageSource {
    * 後の scan・paint は、渡さなかった残りのページのもの (count は文書の全部のページの数)。構造の木 (structure) は、呼ぶ前に分かっていること。
    * 組みながら描画しない文書 (カラーフォント・PDF/X・PDF/A) では、early を渡さずに、先のたどりの前に呼ぶ (出どころは組むだけ)
    */
-  layout?(early?: (sheet: SheetArea) => boolean): void | Promise<void>;
+  layout?(early?: EarlyPainter): void | Promise<void>;
+  /**
+   * 文書が参照する画像か (組みながら描画するとき、組む前に用意する画像を選ぶ。無ければ、画像の格納先の全部)。参照を見落とした画像は、
+   * それを初めて使うページを組みながらは描画せず、組み終えてから用意する (結果は同じ)
+   */
+  readonly usedImages?: (a: ImageAsset) => boolean;
 }
+
+/**
+ * 組みながら確定したページを描画するもの (PdfPageSource.layout に渡す。layoutEngine.ts の PageEmitter に当たる)。
+ * paint は同期でページを描画し、描画できないページなら false。ready は、いま描画してよいか (流して書く書き出し先が待たせている量が
+ * STREAM_QUEUE_LIMIT を超えていれば false。出どころは、そのページから後ろを並べたまま組み続ける)。wait は、書き出し先が追いつくのを待つ
+ * (出どころが待てる所で呼ぶ)
+ */
+export interface EarlyPainter {
+  paint(sheet: SheetArea): boolean;
+  ready?(): boolean;
+  wait?(): void | Promise<void>;
+}
+
+/**
+ * 組みながら描画するとき、流して書く書き出し先が待たせている (受け終えていない) バイト数の上限 (試しが小さくする)。組版は 1 つの page-sequence の中で
+ * 待てないので、それまでは描画したページの塊をため、超えたら組みながらの描画を休み (組版の途中の木のまま持つ)、組版の待てる所で書き出し先を待つ
+ */
+export const streamQueueLimit = { bytes: 4 << 20 };
 
 export async function renderPdf(tree: AreaTree, fonts: FontManager, opts: PdfRenderOptions = {}): Promise<Uint8Array> {
   const each = (visit: (sheet: SheetArea) => void) => tree.sheets.forEach((s) => visit(s));
@@ -3551,7 +3741,6 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   const date = pdfDocumentDate(opts.date);
   if (pdfa && std && !opts.pdfx?.profile) throw new KumioriPdfError('pdfx/profile-required', msg(`${std.label} と ${pdfa.label} を合わせるときは、出力の ICC プロファイル (pdfx.profile。CMYK のもの) が要ります (2 つの出力インテントに同じプロファイルを指させるため)`, `Combining ${std.label} with ${pdfa.label} requires an output ICC profile (pdfx.profile, CMYK), because both output intents must refer to the same profile`));
   if (opts.subset ?? true) patchFontkitSubset(fonts);
-  patchSmallNumbers();
   // 流して書く (opts.output): PDF/X・PDF/A は、後の検査が書いた全体を読み直し、合わなければ PDF を返さないので、流せない (api.ts が先に断る)
   if (opts.output && (std || pdfa)) throw new KumioriOptionError(msg('PDF/X・PDF/A はストリームで書き出せません (typesetToPdf を使ってください)', 'PDF/X and PDF/A cannot be written as a stream (use typesetToPdf)'), opts.pdfx ? 'pdfx' : 'pdfa');
   // 暗号化は、PDF/X・PDF/A と一緒に使えない (どちらも暗号化を禁じる。ISO 15930-1 §6.1.11・ISO 15930-7 §6.1.13 (PDF/X)・ISO 19005-2 §6.1.3 (PDF/A) の Encrypt の決まり)
@@ -3638,19 +3827,17 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     );
     src.scanned?.();
   };
-  // 組みながら描画する (src.layout): 出どころが組みながら渡すページを、先のたどりの前に描画する。カラーフォントのある文書・PDF/X・PDF/A では描画しない
-  // (色つきの文字の用意と、PDF/X・PDF/A の後の検査は、文書の全体を見てからする)。渡すページの画像・色つきの文字は early が断る
-  // 画像は、用意してから初めて使うページの直前で埋め込む (lazyImages。design/pdf-writer.md の 13)。PDF/X・PDF/A は、いまのまま先に全部を埋め込む
-  // (画像の色を変換し、後の検査が文書の全体を見る)。組みながら描画するときは、組む前に用意し、用意できない画像があれば、組みながら描画しない
-  // 用意は、どの書き出しでも、組む前 (描画する前) に、画像の格納先の画像を全部 (使うかどうかは、組み終えるまで分からない)。用意できない画像があれば、
-  // いままでどおり、組み終えてから先に全部を埋め込む
+  // 組みながら描画する (src.layout): 出どころが組みながら渡すページを、先のたどりの前に描画する。PDF/X・PDF/A では描画しない
+  // (後の検査が文書の全体を見る)。渡すページの画像・色つきの文字は early が断る
+  // 画像は、用意してから初めて使うページの直前で埋め込む (lazyImages。design/pdf-writer.md の 13・17)。PDF/X・PDF/A は、いまのまま先に全部を埋め込む
+  // (画像の色を変換し、後の検査が文書の全体を見る)。組みながら描画するときは、文書が参照する画像を組む前に用意し、組む前に用意できない画像を
+  // 初めて使うページから後ろは、組み終えてから用意して描画する。組み終えてから描画するときは、先のたどりの後に、使う画像を用意する
   // 色つきの文字 (カラーフォント) も同じ形: 字形の画像を用意し、色つきの字を初めて描くページの直前で描き手を作り、字形の画像は初めて描く所で埋め込む
-  let plan: LazyImages | undefined = !std && !pdfa ? lazyImages(pdf, fonts, opts, warn) : undefined;
-  if (plan) {
-    rejoin(thisCall(), await plan.prepareAll());
-    if (!plan.ok) plan = undefined;
-  }
+  const plan: LazyImages | undefined = !std && !pdfa && opts.assets ? lazyImages(pdf, fonts, opts, warn) : undefined;
   const early = !!src.layout && !!plan;
+  // 組みながら描画するときは、組む前に、文書が参照する画像を用意する (組版の中では待てない)。組み終えてから描画するときは、先のたどりの後に、
+  // 使う画像だけを用意する (prepareSrcs)
+  if (early) rejoin(thisCall(), await plan!.prepareAll(src.usedImages));
   if (src.layout && !early) rejoin(thisCall(), await src.layout());
   const colorOptions: PdfColorGlyphOptions = { cmyk: pdfxConverter(opts, std), alphaWarning: std?.transparency === 'warn' ? std.label : undefined, pdfxWarn: (d) => pdfxWarning(opts, d), warn, parseXml: opts.parseXml, png: pngEmbedOptions(opts, std) };
   /** 色つきの字形の画像 (初めて描く所で埋め込む形のとき。先のたどりで集め、描画する前に用意する) */
@@ -3659,6 +3846,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   let colorGlyphs = plan ? undefined : rejoin(thisCall(), await PdfColorGlyphs.create(pdf, scan, fonts, colorOptions));
   // 色つきの書体を使わない文書では、描き手を作らない (たどらない) ので、ここでたどる
   if (!scanned && !early) scan(glyphCollector?.visit, glyphCollector?.restart);
+  if (plan && !early) rejoin(thisCall(), await plan.prepareSrcs(imageScan));
   if (glyphCollector && !early) rejoin(thisCall(), await PdfColorGlyphs.prepareGlyphImages(glyphImages, glyphCollector.images, colorOptions.png));
   const embedded = new Map<string, PdfFont>();
   /**
@@ -3710,7 +3898,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   // 流して書くとき: 埋め込んだ画像を、すぐ書き出し先へ書いて除く (書体の番号は、まだ中身が無いので最後に書く)
   const afterEmbed = streamWriter && (() => (streamWriter.releaseAll(), streamWriter.drain()));
   let { images, vectors, svgImages, placed, pdfForms, flat } = plan
-    ? { images: plan.images, vectors: plan.vectors, svgImages: plan.svgImages, placed: new Map<string, { width: number; height: number }>(), pdfForms: new Map<string, PdfFormPlacement | null>(), flat: undefined }
+    ? { images: plan.images, vectors: plan.vectors, svgImages: plan.svgImages, placed: new Map<string, { width: number; height: number }>(), pdfForms: plan.pdfForms, flat: undefined }
     : rejoin(thisCall(), await embedImages(pdf, imageScan, fonts, opts, warn, afterEmbed));
   // PDF だけを作るときは、埋め込んだラスター画像の、画像の置き場の中身を捨てる (同じ画像を、置き場と PDF の両方に持たない)
   if (opts.releaseImageBytes && !plan) opts.assets?.releaseImageBytes(images.keys());
@@ -3790,7 +3978,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     painter.fl = undefined;
     painters.push(painter);
     // 描き終えたページの命令を、保存のときと同じに圧縮したバイト列にして手放す (命令を保存まで持たない)
-    sealPageContents(pdf, page, opts.deflate);
+    page.seal(opts.deflate);
     // 流して書くとき: 描き終えたページまでの流れ (ページの中身・Form XObject・色つきの字の手順) を書き出し先へ書いて除く。
     // 中に印を持つ Form は、最後に StructParents を書き足すので、最後に書く
     if (streamWriter) streamWriter.releaseAll(tagger?.markedForms);
@@ -3822,7 +4010,18 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     };
     emitting = true;
     try {
-      rejoin(thisCall(), await src.layout!(earlyPaint));
+      rejoin(thisCall(), await src.layout!({
+        paint: earlyPaint,
+        ...(streamWriter
+          ? {
+              ready: () => streamWriter.queuedBytes <= streamQueueLimit.bytes,
+              wait: () => {
+                checkAbort();
+                return streamWriter.drain();
+              },
+            }
+          : {}),
+      }));
     } finally {
       emitting = false;
     }
@@ -3841,7 +4040,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     // (組みながら描画したページの後に埋め込むので、組みながら描画しないときと番号の並びが違う。PDF の中身は同じ)
     if (!scanned) scan(glyphCollector!.visit, glyphCollector!.restart);
     // 残りのページで使う画像のうち、まだ用意していないもの (組版の途中で足した画像) と、色つきの字形の画像を用意する
-    if (imageScan.sizes.size) rejoin(thisCall(), await plan!.prepareSrcs(imageScan.sizes.keys()));
+    if (imageScan.sizes.size) rejoin(thisCall(), await plan!.prepareSrcs(imageScan));
     rejoin(thisCall(), await PdfColorGlyphs.prepareGlyphImages(glyphImages, glyphCollector!.images, colorOptions.png));
     if (painters.length) reportProgress({ phase: 'pdf', pages: painters.length, ...(src.count !== undefined ? { total: src.count } : {}) });
   }
@@ -3959,7 +4158,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     rejoin(thisCall(), await flushPdf(pdf));
     addTrueTypeLength1(pdf);
   }
-  // 書く (pdfWriter.ts。pdf-lib の save と同じ PDF)。書体のストリーム (FontFile・ToUnicode) は書き手の前の手順の flush で作られ、
+  // 書く (pdfWriter.ts。前の pdf-lib の save と同じ PDF)。書体のストリーム (FontFile・ToUnicode) は書き手の前の手順の flush で作られ、
   // 圧縮の関数 (opts.deflate) は、その後で全部の圧縮する流れに当てる (しないと、いちばん大きい書体のストリームが pako のまま圧縮される)。
   // 規格の版で書く: PDF/X-4 は PDF 1.6 が元 (オブジェクトストリームは PDF 1.5 の機能 (PDF Reference の PDF 1.6 版 §3.4.6) なので使える)。PDF/X-3 (PDF 1.4) では使わない。
   // PDF/A-2・3 は PDF 1.7 が元 (ISO 19005-2 §6.1.2 は版 1.0〜1.7 を許す) なので、PDF/A だけなら 1.7・オブジェクトストリーム
@@ -4007,7 +4206,7 @@ function addTrueTypeLength1(pdf: PDFDocument) {
     if (!(obj instanceof PDFDict) || String(obj.get(PDFName.of('Type'))) !== '/FontDescriptor') continue;
     const file = obj.lookup(PDFName.of('FontFile2'));
     if (!(file instanceof PDFRawStream) || file.dict.get(PDFName.of('Length1'))) continue;
-    file.dict.set(PDFName.of('Length1'), PDFNumber.of(decodePDFRawStream(file).decode().length));
+    file.dict.set(PDFName.of('Length1'), PDFNumber.of(inflate(file.contents).length));
   }
 }
 
@@ -4176,7 +4375,7 @@ export function foreignObjectShapes(
   parseOpts: { languages?: string[]; resource?: (href: string) => string | undefined },
 ): Promise<Array<SvgShape[] | undefined>> {
   const svgDoc = (b: Uint8Array) =>
-    parseSvg(new TextDecoder().decode(b), xml, { outline: (t, fam, w, size, style, vertical) => outlineText(fonts, t, fam, w, size, false, style, vertical), approximateFilters: true, rasterFilter });
+    parseSvg(new TextDecoder().decode(b), xml, { outline: svgOutliner(fonts, false), approximateFilters: true, rasterFilter });
   return typesetForeignObjects(svg, xml, typeset, fonts, assets, svgDoc, warn, parseOpts);
 }
 
@@ -4195,7 +4394,7 @@ function shapesMeet(shapes: SvgShape[], w: number, h: number): boolean {
       x1 = Math.max(x1, x);
       y1 = Math.max(y1, y);
     };
-    for (const g of sh.segs) if (g.op !== 'Z') pt(g.x, g.y);
+    for (const g of shapeSegs(sh)) if (g.op !== 'Z') pt(g.x, g.y);
     if (sh.image) {
       const m = sh.image.matrix;
       for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1]]) pt(m[0] * u + m[2] * v + m[4], m[1] * u + m[3] * v + m[5]);
@@ -4432,11 +4631,19 @@ function svgKern(font: ReturnType<FontManager['get']>, a: string, b: string): nu
 }
 
 /**
+ * PDF に描く SVG の字の輪郭 (outlineText)。PDF の文字として描ける字は、輪郭を後で作る (lazy。SvgShape.text の outline)
+ */
+function svgOutliner(fonts: FontManager, uniqueNames: boolean): TextOutliner {
+  return (t, fam, w, size, style, vertical) => outlineText(fonts, t, fam, w, size, uniqueNames, style, vertical, undefined, true);
+}
+
+/**
  * SVG の文字 (font-family・太さ・大きさ) を描くときの送りの幅 (px)。SVG の文字を描く outlineText と同じ書体の選び方で測る
  * (本体の外の画像の形式が、文字の折り返しなどを描く書体に合わせる: imageFormats.ts の measureText)
  */
 export function svgTextWidth(fonts: FontManager, text: string, family: string | undefined, weight: number, size: number, uniqueNames = false): number | undefined {
-  return outlineText(fonts, text, family, weight, size, uniqueNames)?.advance;
+  // 送りの幅だけを使うので、輪郭は作らない (lazy。PDF の文字にできない字は、輪郭を作る)
+  return outlineText(fonts, text, family, weight, size, uniqueNames, undefined, undefined, undefined, true)?.advance;
 }
 
 /**
@@ -4454,12 +4661,13 @@ export function outlineText(
   style?: 'italic' | 'oblique',
   vertical?: 'mixed' | 'upright' | 'sideways',
   features?: string[],
-): { segs: Seg[]; advance: number; chars?: TextChars; ascent?: number; descent?: number } | null {
+  lazy = false,
+): { segs: Seg[]; advance: number; chars?: TextChars; outline?: () => Seg[]; ascent?: number; descent?: number } | null {
   if (vertical) return outlineVertical(fonts, text, family, weight, size, uniqueNames, style, vertical);
   const names = family?.split(',').map((f) => f.replace(/['"]/g, '').trim()) ?? [];
   // アンテナハウス互換: ファミリー名の前に、PostScript 名・完全な名前で探す (見つかれば、その書体の太さで描く)
   const unique = uniqueNames ? names.map((f) => (fonts.has(f) ? undefined : fonts.uniqueName(f))).find(Boolean) : undefined;
-  if (unique && !names.some((f) => fonts.has(f))) return outlineText(fonts, text, unique.family, unique.weight, size, false, style, undefined, features);
+  if (unique && !names.some((f) => fonts.has(f))) return outlineText(fonts, text, unique.family, unique.weight, size, false, style, undefined, features, lazy);
   // 読み込んでいない書体の名前なら、ゴシック系 (gothic・sans など) は和文のゴシック、それ以外は既定の書体 (明朝) で描く
   // Courier・等幅の名前は、字幅が Courier New と同じ Cousine (読み込んであれば)。等幅の総称の書体を差し替えたとき (genericFonts の monospace) は、
   // monospace の名前はその書体
@@ -4471,7 +4679,8 @@ export function outlineText(
     (names.some((f) => /gothic|ゴシック|sans|arial|helvetica|meiryo|メイリオ/i.test(f)) && fonts.has(SANS) ? SANS : undefined);
   // 読み込んでいない書体の名前が太字を表すなら (CourierNewPS-BoldMT など)、代わりの書体も太字にする
   if (!names.some((f) => fonts.has(f)) && weight < 700 && names.some((f) => /bold|black|heavy/i.test(f))) weight = 700;
-  const segs: Seg[] = [];
+  // 字形と置く所 (輪郭は、全部の字を見てから作る。PDF の文字として描けて、輪郭を後で作ってよい (lazy) ときは、読まれたときに作る)
+  const placed: Array<{ glyph: unknown; ox: number; oy: number; k: number; skew: number }> = [];
   // PDF の文字として描くための字の並び (1 字が 1 つの字形になるときだけ)
   let chars: TextChars | undefined = [];
   let x = 0;
@@ -4492,7 +4701,7 @@ export function outlineText(
     const slanted = !!(font.instanceOf?.slanted || (font.instanceOf?.master ?? font).style);
     const skew = style && !slanted ? ITALIC_SLANT : 0;
     if (skew) synth = true;
-    const run = font.fk.layout(ch, { kern: false, liga: false, ...(features?.includes('vert') ? { vert: true } : {}) } as never);
+    const run = layoutOne(font.fk as never, ch, !!features?.includes('vert'));
     const k = size / font.unitsPerEm;
     // 同じ書体の字が続くときは、書体のペアカーニングを前の字の送りに足す (font-kerning の既定 auto。ブラウザと同じく欧文にかける)
     if (prev && prev.font === font) x += svgKern(font, prev.ch, ch) * k;
@@ -4500,43 +4709,73 @@ export function outlineText(
     if (run.glyphs.length === 1 && chars && !run.positions[0].xOffset && !run.positions[0].yOffset) chars.push({ ch, font: font.key, x });
     else chars = undefined;
     for (let g = 0; g < run.glyphs.length; g++) {
-      const glyph = run.glyphs[g] as unknown as { path: { commands: Array<{ command: string; args: number[] }> } };
-      const ox = x + run.positions[g].xOffset * k;
-      const oy = -run.positions[g].yOffset * k;
-      // 傾けるときは、基線からの高さに比例して右へずらす (y は下向きなので、上の点ほど y が負)
-      const P = (px: number, py: number) => [ox + px * k + (py * k - oy) * skew, oy - py * k] as const;
-      let cx = 0;
-      let cy = 0;
-      for (const c of glyph.path.commands) {
-        const a = c.args;
-        if (c.command === 'moveTo' || c.command === 'lineTo') {
-          const [px, py] = P(a[0], a[1]);
-          segs.push({ op: c.command === 'moveTo' ? 'M' : 'L', x: px, y: py });
-          [cx, cy] = [a[0], a[1]];
-        } else if (c.command === 'quadraticCurveTo') {
-          // 2 次ベジェを 3 次に
-          const [qx, qy, ex, ey] = a;
-          const [x1, y1] = P(cx + ((qx - cx) * 2) / 3, cy + ((qy - cy) * 2) / 3);
-          const [x2, y2] = P(ex + ((qx - ex) * 2) / 3, ey + ((qy - ey) * 2) / 3);
-          const [x3, y3] = P(ex, ey);
-          segs.push({ op: 'C', x1, y1, x2, y2, x: x3, y: y3 });
-          [cx, cy] = [ex, ey];
-        } else if (c.command === 'bezierCurveTo') {
-          const [x1, y1] = P(a[0], a[1]);
-          const [x2, y2] = P(a[2], a[3]);
-          const [x3, y3] = P(a[4], a[5]);
-          segs.push({ op: 'C', x1, y1, x2, y2, x: x3, y: y3 });
-          [cx, cy] = [a[4], a[5]];
-        } else if (c.command === 'closePath') segs.push({ op: 'Z' });
-      }
+      placed.push({ glyph: run.glyphs[g], ox: x + run.positions[g].xOffset * k, oy: -run.positions[g].yOffset * k, k, skew });
       x += run.positions[g].xAdvance * k;
     }
   }
-  return { segs, advance: x, ...(chars?.length && !synth ? { chars } : {}), ...(ascent !== undefined ? { ascent, descent } : {}) };
+  const metrics = ascent !== undefined ? { ascent, descent } : {};
+  // PDF の文字として描ける字 (chars) は、輪郭を読まれたときに作る (lazy のとき。SVG の text の多い文書で、使わない輪郭の線分にメモリを使い切っていた)
+  if (lazy && chars?.length && !synth) {
+    let made: Seg[] | undefined;
+    return { segs: [], advance: x, chars, outline: () => (made ??= glyphSegs(placed)), ...metrics };
+  }
+  return { segs: glyphSegs(placed), advance: x, ...(chars?.length && !synth ? { chars } : {}), ...metrics };
 }
 
 /**
- * フォームの欄 (axf:form-field) を、PDF の AcroForm の欄にする (pdf-lib の form)。
+ * 1 字を組んだ字形と位置 (カーニング・合字なし。vert は縦書きの字形)。書体と字ごとに覚える: SVG の text の字は 1 字ずつ組むので、
+ * 同じ字を何度も組み直していた (fontkit の組みの下ごしらえは 1 回ごとに重い。5 万行のラベルの図で、時間の大半)
+ */
+type OneRun = { glyphs: unknown[]; positions: Array<{ xAdvance: number; xOffset: number; yOffset: number }> };
+const oneRuns = new WeakMap<object, Map<string, OneRun>>();
+function layoutOne(fk: { layout(text: string, features?: never): OneRun }, ch: string, vert: boolean): OneRun {
+  let m = oneRuns.get(fk);
+  if (!m) oneRuns.set(fk, (m = new Map()));
+  const key = vert ? `v${ch}` : ch;
+  let r = m.get(key);
+  if (!r) {
+    const run = fk.layout(ch, { kern: false, liga: false, ...(vert ? { vert: true } : {}) } as never);
+    m.set(key, (r = { glyphs: run.glyphs, positions: run.positions.map((p) => ({ xAdvance: p.xAdvance, xOffset: p.xOffset, yOffset: p.yOffset })) }));
+  }
+  return r;
+}
+
+/** 置いた字形の輪郭 (outlineText の字の座標: 原点は基線の始点、y は下向き)。skew は、斜体を作るときの傾き */
+function glyphSegs(placed: ReadonlyArray<{ glyph: unknown; ox: number; oy: number; k: number; skew: number }>): Seg[] {
+  const segs: Seg[] = [];
+  for (const { glyph, ox, oy, k, skew } of placed) {
+    // 傾けるときは、基線からの高さに比例して右へずらす (y は下向きなので、上の点ほど y が負)
+    const P = (px: number, py: number) => [ox + px * k + (py * k - oy) * skew, oy - py * k] as const;
+    let cx = 0;
+    let cy = 0;
+    for (const c of (glyph as { path: { commands: Array<{ command: string; args: number[] }> } }).path.commands) {
+      const a = c.args;
+      if (c.command === 'moveTo' || c.command === 'lineTo') {
+        const [px, py] = P(a[0], a[1]);
+        segs.push({ op: c.command === 'moveTo' ? 'M' : 'L', x: px, y: py });
+        [cx, cy] = [a[0], a[1]];
+      } else if (c.command === 'quadraticCurveTo') {
+        // 2 次ベジェを 3 次に
+        const [qx, qy, ex, ey] = a;
+        const [x1, y1] = P(cx + ((qx - cx) * 2) / 3, cy + ((qy - cy) * 2) / 3);
+        const [x2, y2] = P(ex + ((qx - ex) * 2) / 3, ey + ((qy - ey) * 2) / 3);
+        const [x3, y3] = P(ex, ey);
+        segs.push({ op: 'C', x1, y1, x2, y2, x: x3, y: y3 });
+        [cx, cy] = [ex, ey];
+      } else if (c.command === 'bezierCurveTo') {
+        const [x1, y1] = P(a[0], a[1]);
+        const [x2, y2] = P(a[2], a[3]);
+        const [x3, y3] = P(a[4], a[5]);
+        segs.push({ op: 'C', x1, y1, x2, y2, x: x3, y: y3 });
+        [cx, cy] = [a[4], a[5]];
+      } else if (c.command === 'closePath') segs.push({ op: 'Z' });
+    }
+  }
+  return segs;
+}
+
+/**
+ * フォームの欄 (axf:form-field) を、PDF の AcroForm の欄にする (pdfForm.ts)。
  * 欄の背景・枠は Kumiori が描くので、欄自身は透明・枠なし。表示の書体は、欧文だけなら Helvetica、それ以外は埋め込み済みの書体
  */
 /**
@@ -4547,28 +4786,25 @@ export function outlineText(
 async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont: (text: string) => PdfFont | undefined, submitAllowed: (url: string) => boolean = () => true, warn: (d: Diagnostic) => void = (d) => console.warn(d.message), tagger?: PdfTagger, embedded = false) {
   const all = painters.flatMap((p, k) => p.marks.filter((m) => m.form).map((m) => ({ ...m, page: k })));
   if (!all.length) return;
-  const form = pdf.getForm();
+  const form = PdfForm.of(pdf);
   const pages = pdf.getPages();
-  const helv = rejoin(thisCall(), await pdf.embedFont(StandardFonts.Helvetica));
-  let dingbats: PDFFont | undefined;
+  const helv = form.embedStandardFont('Helvetica');
+  let dingbats: FormFont | undefined;
   const latin = (t: string) => /^[\x20-\x7e]*$/.test(t);
   const used = new Set<string>();
-  /** unique が最後に付けた欄の名前 */
-  let lastUnique = '';
   const unique = (name: string) => {
     let n = name;
     for (let k = 2; used.has(n); k++) n = `${name}_${k}`;
     used.add(n);
-    lastUnique = n;
     return n;
   };
-  const radios = new Map<string, ReturnType<typeof form.createRadioGroup>>();
+  const radios = new Map<string, RadioGroup>();
   for (const m of all) {
     const f = m.form!;
     const [x1, y1, x2, y2] = m.rect;
     const page = pages[m.page];
     const text = f.kind === 'button' ? (f.caption ?? '') : f.kind === 'text' ? (f.value ?? '') : (f.options ?? []).map((o) => o.label).join('');
-    const font = latin(text) && !embedded ? helv : (textFont(text)?.forPdfLib() ?? helv);
+    const font: FormFont = latin(text) && !embedded ? helv : (textFont(text) ?? helv);
     const tc = parseColor(f.color ?? '#000000');
     const opts = {
       x: x1,
@@ -4582,9 +4818,11 @@ async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont:
       textColor: tc.mode === 'rgb' ? rgb(tc.r, tc.g, tc.b) : tc.gray ? grayscale(1 - tc.k) : cmyk(tc.c, tc.m, tc.y, tc.k),
       font,
     };
+    /** 作った欄 (タグ付き PDF の構造に入れる。radio は組) */
+    let created: { acroField: { dict: PDFDict } } | undefined;
     try {
       if (f.kind === 'text') {
-        const t = form.createTextField(unique(f.name));
+        const t = (created = form.createTextField(unique(f.name)));
         if (f.multiline) t.enableMultiline();
         if (f.password) t.enablePassword();
         if (f.maxLength) t.setMaxLength(f.maxLength);
@@ -4596,26 +4834,27 @@ async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont:
         t.updateAppearances(font);
         if (f.fontSize === 'auto') autoFontSize(t.acroField);
       } else if (f.kind === 'checkbox') {
-        const c = form.createCheckBox(unique(f.name));
+        const c = (created = form.createCheckBox(unique(f.name)));
         c.addToPage(page, opts);
         if (f.checked) c.check();
-        if (!embedded) dingbats ??= rejoin(thisCall(), await pdf.embedFont(StandardFonts.ZapfDingbats));
+        if (!embedded) dingbats ??= form.embedStandardFont('ZapfDingbats');
         for (const w of c.acroField.getWidgets()) checkAppearance(pdf, w, f, dingbats, opts.textColor);
       } else if (f.kind === 'radio') {
         // 同じ名前の radio は 1 つの組
         let g = radios.get(f.name);
         if (!g) radios.set(f.name, (g = form.createRadioGroup(unique(f.name))));
+        created = g;
         const value = f.value ?? `option${g.getOptions().length + 1}`;
         g.addOptionToPage(value, page, opts);
         if (f.checked) g.select(value);
-        if (!embedded) dingbats ??= rejoin(thisCall(), await pdf.embedFont(StandardFonts.ZapfDingbats));
+        if (!embedded) dingbats ??= form.embedStandardFont('ZapfDingbats');
         const ws = g.acroField.getWidgets();
         checkAppearance(pdf, ws[ws.length - 1], f, dingbats, opts.textColor);
       } else if (f.kind === 'listbox' || f.kind === 'combobox') {
         const labels = (f.options ?? []).map((o) => o.label);
         const sel = (f.options ?? []).filter((o) => o.selected).map((o) => o.label);
         if (f.kind === 'listbox') {
-          const l = form.createOptionList(unique(f.name));
+          const l = (created = form.createOptionList(unique(f.name)));
           l.addOptions(labels);
           if (f.multiple) l.enableMultiselect();
           if (sel.length) l.select(f.multiple ? sel : sel[0]);
@@ -4625,7 +4864,7 @@ async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont:
           if (f.fontSize === 'auto') autoFontSize(l.acroField);
           exportValues(l.acroField.dict, f);
         } else {
-          const d = form.createDropdown(unique(f.name));
+          const d = (created = form.createDropdown(unique(f.name)));
           d.addOptions(labels);
           if (f.editable) d.enableEditing();
           d.select(sel[0] ?? labels[0] ?? '');
@@ -4636,9 +4875,9 @@ async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont:
           exportValues(d.acroField.dict, f);
         }
       } else {
-        const b = form.createButton(unique(f.name));
+        const b = (created = form.createButton(unique(f.name)));
         b.addToPage(f.caption ?? '', page, opts);
-        // pdf-lib はボタンに灰色の背景を付けるので外す (背景は Kumiori がページに描く)
+        // ボタンの注釈の既定の見た目 (pdf-lib と同じ) は灰色の背景を付けるので外す (背景は Kumiori がページに描く)
         for (const w of b.acroField.getWidgets()) w.getAppearanceCharacteristics()?.dict.delete(PDFName.of('BG'));
         if (typeof f.fontSize === 'number') b.setFontSize(f.fontSize);
         b.updateAppearances(font);
@@ -4652,10 +4891,10 @@ async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont:
               : undefined;
         if (action) for (const w of b.acroField.getWidgets()) w.dict.set(PDFName.of('A'), pdf.context.obj(action));
         for (const w of b.acroField.getWidgets()) buttonStates(pdf, w.dict);
-        // 保存のときに pdf-lib が見た目を作り直して R・D を消さないように、作り直し済みの印を付ける
+        // 書き出しの前に見た目を作り直して R・D を消さないように、作り直し済みの印を付ける
         form.markFieldAsClean(b.ref);
       }
-      if (tagger) tagFormField(pdf, page, form.getField(f.kind === 'radio' ? radios.get(f.name)!.getName() : lastUnique).acroField.dict, m, tagger, f);
+      if (tagger && created) tagFormField(pdf, page, created.acroField.dict, m, tagger, f);
     } catch (e) {
       // 欄を作れない (書体に字が無いなど) ときは、見た目 (Kumiori が描いた枠) だけ残す
       warn(diag('pdf/form-field-failed', msg(`PDF: フォームフィールド「${f.name}」を作れません (${errorText(e)})。枠の見た目だけを残します`, `PDF: cannot create the form field "${f.name}" (${errorText(e)}); only its drawn frame is kept`), { field: f.name }));
@@ -4693,7 +4932,7 @@ function buttonStates(pdf: PDFDocument, widget: PDFDict) {
   if (!(ap instanceof PDFDict)) return;
   const nRef = ap.get(PDFName.of('N'));
   const n = nRef instanceof PDFRef ? ctx.lookup(nRef) : undefined;
-  const bbox = n && 'dict' in (n as object) ? ((n as unknown as { dict: PDFDict }).dict.lookup(PDFName.of("BBox")) as import("pdf-lib").PDFArray | undefined) : undefined;
+  const bbox = n && 'dict' in (n as object) ? ((n as unknown as { dict: PDFDict }).dict.lookup(PDFName.of("BBox")) as PDFArray | undefined) : undefined;
   if (!(nRef instanceof PDFRef) || !bbox) return;
   const [x0, y0, x1, y1] = bbox.asArray().map((v) => (v instanceof PDFNumber ? v.asNumber() : 0));
   const N = (v: number) => PDFNumber.of(v);
@@ -4721,7 +4960,7 @@ function buttonStates(pdf: PDFDocument, widget: PDFDict) {
 
 /**
  * 欄の文字の大きさを自動にする: DA の Tf の大きさを 0 にする (ISO 32000-2 §12.7.4.3: 0 は自動の大きさ)。
- * 見た目 (AP) は pdf-lib が欄に収まる大きさで作ったものを使う
+ * 見た目 (AP) は、欄を作ったときに欄に収まる大きさで作ったもの (pdfForm.ts) を使う
  */
 function autoFontSize(field: { dict: PDFDict; getWidgets(): Array<{ dict: PDFDict }> }) {
   for (const d of [field.dict, ...field.getWidgets().map((w) => w.dict)]) {
@@ -4731,7 +4970,7 @@ function autoFontSize(field: { dict: PDFDict; getWidgets(): Array<{ dict: PDFDic
   }
 }
 
-/** チェックの形 (axf:field-checked-style) と、ZapfDingbats のその字 (pdf-lib の ZapfDingbats の符号化で Unicode から引く) */
+/** チェックの形 (axf:field-checked-style) と、ZapfDingbats のその字 (ZapfDingbats の符号化で Unicode から引く。standardFontWidths.ts) */
 const CHECK_CHARS: Record<NonNullable<FormField['checkStyle']>, string> = { checkmark: '\u2714', circle: '\u25cf', square: '\u25a0', cross: '\u2716', star: '\u2605' };
 
 /**
@@ -4739,7 +4978,7 @@ const CHECK_CHARS: Record<NonNullable<FormField['checkStyle']>, string> = { chec
  * オンは ZapfDingbats のチェックの字を欄の中央に描き、オフは何も描かない (枠と背景は Kumiori がページに描く)。
  * MK の CA (§12.5.6.19 Table 192) にもその字を書き、背景・罫線の色 (BG・BC) は消す
  */
-function checkAppearance(pdf: PDFDocument, w: PDFWidgetAnnotation, f: FormField, font: PDFFont | undefined, color: Color) {
+function checkAppearance(pdf: PDFDocument, w: Widget, f: FormField, font: FormFont | undefined, color: Color) {
   const ctx = pdf.context;
   const { width, height } = w.getRectangle();
   const ch = CHECK_CHARS[f.checkStyle ?? 'checkmark'];
@@ -4772,7 +5011,7 @@ function checkAppearance(pdf: PDFDocument, w: PDFWidgetAnnotation, f: FormField,
  * チェックボックス・ラジオボタンの印を、書体を使わずに図形で描く見た目 (PDF/UA-1。埋め込まない書体 (ZapfDingbats) は使えない。
  * ISO 14289-1 §7.21.4.1)。印の形 (checkStyle) は、欄の 8 割の正方形に描く。ch は、ビューアが見た目を作り直すときの印の字 (MK の CA)
  */
-function checkVectorAppearance(pdf: PDFDocument, w: PDFWidgetAnnotation, f: FormField, color: Color, ch: string) {
+function checkVectorAppearance(pdf: PDFDocument, w: Widget, f: FormField, color: Color, ch: string) {
   const ctx = pdf.context;
   const { width, height } = w.getRectangle();
   const d = Math.min(width, height) * 0.8;
@@ -4821,7 +5060,7 @@ function checkVectorAppearance(pdf: PDFDocument, w: PDFWidgetAnnotation, f: Form
 
 /**
  * リストボックス・コンボボックスの選択肢を、送る値と表示する文字の組 [送る値, 表示] にする (ISO 32000-2 §12.7.5.4 の Opt)。
- * 選んだ値 (V) と選んだ番号 (I) も送る値で書く。見た目は pdf-lib が表示の文字で作ったものを使う
+ * 選んだ値 (V) と選んだ番号 (I) も送る値で書く。見た目は、欄を作ったときに表示の文字で作ったもの (pdfForm.ts) を使う
  */
 function exportValues(dict: PDFDict, f: FormField) {
   const opts = f.options ?? [];

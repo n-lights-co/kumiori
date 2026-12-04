@@ -21,7 +21,9 @@
  * 埋め込むのは書き出しの前 (flushPdf。pdf-lib の flush の、フォントを埋め込む所と同じ時)。埋め込んだ後に新しい字を符号にしたら、
  * 次の flushPdf で、辞書を作り直す (pdf-lib と同じ)。
  */
-import { PDFDocument, PDFFont, PDFHexString, PDFRef, PDFString, type PDFContext } from 'pdf-lib';
+import { type PDFContext, PDFHexString, PDFRef, PDFString } from './pdfObjects';
+import { PDFDocument } from './pdfDocument';
+import { embedStandardFonts } from './pdfForm';
 import * as fontkit from 'fontkit';
 import type { FontManager } from './fontManager';
 import { cffGidToCid, cffTable, subsetCff } from './cff';
@@ -125,7 +127,6 @@ export class PdfFont {
   private modified = true;
   private readonly textCache = new Map<string, PDFHexString>();
   private readonly glyphCache = new Map<string, PDFHexString>();
-  private formView: PDFFont | undefined;
 
   constructor(private readonly pdf: PDFDocument, bytes: Uint8Array, opts: PdfFontOptions = {}) {
     this.fk = fontkit.create(bytes) as unknown as FkFont;
@@ -238,29 +239,6 @@ export class PdfFont {
   sizeAtHeight(height: number): number {
     const { ascent, descent, bbox } = this.fk;
     return (1000 * height) / ((ascent || bbox.maxY) * this.scale - (descent || bbox.minY) * this.scale);
-  }
-
-  /**
-   * pdf-lib のフォームの欄 (updateAppearances など) に渡す形 (pdf-lib の PDFFont として見えるもの)。
-   * 欄の見た目は、このフォントで符号にし、幅と高さを測る (埋め込みは flushPdf がする)
-   */
-  forPdfLib(): PDFFont {
-    if (!this.formView) {
-      const view = Object.create(PDFFont.prototype) as PDFFont & Record<string, unknown>;
-      Object.assign(view, {
-        ref: this.ref,
-        doc: this.pdf,
-        name: this.name,
-        modified: false,
-        encodeText: (t: string) => this.encodeText(t),
-        widthOfTextAtSize: (t: string, s: number) => this.widthOfTextAtSize(t, s),
-        heightAtSize: (s: number, o?: { descender?: boolean }) => this.heightAtSize(s, o),
-        sizeAtHeight: (h: number) => this.sizeAtHeight(h),
-        embed: async () => {},
-      });
-      this.formView = view;
-    }
-    return this.formView;
   }
 
   /** CID 方式の CFF の GID → CID (CID 方式でなければ null) */
@@ -377,11 +355,12 @@ export class PdfFont {
 }
 
 /**
- * 書き出しの前に、ドキュメントのフォントを埋め込み、pdf-lib の flush (フォームの欄の標準のフォント・添付のファイルなど) を呼ぶ
+ * 書き出しの前に、ドキュメントのフォントと、フォームの欄の標準のフォント (Helvetica・ZapfDingbats。pdfForm.ts) の辞書を書く
+ * (前の pdf-lib の flush と同じ時)
  */
 export async function flushPdf(pdf: PDFDocument): Promise<void> {
   rejoin(thisCall(), await embedPdfFonts(pdf));
-  rejoin(thisCall(), await pdf.flush());
+  embedStandardFonts(pdf);
 }
 
 /** ドキュメントのフォントのうち、前に埋め込んだ後に新しい字を符号にしたもの (と、まだ埋め込んでいないもの) を埋め込む (作った順) */

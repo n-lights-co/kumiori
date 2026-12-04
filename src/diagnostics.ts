@@ -309,7 +309,8 @@ export type ErrorCode =
   | 'pdfx/flatten-failed'
   | 'pdfa/not-conforming'
   | 'internal/patch-mismatch'
-  | 'internal/page-sealed';
+  | 'internal/page-sealed'
+  | 'internal/pdf-object-type';
 
 /** 誤りの分け (投げる型。errors.ts) */
 export type ErrorKind = 'option' | 'state' | 'input' | 'limit' | 'font' | 'pdf' | 'internal';
@@ -342,6 +343,7 @@ const ERROR_TABLE: Record<ErrorCode, ErrorKind> = {
   'pdfa/not-conforming': 'pdf',
   'internal/patch-mismatch': 'internal',
   'internal/page-sealed': 'internal',
+  'internal/pdf-object-type': 'internal',
 };
 
 /** 診断の名前の一覧 (説明書との照らし合わせ用) */

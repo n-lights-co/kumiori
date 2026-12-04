@@ -15,13 +15,13 @@ logical tree (Input)
         ▼
 physical tree (Area Tree)
         ├─▶ Canvas (preview)
-        ├─▶ PDF (pdf-lib + fontkit)
+        ├─▶ PDF (own PDF writer + fontkit)
         └─▶ SVG · PNG
 ```
 
 1. HTML+CSS is read with Kumiori's own CSS cascade (no browser needed) and XSL-FO by importing its attributes; both become a **logical tree**. The logical tree can be saved as JSON (web app).
 2. Following the XSL-FO **Area Model**, every box is computed in pt and a **physical tree (Area Tree)** is assembled.
-3. The Area Tree is drawn to Canvas and **PDF (pdf-lib + fontkit)** (SVG and PNG are made from the same Area Tree).
+3. The Area Tree is drawn to Canvas and **PDF (own PDF writer + fontkit)** (SVG and PNG are made from the same Area Tree).
 
 The rules for units and coordinates are in "Units and coordinates" in [`docs/en/library.md`](library.md), and the JSON of the Area Tree is in [`docs/en/area-tree.md`](area-tree.md).
 
@@ -72,14 +72,15 @@ Paint-only `transform` and `opacity` are attached to areas; layout does not see 
 
 The paint order of the Area Tree is decided in one place, `src/paint.ts`. Differences between outputs stay inside the implementations of the `Painter` interface (Canvas, SVG, PNG, PDF).
 `renderPage` (Canvas) is asynchronous: before drawing, it decodes the page's images into `ImageCache`, then draws the page in one go (figure 9). PNG is rasterized by Kumiori itself without Canvas, so it also works in Node. SVG images inside documents are turned into shapes by `src/svg.ts` for every output.
-Modules used only for PDF also include font embedding (`src/pdfFont.ts`; it writes Type 0 fonts, font subsets and ToUnicode directly; pdf-lib's font embedding is not used), PNG and JPEG embedding (`src/imageEmbed.ts`; pdf-lib's image embedding is not used) and encryption (`src/pdfEncrypt.ts`, `PdfOptions.encrypt`).
+Modules used only for PDF also include font embedding (`src/pdfFont.ts`; it writes Type 0 fonts, font subsets and ToUnicode directly; pdf-lib's font embedding is not used), PNG and JPEG embedding (`src/imageEmbed.ts`; pdf-lib's image embedding is not used), form fields (`src/pdfForm.ts`; it writes the AcroForm, the field dictionaries, the appearance streams and the glyph width tables of Helvetica and ZapfDingbats directly; pdf-lib's forms are not used) and encryption (`src/pdfEncrypt.ts`, `PdfOptions.encrypt`).
+The PDF object model and drawing operators (`src/pdfObjects.ts`, `src/pdfOperators.ts`), the document and pages (`src/pdfDocument.ts`) and the writer (`src/pdfWriter.ts`, `src/pdfFileParts.ts`) are also our own, so writing a PDF does not use pdf-lib. pdf-lib is used only where PDFs are read (placing a PDF as an image (`src/pdfImage.ts`, `src/pdfStreamGuard.ts`) and checking PDF/X and PDF/A (`src/pdfxVerify.ts`, `src/pdfaVerify.ts`)); `src/pdfImport.ts` copies the objects read into our own types.
 
 ### 7. Three ways to make a PDF
 
 ![Three ways to make a PDF, and what each keeps in memory](images/architecture/07-pdf-modes.svg)
 
 `toPdf` on a `typeset` result writes the PDF while holding the whole Area Tree. When only the PDF is needed (`typesetToPdf`, `typesetToPdfStream`), each page is turned into areas and drawn as soon as layout settles it, and the intermediate layout tree of a drawn page is released. The whole Area Tree is never held. `typesetToPdfStream` also streams finished parts to the output.
-Images are prepared before layout and embedded just before the page that uses them is drawn. From the first page with an image that could not be prepared before layout, or with color font glyph images, the remaining pages are drawn one by one after layout finishes. PDF/X, PDF/A and documents that use OS fonts are drawn after layout finishes.
+Images are prepared before layout and embedded just before the page that uses them is drawn. In documents with forward page-number references, from the second relayout pass on, the pages up to where the values read and their targets are settled are drawn. From the first page with an image that could not be prepared before layout (one whose content depends on the placed size), or with color font glyph images, the remaining pages are drawn one by one after layout finishes. PDF/X, PDF/A and documents that use OS fonts are drawn after layout finishes.
 With `lowMemory`, layout runs through `layoutLowMemory()`: pages of earlier passes are not reused, and the intermediate trees of finished page-sequences are released (layout does more work).
 
 ### 8. Fonts
@@ -129,7 +130,7 @@ How to use the comparison tools is in [`docs/en/development.md`](development.md)
 | `src/layoutEngine.ts` | Blocks, pagination, tables, absolute positioning; logical → physical (Area Tree) conversion |
 | `src/footnotes.ts`, `src/tableBorders.ts`, `src/lineBreak.ts`, `src/bidi.ts`, `src/hyphenation.ts`, `src/counterStyle.ts` | Footnotes, collapsing of table borders, line break opportunities (UAX #14), bidirectional text (UAX #9), hyphenation, CSS counter-style |
 | `src/paint.ts` | Area Tree traversal + trim mark geometry (shared by Canvas and PDF) |
-| `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfFont.ts`, `src/pdfLibPatches.ts`, `src/matrix.ts` | Canvas / PDF renderers, font embedding in PDF, replacements of pdf-lib internals (gathered in one place), matrices and Seg |
+| `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfFont.ts`, `src/pdfForm.ts`, `src/pdfObjects.ts`, `src/pdfDocument.ts`, `src/pdfOperators.ts`, `src/pdfWriter.ts`, `src/matrix.ts` | Canvas / PDF renderers, font embedding in PDF, PDF form fields, the PDF object model, document and pages, drawing operators and writer, matrices and Seg |
 | `src/sampleData.ts`, `src/main.ts`, `index.html` | The ultimate sample and the preview UI |
 | `src/htmlImport.ts`, `src/htmlPaged.ts`, `src/htmlPrepare.ts`, `src/htmlFrame.ts` | HTML+CSS import (computed values → logical tree, CSS for paged typesetting, collecting the CSS, import in the web app (the own cascade by default, a browser iframe for comparison)) |
 | `src/cssCascade.ts`, `src/cssSelector.ts`, `src/cssText.ts` | CSS interpretation without a browser (cascade, computed values, selectors), CSS lexical helpers (separators, lengths, colors) |

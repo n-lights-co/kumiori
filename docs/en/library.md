@@ -131,7 +131,7 @@ The tables below list all the options. Their types and the finer rules are in th
 | `print` | Bleed and trim marks | `--print` |
 | `spotColors` | Alternate CMYK for spot colors | `--spot-colors` |
 | `links` | Which links that leave the document get an action in the PDF (below; links in page SVG output follow the same rules) | `--link-schemes`, `--link-launch`, `--link-relative` |
-| `deflate` | A compression function (zlib format), used for the streams of page contents, fonts and images. In Node, passing `zlib.deflateSync` speeds up PDF output. When omitted, image streams are compressed with Node's zlib in Node and with `CompressionStream` in browsers and Web Workers, and the other streams with pdf-lib's compression (pako) | |
+| `deflate` | A compression function (zlib format), used for the streams of page contents, fonts and images. In Node, passing `zlib.deflateSync` speeds up PDF output. When omitted, image streams are compressed with Node's zlib in Node and with `CompressionStream` in browsers and Web Workers, and the other streams with pako (JavaScript) | |
 
 `links` is `{ schemes?: string[]; launch?: boolean; relative?: 'file' | 'uri' }`.
 
@@ -381,16 +381,18 @@ if (used() > budget) typesetter.releaseCaches();
 - `pdfOptions` has the type `TypesetPdfOptions`: `PdfOptions` of `toPdf` plus `lowMemory`. With `lowMemory: true`, it typesets with less memory (the same as the command's `--low-memory`).
 - It turns the pages into the layout result (Area Tree) one at a time, writes each to the PDF and releases it. It never holds the layout result of the whole document, so documents of thousands of pages use less memory.
   In exchange, the layout result of a page is built twice, once to collect the fonts and images used and once to draw it.
-- It draws the settled pages into the PDF while typesetting and releases the intermediate layout result of those pages
-  (a page is settled when the body and the static content up to that page do not refer to anything not yet typeset, such as forward page-number references in a table of contents or the total page count).
-  Images are prepared for the PDF before typesetting (expanding and compressing PNGs and so on) and put into the PDF just before the first page that uses them is drawn (since 0.8.0; before, documents with images or color fonts were not drawn while typesetting).
-  Documents with images whose contents depend on the size they are placed at (JPEG shrunk by `imageMaxDpi`, GIF, BMP, WebP and TIFF converted to PNG in the browser, SVG with filters computed as pixels, SVG with `systemLanguage`)
-  or with PDF images are drawn after typesetting ends. So are the pages from the first one with characters of bitmap color glyphs (CBDT, sbix and so on), since the glyphs used are not known until typesetting ends.
+- It draws the settled pages into the PDF while typesetting and releases the intermediate layout result of those pages.
+  In documents with forward page-number references such as a table of contents, from the second relayout pass on, a page is drawn as settled when every reference read by the body up to that page has the value of that pass and its target is also placed up to that page (since 0.9.0).
+  The pages from where the last page (`page-number-citation-last`), a physical page number, the total page count or an index list is read, and from a page whose static content reads the total page count, are drawn after typesetting ends.
+  Multi-column page-sequences and page-sequences with a last-page master are drawn when the page-sequence is typeset.
+  Images are prepared for the PDF before typesetting (expanding and compressing PNGs, reading and checking PDF images and so on; only the images the document refers to) and put into the PDF just before the first page that uses them is drawn.
+  Images whose contents depend on the size or the language of the place where they are placed (JPEG shrunk by `imageMaxDpi`, GIF, BMP, WebP and TIFF converted to PNG in the browser, SVG with filters computed as pixels, SVG with `systemLanguage`)
+  are made after looking at every placement in the document, so the pages from the first one that uses them are drawn after typesetting ends. So are the pages from the first one with characters of bitmap color glyphs (CBDT, sbix and so on), since the glyphs used are not known until typesetting ends.
   Text-heavy documents use less memory while they are typeset (for a 1,600-page text-only document, the peak live heap during typesetting went down from 525MB to 127MB and the RSS peak from 1,054MB to 564MB; `scripts/measure-memory.mjs`, Node 22). The layout result of a page drawn while typesetting is built only once.
-  The pages from the first one with a forward reference, and from the first page-sequence with columns, a last-page master or per-page footnote numbers, are drawn after typesetting ends.
-  Documents with an index, PDF/X, PDF/A, documents using the operating system's fonts (`systemFonts`), `maxPages`, low-memory typesetting (`lowMemory`), and a Typesetter that has cached the layout of the previous document with `typeset`
+  PDF/X, PDF/A, documents using the operating system's fonts (`systemFonts`), `maxPages`, low-memory typesetting (`lowMemory`), and a Typesetter that has cached the layout of the previous document with `typeset`
   (it reuses pages of the previous document) are not drawn while typesetting. The PDF is the same either way
-  (every way of writing puts the fonts and images into the PDF just before the first page that uses them; PDF/X, PDF/A and the documents above whose images are drawn after typesetting put them all in before drawing).
+  (every way of writing puts the fonts and images into the PDF just before the first page that uses them; PDF/X and PDF/A put them all in before drawing).
+- With `typesetToPdfStream`, when the output (a `WritableStream`, a function returning a Promise) makes the writer wait, it waits at every page-sequence and relayout pass boundary, and pauses drawing while typesetting when more than 4MB is waiting (typesetting cannot wait inside one page-sequence).
 - When making only a PDF, the contents of prepared images are released from the image store (contents passed through `files` and `resolveResource` are held without a copy, so the caller's copy remains).
 - `layoutMs` does not include the time to turn the pages into layout results (it is part of writing the PDF). When pages are drawn while typesetting, it includes the time to draw them.
 - The Node command also makes PDFs with it. The container from `createTypesetter()` also has `typesetter.typesetToPdf(text, options, pdfOptions)`.
@@ -686,6 +688,11 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
   is rejected without typesetting, with a `KumioriOptionError` (`option` is `limits.<name>`).
 - The default 300 of `nestingDepth` is the value of the largest kind (MathML, nested transforms). **The actual defaults are per kind**: 128 for HTML, 250 for XSL-FO and SVG,
   and 256 for the XML of draw.io diagrams (HTML cannot be nested 300 levels deep). A given value is combined with each default by taking the smaller, so lowering it affects every kind.
+  HTML lays out the elements deeper than the limit after their ancestor at the limit and issues the warning `limit/nesting-depth`. XSL-FO nested deeper than the limit is an error (`KumioriLimitError` with the code `limit/nesting-depth`).
+- Nesting up to the default limits can be typeset, written to PDF and rendered in any form (blocks, tables, lists, flex, grid, floats, inline boxes, XSL-FO tables and lists, SVG, MathML and so on)
+  with a **512KB call stack** (about half of the 984KB default of Node and Chrome). In an environment with a smaller stack, such as a browser worker, running out of the stack because of deep nesting
+  is reported as a `KumioriLimitError` (code `limit/nesting-depth`), not as a raw `RangeError`.
+  Lowering `nestingDepth` then lets the document be typeset (HTML flattens the elements deeper than the lowered depth).
   `cssNesting` works the same way: its default 64 is the value of the largest kind (nested rules, `@supports`, `calc()`); `@layer` names, math functions, selectors and `calc()` in SVG use 32.
 - Raising a limit does not change the limits by file size (the code density of each format, decompression ratios). Only a correspondingly large file can use a raised limit
   (raising `imagePixels` does not let a GIF of a few dozen bytes make a 100-megapixel image).
@@ -752,6 +759,7 @@ The limits (also printed by `kumiori --list-limits`). A default shown as "(see t
 | `svgPathSegments` | 5,000,000 | raise or lower | absolute limit on expanded SVG path segments (the limit by file size is unchanged) |
 | `svgCssMatches` | 500,000 | raise or lower | CSS matches inside an SVG |
 | `svgFilterWork` | 400,000,000 | raise or lower | work for computing SVG filters in pixels (one SVG) |
+| `svgFilterWorkTotal` | 4,000,000,000 | raise or lower | work for computing SVG filters in pixels (whole document: all SVGs in one call) (experimental) |
 | `svgLinksPerPage` | 5,000 | raise or lower | link annotations from SVG a elements on one page |
 | `pngPixels` | 40,000,000 | raise or lower | pixels in one PNG page |
 | `pngImageCachePixels` | (see text) | raise or lower | total pixels of the images kept when writing PNG (default: same as imagePixels) |
@@ -1199,6 +1207,7 @@ These may change incompatibly in a minor version even after 1.0. Such a change i
 | `SystemFontSource`, `SystemFontRequest`, `SystemFontMatch`, `SystemFontKind` | implementing your own finder for OS fonts (passing `createSystemFonts()` is stable) |
 | `RenderPageSvgOptions.pageHref` | where links to other pages go in page SVG (and how the links are written) |
 | `PdfOptions.spacingActualText` | whether to add the original text (ActualText) at widened gaps between characters ([PDF](#pdf-topdf)) |
+| `KumioriLimits.svgFilterWorkTotal` | the whole-document limit on the work for computing SVG filters in pixels ([Input limits](#input-limits-limits)) |
 | `AreaTree.structure`, `AreaStructure`, `StructNode`, `ArtifactKind` | the structure tree for tagged PDF |
 
 In the command, `--no-drawio`, `--drawio-stencils`, `--drawio-stencils-url`, `--fetch-drawio-stencils`, `--plugin`, `--plugin-option`, `--spacing-actual-text` and `--no-spacing-actual-text` are experimental.

@@ -617,6 +617,8 @@ class SvgOut {
   }
   private openDepth = 0;
   private layerSeq = 0;
+  /** 書いた切り抜きの層 (clipPath の中身 → id) */
+  private layerIds = new Map<string, string>();
   /** 要素を出す。切り抜きか世界変換が前の要素と違えば、組 (g) を閉じて開き直す */
   /** uncounted: el のうち、SVG の長さの勘定に入れない字数 (画像の data: の中身。画素の合計の上限で縛ってある) */
   emit(el: string, uncounted = 0) {
@@ -650,13 +652,19 @@ class SvgOut {
         layers.push(`<path d="${d}" clip-rule="${l.evenodd || l.invert ? 'evenodd' : 'nonzero'}"${tr}/>`);
       }
       const xfOpen = xf ? `<g transform="matrix(${xf.map(fmt).join(' ')})">` : '';
-      // 切り抜きの層は、組を開き直すたびに全部を書く (矩形の多い領域・重ねた層は長い) ので、開く分も勘定に入れてから出す
-      if (!this.room(layers.reduce((n, body) => n + body.length + 70, 0) + xfOpen.length + el.length - uncounted)) return;
+      // 切り抜きの層は、同じ中身なら 1 度だけ clipPath に書き、組を開き直すときは、その id を参照する (前は、開き直すたびに全部を書いていた:
+      // 矩形の多い領域・重ねた層は長く、2 つの切り抜きを交互に使う絵で、書く量が描く数 × 切り抜きの大きさになった)。初めて書く層は、開く分も勘定に入れてから出す
+      const fresh = layers.filter((body) => !this.layerIds.has(body));
+      if (!this.room(fresh.reduce((n, body) => n + body.length + 40, 0) + layers.length * 30 + xfOpen.length + el.length - uncounted)) return;
       this.openClipKey = clipKey;
       this.openXfKey = xfKey;
       for (const body of layers) {
-        const id = `kmMfRgn${++this.layerSeq}`;
-        this.parts.push(`<clipPath id="${id}">${body}</clipPath><g clip-path="url(#${id})">`);
+        let id = this.layerIds.get(body);
+        if (id === undefined) {
+          this.layerIds.set(body, (id = `kmMfRgn${++this.layerSeq}`));
+          this.parts.push(`<clipPath id="${id}">${body}</clipPath>`);
+        }
+        this.parts.push(`<g clip-path="url(#${id})">`);
         this.openDepth++;
       }
       if (xf) {

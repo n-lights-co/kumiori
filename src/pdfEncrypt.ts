@@ -20,8 +20,7 @@
  *  - 乱数 (ファイルの暗号鍵・ソルト・初期ベクトル・文書の ID): crypto.getRandomValues (Node 22 とブラウザーの両方にある)
  * 暗号化した PDF は、初期ベクトルなどが乱数なので、同じ入力からも毎回違うバイト列になる。
  */
-import { PDFArray, PDFDict, PDFHexString, PDFName, PDFRawStream, PDFStream, PDFString } from 'pdf-lib';
-import type { PDFContext, PDFObject, PDFRef } from 'pdf-lib';
+import { PDFArray, type PDFContext, PDFDict, PDFHexString, PDFName, type PDFObject, PDFRawStream, type PDFRef, PDFStream, PDFString } from './pdfObjects';
 import { KumioriOptionError } from './errors';
 import { msg } from './messages';
 import { rejoin, thisCall } from './callContext';

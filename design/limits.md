@@ -180,7 +180,7 @@ draw.io の JavaScript の形 (`src/drawio/drawioJs/`) の 15 個と、画面 (`
 | canvasRenderer.ts | `SVG_RASTER_MAX_PIXELS` | 1,600 万画素 | 画面で画素にする SVG | 時間・大きさ | `canvasSvgPixels` | 可 | L | 黙って (解像度を下げる) |
 | canvasRenderer.ts | `SVG_RASTER_BUDGET` | 80 億 | 1 回の描画の手間 | 時間・大きさ | `canvasSvgWork` | 可 | L | `canvas/svg-not-drawn` |
 | canvasRenderer.ts | `SVG_IMAGE_PREPARE_MAX_PIXELS` | 400 万画素 | 画面の下ごしらえ | 時間・大きさ | — | — | L | 黙って |
-| svgFilterRaster.ts | `MAX_PIXELS`・`BUDGET`・`MAX_LIVE_PIXELS` | 400 万・4 億・2,400 万 | SVG の filter を画素で計算 | 時間・大きさ | `svgFilterWork` (BUDGET だけ) | 可 | — | 黙って / (画像) |
+| svgFilterRaster.ts | `MAX_PIXELS`・`BUDGET`・`MAX_LIVE_PIXELS` | 400 万・4 億・2,400 万 | SVG の filter を画素で計算 | 時間・大きさ | `svgFilterWork` (BUDGET だけ)・`svgFilterWorkTotal` (文書の全体) | 可 | — | 黙って / (画像) |
 | pdfFlatten.ts | `FLATTEN_MAX_PIXELS` | 3,600 万画素 | PDF/X で平らにする画像 | 時間・大きさ | `flattenPixels` | 可 | — | 黙って (解像度を下げる) |
 
 ### 1.7 draw.io
@@ -288,6 +288,7 @@ export interface KumioriLimits {
   svgPathSegments?: number;     // 既定 500 万
   svgCssMatches?: number;       // 既定 50 万
   svgFilterWork?: number;       // 既定 4 億
+  svgFilterWorkTotal?: number;  // 既定 40 億 (文書の全体。0.9.0 で足した。実験的)
   svgLinksPerPage?: number;     // 既定 5,000
   // 描く
   pngPixels?: number;           // 既定 4,000 万

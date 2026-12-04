@@ -15,7 +15,8 @@
  * 許諾 (W3C Software and Document license - 2015 version) の本文は THIRD_PARTY_NOTICES.md の 12 節
  */
 import { stopSpan } from './gradientStops';
-import { limits } from './limits';
+import { limits, noteLimitReached } from './limits';
+import { currentCall } from './callContext';
 import { apply, invert, mul, type Matrix, type Seg } from './matrix';
 import { strokeOutline } from './strokeOutline';
 import { decodePng } from './colorGlyphCanvas';
@@ -23,6 +24,11 @@ import { decodeJpeg } from './jpeg';
 import { parseColor } from './color';
 import { defaultSubregion, subregionAttrs, subregionRefs } from './svgFilterSubregion';
 import type { FilterRasterRequest, FilterRasterResult, SvgClip, SvgGradient, SvgShape, SvgBlend } from './svg';
+
+/** 図形の形 (svg.ts の shapeSegs と同じ。輪郭を後で作る字 (SvgShape.text の outline) は、ここで作る。svg.ts を読み込まないために、ここにも置く) */
+function shapeSegs(sh: SvgShape): Seg[] {
+  return sh.text?.outline ? sh.text.outline() : sh.segs;
+}
 
 type Box = { x: number; y: number; w: number; h: number };
 /** 画素の並び (乗算済みの RGBA。0〜1)。linear は線形の RGB か */
@@ -64,6 +70,33 @@ type Meter = { used?: number; /** 予算の上限 (無ければ BUDGET) */ limit
 function charge(meter: Meter, n: number) {
   meter.used = (meter.used ?? 0) + n;
   if (!(meter.used <= (meter.limit ?? limits().svgFilterWork))) throw new OverBudget();
+  // 文書の全体の予算 (limits.svgFilterWorkTotal): 1 つの SVG の予算は、SVG の数だけ使えるので、呼び出しの全部の SVG の合計も縛る。
+  // 使い切った後の filter は、1 つの SVG の予算が尽きたときと同じに計算しない。当たったことは limit/reached で知らせる
+  // (上限を自分で決める塗り (meter.limit。透明の平らにする所・画面の描画) は、filter の計算でないので数えない)
+  const total = meter.limit === undefined ? documentMeter() : undefined;
+  if (total && n) {
+    total.used += n;
+    if (!(total.used <= limits().svgFilterWorkTotal)) {
+      noteLimitReached('svgFilterWorkTotal');
+      throw new OverBudget();
+    }
+  }
+}
+
+/** 呼び出しごとの、文書の全体の filter の計算量 (limits.svgFilterWorkTotal と比べる) */
+const documentMeters = new WeakMap<object, { used: number }>();
+function documentMeter(): { used: number } | undefined {
+  const call = currentCall();
+  if (!call) return undefined;
+  let m = documentMeters.get(call);
+  if (!m) documentMeters.set(call, (m = { used: 0 }));
+  return m;
+}
+
+/** 文書の全体の予算の残り (呼び出しの外なら無限) */
+function documentLeft(): number {
+  const total = documentMeter();
+  return total ? limits().svgFilterWorkTotal - total.used : Infinity;
 }
 
 const newImg = (w: number, h: number, linear = false): Img => ({ w, h, d: new Float32Array(w * h * 4), linear });
@@ -530,10 +563,10 @@ function paintShapes(shapes: SvgShape[], P: Painter, out: Img = newImg(P.w, P.h)
       P.cache?.set(key, c);
       return c;
     };
-    if (sh.fill !== undefined || sh.fillPaint || sh.fillPattern) paint(covOf(sh, () => coverage(flatten(sh.segs, P.m), sh.evenOdd, W, H, meter)), sh.fill, sh.fillPaint, sh.fillPattern, sh.fillOpacity);
+    if (sh.fill !== undefined || sh.fillPaint || sh.fillPattern) paint(covOf(sh, () => coverage(flatten(shapeSegs(sh), P.m), sh.evenOdd, W, H, meter)), sh.fill, sh.fillPaint, sh.fillPattern, sh.fillOpacity);
     if ((sh.stroke !== undefined || sh.strokePaint) && sh.strokeWidth > 0) {
       const cov = covOf(sh.segs, () => {
-        const outline = strokeOutline(sh.segs, [1, 0, 0, 1, 0, 0], sh.strokeWidth, sh.lineCap, sh.lineJoin, { array: sh.dash ?? [], offset: sh.dashOffset ?? 0 }, sh.miterLimit ?? 4);
+        const outline = strokeOutline(shapeSegs(sh), [1, 0, 0, 1, 0, 0], sh.strokeWidth, sh.lineCap, sh.lineJoin, { array: sh.dash ?? [], offset: sh.dashOffset ?? 0 }, sh.miterLimit ?? 4);
         return coverage(flatten(outline, P.m), false, W, H, meter);
       });
       paint(cov, sh.stroke, sh.strokePaint, undefined, sh.strokeOpacity);
@@ -965,11 +998,21 @@ function rasterFilter0(req: FilterRasterRequest): FilterRasterResult | null {
   // 同時に持つ画像 (名前を付けた結果、SourceGraphic、前の結果、計算の途中の写し) の画素の合計を MAX_LIVE_PIXELS に抑える
   // 予算の残りが、この filter を今の解像度で計算するのに足りなければ、足りるように解像度を下げる (前の filter で予算を使った SVG の、
   // 続く filter はぼやける。見積もり (perPixelCost) を外れて使い過ぎたときは、charge が止める)
-  const left = limits().svgFilterWork - (meter.used ?? 0);
+  const own = limits().svgFilterWork - (meter.used ?? 0);
+  const whole = documentLeft();
+  const left = Math.min(own, whole);
   const maxPixels = Math.min(MAX_PIXELS, MAX_LIVE_PIXELS / (maxLive + 4), left / (2 * perPixelCost(req)));
-  if (!(maxPixels >= 1)) return null;
+  // 文書の全体の予算 (svgFilterWorkTotal) の残りのために、計算しない・解像度を下げるときは、全体の上限に当たったことを知らせる
+  const byWhole = whole < own && maxPixels === whole / (2 * perPixelCost(req));
+  if (!(maxPixels >= 1)) {
+    if (byWhole) noteLimitReached('svgFilterWorkTotal');
+    return null;
+  }
   let res = req.pxPerUnit;
-  if (R.w * res * R.h * res > maxPixels) res = Math.sqrt(maxPixels / (R.w * R.h));
+  if (R.w * res * R.h * res > maxPixels) {
+    res = Math.sqrt(maxPixels / (R.w * R.h));
+    if (byWhole) noteLimitReached('svgFilterWorkTotal');
+  }
   const W = Math.max(1, Math.ceil(R.w * res));
   const H = Math.max(1, Math.ceil(R.h * res));
   // 片方の辺が 1 画素に満たない細長い領域 (幅 1e7・高さ 1e-7 など) は、切り上げで画素が上限を大きく超える

@@ -238,8 +238,10 @@ describe('WMF・EMF: 細工した入力 (IMG-02・IMG-04・IMG-05・IMG-13)', ()
     // 同じ中身の切り抜きに置き換えても、組は開き直さない (鍵は中身で比べる)。違う中身なら開き直す
     expect(count(emfToSvg(cat(emfHeader(), clip(2), pixel, clip(2), pixel))!, '<clipPath')).toBe(1);
     expect(count(emfToSvg(cat(emfHeader(), clip(2), pixel, clip(3), pixel))!, '<clipPath')).toBe(2);
-    // SAVEDC・RESTOREDC で同じ切り抜きに戻るときも同じ
-    expect(count(emfToSvg(cat(emfHeader(), clip(2), pixel, emr(33, []), clip(3), pixel, emr(34, [-1]), pixel))!, '<clipPath')).toBe(3);
+    // SAVEDC・RESTOREDC で前の切り抜きに戻るときは、組は開き直すが、同じ中身の切り抜きの層は書き直さずに、前の clipPath を参照する
+    const back = emfToSvg(cat(emfHeader(), clip(2), pixel, emr(33, []), clip(3), pixel, emr(34, [-1]), pixel))!;
+    expect(count(back, '<clipPath')).toBe(2);
+    expect(count(back, 'clip-path="url(#kmMfRgn1)"')).toBe(2);
     // 矩形 20,000 個の切り抜きの下で 20,000 個描く (直す前は、描く数 × 切り抜きの大きさの手間で、分の単位)
     const N = 20_000;
     const big = emfToSvg(cat(emfHeader(), clip(N), ...Array.from({ length: N }, () => pixel)))!;

@@ -214,7 +214,7 @@ Errors are thrown with the following types, all carrying `code` (table below). `
 | `input/zip-entry` | `KumioriInputError` | a zip entry cannot be read |
 | `input/not-epub` | `KumioriInputError` | not an EPUB, or its OPF cannot be read |
 | `area-tree/format` | `KumioriInputError` | the shape of an Area Tree (JSON) is wrong |
-| `limit/nesting-depth` | `KumioriLimitError` | XSL-FO elements are nested too deeply |
+| `limit/nesting-depth` | `KumioriLimitError` | XSL-FO elements are nested too deeply. The call stack ran out (the runtime stack is too small for deep nesting; nesting up to the default limits fits in a 512KB stack; lower `limits.nestingDepth`) |
 | `limit/entity-expansion` | `KumioriLimitError` | the expansion of XML internal entities is too large or too deep |
 | `limit/transform-nesting` | `KumioriLimitError` | rotated or transformed areas are nested too deeply |
 | `limit/zip-size` | `KumioriLimitError` | the uncompressed size of a zip exceeds the limit |
@@ -230,5 +230,6 @@ Errors are thrown with the following types, all carrying `code` (table below). `
 | `pdfx/not-conforming` | `KumioriPdfError` | the PDF does not meet PDF/X and cannot be written as PDF/X |
 | `pdfx/flatten-failed` | `KumioriPdfError` | transparency that cannot be flattened remains |
 | `pdfa/not-conforming` | `KumioriPdfError` | the PDF does not meet PDF/A and cannot be written as PDF/A |
-| `internal/patch-mismatch` | `KumioriError` | the version of pdf-lib or fontkit changed and a patch (`pdfLibPatches.ts`, `fontkitCffFlex.ts`) or the PDF writer derived from pdf-lib's writer (`pdfWriter.ts`) does not fit (an internal field of pdf-lib is missing, or the counted size differs from the written size) |
+| `internal/patch-mismatch` | `KumioriError` | the version of fontkit changed and a patch (`fontkitCffFlex.ts`, the font subset patch in `pdfFont.ts` and so on) does not fit (an internal field of fontkit is missing), or in the PDF writer (`pdfWriter.ts`) the counted size of an object differs from the written size |
 | `internal/page-sealed` | `KumioriError` | commands were added to a page already written (an internal error) |
+| `internal/pdf-object-type` | `KumioriError` | while writing a PDF, an object was not of the expected type (an internal error) |

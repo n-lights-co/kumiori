@@ -190,6 +190,95 @@ export function hideGlyphElements(text: string, keep: (name: string, n: string) 
 }
 
 /**
+ * 字形の要素 (書体の SVG の表の文書の、id が「glyphN」の要素) の範囲。字形の多い文書を、字形ごとに短い文書にして読むため (colorGlyphSvg.ts):
+ * 字形 N を描くときに、ほかの字形の要素 (描かない要素。hideGlyphElements) を、中身ごと取り除く。
+ * 取り除いても描く結果が同じと言えないときは undefined (呼ぶ側は、文書の全体を読む):
+ *  - 字形の要素が、ほかの字形の要素の中にある (入れ子)・コメント・CDATA・処理命令・文書型宣言がある・タグの読めない所がある
+ *  - style 要素がある (兄弟の結合子などで、取り除いた要素が選択子の合い方を変えうる)
+ *  - 字形の要素の外 (共有の部分) か、ある字形の要素の中から、ほかの字形の要素の中で定義した id を参照する (url(#…)・href="#…")。
+ *    その字形は、文書の全体で読む (refsOutside)
+ * ranges は、字形の番号 → 要素の [始め, 終わり) (文書の字の位置)。refsOutside は、ほかの字形の要素の中の id を参照する字形の番号
+ */
+export function glyphElementRanges(text: string): { ranges: Map<string, [number, number]>; refsOutside: Set<string>; sharedRefsOutside: boolean } | undefined {
+  if (/<!--|<!\[CDATA\[|<\?(?!xml\s)|<!DOCTYPE|<style[\s>/]/i.test(text)) return undefined;
+  const ranges = new Map<string, [number, number]>();
+  const stack: Array<{ name: string; glyph?: string; start: number }> = [];
+  let inGlyph: string | undefined;
+  for (let i = text.indexOf('<'); i >= 0; i = text.indexOf('<', i)) {
+    const j = text.indexOf('>', i);
+    if (j < 0) return undefined;
+    const tag = text.slice(i, j + 1);
+    if (tag.startsWith('<?')) {
+      i = j + 1;
+      continue;
+    }
+    if (tag.startsWith('</')) {
+      const name = /^<\/\s*([A-Za-z_][\w:.-]*)\s*>$/.exec(tag)?.[1];
+      const top = stack.pop();
+      if (!name || !top || top.name !== name) return undefined;
+      if (top.glyph !== undefined) {
+        ranges.set(top.glyph, [top.start, j + 1]);
+        inGlyph = undefined;
+      }
+      i = j + 1;
+      continue;
+    }
+    const m = /^<([A-Za-z_][\w:.-]*)((?:\s+[\w:.-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>$/.exec(tag);
+    if (!m) return undefined;
+    const glyph = /(?:^|\s)id\s*=\s*["']glyph(\d+)["']/.exec(m[2])?.[1];
+    if (glyph !== undefined) {
+      // 入れ子の字形の要素・同じ番号の字形の要素が 2 つは、読み分けない
+      if (inGlyph !== undefined || ranges.has(glyph) || m[1] === 'svg') return undefined;
+    }
+    if (m[3]) {
+      if (glyph !== undefined) ranges.set(glyph, [i, j + 1]);
+    } else {
+      stack.push({ name: m[1], ...(glyph !== undefined ? { glyph } : {}), start: i });
+      if (glyph !== undefined) inGlyph = glyph;
+    }
+    i = j + 1;
+  }
+  if (stack.length) return undefined;
+  // 字形の要素の中で定義した id と、参照 (url(#id)・href="#id"・xlink:href="#id")
+  const owner = (pos: number): string | undefined => {
+    for (const [n, [a, b]] of ranges) if (pos >= a && pos < b) return n;
+    return undefined;
+  };
+  const defined = new Map<string, string>();
+  for (const d of text.matchAll(/\sid\s*=\s*["']([^"']*)["']/g)) {
+    const n = owner(d.index);
+    if (n !== undefined) defined.set(d[1], n);
+  }
+  const refsOutside = new Set<string>();
+  let sharedRefsOutside = false;
+  for (const r of text.matchAll(/(?:url\(\s*["']?#([^"')\s]+)|href\s*=\s*["']#([^"']+))/g)) {
+    const target = defined.get(r[1] ?? r[2]);
+    if (target === undefined) continue;
+    const from = owner(r.index);
+    if (from === target) continue;
+    if (from === undefined) sharedRefsOutside = true;
+    else refsOutside.add(from);
+  }
+  return { ranges, refsOutside, sharedRefsOutside };
+}
+
+/**
+ * 字形 own を描くための短い文書: ほかの字形の要素 (glyphElementRanges の範囲) を中身ごと取り除いたもの。
+ * 取り除けない (own がほかの字形の中の id を参照する・共有の部分が参照する) ときは undefined
+ */
+export function glyphOnlyText(text: string, split: NonNullable<ReturnType<typeof glyphElementRanges>>, own: string): string | undefined {
+  if (split.sharedRefsOutside || split.refsOutside.has(own)) return undefined;
+  const cuts = [...split.ranges].filter(([n]) => n !== own).map(([, r]) => r).sort((a, b) => a[0] - b[0]);
+  let out = '';
+  let last = 0;
+  for (const [a, b] of cuts) {
+    out += text.slice(last, a);
+    last = b;
+  }
+  return out + text.slice(last);
+}
+
+/**
  * 最初の文書型宣言 (<!DOCTYPE …>。内部サブセット […] を含む) を取り除く。
  * 元: t.replace(/<!DOCTYPE[^>[]*(\[[\s\S]*?\])?\s*>/i, '')。
  * 元は、[^>[]* と \s* がどちらも空白を読むので、閉じない宣言の空白の並びで、分け方をすべて試し、2 乗の手間になる。

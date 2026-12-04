@@ -27,6 +27,11 @@ import { apply, type Matrix } from './matrix';
 import { decodeShapeImage, paintShapesToPixels } from './svgFilterRaster';
 import type { SvgClip, SvgShape } from './svg';
 
+/** 図形の形 (svg.ts の shapeSegs と同じ。輪郭を後で作る字 (SvgShape.text の outline) は、ここで作る。svg.ts を読み込まないために、ここにも置く) */
+function shapeSegs(sh: SvgShape): SvgShape['segs'] {
+  return sh.text?.outline ? sh.text.outline() : sh.segs;
+}
+
 /** ページの座標 (pt。y は下向き) の矩形 */
 export interface Box {
   x0: number;
@@ -244,7 +249,7 @@ export function shapesPoints(shapes: readonly SvgShape[]): number[] {
     const stroke = (sh.stroke !== undefined || !!sh.strokePaint) && sh.strokeWidth > 0;
     const e = stroke ? (sh.strokeWidth / 2) * Math.max(Math.SQRT2, sh.lineJoin === 0 ? (sh.miterLimit ?? 4) : 1) : 0;
     const put = (x: number, y: number) => (e ? out.push(x - e, y - e, x + e, y - e, x - e, y + e, x + e, y + e) : out.push(x, y));
-    for (const g of sh.segs) {
+    for (const g of shapeSegs(sh)) {
       if (g.op === 'Z') continue;
       if (g.op === 'C') {
         put(g.x1, g.y1);
@@ -273,7 +278,7 @@ export function shapeBox(sh: SvgShape): Box | undefined {
   } else {
     const fill = sh.fill !== undefined || !!sh.fillPaint || !!sh.fillPattern;
     const stroke = (sh.stroke !== undefined || !!sh.strokePaint) && sh.strokeWidth > 0;
-    const s = segsBox(sh.segs);
+    const s = segsBox(shapeSegs(sh));
     if (s && (fill || stroke)) {
       // 線の張り出し: 太さの半分に、尖ったつなぎ (miter) の上限と、角の端 (square) の √2 を見込む
       const e = stroke ? (sh.strokeWidth / 2) * Math.max(Math.SQRT2, sh.lineJoin === 0 ? (sh.miterLimit ?? 4) : 1) : 0;

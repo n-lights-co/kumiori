@@ -14,6 +14,8 @@ export interface FkGlyph {
   advanceWidth: number;
   bbox: { minX: number; minY: number; maxX: number; maxY: number };
   path: { commands: Array<{ command: string; args: number[] }> };
+  /** この字形に cmap で写る字の番号 (fontkit の Glyph.codePoints) */
+  codePoints?: number[];
 }
 
 /** fontkit の書体 (使うところだけ) */
