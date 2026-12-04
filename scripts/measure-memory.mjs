@@ -10,6 +10,7 @@
  *      html-spec・fo-spec … 対応仕様説明書の HTML と XSL-FO (scripts/profile-relayout.mjs と同じ読み方)
  *      css-print          … 『CSSページ組版入門』第 4 版 (.cache/samples/css-print/src。--style ah)
  *      text[:<節の数>]    … 文だけの文書 (作る。既定 6,000 節で 860 ページほど。11,200 節で 1,600 ページほど)
+ *      slice-text[:<節の数>] … text を背景のグラデーションの箱 (box-decoration-break: slice) で包んだ文書 (組みながら描画するときに、箱を組み終えるまで待つ形)
  *      images[:<枚数>]    … 画像の多い文書 (作る。圧縮の効かない 600×600 の PNG。既定 200 枚)
  *      svg-text[:<字の数>] … 1 つの SVG の text に和字を並べた文書 (作る。既定 96,000 字。SVG の字を PDF の文字で描く所の確かめ)
  *      math[:<桁の数>]    … 長い数の数式 (mn) の文書 (作る。既定 40,000 桁。数式の字を PDF の文字で描く所の確かめ)
@@ -225,6 +226,14 @@ async function loadDoc(name) {
     const para = 'これは、流し書きのメモリを測るための文だけの文書です。同じ文を繰り返して、段落の行を作ります。'.repeat(3);
     const body = Array.from({ length: n }, (_, i) => `<h2>節 ${i + 1}</h2><p>${para}</p>`).join('\n');
     return { text: `<!doctype html><html lang="ja"><head><title>文だけの文書</title></head><body>${body}</body></html>`, setup: {}, options: {} };
+  }
+  if (kind === 'slice-text') {
+    // text と同じ文書を、背景のグラデーションの箱 (box-decoration-break: slice の初期値) で包む。箱がページをまたぐので、組みながら
+    // 描画するときは、箱を組み終えるまでページを描画しない (断片をつないだ箱の大きさで描くため)。待つ形の山を測る
+    const n = size ? Number(size) : 6000;
+    const para = 'これは、流し書きのメモリを測るための文だけの文書です。同じ文を繰り返して、段落の行を作ります。'.repeat(3);
+    const body = Array.from({ length: n }, (_, i) => `<h2>節 ${i + 1}</h2><p>${para}</p>`).join('\n');
+    return { text: `<!doctype html><html lang="ja"><head><title>背景の箱で包んだ文だけの文書</title></head><body><div style="background: linear-gradient(#fff, #eef)">${body}</div></body></html>`, setup: {}, options: {} };
   }
   if (kind === 'svg-text') {
     // 1 つの SVG の text に和字を並べる (字は PDF の文字として描く。前は字ごとに輪郭の線分も作っていた)

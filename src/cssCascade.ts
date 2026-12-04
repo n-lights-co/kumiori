@@ -4588,6 +4588,17 @@ function computeKeyword(p: string, raw: string, parent: Computed | undefined, ct
         return (pv === 'start') !== rtl ? 'left' : 'right';
       }
       return lv;
+    case 'text-align-last':
+      // match-parent (text-align の一括指定で li の既定の text-align: match-parent から入るものも): text-align と同じく、親の計算値を継ぎ、
+      // 親の start・end は親の direction で left・right にする (Text 3 §6.1・§6.3)。根元の要素では初期値の auto
+      if (lv === 'match-parent') {
+        if (!parent) return 'auto';
+        const pv = parent.v.get('text-align-last') ?? 'auto';
+        if (pv !== 'start' && pv !== 'end') return pv;
+        const rtl = parent.v.get('direction') === 'rtl';
+        return (pv === 'start') !== rtl ? 'left' : 'right';
+      }
+      return lv;
     case 'display':
     case 'position':
     case 'float':

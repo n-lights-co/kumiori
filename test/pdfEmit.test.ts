@@ -132,6 +132,17 @@ const DOCS: Array<{ name: string; text: string; options: TypesetOptions; pdf?: R
       { name: '飾りの絶対配置の箱を持つ、本文の全体を包む main', text: `<!doctype html><html lang="ja"><body><main style="position: relative">${ps(80)}<div style="position: absolute; bottom: 0; left: 0">BOTTOM-ABS</div></main></body></html>` },
     ].map((d) => ({ ...d, options: { kind: 'html' as const }, expect: 'all' as const }));
   })(),
+  // ページをまたぐ box-decoration-break: slice の箱の、背景のグラデーション・画像と罫線の画像: 断片をつないだ箱の大きさが決まるまで (箱を閉じるまで)、
+  // 箱の始まったページから後ろを渡さない (閉じた後に渡す)
+  ...(() => {
+    const ps = (n: number) => Array.from({ length: n }, () => `<p>${para}</p>`).join('');
+    const html = (body: string) => `<!doctype html><html lang="ja"><body>${ps(3)}${body}${ps(8)}</body></html>`;
+    return [
+      { name: 'ページをまたぐ、背景のグラデーションの箱 (slice)', text: html(`<div style="background: linear-gradient(red, blue)">${ps(40)}</div>`), options: { kind: 'html' as const } },
+      { name: 'ページをまたぐ回り込みの横の、行で分かれた行内の要素の背景のグラデーション (slice)', text: html(`<div style="float: left; width: 30mm; height: 400mm"></div><p><span style="background: linear-gradient(to right, red, blue)">${para.repeat(12)}</span></p>`), options: { kind: 'html' as const } },
+      { name: 'ページをまたぐ、背景の画像と罫線の画像の箱 (slice)', text: html(`<div style="background: url(a.png) 0 0 / 100% 100%; border: 6px solid; border-image: linear-gradient(teal, orange) 6">${ps(40)}</div>`), options: { kind: 'html' as const, files: IMAGE_FILES } },
+    ].map((d) => ({ ...d, expect: 'all' as const }));
+  })(),
   { name: 'systemLanguage のある SVG の画像のある HTML (SVG を初めて使うページから後ろは、組み終えてから描く)', text: imageHtml('<img src="l.svg" style="width: 1cm"><p lang="en"><img src="l.svg" style="width: 1cm"></p>'), options: { kind: 'html', files: [...IMAGE_FILES, { name: 'l.svg', data: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><switch><rect systemLanguage="ja" width="10" height="10" fill="red"/><rect width="10" height="10" fill="blue"/></switch></svg>' }] }, expect: 'some' },
 ];
 

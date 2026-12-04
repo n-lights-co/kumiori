@@ -789,6 +789,12 @@ export interface BoxStyle {
    * (XSL の border-before-width.conditionality="retain" など。初期値 discard では切れ目で 0 にする §4.3.1)
    */
   edgeRetain?: { borderBefore?: boolean; paddingBefore?: boolean; borderAfter?: boolean; paddingAfter?: boolean };
+  /**
+   * ページ・段で分かれた断片の背景の画像・グラデーションと罫線の画像を、断片をつないだ 1 つの箱に描いて、断片ごとに切り分ける
+   * (CSS の box-decoration-break: slice。CSS Fragmentation 3 §5.4)。背景の画像か罫線の画像のある、HTML の箱だけに付ける
+   * (XSL-FO の領域は、断片ごとに背景を描く)
+   */
+  decorationSlice?: boolean;
   margin?: EdgesInput;
   padding?: EdgesInput;
   border?: BorderInput;

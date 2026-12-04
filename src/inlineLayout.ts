@@ -2806,6 +2806,11 @@ export function buildLineNode(
   L: number,
   /** 行で分かれた行内の要素の枠の、この行の断片の前と後の断片の長さ (frameSlices。box-decoration-break: slice の仮の箱) */
   slices?: Map<number, { before: number; after: number }>,
+  /**
+   * 行を 1 行ずつ置く経路 (回り込みの横の行) で、断片の長さが後で決まるとき: 行で分かれた枠 (slice で、背景の画像か罫線の画像のあるもの) の
+   * 仮の箱 (LNode.slice) を、前後の長さ 0 で作って渡す (呼ぶ側が、段落の行を置き終えてから長さを書く)
+   */
+  sliceSink?: (id: number, slice: NonNullable<LNode['slice']>) => void,
 ): LNode {
   const emTop = extraBefore + lm.leading / 2;
   const line = newNode('line', wm, {
@@ -2973,7 +2978,7 @@ export function buildLineNode(
     line.children.push(inline);
     k = e;
   }
-  drawInlineFrames(line, entries, lm, emTop, wm, !!pl.rtl, slices);
+  drawInlineFrames(line, entries, lm, emTop, wm, !!pl.rtl, slices, sliceSink);
   return line;
 }
 
@@ -3046,7 +3051,7 @@ export function frameSlices(pls: PositionedLine[]): Array<Map<number, { before: 
   return out;
 }
 
-function drawInlineFrames(line: LNode, entries: { a: Atom; off: number; w: number }[], lm: LineMetrics, emTop: number, wm: WritingMode, rtl: boolean, slices?: Map<number, { before: number; after: number }>) {
+function drawInlineFrames(line: LNode, entries: { a: Atom; off: number; w: number }[], lm: LineMetrics, emTop: number, wm: WritingMode, rtl: boolean, slices?: Map<number, { before: number; after: number }>, sliceSink?: (id: number, slice: NonNullable<LNode['slice']>) => void) {
   if (!entries.some((e) => e.a.frames?.length)) return;
   // この行に現れる枠ごとに、この行で枠に入っている atom (始端・終端の余白を含む) の範囲と、行の切れ目で切れた側を求める
   const spans = new Map<number, { frame: InlineFrame; cutStart: boolean; cutEnd: boolean; depth: number; first: boolean; lo: number; hi: number; atoms: Atom[] }>();
@@ -3101,6 +3106,13 @@ function drawInlineFrames(line: LNode, entries: { a: Atom; off: number; w: numbe
     if (sp.cutEnd) delete border[phys('ie')];
     // 枠は、中の字の大きさの箱 (em の箱) を囲む (行送りの高さでは囲まない)
     const ext = area ?? emExtent(sp.atoms, lm, emTop, wm);
+    // 行で分かれた枠 (slice): 断片をつないだ仮の箱に、背景の画像と罫線の画像を描いてから切り分ける (CSS Fragmentation 3 §5.4)
+    let slice: LNode['slice'];
+    if ((sp.cutStart || sp.cutEnd) && !f.clone && (f.bgImage || f.borderImage)) {
+      const known = slices?.get(f.id);
+      if (known) slice = { ...known, rtl, border: f.border };
+      else if (sliceSink) sliceSink(f.id, (slice = { before: 0, after: 0, rtl, border: f.border }));
+    }
     line.children.unshift(
       newNode('block', wm, {
         i: sp.lo,
@@ -3112,8 +3124,7 @@ function drawInlineFrames(line: LNode, entries: { a: Atom; off: number; w: numbe
         ...(f.bgClip ? { bgClip: f.bgClip } : {}),
         ...(f.bgImage ? { bgImage: f.bgImage } : {}),
         ...(f.borderImage ? { borderImage: f.borderImage } : {}),
-        // 行で分かれた枠 (slice): 断片をつないだ仮の箱に、背景の画像と罫線の画像を描いてから切り分ける (CSS Fragmentation 3 §5.4)
-        ...((sp.cutStart || sp.cutEnd) && !f.clone && slices?.get(f.id) && (f.bgImage || f.borderImage) ? { slice: { ...slices.get(f.id)!, rtl, border: f.border } } : {}),
+        ...(slice ? { slice } : {}),
         ...(f.textClip !== undefined ? { textClip: f.textClip } : {}),
         ...(f.radius ? { radius: f.radius } : {}),
         ...(f.fx ? { fx: f.fx } : {}),

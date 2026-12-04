@@ -53,9 +53,9 @@ export interface LNode {
   borderImage?: import('./types').BorderImage;
   /**
    * 断片をつないだ仮の箱 (Area.slice): 行の進む向きに、この断片の前 (before)・後 (after) の断片の長さ。rtl は、行が右から左へ進む。
-   * border は切れ目の無い箱の罫線 (物理の辺)
+   * border は切れ目の無い箱の罫線 (物理の辺)。axis が block なら、ページ・段で分かれたブロックの断片で、長さは block の向き
    */
-  slice?: { before: number; after: number; rtl: boolean; border: BorderStyle };
+  slice?: { before: number; after: number; rtl: boolean; border: BorderStyle; axis?: 'block' };
   /** 背景を字の形で切り抜く行内の要素の枠の番号 (Area.textClip) */
   textClip?: number;
   /** 背景の色を塗る範囲 (Area の backgroundClip) */
