@@ -77,3 +77,25 @@ interface CompatProfile {
 2. compat.ts の関数をプロファイルから返す形にし、api.ts・main.ts・htmlFrame.ts の呼び方を変える。根拠のコメントをプロファイルへ移す (読む所のコメントは、何をするかだけにする)。
 3. XSL-FO の `Importer.spec` を、プロファイルの `foImport.antenna` から決める (91 か所の読み方は変えない)。
 4. 確かめ: `npm test`・`compare:base` (270 文書と外の見本のバイトが同じ)・`perf:compare`・`npm run e2e` (画面が compat.ts を使うので)。
+
+## 6. 決定 (D-210。2026-12-02 利用者の答え)
+
+4 の 3 つとも推奨どおり:
+
+1. 節に押す印は、いまのまま節に押し、押す値をプロファイルの表から取る (layoutEngine.ts の読む所は変えない)。
+2. 切り替えの名前は、いまの名前 (語尾 `Ah`・`Wp`) を残す。
+3. 製品ごとに全部の欄を書いた表にする (重ねない)。
+
+1 で layoutEngine.ts を触らないので、束 T2 の終わりを待たずに実装した (layoutEngine.ts を触る所が出たら、その部分だけ T2 の後)。
+
+## 7. 作ったもの (束 I2)
+
+- `src/compatProfiles.ts`: `CompatProfile` と、8 つのプロファイルの表 `COMPAT_PROFILES`。欄は段ごと (`cascade`・`htmlImport`・`foAntenna`・`layout`・`pdf`・`widthMatchAh`)。
+  欄の一覧は型 (`Full<…>`) で決め、どのプロファイルも全部の欄を書く (使わない欄は `null`)。書き漏らしは型の誤りになる。
+  組む所に渡すときは `profileOptions` が `null`・`false` の欄を落とすので、渡る設定は表にまとめる前と同じ形 (オブジェクトの欄の並びも同じ)。
+  根拠のコメントは、compat.ts の定数の上にあったものを、表の欄へ移した。
+- `src/compat.ts`: `styleCascadeOptions`・`ahCascadeOptions`・`htmlImportCompatOptions`・`compatLayoutOptions`・`compatPdfOptions`・`isAntennaCompat` を、表の欄を返す形にした。
+  `AH_HTML_IMPORT_OPTIONS` などの定数は、表から作る (試験が読むので名前は残す)。フォントの幅の照合 (`widthMatchAh`) も表の欄にし、api.ts は `compatWidthMatch` で読む。
+  呼ぶ側 (api.ts・main.ts・htmlFrame.ts・xslfoImport.ts) の呼び方は変えていない。
+- `test/compatProfiles.test.ts`: どの切り替えもどれかのプロファイルで使う・どのプロファイルも同じ欄を全部書く・文書の種類に合わない欄は使わない・製品のあるプロファイルは根拠を書く・
+  compat.ts の関数が表の欄を返す。入れ替えの前の compat.ts と、全部のスタイル・文書の種類で返す値が同じことも確かめた (入れ替えのときだけの試し)。

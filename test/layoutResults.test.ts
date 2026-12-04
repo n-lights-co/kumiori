@@ -102,17 +102,18 @@ describe('親と直交する書字方向のブロック・表の break-before / 
     expect(cols).toHaveLength(2);
     expect(cols[1].x).toBeGreaterThan(cols[0].x + cols[0].width);
   });
-  it('keepTogether: ページの残りで分かれ、次のページなら 1 つに収まる縦書きのブロックは、次のページへ送る', () => {
-    // 20 字 (200pt) × 10 行の縦書きの段落。ページの残り (約 77pt) では行が短くなって本文の幅に収まらず、2 ページに分かれる
+  it('keepTogether: ページの残りで行の短くなる縦書きのブロックは、分かれずに (横へはみ出して) ページの残りに置く', () => {
+    // 20 字 (200pt) × 10 行の縦書きの段落。ページの残り (約 77pt) では行が短くなって本文の幅を超えるが、直交する箱は親の行の向き (箱の
+    // block の向き) には分けない (CSS Fragmentation 3 §2・CSS Writing Modes 3 §7.3)。箱の高さはページの残りに入るので、break-inside: avoid
+    // (keepTogether) でも次のページへ送らない (送るのは、箱がページの block の向きで分かれるとき)
     const v = (extra: object) => ({ type: 'block', writingMode: 'vertical-rl', textAlign: 'start', children: [Array.from({ length: 10 }, () => '縦'.repeat(20)).join('\n')], linefeedTreatment: 'preserve', ...extra });
     const fill = { type: 'block', textAlign: 'start', linefeedTreatment: 'preserve', children: [lines(10)] };
     const free = E.engine.layout(doc([fill, v({})] as never));
-    expect(free.sheets).toHaveLength(2);
-    expect(count(text(free, 0), '縦')).toBeGreaterThan(0);
+    expect(free.sheets).toHaveLength(1);
+    expect(count(text(free, 0), '縦')).toBe(200);
     const kept = E.engine.layout(doc([fill, v({ keepTogether: true })] as never));
-    expect(kept.sheets).toHaveLength(2);
-    expect(count(text(kept, 0), '縦')).toBe(0);
-    expect(count(text(kept, 1), '縦')).toBe(200);
+    expect(kept.sheets).toHaveLength(1);
+    expect(count(text(kept, 0), '縦')).toBe(200);
   });
 });
 

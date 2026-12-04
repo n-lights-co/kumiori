@@ -54,7 +54,7 @@ import { bound, checkAbort, currentCall, fetchSignal, pacing, pause, rejoin, rep
 export type { TypesetProgress } from './callContext';
 import { DEFAULT_LIMITS, isStackExhausted, limits, noteLimitReached, raisedLimits, resolveLimits, stackExhaustedError, type KumioriLimits, type LimitName, type Limits } from './limits';
 import { tooComplexTotal } from './htmlPaged';
-import { FO_COMPATS, HTML_STYLES, styleCascadeOptions, compatLayoutOptions, compatPdfOptions, htmlImportCompatOptions, isAhCompat, foFontFaceCss, loadFoHyphenators, type FoCompat } from './compat';
+import { FO_COMPATS, HTML_STYLES, styleCascadeOptions, compatLayoutOptions, compatPdfOptions, compatWidthMatch, htmlImportCompatOptions, isAhCompat, foFontFaceCss, loadFoHyphenators, type FoCompat } from './compat';
 import { FONT_SPECS, FontNameTable, GENERIC_FONT_KEYS, LATIN_ITALIC_SPECS, applyRegionalFonts, planRegionalFonts, regionalSpecsFor, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, faceFileWeights, hasMissingEmoji, hasMissingGlyphs, missingCharKinds, missingGlyphChars, setGenericFont, setupDefaultFonts, usedItalicWeights, type FontFile, type GenericFontKey } from './fontMapping';
 import { hyphenationExceptionTable, hyphenPositions, loadDocumentHyphenators, withHyphenationExceptions } from './hyphenation';
 import { xhtmlToHtml } from './xhtml';
@@ -2111,7 +2111,7 @@ async function typesetDocumentBody(
     ? { page: (pass, pages) => reportProgress({ phase: 'layout', pass, pages }, layoutCall), boundary: () => pause(layoutCall) }
     : undefined;
   // アンテナハウス互換の幅の照合 (font-stretch で近い幅の書体を選び、残りを字形の拡縮で埋める。FontManager.widthMatchAh)
-  fonts.widthMatchAh = ah;
+  fonts.widthMatchAh = compatWidthMatch(isFo ? 'fo' : 'html', ah);
   let engine = new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, parseXml: svgParse, hyphenate: withHyphenationExceptions(hyphenPositions, hyphenationExceptionTable(options.hyphenationExceptions, res.document.hyphenationExceptions)), ...compatLayoutOptions(ah, isFo ? 'fo' : 'html'), ...(ignore.size ? { ignoreDiagnostics: ignore } : {}), ...(sharedLines ? { sharedLineMemo: sharedLines, layoutReuse: sharedLines.layout } : {}), ...(control ? { control } : {}), ...(options.maxPages !== undefined ? { maxPages: options.maxPages } : {}), ...(options.explainBreaks ? { explainBreaks: true } : {}) });
   /**
    * SVG の foreignObject の中身 (HTML・MathML) を、本文と同じ HTML の組版で、幅 width・高さ height (CSS px) の余白の無いページとして組む

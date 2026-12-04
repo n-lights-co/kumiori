@@ -1,8 +1,9 @@
 /**
- * 互換モード (アンテナハウス互換など) の設定を 1 か所にまとめる。
+ * 互換モード (アンテナハウス互換など) の設定を 1 か所にまとめる。値は互換のプロファイルの表 (compatProfiles.ts) から取る。
  * 画面 (main.ts・htmlFrame.ts) と API・CLI (api.ts) は、どちらもここから設定を取り、同じ設定で組む
  */
-import { AH_BORDER_KEYWORDS, ALL_AH, fontFaceWeights, relativeWeightCss21, type CascadeOptions } from './cssCascade';
+import { fontFaceWeights, relativeWeightCss21, type CascadeOptions } from './cssCascade';
+import { COMPAT_PROFILES, profileOptions, type CompatProfile, type CompatProfileId } from './compatProfiles';
 import type { ParsedCss } from './htmlPaged';
 import type { HtmlDefaults } from './htmlPrepare';
 import type { HtmlImportOptions } from './htmlImport';
@@ -27,7 +28,8 @@ export const HTML_STYLES: readonly HtmlDefaults[] = ['kumiori', 'browser', 'brow
  * (以前は !== 'antenna' と !== 'spec' の 2 通りの判定があり、知らない値で読み込みと組版が別のモードになった。知らない値は公開 API の入口 (api.ts) で誤りにする)
  */
 export function isAntennaCompat(compat: FoCompat | undefined): boolean {
-  return compat === 'antenna';
+  // 互換のプロファイルの表 (compatProfiles.ts) の fo-antenna・fo-spec の foAntenna
+  return COMPAT_PROFILES[compat === 'antenna' ? 'fo-antenna' : 'fo-spec'].foAntenna;
 }
 
 /**
@@ -39,30 +41,29 @@ export function isAhCompat(kind: DocKind, mode: { compat?: FoCompat; style?: Htm
 }
 
 /**
- * 既定のスタイル (style) ごとの、自前のカスケード (cascadeStyles) の互換の設定 (API (api.ts) と画面 (htmlFrame.ts) で同じものを使う):
- *  - ah: アンテナハウス互換 (ahCascadeOptions)
- *  - kumiori (既定)・weasyprint: 罫線の太さを画素に丸めない。CSS Values 4 の丸め (snap as a border width) は機器の画素に合わせるもので、
- *    PDF には画素が無い (0.3pt の罫線は 0.3pt で描く。WeasyPrint も同じ)
- *  - weasyprint: さらに、font-size のキーワード (絶対の大きさと smaller・larger) を WeasyPrint の表で解き (fontSizeKeywordsWp)、
- *    th を中央にそろえない (WeasyPrint の既定のスタイルに th の text-align は無い。noThCenterWp)
- *  - browser・browser-margin・vivliostyle: ブラウザ (Chromium) と同じに、1px 未満を 1px に切り上げ、それより太い線は画素に切り捨てる
+ * 既定のスタイル (style) ごとの、自前のカスケード (cascadeStyles) の互換の設定 (API (api.ts) と画面 (htmlFrame.ts) で同じものを使う)。
+ * 値は互換のプロファイルの表 (compatProfiles.ts) の cascade の欄。ah は ahCascadeOptions (bolder・lighter を書体の太さから決める関数を足す)
  */
 export function styleCascadeOptions(style: HtmlDefaults, css: string | ParsedCss, faceWeights?: Map<string, number[]>): Partial<CascadeOptions> {
   if (style === 'ah') return ahCascadeOptions(css, faceWeights);
-  if (style === 'weasyprint') return { noBorderSnap: true, fontSizeKeywordsWp: true, noThCenterWp: true };
-  if (style === 'kumiori') return { noBorderSnap: true };
-  return {};
+  return cascadeOf(style);
+}
+
+/** プロファイルの cascade の欄 (値のあるものだけ。ahRelativeWeight は関数を作る所で読む) */
+function cascadeOf(id: CompatProfileId): Partial<CascadeOptions> {
+  const { ahRelativeWeight: _rw, ...fields } = COMPAT_PROFILES[id].cascade;
+  return profileOptions(fields);
 }
 
 /**
- * 自前のカスケード (cascadeStyles) のアンテナハウス互換の設定。
+ * 自前のカスケード (cascadeStyles) のアンテナハウス互換の設定 (プロファイル ah の cascade の欄)。
  * 罫の太さの丸め無し・thin/medium/thick の太さ・アンテナハウスの線種・counter() の拡張・数の式の中の型の無い attr()・bolder/lighter を @font-face の太さから決める
  */
 export function ahCascadeOptions(
   css: string | ParsedCss,
   faceWeights?: Map<string, number[]>,
 ): Pick<CascadeOptions, 'noBorderSnap' | 'borderKeywords' | 'ahBorderStyles' | 'ahCounterFlags' | 'ahAttrNumber' | 'ahPagedValues' | 'relativeWeight'> {
-  return { noBorderSnap: true, borderKeywords: AH_BORDER_KEYWORDS, ...ALL_AH, relativeWeight: ahRelativeWeight(faceWeights ?? fontFaceWeights(css)) };
+  return { ...(cascadeOf('ah') as Pick<CascadeOptions, 'noBorderSnap' | 'borderKeywords' | 'ahBorderStyles' | 'ahCounterFlags' | 'ahAttrNumber' | 'ahPagedValues'>), relativeWeight: ahRelativeWeight(faceWeights ?? fontFaceWeights(css)) };
 }
 
 /**
@@ -80,94 +81,17 @@ function ahRelativeWeight(faces: Map<string, number[]>): (family: string, parent
   };
 }
 
-/** HTML の読み込み (importHtml) のアンテナハウス互換の設定。白ページは前のページの名前のページにする など */
-export const AH_HTML_IMPORT_OPTIONS: Readonly<Partial<HtmlImportOptions>> = {
-  // 背景の画像の、PDF のページの範囲は、最初のページだけを敷く (見本の PDF の並べ方。assets.ts の backgroundPdfSrc)
-  pdfRangeFirstPage: true,
-  blankPageName: 'previous',
-  autospaceWidth: 0.25,
-  // 和欧間のアキの相手は、ラテン文字・数字だけ (これまでの範囲)。見本の PDF (CSS-Print 第 4 版) には、和字とギリシャ文字・キリル文字などが
-  // 本文で隣り合う所が無く、AH Formatter が CSS Text 4 §8.4.1 の範囲まで空けるかを確かめられないため
-  autospaceLatinOnly: true,
-  footnoteMarkerOutside: true,
-  pageContextFontSize: 10,
-  // @page・余白の箱の罫線の thin・medium・thick も、文書の要素の罫線 (ahCascadeOptions の borderKeywords。px) と同じ太さ (pt)
-  pageBorderKeywords: { thin: AH_BORDER_KEYWORDS.thin * 0.75, medium: AH_BORDER_KEYWORDS.medium * 0.75, thick: AH_BORDER_KEYWORDS.thick * 0.75 },
-  pageGroupFirst: true,
-  // ページの左右をページ番号の偶奇で決め、ページ番号を振り直す組の前に、偶奇を合わせる白ページを入れる: AH Formatter がそう組むかを確かめられていないので、
-  // これまでの動きのまま
-  pageSidesByNumber: true,
-  columnsDiscardEndMargin: true,
-  columnsDiscardStartMargin: true,
-  tableCollapseSpillAh: true,
-  tableRowspanMiddleAh: true,
-  avoidRowOverflowAh: true,
-  avoidPageColumnsAh: true,
-  primaryFontByLangAh: true,
-  emBoxBaselineAh: true,
-  superShiftAh: true,
-  pseudoInlineBoxAh: true,
-  textAlignInsideOutsideAh: true,
-  lineBreakAutoAh: true,
-  inlineMarginStartAtWrapAh: true,
-  runningFontFromPageContextAh: true,
-  jaDefaultsAh: true,
-  footnoteCallLineHeightFromParent: true,
-  leaderFromStart: true,
-  ahObsoleteListStyles: true,
-  tableAutoWidthAh: true,
-  tableHeaderWithBodyAh: true,
-  ahCounterPagePhysical: true,
-  ahCssExtensions: true,
-};
-
-/**
- * HTML の読み込み (importHtml) の、ブラウザの既定のスタイル (--style browser・browser-margin) の設定: line-height: normal を、既定の書体でも
- * 書体の値 (hhea の ascent + descent + lineGap) で決め、代わりの書体として使われた既定の書体の上下も行の高さに数える
- * (CSS Inline 3 §5.3・§6.4、CSS 2.1 §10.8.1。お手本の Chromium と同じ)。ほかのスタイルは、既定の書体の normal を字の大きさの 1.2 倍にする
- */
-export const BROWSER_HTML_IMPORT_OPTIONS: Readonly<Partial<HtmlImportOptions>> = {
-  normalLineHeightAllFonts: true,
-};
-
-/**
- * HTML の読み込み (importHtml) の、Vivliostyle・WeasyPrint の既定のスタイル (--style vivliostyle・weasyprint) の設定:
- * 和欧間のアキの相手は、ラテン文字・数字だけ (これまでの範囲)。和字とギリシャ文字などが隣り合う所を、それぞれの見本で確かめられていないため
- */
-export const VIVLIOSTYLE_HTML_IMPORT_OPTIONS: Readonly<Partial<HtmlImportOptions>> = {
-  autospaceLatinOnly: true,
-  // ページの左右をページ番号の偶奇で決め、ページ番号を振り直す組の前に、偶奇を合わせる白ページを入れる: Vivliostyle がそう組むかを確かめられていないので、
-  // これまでの動きのまま
-  pageSidesByNumber: true,
-};
-/**
- * WeasyPrint の既定のスタイルでは、さらに WeasyPrint の組み方に合わせる: 中身の無い目印だけの行でマージンを相殺しない (idLinesSeparateMarginsWp)、
- * 見つからないページ番号の参照を空にする (unresolvedCitationEmptyWp)、折り返しの flex の容器の 1 つだけの行を容器の高さにする (flexSingleLineFullWp)、
- * 幅の指定のある絶対配置の表の外枠の罫線を、まるごと表を包む箱の内側に置く (absTableBoxWp)、vertical-align: super・sub をその要素の字の大きさの半分にする (superSubShiftWp)、
- * 表の行のセルの段落を orphans・widows で次の断片へ送って行を分け (cellOrphansSplitWp)、下に padding・罫線のある箱の中の段落の margin-bottom もページに入れ (marginInPaddedBoxWp)、セルの中身の避ける値を行へ伝えず (noCellEdgeAvoidWp)、斜線の後ろの改行の機会を、次の機会までの字の数によらず使い、語頭のハイフンの後ろでも改行する (Pango 1.52 の行分け。lineBreakWp)、
- * 入りきらない表の列の幅を、どの列も最小と最大の長さの間を同じ比で配る (tableInterpolateAllWp)、字形の大きさを 1/1024 px に切り捨てて測る (Pango に渡す大きさ。glyphSizePangoWp)、
- * 字詰めを要素の境目をまたいで当てない (テキストの箱ごとに Pango で並べる。kernWithinTextWp)、
- * vertical-align の top・bottom の高い箱は行の箱を下へだけ伸ばす (lineAlignGrowDownWp)
- */
-export const WEASYPRINT_HTML_IMPORT_OPTIONS: Readonly<Partial<HtmlImportOptions>> = {
-  autospaceLatinOnly: true,
-  idLinesSeparateMarginsWp: true,
-  cellOrphansSplitWp: true,
-  marginInPaddedBoxWp: true,
-  noCellEdgeAvoidWp: true,
-  unresolvedCitationEmptyWp: true,
-  flexSingleLineFullWp: true,
-  absTableBoxWp: true,
-  superSubShiftWp: true,
-  lineBreakWp: true,
-  tableInterpolateAllWp: true,
-  glyphSizePangoWp: true,
-  kernWithinTextWp: true,
-  lineAlignGrowDownWp: true,
-  // ページの左右をページ番号の偶奇で決め、ページ番号を振り直す組の前に、偶奇を合わせる白ページを入れる: WeasyPrint がそう組むかを確かめられていないので、
-  // これまでの動きのまま
-  pageSidesByNumber: true,
-};
+/** HTML の読み込み (importHtml) の、既定のスタイルごとの互換の設定 (プロファイルの htmlImport の欄。値のあるものだけ) */
+const htmlImportOf = (id: CompatProfileId): Readonly<Partial<HtmlImportOptions>> => Object.freeze(profileOptions(COMPAT_PROFILES[id].htmlImport));
+/** HTML の読み込みのアンテナハウス互換の設定 (プロファイル ah) */
+export const AH_HTML_IMPORT_OPTIONS = htmlImportOf('ah');
+/** HTML の読み込みの、ブラウザの既定のスタイル (browser・browser-margin) の設定 */
+export const BROWSER_HTML_IMPORT_OPTIONS = htmlImportOf('browser');
+/** HTML の読み込みの、Vivliostyle の既定のスタイルの設定 */
+export const VIVLIOSTYLE_HTML_IMPORT_OPTIONS = htmlImportOf('vivliostyle');
+/** HTML の読み込みの、WeasyPrint の既定のスタイルの設定 */
+export const WEASYPRINT_HTML_IMPORT_OPTIONS = htmlImportOf('weasyprint');
+const KUMIORI_HTML_IMPORT_OPTIONS = htmlImportOf('kumiori');
 
 /** 既定のスタイル (style) ごとの、HTML の読み込みの互換の設定 (画面 (main.ts) と API (api.ts) で同じものを使う) */
 export function htmlImportCompatOptions(style: HtmlDefaults): Readonly<Partial<HtmlImportOptions>> {
@@ -182,25 +106,31 @@ export function htmlImportCompatOptions(style: HtmlDefaults): Readonly<Partial<H
     case 'weasyprint':
       return WEASYPRINT_HTML_IMPORT_OPTIONS;
     default:
-      return {};
+      return KUMIORI_HTML_IMPORT_OPTIONS;
   }
 }
 
 /**
- * 組版 (LayoutEngine) の互換の設定: アンテナハウス互換では、字の組の詰め方 (kernAh) と、行がページに入るかの判定の許容 (lineFitToleranceAh) と、
- * 列の幅の指定の無い固定の列幅の表の列の配り方 (fixedColumnBordersAh。XSL-FO はモードに関わらずこの配り方なので、効くのは HTML の --style ah)
+ * 組版と PDF の設定に使うプロファイル: アンテナハウス互換なら ah (HTML)・fo-antenna (XSL-FO)。そうでなければ、組版と PDF の切り替えは
+ * どのプロファイルでも無いので、kumiori・fo-spec
  */
-export function compatLayoutOptions(ah: boolean, kind?: 'fo' | 'html'): Pick<LayoutOptions, 'kernAh' | 'kanaKernAh' | 'lineFitToleranceAh' | 'fixedColumnBordersAh'> {
-  // HTML の --style ah では、全角の仮名・漢字にもフォントのカーニングを当てる (kanaKernAh。XSL-FO の互換モードでは当てない)
-  return ah ? { kernAh: true, ...(kind === 'html' ? { kanaKernAh: true } : {}), lineFitToleranceAh: true, fixedColumnBordersAh: true } : {};
+function layoutProfile(ah: boolean, kind: DocKind | undefined): CompatProfile {
+  return COMPAT_PROFILES[kind === 'html' ? (ah ? 'ah' : 'kumiori') : ah ? 'fo-antenna' : 'fo-spec'];
 }
 
-/**
- * PDF (renderPdf) の互換の設定: アンテナハウス互換では、SVG の font-family に書いた PostScript 名・完全な名前でも書体を選び、
- * SVG の根元の overflow を visible にする。XSL-FO ではさらに、矢印の先 (marker) の overflow も visible
- */
+/** 組版 (LayoutEngine) の互換の設定 (プロファイルの layout の欄) */
+export function compatLayoutOptions(ah: boolean, kind?: 'fo' | 'html'): Pick<LayoutOptions, 'kernAh' | 'kanaKernAh' | 'lineFitToleranceAh' | 'fixedColumnBordersAh'> {
+  return profileOptions(layoutProfile(ah, kind).layout);
+}
+
+/** PDF (renderPdf) の互換の設定 (プロファイルの pdf の欄) */
 export function compatPdfOptions(kind: DocKind, ah: boolean): Pick<PdfRenderOptions, 'svgFontUniqueNames' | 'svgRootOverflowVisible' | 'svgMarkerOverflowVisible'> {
-  return ah ? { svgFontUniqueNames: true, svgRootOverflowVisible: true, ...(kind === 'fo' ? { svgMarkerOverflowVisible: true } : {}) } : {};
+  return profileOptions(layoutProfile(ah, kind).pdf);
+}
+
+/** フォントの幅の照合をアンテナハウス互換にするか (FontManager.widthMatchAh。プロファイルの widthMatchAh) */
+export function compatWidthMatch(kind: DocKind, ah: boolean): boolean {
+  return layoutProfile(ah, kind).widthMatchAh;
 }
 
 /** XSL-FO の文書に出てくる言語 (xml:lang・language 属性。none は除く) */

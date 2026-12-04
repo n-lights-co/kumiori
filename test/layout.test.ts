@@ -2704,15 +2704,13 @@ describe('コンテナの中の段組 (E-10)', () => {
 });
 
 describe('直交する書字方向のブロックのページ分割 (E-16)', () => {
-  it('横書きのページの中の縦書きブロック: 行の長さはページの残り、入りきらない行は次ページへ', () => {
+  it('横書きのページの中の縦書きブロック: 行の長さはページの残り、親の幅を超える行は分けずに横へはみ出す (CSS Fragmentation 3 §2・CSS Writing Modes 3 §7.3)', () => {
     const t = E.engine.layout(doc([{ type: 'block', children: ['前'] }, { type: 'block', writingMode: 'vertical-rl', textAlign: 'start', children: ['縦'.repeat(2000)] }] as never));
-    expect(t.sheets.length).toBeGreaterThan(1);
+    expect(t.sheets.length).toBe(1);
     const rb0 = t.sheets[0].page.regionBody;
     const frag0 = (rb0.children as BlockArea[]).find((b) => b.writingMode === 'vertical-rl')!;
-    const frag1 = (t.sheets[1].page.regionBody.children as BlockArea[]).find((b) => b.writingMode === 'vertical-rl')!;
     expect(frag0.y + frag0.height).toBeLessThanOrEqual(rb0.height + 0.1); // ページの残りに収まる
-    expect(frag0.width).toBeLessThanOrEqual(rb0.width + 0.1); // 親の幅まで
-    expect(frag1.height).toBeGreaterThan(frag0.height); // 2 ページ目は全高
+    expect(frag0.width).toBeGreaterThan(rb0.width); // 親の幅を超えて、はみ出す (次のページへ続けない)
     let n = 0;
     t.sheets.forEach((sh) =>
       walk(sh.page.regionBody, (a) => {

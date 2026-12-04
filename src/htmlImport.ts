@@ -2979,6 +2979,13 @@ class HtmlImporter {
           delete tb.autoMargins;
           tb.fitStretch = true;
         }
+        // 幅を書いた表 (自動の配置で幅いっぱい: fillContent) は、上で幅を消したので、中身に合わせて測った列の幅を、主軸の大きさまで中身の比で
+        // 広げる表にする (CSS 2.1 §17.5.2.2。前は幅の無い fillContent の表になり、列を等分した)
+        else if (tb.type === 'table' && tb.fillContent && !vert && !item.ortho && tb.width === undefined) {
+          delete tb.fillContent;
+          tb.fitContent = true;
+          tb.fitStretch = true;
+        }
         // 行の中の縦の揃え (align-self、無ければ容器の align-items)。baseline は、同じ行の baseline の項目の最初の行の基線をそろえる
         // (Flexbox 1 §8.3。セルの vertical-align: baseline と同じ)。交差軸 (上下) の margin: auto は、揃えより先に空きを取る (§8.1)
         const ic = ics(item);

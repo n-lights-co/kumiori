@@ -4354,7 +4354,8 @@ class Flow {
       }
       const need = f.contentStartB + total - (f.usedB ?? 0);
       // height の指定は、中身があふれても箱の高さ (後ろの内容は箱の下から置く。CSS 2.1 §10.6・§11.1)。min-height は中身で伸びる
-      if (this.cursor < need || (d.bsizeExplicit != null && this.cursor > need)) {
+      // (表の高さ (縦書きは幅) は下限のように働き、中身が多ければ伸びる: CSS 2.1 §17.5.3。前は表も書いた高さで止め、中身があふれた)
+      if (this.cursor < need || (d.bsizeExplicit != null && this.cursor > need && f.node.kind !== 'table')) {
         this.cursor = Math.max(need, f.contentStartB);
         this.adjacent = 0;
       }
@@ -4362,7 +4363,7 @@ class Flow {
     // 明示の高さは内容の高さ (padding・border の内側)。終端の padding・border はその後に足す。
     // CSS は中身があふれても指定の高さ。XSL-FO は中身で伸ばす
     else if (d.bsizeExplicit != null && !f.node.cont) {
-      this.cursor = this.host.xslSpace ? Math.max(this.cursor, f.contentStartB + d.bsizeExplicit) : f.contentStartB + d.bsizeExplicit;
+      this.cursor = this.host.xslSpace || f.node.kind === 'table' ? Math.max(this.cursor, f.contentStartB + d.bsizeExplicit) : f.contentStartB + d.bsizeExplicit;
       this.adjacent = 0;
     }
     // 高さの最小値: 分かれていない箱だけ (分かれた箱の最後の断片には当てない)
@@ -8464,7 +8465,10 @@ class Flow {
     const css = !this.host.xslSpace;
     // 子の block の向きに積める長さ: CSS の、block の向きの大きさを書いた箱 (横書きの中の、width を書いた縦書きの箱) は、親の幅より大きくても
     // 書いた大きさ (と余白・枠) まで積む (箱は親からはみ出してよい: CSS 2.1 §10.3.3 の over-constrained。Chromium と同じ。前は親の幅で抑えた)
-    const limitB = css && od.bsizeExplicit != null ? Math.max(width, od.bsizeExplicit + od.bpStart + od.bpEnd + Math.max(od.m.bs, 0) + Math.max(od.m.be, 0)) : width;
+    // CSS: 直交する箱は、親の行の向き (箱の block の向き) には分けない (CSS Fragmentation 3 §2: 分割は親の流れの block の向きだけ。
+    // CSS Writing Modes 3 §7.3)。中身が親の幅を超えれば、横へはみ出す (Chromium と同じ)。前は親の幅まで積み、続きを次のページの断片へ
+    // 続けていた。XSL-FO は従来どおり、親の幅まで積み、続きを次のページへ
+    const limitB = css ? Infinity : width;
     const sized = css && node.type === 'block' && !node.aspectRatio ? node : undefined;
     let capI = sized?.maxInlineSize !== undefined ? sized.maxInlineSize + od.bpI + od.m.is + od.m.ie : Infinity;
     // 包含ブロック (親のブロック) の高さが決まっていれば、それが使える長さ (§7.3.1。ページの残りより長ければ、ページの残り)
@@ -8565,7 +8569,7 @@ class Flow {
     }
     // CSS の、block の向きの大きさを書いた箱が 1 つの断片に収まるとき: 断片の大きさは箱の外側の大きさ (中の float がはみ出しても伸ばさない。
     // CSS 2.1 §10.6・§11.1: はみ出す中身は箱の外へ出る。vertical-rl では左へ。前は float の端まで伸ばし、箱ごと右へずれた)
-    const boxOuter = css && od.bsizeExplicit != null && pieces({ roots }) === 1 ? od.bsizeExplicit + od.bpStart + od.bpEnd + Math.max(od.m.bs, 0) + Math.max(od.m.be, 0) : undefined;
+    const boxOuter = css && od.bsizeExplicit != null && node.type !== 'table' && pieces({ roots }) === 1 ? od.bsizeExplicit + od.bpStart + od.bpEnd + Math.max(od.m.bs, 0) + Math.max(od.m.be, 0) : undefined;
     roots.forEach((r, k) => {
       if (!r.children.length) return;
       if (k > 0) this.breakPage();
@@ -8751,7 +8755,7 @@ class Flow {
     let bsize = sub.finishAtomic();
     // CSS の、block の向きの大きさを書いた箱: 包む箱の大きさは、箱の外側の大きさ (中の float がはみ出しても伸ばさない。CSS 2.1 §10.6・§11.1。
     // vertical-rl では左へはみ出す。前は float の端まで伸ばし、箱ごとずれた)
-    if (!this.host.xslSpace && desc.bsizeExplicit != null) bsize = Math.min(bsize, Math.max(desc.bsizeExplicit + desc.bpStart + desc.bpEnd + Math.max(desc.m.bs, 0) + Math.max(desc.m.be, 0), 0));
+    if (!this.host.xslSpace && desc.bsizeExplicit != null && node.type !== 'table') bsize = Math.min(bsize, Math.max(desc.bsizeExplicit + desc.bpStart + desc.bpEnd + Math.max(desc.m.bs, 0) + Math.max(desc.m.be, 0), 0));
     const wrap = newNode('block', wmC, { isize: childI, bsize, children: sub.root.children });
     // 親の行の向きの auto の余白 (CSS 2.1 §10.3.3): 箱の大きさ (この箱の block の大きさ) が決まったので、置く場所の残りを配る
     const free = node.type === 'block' && node.autoMargins ? this.contentI() - bsize : 0;
@@ -8958,7 +8962,7 @@ class Flow {
       // CSS の、block の向きの大きさを決め、余りを伸ばす子 (flex-grow: grid の auto の行・flex の行の表) を持つコンテナは、1 つの箱として
       // 組む (buildContainer が余りを子に分ける。CSS Grid 1 §11.8・Flexbox 1 §9.4 の 15。行の向きの大きさは buildContainerIn の
       // fit-content)。前はブロックに変えて組み、width を書いた縦書きの grid の auto の行が、容器の幅まで伸びなかった
-      (this.host.xslSpace || desc.bsizeExplicit == null || !node.children.some((c) => typeof c === 'object' && ((c as LBlock).flexGrow ?? 0) > 0)) &&
+      (this.host.xslSpace || desc.bsizeExplicit == null || !(node.children.some((c) => typeof c === 'object' && ((c as LBlock).flexGrow ?? 0) > 0) || (node.blockAlign && node.blockAlign !== 'start'))) &&
       this.paginating &&
       !this.measureOnly &&
       (st.wm === 'horizontal-tb') !== (this.wm === 'horizontal-tb') &&

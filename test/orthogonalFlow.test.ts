@@ -185,15 +185,13 @@ describe('float でない直交の箱', () => {
     expect(size(r.bg('#ff0000'))).toEqual([15, 100]);
     expect(size(r.bg('#0000ff'))).toEqual([45, 100]);
   });
-  it('ページの幅を超える行の数の縦書きの箱は、次のページへ続く', async () => {
+  it('ページの幅を超える行の数の縦書きの箱は、分けずに横へはみ出す (CSS Fragmentation 3 §2: 分割は親の block の向きだけ。CSS Writing Modes 3 §7.3)', async () => {
     const r = await lay(`<div style="writing-mode: vertical-rl">${a(2000)}</div>`);
-    expect(r.pages).toBeGreaterThan(1);
+    expect(r.pages).toBe(1);
     expect(r.glyphs('あ')).toHaveLength(2000);
-    for (const g of r.glyphs('あ')) {
-      expect(g.x).toBeGreaterThanOrEqual(-0.01);
-      expect(g.x + g.w).toBeLessThanOrEqual(400.01);
-      expect(g.y + g.h).toBeLessThanOrEqual(300.01);
-    }
+    // 行の長さはページの高さまで。箱は親 (横書きの ltr) の左の端から置かれ、行の数の幅に広がって、ページの右の端を越えてはみ出す
+    for (const g of r.glyphs('あ')) expect(g.y + g.h).toBeLessThanOrEqual(300.01);
+    expect(Math.max(...r.glyphs('あ').map((g) => g.x + g.w))).toBeGreaterThan(400);
   });
   it('縦書きの文書の中の横書きの箱: 幅の指定で折り返す。無ければ中身の長さ', async () => {
     const V = 'html { writing-mode: vertical-rl }';
