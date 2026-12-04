@@ -76,7 +76,9 @@ export interface PdfA {
 
 /** PDF/A の指定を読む。指定が無ければ undefined。知らない版は誤りとして投げる */
 export function pdfAOf(o: PdfAOptions | undefined): PdfA | undefined {
-  if (!o) return undefined;
+  if (o === undefined || o === null || (o as unknown) === false) return undefined;
+  // オブジェクトでない値 ('pdfa-2b' など) は、版の取り違えにならないよう、誤りにする
+  if (typeof o !== 'object') throw new KumioriOptionError(msg(`pdfa はオブジェクト ({ version: 'A-2b' } など) にしてください (${JSON.stringify(o)})`, `pdfa must be an object (such as { version: 'A-2b' }) (${JSON.stringify(o)})`), 'pdfa');
   if (o.version === 'A-2b') return { label: 'PDF/A-2b', part: 2, conformance: 'B' };
   if (o.version === 'A-3b') return { label: 'PDF/A-3b', part: 3, conformance: 'B' };
   throw new KumioriOptionError(msg(`PDF/A のバージョン "${String(o.version)}" は使えません (A-2b・A-3b)`, `PDF/A version "${String(o.version)}" is not supported (A-2b or A-3b)`), 'pdfa.version');
@@ -259,7 +261,9 @@ const PDF_X4: PdfStandard = {
 
 /** PDF/X の指定の規格の方針。指定が無ければ undefined (ふつうの PDF)。版を書かなければ PDF/X-3。知らない版は誤りとして投げる (pdfa.version と同じく、大文字小文字を区別する) */
 export function pdfStandardOf(o: PdfXOptions | undefined): PdfStandard | undefined {
-  if (!o) return undefined;
+  if (o === undefined || o === null || (o as unknown) === false) return undefined;
+  // オブジェクトでない値 ('X-4' など) は、黙って PDF/X-3 で書かないよう、誤りにする (版を書かないオブジェクト {} が PDF/X-3)
+  if (typeof o !== 'object') throw new KumioriOptionError(msg(`pdfx はオブジェクト ({ version: 'X-4' } など) にしてください (${JSON.stringify(o)})`, `pdfx must be an object (such as { version: 'X-4' }) (${JSON.stringify(o)})`), 'pdfx');
   if (o.version === undefined || o.version === 'X-3') return PDF_X3;
   if (o.version === 'X-4') return PDF_X4;
   if (o.version === 'X-1a') return PDF_X1A_2001;

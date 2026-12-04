@@ -26,6 +26,7 @@
  * (相対色のチャンネルの語 r・g・b・h・s・l・w・c・x・y・z・alpha は、元の色を関数の色空間に直した成分の数。Color 5 §4.1〜§4.7)。
  */
 import { cssNestLimit } from './limits';
+import { maxOf, minOf } from './arrayLoop';
 
 /** 8 ビットの sRGB の色 (r・g・b は 0〜255 の整数、alpha は 0〜1)。cssText の RGBA と同じ形 */
 type Rgba8 = [number, number, number, number];
@@ -457,8 +458,8 @@ function evalMath(t: string, ch: Channels | undefined): MathVal | undefined {
         const as = args();
         if (!as || !as.every((a) => same(a, as[0]))) return undefined;
         const u = as[0].u;
-        if (fn === 'min') return { v: Math.min(...as.map((a) => a.v)), u };
-        if (fn === 'max') return { v: Math.max(...as.map((a) => a.v)), u };
+        if (fn === 'min') return { v: minOf(as.map((a) => a.v)), u };
+        if (fn === 'max') return { v: maxOf(as.map((a) => a.v)), u };
         // clamp(MIN, VAL, MAX): MIN が MAX より大きければ MIN (§10.4)
         if (fn === 'clamp' && as.length === 3) return { v: Math.max(as[0].v, Math.min(as[1].v, as[2].v)), u };
         if (fn === 'abs' && as.length === 1) return { v: Math.abs(as[0].v), u };

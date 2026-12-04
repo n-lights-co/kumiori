@@ -484,19 +484,26 @@ function openFontkit(buffer: ArrayBuffer, notice: (m: string, kind: string) => v
   };
   let fk = create(buffer);
   if (!probe) return { buffer, fk };
-  const { over } = probeFont(fk);
-  if (over.length) {
+  let { over } = probeFont(fk);
+  // 読みの大きすぎる表を外して作り直し、作り直した書体も読んでみる。外す表が無くなるまで繰り返す (1 回ごとに 1 つ以上の表を外すので、
+  // 表の数の回までで終わる)。作り直すと、表の並びと位置が変わるので、元の書体で読めずにすぐ誤りになった表 (ファイルの終わりを越える表) が、
+  // 作り直した書体では読める中身になり、読みが大きすぎることがある。前は作り直した書体の読みの結果を見なかったので、そのような表を、
+  // 組むときに予算なしで読み、止まらなかった (表の終わりを越えるように 16 バイトを足した COLR の書体の GSUB)
+  const dropped: string[] = [];
+  while (over.length) {
+    dropped.push(...over);
+    buffer = dropTables(buffer, over);
+    fk = create(buffer);
+    ({ over } = probeFont(fk));
+  }
+  if (dropped.length)
     notice(
       msg(
-        `表 (${over.map((t) => t.trim()).join('・')}) の読みが大きすぎるので、その表を使いません (合字・カーニングなどの機能が効かないことがあります)`,
-        `the table(s) ${over.map((t) => t.trim()).join(', ')} take too much to read and are not used (ligatures, kerning and other features may not apply)`,
+        `表 (${dropped.map((t) => t.trim()).join('・')}) の読みが大きすぎるので、その表を使いません (合字・カーニングなどの機能が効かないことがあります)`,
+        `the table(s) ${dropped.map((t) => t.trim()).join(', ')} take too much to read and are not used (ligatures, kerning and other features may not apply)`,
       ),
       'table-unused',
     );
-    buffer = dropTables(buffer, over);
-    fk = create(buffer);
-    probeFont(fk);
-  }
   return { buffer, fk };
 }
 

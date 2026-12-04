@@ -70,6 +70,11 @@ export interface Atom {
    * (終わりの側の空きの後ろ・始まりの側の空きの前。CSS Text 3 §5.5)
    */
   edgeGap?: 'start' | 'end';
+  /**
+   * 行内の箱の始まり・終わりの罫線と内側の空き (padding) の詰め物 (frameOpen・frameClose と一緒に付く。inlineFlatten.ts)。改行の機会を決める
+   * 字の並び (markLineBreaks) には入れず、前後の字どうしで決める (moveBreaksOutsideEdgeGaps が、始まりの側の詰め物の前へ機会を移す)
+   */
+  frameSpacer?: true;
   /** 折り返した行の先頭に来たら捨てる空き (アンテナハウス互換の、行内の箱の始まりの側の margin。LInline.inlineMargin の dropStartAtWrap) */
   dropAtWrap?: boolean;
   /** 最小の幅を測る組み方 (min-content) の字。overflow-wrap: break-word の語の途中を分割点に数えない (Text 3 §5.5) */
@@ -103,6 +108,11 @@ export interface Atom {
    */
   tab?: { size: number; half: number };
   runId: number;
+  /**
+   * 字の atom: 元のテキストの節 (要素の間の字の並び) の通し番号 (FlattenState.textRuns)。WeasyPrint の組み方 (LDocument.kernWithinText) で、
+   * 節をまたぐ字の組には字詰め (kern) を当てない
+   */
+  textRun?: number;
   /** page-number-citation の字 (参照の引数の鍵) */
   cite?: string;
   st: ResolvedStyle;
@@ -129,6 +139,8 @@ export interface Atom {
   hidden?: boolean;
   /** 直前と同じ語の一部 (脚注の参照記号など)。この atom の前では改行しない */
   glue?: boolean;
+  /** XSL-FO の keep-together.within-line="always" の行内の要素の 2 つ目以降の atom。収まらないときも前で分けずにはみ出す (§7.20.3) */
+  keepGlue?: boolean;
   /** この atom の前で改行してよいか (UAX #14 で段落ごとに決めたもの。markLineBreaks) */
   lbBefore?: boolean;
   /** lbBefore が、辞書で決めた語の境目 (タイ語など、語の間に空白を書かない用字。complexContextBreaks) による */
@@ -276,6 +288,8 @@ export interface BoxSpec {
   /** 横書き: 箱の上端から基線まで / 下端までの距離 (縦書きは cross/2 ずつ) */
   above: number;
   below: number;
+  /** 中身をずらす向きのある fo:inline-container の箱 (LNode.ovAlign を中に持つ)。行を置くときに見る */
+  ovAlign?: true;
 }
 
 export interface LeaderSpec {
@@ -301,6 +315,8 @@ export interface LeaderSpec {
 
 export interface FlattenState {
   run: number;
+  /** テキストの節 (要素の間の字の並び) の通し番号 (Atom.textRun) */
+  textRuns?: number;
   /** 段落のブロックの、タブ位置の間隔と 0.5ch (pt)。flattenInline の最初の呼び出し (ブロックの書式) で決める (CSS Text 3 §4.2) */
   tab?: { size: number; half: number };
   /** ギリシャ文字・キリル文字の語を、欧文の書体に替えない (アンテナハウス互換) */
@@ -425,7 +441,10 @@ export function markLineBreaks(atoms: Atom[]): void {
   const firstIdx: number[] = new Array(atoms.length).fill(-1);
   for (let i = 0; i < atoms.length; i++) {
     const a = atoms[i];
-    if (a.idMark || a.edgeGap) continue;
+    // 中身の無い目印・行内の箱の外側の空き・罫線と内側の空きの詰め物は、字の並びに入れない (前後の字どうしで機会を決める。
+    // 詰め物を U+FFFC (UAX #14 の CB: 前後で改行してよい) として並べると、padding のある <code>/</code> の前 (LB13: SY の前は、空白の後でも
+    // 改行しない) や、箱の後ろの「,」の前 (LB13: IS の前) で改行していた)
+    if (a.idMark || a.edgeGap || a.frameSpacer) continue;
     let o = lineBreakOptionsOf(a.st);
     // アンテナハウス互換 (ambiguousWideBreak): 字の送りが字の大きさの 9 割以上の字は、全角の字として組む
     // (あいまいな字 (AI) を ID にする目安。lineBreak.ts の aiWide)
@@ -481,10 +500,13 @@ export function markLineBreaks(atoms: Atom[]): void {
  * (字の前では分けない)。firstIdx: 字の並びに入れた atom の、並びの中の位置 (入れていなければ -1)
  */
 function moveBreaksOutsideEdgeGaps(atoms: Atom[], firstIdx: number[]): void {
+  // 始まりの側の空き (edgeGap) と、箱の始まりの罫線・内側の空きの詰め物 (frameSpacer の frameOpen) は、どちらも箱の最初の字の前に並ぶ。
+  // 字の前の機会を、並びの最初のものへ移す (詰め物と最初の字の間は glue で分けない)
+  const lead = (a: Atom) => a.edgeGap === 'start' || (!!a.frameSpacer && !!a.frameOpen);
   for (let i = 1; i < atoms.length; i++) {
-    if (firstIdx[i] < 0 || atoms[i - 1].edgeGap !== 'start') continue;
+    if (firstIdx[i] < 0 || !lead(atoms[i - 1])) continue;
     let j = i - 1;
-    while (j > 0 && atoms[j - 1].edgeGap === 'start') j--;
+    while (j > 0 && lead(atoms[j - 1])) j--;
     const [a, g] = [atoms[i], atoms[j]];
     if (a.lbBefore !== undefined) g.lbBefore = a.lbBefore;
     if (a.lbSoft) g.lbSoft = true;
@@ -566,7 +588,8 @@ function makeLine(items: Atom[], last: boolean, indent: number): RawLine {
   // white-space-treatment="preserve" などの空白は、行末でも残す (XSL §7.16.8)。
   // 絶対配置の箱の目印 (staticMark) は飛ばして、その前の空白も捨てる (目印は、捨てた空白の後ろ = 行の字の終わりに残す)
   const marks: Atom[] = [];
-  while (e > 0 && ((items[e - 1].isSpace && !items[e - 1].st.keepLineEndSpace) || items[e - 1].staticMark)) {
+  // suppress-at-line-break="suppress" の字 (§7.17.3) は、行の最後の字なら、残す空白の指定によらず捨てる (描画しない)
+  while (e > 0 && ((items[e - 1].isSpace && (!items[e - 1].st.keepLineEndSpace || items[e - 1].st.suppressAtBreak === 'suppress')) || items[e - 1].staticMark)) {
     if (items[e - 1].staticMark) marks.unshift(items[e - 1]);
     e--;
   }
@@ -1119,7 +1142,9 @@ export function breakOne(atoms: Atom[], start: number, L: number, indent: number
  * WeasyPrint の組み方 (TextStyle.lineBreakWp): 行内の箱の中の改行の位置は、その行で始まった箱の始端の余白・罫線・margin を数えずに選び、
  * 選んだ位置で始端を数えるとあふれれば、箱の中では改行せず、箱の前の改行の機会で改行する
  * (WeasyPrint 70.0 の layout/inline.py の split_inline_box: 子は始端を除いた位置で組んでから始端の分だけずらし、親の側であふれを見つけると、
- * 前の子の改行の機会 (_break_waiting_children) に戻る)。仕様の組み方 (CSS Text 3 §5) では、始端を数えて収まる、箱の中の手前の機会で改行する
+ * 前の子の改行の機会 (_break_waiting_children) に戻る)。始端を除けば箱が丸ごと入るときも同じ (箱は分けずに組まれ、親の側であふれる):
+ * 行の途中で始まった箱なら、箱の前で改行し、行の頭で始まった箱なら、前に戻る機会が無いので、箱を丸ごと置いてあふれさせる。
+ * 仕様の組み方 (CSS Text 3 §5) では、始端を数えて収まる、箱の中の手前の機会で改行する
  */
 function frameBreakWp(atoms: Atom[], start: number, L: number, indent: number, hangingDefault: boolean, hb: HyphenBreak | undefined, r: { line: RawLine; next: number }): { line: RawLine; next: number } {
   if (r.line.last || r.next >= atoms.length) return r;
@@ -1132,21 +1157,46 @@ function frameBreakWp(atoms: Atom[], start: number, L: number, indent: number, h
     for (let j = start; j < b; j++) if (atoms[j].frameClose === f) return false;
     return true;
   };
-  // この行で始まり、改行の位置で開いている、始端の空きのある枠 (外側から)
+  // この行で始まり (行の頭も含む)、改行の位置で開いている、始端の空きのある枠 (外側から)
   let outer = -1;
   let edges = 0;
   for (const f of frames) {
     let o = -1;
     for (let j = e; j >= start; j--) if (atoms[j].frameOpen === f) { o = j; break; }
-    if (o <= start || !(atoms[o].advance > 0) || !openAt(f, r.next)) continue;
+    if (o < start || !(atoms[o].advance > 0) || !openAt(f, r.next)) continue;
     if (outer < 0) outer = o;
     edges += atoms[o].advance;
+    // 終端の空き: WeasyPrint は、箱の最後の子を終端の分を引いた幅で組み直すが、最後の子の中で改行できなければ、そのまま置く
+    // (split_inline_box の end_spacing)。始端と同じく、箱の中の改行の位置を選ぶときには数えない
+    for (let j = o + 1; j < atoms.length; j++)
+      if (atoms[j].frameClose === f) {
+        edges += atoms[j].advance;
+        break;
+      }
   }
   if (outer < 0) return r;
   const wide = breakOneAt(atoms, start, L + edges, indent, hangingDefault, hb);
+  if (!wide.line.last && wide.next <= r.next) return r;
   const f0 = atoms[outer].frameOpen!;
-  if (wide.line.last || wide.next <= r.next || !openAt(f0, wide.next)) return r;
-  // 箱の前の、改行してよい空白まで戻る
+  // 始端・終端を数えなければ段落の残りが全部入る: 行の頭の箱は丸ごと置き (あふれる)、行の途中の箱は箱の前で改行する
+  if (wide.line.last) return outer <= start ? wide : backOffBefore(atoms, start, outer, indent, r);
+  // 行の頭で始まった箱: 前に戻る機会が無い。箱の中で改行するなら、始端を数えない位置で。箱が丸ごと入るなら、箱の終わりまで置く (あふれる)
+  if (outer <= start) {
+    if (openAt(f0, wide.next)) return wide;
+    let c = start;
+    while (c < atoms.length && atoms[c].frameClose !== f0) c++;
+    if (c >= atoms.length - 1) return wide;
+    let n = c + 1;
+    // 箱の後ろが改行の機会でなければ、始端を数えない位置 (wide) のまま
+    if (!(atoms[n].isSpace && !atoms[n].glue) && !canBreakAtoms(atoms[c], atoms[n])) return wide;
+    while (n < atoms.length && atoms[n].kind === 'glyph' && atoms[n].isSpace && !atoms[n].glue) n++;
+    return n >= atoms.length ? wide : { line: makeLine(atoms.slice(start, c + 1), false, indent), next: n };
+  }
+  return backOffBefore(atoms, start, outer, indent, r);
+}
+
+/** frameBreakWp: 箱 (outer の位置で始まる) の前の、改行してよい空白まで戻って改行する。戻れなければ r のまま */
+function backOffBefore(atoms: Atom[], start: number, outer: number, indent: number, r: { line: RawLine; next: number }): { line: RawLine; next: number } {
   for (let q = outer; q > start; q--) {
     const a = atoms[q - 1];
     if (a.kind === 'glyph' && a.isSpace && !a.glue && !a.st.noWrap) {
@@ -1186,6 +1236,9 @@ function lastHangIndex(atoms: Atom[], start: number): number | undefined {
 function breakOneAt(atoms: Atom[], start: number, L: number, indent: number, hangingDefault: boolean, hb?: HyphenBreak): { line: RawLine; next: number } {
   const n = atoms.length;
   const avail = Math.max(L - indent, 0);
+  // 段落の最初の行の始めの、suppress-at-line-break="suppress" の字 (XSL 1.1 §7.17.3: 行の領域の最初の字なら捨てる)。折り返した後の行の始めの字は、
+  // 前の行を切ったところ (下) で飛ばしている
+  if (start === 0) while (start < n - 1 && atoms[start].st.suppressAtBreak === 'suppress') start++;
   // 折り返した行 (強制改行の後でない行) の先頭に来た、捨てる空き (dropAtWrap。アンテナハウス互換) は、行に入れない
   if (start > 0 && atoms[start]?.dropAtWrap && atoms[start - 1].kind !== 'break') while (start < n - 1 && atoms[start].dropAtWrap) start++;
   // 強制改行の直後の行の先頭の字に印を付ける (afterForcedBreak が飛ばす空白の手前に、改行がある)
@@ -1397,7 +1450,9 @@ function breakOneAt(atoms: Atom[], start: number, L: number, indent: number, han
     // CSS の overflow-wrap: normal: 語の途中では分けず、次の分割点まではみ出す (Text 3 §5.5)。
     // break-word と、XSL-FO の、語が収まらないときに語の途中で分ける組み方 (overflowWrap を持たない) は、中身の最小の幅を測るときは分けない
     // (Text 3 §5.5: break-word で生まれる分割点は、min-content の大きさに数えない)
-    if (cand.st.overflowWrap === 'normal' || ((cand.st.overflowWrap === 'break-word' || cand.st.overflowWrap === undefined) && cand.intrinsic)) {
+    // XSL-FO の keep-together.within-line="always" の行内の要素の中 (keepGlue。§7.20.3: 行の中で分けない) も、分けずにはみ出す
+    // (幅の狭い fo:inline-container の中の合印が、1 字ずつの行に崩れていた。アンテナハウスの見本 axf-inline-overflow-align-1)
+    if (cand.st.overflowWrap === 'normal' || ((cand.st.overflowWrap === 'break-word' || cand.st.overflowWrap === undefined) && cand.intrinsic) || (k < n && atoms[k].keepGlue)) {
       // はみ出すときも、控えた斜線の後ろ (lbSoft) が先にあれば、そこまでにする
       let e = k + 1;
       while (e < n && atoms[e].kind !== 'break' && !canBreakAtoms(atoms[e - 1], atoms[e]) && !atoms[e].lbSoft) e++;
@@ -2738,11 +2793,14 @@ export function positionLine(raw: RawLine, L: number, style: ResolvedStyle, meas
   // text-justify (CSS Text 3 §6.4): none は両端揃えをしない (始めにそろえる)。inter-word は語間だけ、inter-character は字と字の間のすべてに、
   // 等しく配る。auto は下の決まり (欧文は語間、和字を含む行は JLREQ §3.8.4 の順)
   const tj = style.textJustify ?? 'auto';
-  const canStretch = tj === 'inter-word' ? (a: Atom) => a.isSpace : tj === 'inter-character' ? interCharacter : stretchable;
-  if (align === 'justify' && tj !== 'none' && !measuring && (!raw.last || style.textAlignLast === 'justify') && free > EPS && !hasLeader && (!style.fixedLetterSpacing || (style.letterSpacingStretch ?? 0) > 0)) {
+  // 字間を長さで決めた (letter-spacing の .maximum が .optimum を超えない) 段落は、字間を広げず、語間 (空白の字) だけを広げて両端を揃える
+  // (XSL 1.1 §7.17.2・§7.17.8: 両端揃えでは word-spacing を広げてよい。前は、両端揃えそのものをやめていた)
+  const wordsOnly = !!style.fixedLetterSpacing && !((style.letterSpacingStretch ?? 0) > 0);
+  const canStretch = tj === 'inter-word' || wordsOnly ? (a: Atom) => a.isSpace : tj === 'inter-character' ? interCharacter : stretchable;
+  if (align === 'justify' && tj !== 'none' && !measuring && (!raw.last || style.textAlignLast === 'justify') && free > EPS && !hasLeader) {
     let slots = 0;
     for (let k = 0; k + 1 < items.length; k++) if (canStretch(items[k], items[k + 1])) slots++;
-    if (slots > 0) gap = style.fixedLetterSpacing ? Math.min(free / slots, style.letterSpacingStretch ?? 0) : free / slots;
+    if (slots > 0) gap = style.fixedLetterSpacing && !wordsOnly ? Math.min(free / slots, style.letterSpacingStretch ?? 0) : free / slots;
     // 和字を含む行は、空ける処理の順と限界 (JLREQ §3.8.4) で字間ごとに空ける。欧文だけの行は、語間に等しく配る (CSS Text 3 §7.1)
     if (tj === 'auto' && slots > 0 && !style.fixedLetterSpacing && items.some((a) => a.kind === 'glyph' && (isCjkJustify(a.first) || isCjkJustify(a.last)))) {
       gaps = expandGaps(items, free);

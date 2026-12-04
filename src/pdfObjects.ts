@@ -157,15 +157,35 @@ const REGULAR = (() => {
   for (const ch of '()<>[]{}/%#') t[ch.charCodeAt(0)] = 0;
   return t;
 })();
-const namePool = new Map<string, PDFName>();
+/**
+ * 名前のプール (同じ名前を同じオブジェクトにする)。弱い参照で持ち、使われなくなった名前は手放す: 名前には文書の文字列から作るもの
+ * (スタンプの名前・特色の名前・独自のタグ・埋め込む PDF の中の名前) があり、強い参照で持つと、1 つのプロセスで文書を続けて組むたびに、
+ * その分のメモリが戻らずに増え続けた。生きている間は同じ名前は同じオブジェクトなので、=== で比べられることは変わらない
+ */
+const namePool = new Map<string, WeakRef<PDFName>>();
+const nameGone = new FinalizationRegistry<string>((key) => {
+  if (namePool.get(key)?.deref() === undefined) namePool.delete(key);
+});
 
 /** 名前 (§7.3.5)。同じ名前は同じもの (=== で比べられる) */
 export class PDFName extends PDFObject {
   /** 名前 (#XX の 16 進 (大文字) を解いた名前で引く。pdf-lib の PDFName.of と同じ) */
   static of(name: string): PDFName {
-    const decoded = name.replace(/#([\dABCDEF]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-    let n = namePool.get(decoded);
-    if (!n) namePool.set(decoded, (n = new PDFName(decoded)));
+    // 16 進は大文字でも小文字でもよい (ISO 32000-2 §7.3.5)
+    return PDFName.ofBytes(name.replace(/#([\dA-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))));
+  }
+  /**
+   * 名前のバイト列 (1 字が 1 バイトの文字列) をそのまま名前にする (# を 16 進のエスケープとして解かない)。文書の文字列から作る名前
+   * (特色の名前・スタンプの名前・構造の種類) は、こちらで作る (「#41」を A と読まない)。名前に入れられない NUL (§7.3.5) は除く
+   */
+  static ofBytes(raw: string): PDFName {
+    const decoded = raw.includes('\0') ? raw.split('\0').join('') : raw;
+    let n = namePool.get(decoded)?.deref();
+    if (!n) {
+      n = new PDFName(decoded);
+      namePool.set(decoded, new WeakRef(n));
+      nameGone.register(n, decoded);
+    }
     return n;
   }
   private readonly encodedName: string;

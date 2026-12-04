@@ -337,3 +337,47 @@ describe('壊れたオブジェクト (PDFInvalidObject) を含む文書', () =>
     expect(looked).toBeLessThan(5000);
   });
 });
+
+describe('名前のプール', () => {
+  it('使われなくなった名前は手放す (文書の文字列から作る名前で、プロセスのメモリが増え続けない)。生きている名前は同じオブジェクト', async () => {
+    const v8 = await import('node:v8');
+    const vm = await import('node:vm');
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc') as () => void;
+    const { PDFName } = await import('../src/pdfObjects');
+    const keep = PDFName.of('KeepMe');
+    const make = (tag: string) => {
+      for (let i = 0; i < 20_000; i++) PDFName.of(`${tag}-${i}-${'x'.repeat(300)}`);
+    };
+    const heap = async () => {
+      await new Promise((res) => setTimeout(res, 0));
+      gc();
+      await new Promise((res) => setTimeout(res, 0));
+      gc();
+      return process.memoryUsage().heapUsed;
+    };
+    make('warm');
+    const before = await heap();
+    // 名前 2 万個 × 300 字 × 10 回 (強い参照で持つと 120MB ほど増える)
+    for (let k = 0; k < 10; k++) make(`n${k}`);
+    const after = await heap();
+    expect(after - before).toBeLessThan(30 * 1024 * 1024);
+    expect(PDFName.of('KeepMe')).toBe(keep);
+  });
+});
+
+describe('名前の 16 進のエスケープ (ISO 32000-2 §7.3.5)', () => {
+  it('読んだ名前の 16 進は大文字でも小文字でも解く。文書の文字列から作る名前は、# を解かない (NUL は除く)', async () => {
+    const { PDFName } = await import('../src/pdfObjects');
+    expect(PDFName.of('A#2fB')).toBe(PDFName.of('A#2FB'));
+    expect(PDFName.of('A#2fB').asString()).toBe('/A#2FB');
+    // 文書の文字列: 「#41」を A と読まない (# は #23 で書く)
+    expect(PDFName.ofBytes('Rev#41#2F').asString()).toBe('/Rev#2341#232F');
+    expect(PDFName.ofBytes('a\0b').asString()).toBe('/ab');
+  });
+  it('埋め込む PDF の読み手 (pdf-lib) も、小文字の 16 進を解く', async () => {
+    await import('../src/pdfStreamGuard');
+    const lib = await import('pdf-lib');
+    expect(lib.PDFName.of('Draft#2fA').asString()).toBe(lib.PDFName.of('Draft/A').asString());
+  });
+});

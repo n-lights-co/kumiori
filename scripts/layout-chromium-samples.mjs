@@ -505,4 +505,17 @@ SAMPLES.push(
     name: 'subgrid: 項目の無い始めの側の行・列にも、subgrid の padding・border を数える (CSS Grid 2 §9 の subgrid-edge-placeholders)',
     body: '<div style="display:grid;grid-template-columns:auto auto 40px;grid-template-rows:auto 24px;justify-content:start;width:300px;background:#c0c0c0"><div style="grid-column:1 / 3;grid-row:1 / 3;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;padding:7px 4px 4px 10px;border-top:3px solid #000;background:#c0c000"><div style="grid-column:2;grid-row:2;background:#c00000;height:20px;width:30px"></div></div><div style="grid-column:3;grid-row:1;background:#0000c0;height:5px"></div></div>',
   },
+  { name: '書字方向: 横書きの中の、中身の無い縦書きのブロックの高さは、枠の太さだけ (CSS Writing Modes 3 §7.3 の fit-content)', body: '<div style="writing-mode:vertical-rl;border:2px solid #888;background:#c00000"></div><div style="background:#00c000">after</div>' },
+  {
+    name: 'inline-block の vertical-align: top・bottom は、行の箱の上端・下端に揃える (CSS 2.1 §10.8.1)',
+    css: 'div { line-height: 40px }',
+    body: '<div><span style="display:inline-block;vertical-align:top;width:120px;height:10px;background:#c00000"></span>x<span style="display:inline-block;vertical-align:bottom;width:50px;height:10px;background:#00c000"></span></div>',
+  },
+  { name: '中身の無いブロックの左右の padding は、float の中身の幅に入る (CSS Sizing 3 §5.1)', body: '<div style="float:left"><div style="padding:5px;background:#c00000"></div></div>' },
+  { name: 'flex の項目は独立した整形文脈: 中身の無い項目の上下の margin は重ならない (Flexbox 1 §4)', body: '<div style="display:flex;background:#c00000"><div style="margin:9px"></div></div><div style="background:#00c000">after</div>' },
+  {
+    name: '縦に並べる flex の交差軸の揃え: flex-start は中身の幅、rtl の flex-end は左、center は中身の幅で中央 (Flexbox 1 §9.4・§2.1)',
+    body: '<div style="display:flex;flex-direction:column;align-items:flex-start"><div style="background:#c00000">x</div></div><div style="direction:rtl;display:flex;flex-direction:column;align-items:flex-end"><div style="background:#00c000;width:25px;height:43px"></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="background:#0000c0">xx</div></div>',
+  },
+  { name: 'grid: 最小が決まった長さの fr の列 (minmax(20px, 1fr)) は、項目の幅まで広げない (CSS Grid 2 §11.5 の 4)', body: '<div style="width:157px;display:grid;grid-template-columns:minmax(20px, 1fr) 2fr"><div style="width:77px;background:#c00000;height:5px"></div><div style="background:#00c000;height:39px"></div></div>' },
 );

@@ -10,6 +10,7 @@
  * 入力は字 (コードポイント) の並び。X9 で取り除く字 (埋め込みの制御と BN) の深さは、直前の字の深さ (無ければ段落の深さ) にする。
  */
 import { rangeTable } from './lineBreak';
+import { pushAll } from './arrayLoop';
 import { BC_DATA, BC_VALUES, BRACKET_DATA, MIRROR_DATA } from './unicodeData';
 
 export type BidiClass = 'L' | 'R' | 'AL' | 'EN' | 'ES' | 'ET' | 'AN' | 'CS' | 'NSM' | 'BN' | 'B' | 'S' | 'WS' | 'ON' | 'LRE' | 'LRO' | 'RLE' | 'RLO' | 'PDF' | 'LRI' | 'RLI' | 'FSI' | 'PDI';
@@ -182,7 +183,7 @@ export function resolveLevels(cps: ArrayLike<number>, direction: 'ltr' | 'rtl' |
     while (isIsolateInit(orig[last]) && pdi[last] >= 0) {
       const k = runOfStart.get(pdi[last]);
       if (k === undefined) break;
-      seq.push(...runs[k]);
+      pushAll(seq, runs[k]);
       last = runs[k][runs[k].length - 1];
     }
     sequences.push(seq);
@@ -360,7 +361,12 @@ export function visualOrder(levels: ArrayLike<number>): number[] {
       if (levels[order[k]] < lv) continue;
       let e = k;
       while (e < order.length && levels[order[e]] >= lv) e++;
-      order.splice(k, e - k, ...order.slice(k, e).reverse());
+      // [k, e) を逆にする (splice に広げると、並びが約 12 万を超えるとスタックを使い切る)
+      for (let a = k, b = e - 1; a < b; a++, b--) {
+        const t = order[a];
+        order[a] = order[b];
+        order[b] = t;
+      }
       k = e;
     }
   }

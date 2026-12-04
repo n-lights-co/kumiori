@@ -16,6 +16,7 @@ import { childrenOf, type AreaNode } from './areaTree';
 import type { DiagnosticSource } from './diagnostics';
 import { stretchBadness, TF_SPACE_STRETCH } from './inlineLayout';
 import type { Area, AreaTree, BlockArea, GlyphArea, LineArea, Rect, TypesetInspection, TypesetIssue, TypesetIssueKind } from './types';
+import { maxOf, minOf } from './arrayLoop';
 
 /** 続く行の傷にする行の数 (3 行以上。欧文の慣習のハイフンの連続は 2 行まで) */
 const STACK_LINES = 3;
@@ -126,10 +127,10 @@ function blockRef(l: Line): number | undefined {
 }
 
 function union(rs: Rect[]): Rect {
-  const x0 = Math.min(...rs.map((r) => r.x));
-  const y0 = Math.min(...rs.map((r) => r.y));
-  const x1 = Math.max(...rs.map((r) => r.x + r.width));
-  const y1 = Math.max(...rs.map((r) => r.y + r.height));
+  const x0 = minOf(rs.map((r) => r.x));
+  const y0 = minOf(rs.map((r) => r.y));
+  const x1 = maxOf(rs.map((r) => r.x + r.width));
+  const y1 = maxOf(rs.map((r) => r.y + r.height));
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 

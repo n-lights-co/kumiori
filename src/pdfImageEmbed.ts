@@ -25,7 +25,7 @@ import { rejoin, thisCall } from './callContext';
 import { limits, noteLimitReached } from './limits';
 import { msg } from './messages';
 import { loadPdfImage, type PdfPageEntry, type PdfRect } from './pdfImage';
-import { copierWith, decodeGuarded } from './pdfStreamGuard';
+import { copierWith, copyDropsKey, copySkips, decodeGuarded } from './pdfStreamGuard';
 import { writePdf } from './pdfWriter';
 
 /** 埋め込んだページ */
@@ -474,18 +474,28 @@ function walk(context: PDFContext, roots: PDFObject[], maxDepth: number, maxObje
   const contents = new Map<PDFRawStream, PDFDict | undefined>();
   const icc = new Set<PDFRawStream>();
   const structItems = new Set<PDFRawStream>();
-  const stack: Array<[PDFObject, number]> = roots.map((r) => [r, 1]);
   const resourcesOf = (d: PDFDict) => {
     const r = d.lookup(PDFName.of('Resources'));
     return r instanceof PDFDict ? r : undefined;
   };
-  while (stack.length) {
-    const [raw, depth] = stack.pop()!;
+  // 写し手 (pdfImport.ts) と同じ順 (項目を前から、初めて見たものの中へ先に入る) でたどり、写し手の再帰の深さを、そのまま深さとして数える
+  // (後ろから取り出す積み方では、平らな配列に並べた長い鎖の節を、どれも浅い所で見たことになり、写し手の再帰がスタックを使い切っていた)。
+  // 写し手が写さないもの (copySkips) の中へは入らない
+  const frames: Array<{ kids: PDFObject[]; i: number; depth: number }> = [{ kids: roots, i: 0, depth: 0 }];
+  while (frames.length) {
+    const top = frames[frames.length - 1];
+    if (top.i >= top.kids.length) {
+      frames.pop();
+      continue;
+    }
+    const raw = top.kids[top.i++];
+    const depth = top.depth + 1;
     const o = raw instanceof PDFRef ? context.lookup(raw) : raw;
     if (o === undefined || seen.has(o)) continue;
     seen.add(o);
     if (seen.size > maxObjects) return { limit: 'pdfImageObjects' };
     if (depth > maxDepth) return { limit: 'pdfImageDepth' };
+    if ((o instanceof PDFDict || o instanceof PDFStream) && copySkips(o)) continue;
     const dict = o instanceof PDFDict ? o : o instanceof PDFStream ? o.dict : undefined;
     if (o instanceof PDFRawStream) {
       const pt = o.dict.lookup(PDFName.of('PatternType'));
@@ -503,13 +513,14 @@ function walk(context: PDFContext, roots: PDFObject[], maxDepth: number, maxObje
             if (g instanceof PDFRawStream && !contents.has(g)) contents.set(g, resourcesOf(dict));
           }
       }
-      for (const [, v] of dict.entries()) stack.push([v, depth + 1]);
+      const stream = o instanceof PDFStream;
+      frames.push({ kids: dict.entries().filter(([k]) => !copyDropsKey(k.asString().slice(1), stream)).map(([, v]) => v), i: 0, depth });
     } else if (o instanceof PDFArray) {
       if (o.size() >= 2 && nameOf(o.lookup(0)) === 'ICCBased') {
         const p = o.lookup(1);
         if (p instanceof PDFRawStream) icc.add(p);
       }
-      for (const v of o.asArray()) stack.push([v, depth + 1]);
+      frames.push({ kids: o.asArray(), i: 0, depth });
     }
   }
   for (const s of contents.keys()) structItems.delete(s);
@@ -547,6 +558,9 @@ export function withoutMcids(content: Uint8Array, resources: PDFDict | undefined
   const isDelim = (c: number) => c === 0x28 || c === 0x29 || c === 0x3c || c === 0x3e || c === 0x5b || c === 0x5d || c === 0x7b || c === 0x7d || c === 0x2f || c === 0x25;
   const latin1 = (a: number, b: number) => String.fromCharCode(...content.subarray(a, Math.min(b, a + 4096)));
   let i = 0;
+  // 直前に ID を探した位置と、見つけた位置 (無ければ n)。idFrom から idAt までの所から探しても、結果は idAt
+  let idFrom = Infinity;
+  let idAt = -1;
   const skipString = () => {
     let depth = 0;
     for (; i < n; i++) {
@@ -633,8 +647,14 @@ export function withoutMcids(content: Uint8Array, resources: PDFDict | undefined
         copied = i;
       }
     } else if (word === 'BI') {
-      // 内容の流れの中の画像: ID の後ろの画素は、EI (前後が空白) まで読み飛ばす (§8.9.7)
-      const id = findToken(content, i, 'ID');
+      // 内容の流れの中の画像: ID の後ろの画素は、EI (前後が空白) まで読み飛ばす (§8.9.7)。
+      // 探した結果を覚えて、ID の無い BI を並べた流れで、BI ごとに終わりまで探し直さない (探す手間が BI の数 × 流れの長さになっていた)
+      if (!(idFrom <= i && i <= idAt)) {
+        idFrom = i;
+        idAt = findToken(content, i, 'ID');
+        if (idAt < 0) idAt = n;
+      }
+      const id = idAt < n ? idAt : -1;
       if (id >= 0) {
         let j = id + 3;
         while (j + 2 < n && !(isWs(content[j - 1]) && content[j] === 0x45 && content[j + 1] === 0x49 && (j + 2 >= n || isWs(content[j + 2]) || isDelim(content[j + 2])))) j++;

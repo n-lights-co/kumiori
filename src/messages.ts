@@ -27,7 +27,22 @@ export function setMessageLang(lang: MessageLang): void {
 
 /** 今の言語の文を返す */
 export function msg(ja: string, en: string): string {
-  return messageLang() === 'en' ? en : ja;
+  const call = currentCall();
+  if (call?.msgPairs && ja !== en) call.msgPairs.set(ja, en);
+  return (call?.lang ?? base) === 'en' ? en : ja;
+}
+
+/**
+ * from の言語で作った文 message を、to の言語の文に直す (pairs: msg で控えた日本語 → 英語の組。長い文から置き換える)。
+ * 文の中の、控えた組に無い部分 (ファイルの名前など) はそのまま
+ */
+export function translateMessage(message: string, from: MessageLang, to: MessageLang, pairs: ReadonlyMap<string, string>): string {
+  if (from === to || !pairs.size) return message;
+  const list: Array<[string, string]> = [...pairs].map(([ja, en]): [string, string] => (from === 'ja' ? [ja, en] : [en, ja])).filter(([a]) => !!a && message.includes(a));
+  list.sort((x, y) => y[0].length - x[0].length);
+  let out = message;
+  for (const [a, b] of list) out = out.split(a).join(b);
+  return out;
 }
 
 /**

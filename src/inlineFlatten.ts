@@ -518,8 +518,11 @@ export function flattenInline(
               return m.glyph(ch, runStyleOf(st), wm).font === f && (fontLigates(f, seq) || fontLacksLigaButHasGlyphs(f));
             })
           : c0;
-      if (typeof c === 'string') flattenText(c, cx);
-      else if (c.type === 'inline') flattenInlineElement(c, cx);
+      if (typeof c === 'string') {
+        flattenText(c, cx);
+        const tr = (state.textRuns = (state.textRuns ?? 0) + 1);
+        for (let k = start0; k < cx.out.length; k++) if (cx.out[k].kind === 'glyph') cx.out[k].textRun = tr;
+      } else if (c.type === 'inline') flattenInlineElement(c, cx);
       else if (c.type === 'ruby') flattenRuby(c, cx);
       else if (c.type === 'image' || c.type === 'inline-container') flattenInlineBox(c, cx);
       else if (c.type === 'page-number-citation') flattenCitation(c, cx);
@@ -1138,9 +1141,9 @@ function flattenInlineElement(c: LInline, cx: FlattenCtx): void {
         box: { node: newNode('block', wm, { isize: adv, bsize: 0 }), adv, cross: 0, above: 0, below: 0 },
         ...extra,
       });
-      kids.unshift(spacer(pl.is + bl.is, { frameOpen: frame }));
+      kids.unshift(spacer(pl.is + bl.is, { frameOpen: frame, frameSpacer: true }));
       kids[1].glue = true; // 枠の始まりと最初の文字の間では改行しない
-      kids.push(spacer(pl.ie + bl.ie, { frameClose: frame, glue: true }));
+      kids.push(spacer(pl.ie + bl.ie, { frameClose: frame, glue: true, frameSpacer: true }));
       state.run++;
     }
     frame.first = kids[0];
@@ -1181,17 +1184,23 @@ function flattenInlineElement(c: LInline, cx: FlattenCtx): void {
   if (c.id && !kids.length)
     kids.push({ kind: 'box', idMark: true, first: '\uFFFC', last: '\uFFFC', advance: 0, isSpace: false, runId: ++state.run, st: s2, glue: true, src: c.id, box: { node: newNode('block', wm, { isize: 0, bsize: 0 }), adv: 0, cross: 0, above: 0, below: 0 } });
   // keep-together.within-line: inline の中では改行しない (2 つ目以降の atom の前で改行させない)
-  if (c.noBreak) for (let q = 1; q < kids.length; q++) kids[q].glue = true;
+  if (c.noBreak) for (let q = 1; q < kids.length; q++) {
+    kids[q].glue = true;
+    if (c.keepWithinLine) kids[q].keepGlue = true;
+  }
   // alignment-baseline・alignment-adjust (XSL 1.1 §7.14.1・§7.14.2): この inline のそろえる点を、親の表の基線にそろえる。
-  // 縦書きの行も同じ (基線の位置は、行の上の側 (縦書きは右、vertical-lr は左) への距離。em の箱を回したものなので、差は横書きと同じ。
-  // BASE の表は縦の軸の値を使う)
+  // 縦書きの行も同じ (基線の位置は、行の上の側 (縦書きは右、vertical-lr は左) への距離。em の箱を回したもの。BASE の表は縦の軸の値を使う)
   if (xa) {
     const own = s2.baselineTable ?? parentTable;
     const target = xa.alignment ?? parentTable.dom;
     // 画像の箱 (LInline.baselineAlign.box): そろえる点は、箱の端から作る基線の表で決める (いま箱の下端が、この inline の基線に乗っている)
     const img = xa.box ? kids.find((k) => k.kind === 'box' && !k.idMark && !k.edgeGap)?.box : undefined;
-    const point = img ? imageAlignPoint(xa, img.above, img.below) : typeof xa.adjust === 'number' ? baselinePosition(own.dom, own.st, m, wm) - xa.adjust : baselinePosition(xa.adjust ?? target, own.st, m, wm);
-    const d = baselinePosition(target, parentTable.st, m, wm) - point;
+    // 縦書きの行は、字・箱を em の箱の中央 (central) でそろえて置く (大きさの違う字の欧文の基線はそろっていない) ので、基線の位置を
+    // central からの距離に直して差を取る (字の大きさが同じなら、横書きと同じ差になる)。画像の箱の点は、置いた位置 (中央) からの距離
+    const vertical = wm !== 'horizontal-tb';
+    const centralOf = (st2: ResolvedStyle) => (vertical ? baselinePosition('central', st2, m, wm) : 0);
+    const point = img ? imageAlignPoint(xa, img.above, img.below) : (typeof xa.adjust === 'number' ? baselinePosition(own.dom, own.st, m, wm) - xa.adjust : baselinePosition(xa.adjust ?? target, own.st, m, wm)) - centralOf(own.st);
+    const d = baselinePosition(target, parentTable.st, m, wm) - centralOf(parentTable.st) - point;
     if (Math.abs(d) > 1e-9) shiftAtoms(kids, d);
   }
   if (c.baselineShift) shiftAtoms(kids, c.baselineShift === 'super' ? st.fontSize * 0.35 : c.baselineShift === 'sub' ? -st.fontSize * 0.2 : c.baselineShift);
@@ -1504,7 +1513,24 @@ function flattenInlineBox(c: LImage | LInlineContainer, cx: FlattenCtx): void {
   const s2 = resolveStyle(st, { ...c, writingMode: undefined });
   let spec = c.type === 'image' ? state.image?.(c, s2) : state.inlineBox?.(c, s2);
   // 画像の下端・上端を字面の下端・上端に揃える (字面は最初に使える書体の上下)
-  const lineAlign = c.type === 'image' && wm === 'horizontal-tb' ? (c.alignmentBaseline === 'line-bottom' ? 'bottom' : c.alignmentBaseline === 'line-top' ? 'top' : undefined) : undefined;
+  // vertical-align: top・bottom の inline-block (ownLineAlign) も、行の箱の上端・下端に揃える (CSS 2.1 §10.8.1: top は、揃える部分木の上端を
+  // 行の箱の上端に揃える)。前は字面の上端・下端 (before-edge・after-edge) に揃え、行の高さ (line-height) が字面より高いと、半分の行間だけずれた
+  const lineAlign =
+    wm !== 'horizontal-tb'
+      ? undefined
+      : c.type === 'image'
+        ? c.alignmentBaseline === 'line-bottom'
+          ? 'bottom'
+          : c.alignmentBaseline === 'line-top'
+            ? 'top'
+            : undefined
+        : c.ownLineAlign
+          ? c.alignmentBaseline === 'after-edge'
+            ? 'bottom'
+            : c.alignmentBaseline === 'before-edge'
+              ? 'top'
+              : undefined
+          : undefined;
   if (spec && c.type === 'image' && c.alignmentBaseline && !lineAlign && wm === 'horizontal-tb') {
     // 字面は、行の基準の書体 (最初に使える書体。アンテナハウス互換の和文の行は和文の書体 = primaryChar) の em の箱。
     // XSL 1.1 §7.9.1: text-after-edge は em の箱の下端で、和文の書体では ideographic の基線 (見本の PDF: CSS-Print 第 4 版の目次のアイコン)

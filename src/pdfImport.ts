@@ -18,6 +18,8 @@ export interface ImportHooks {
   stream?: (s: lib.PDFStream) => lib.PDFStream;
   /** 辞書を写す前に (替えたものを返す) */
   dict?: (d: lib.PDFDict) => lib.PDFDict;
+  /** 写さずに null にする辞書・ストリームか (替える前のもので聞く) */
+  drop?: (o: lib.PDFDict | lib.PDFStream) => boolean;
 }
 
 const INHERITABLE = ['Resources', 'MediaBox', 'CropBox', 'Rotate'];
@@ -52,7 +54,8 @@ export class PdfObjectImporter {
     return this.copyDict(clone);
   }
 
-  private copyDict(d0: lib.PDFDict): PDFDict {
+  private copyDict(d0: lib.PDFDict): PDFDict | typeof PDFNull {
+    if (this.hooks.drop?.(d0)) return PDFNull;
     const d = this.hooks.dict ? this.hooks.dict(d0) : d0;
     const seen = this.traversed.get(d);
     if (seen) return seen as PDFDict;
@@ -76,6 +79,7 @@ export class PdfObjectImporter {
   }
 
   private copyStream(s0: lib.PDFStream): PDFObject {
+    if (this.hooks.drop?.(s0)) return PDFNull;
     const s = this.hooks.stream ? this.hooks.stream(s0) : s0;
     const seen = this.traversed.get(s);
     if (seen) return seen;

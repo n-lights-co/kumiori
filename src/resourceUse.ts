@@ -12,6 +12,11 @@ export interface ResourceUse {
   imageNames: Set<string>;
   /** 組版が引いた画像の鍵 (normalizeSrc した登録の名前) */
   usedKeys: Set<string>;
+  /**
+   * 添付ファイル・色のプロファイルとして PDF に入れない、渡されたファイルの名前 (KumioriFile.name のまま)。コマンドは、入力のディレクトリの中の
+   * シンボリックリンクで、実体がディレクトリの外にあるものを入れる (画像としては使えるが、添付は文書の場所の外を指す参照と同じく断る)
+   */
+  notAttachable?: Set<string>;
 }
 
 /** 選択肢から、内部の仕組みを取り出す (無ければ undefined) */

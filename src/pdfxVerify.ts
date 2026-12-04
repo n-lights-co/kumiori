@@ -382,15 +382,34 @@ async function verifyPdfX(bytes: Uint8Array, version: PdfXVersion): Promise<stri
       for (const m of ops.matchAll(/\/(DeviceRGB|RGB|DeviceCMYK|CMYK|CalRGB|CalGray|Lab|ICCBased)(?![\w#.+-])/g)) if (FORBIDDEN_SPACES.has(m[1])) add(`使えない色空間 ${m[1]} を使っています (${where})`, `uses the color space ${m[1]}, which is not allowed (${where})`);
       if (/(^|\s)PS(?=\s|$)/.test(ops)) add(`PostScript の命令 (PS) を使っています (${where})`, `uses the PostScript operator (PS) (${where})`);
       // 内容の流れの中の画像 (BI … ID) の圧縮の方式 (略記も。ISO 32000-1 §8.9.7)
-      for (const m of ops.matchAll(/(?:^|\s)BI\s([\s\S]*?)\sID\s/g)) {
-        const f = /\/(?:F|Filter)\s*(\[[^\]]*\]|\/[^\s/[\]]+)/.exec(m[1]);
+      for (const head of inlineImageHeads(ops)) {
+        const f = /\/(?:F|Filter)\s*(\[[^\]]*\]|\/[^\s/[\]]+)/.exec(head);
         const names = f ? [...f[1].matchAll(/\/([^\s/[\]]+)/g)].map((x) => INLINE_FILTERS[x[1]] ?? x[1]) : [];
-        const oneBit = /\/(?:BPC|BitsPerComponent)\s+1(?!\d)/.test(m[1]) || /\/(?:IM|ImageMask)\s+true/.test(m[1]);
+        const oneBit = /\/(?:BPC|BitsPerComponent)\s+1(?!\d)/.test(head) || /\/(?:IM|ImageMask)\s+true/.test(head);
         checkFilters(names, true, oneBit, where);
       }
     } else scanValue(obj, where);
   }
   return [...out];
+}
+
+/**
+ * 内容の流れの中の画像の頭 (BI と ID の間の辞書の中身。ISO 32000-1 §8.9.7) の並び。BI を見つけたら、その後ろの最初の ID までを頭とし、
+ * ID の後ろから次の BI を探す (`BI\s([\s\S]*?)\sID\s` の正規表現は、ID の無い BI ごとに流れの終わりまで探し直し、BI の数 × 長さの手間になっていた)
+ */
+export function inlineImageHeads(ops: string): string[] {
+  const heads: string[] = [];
+  const bi = /(?:^|\s)BI\s/g;
+  const id = /\sID\s/g;
+  for (let m = bi.exec(ops); m; m = bi.exec(ops)) {
+    const from = m.index + m[0].length;
+    id.lastIndex = Math.max(from - 1, 0);
+    const e = id.exec(ops);
+    if (!e) break;
+    heads.push(ops.slice(from, e.index));
+    bi.lastIndex = e.index + e[0].length;
+  }
+  return heads;
 }
 
 /**

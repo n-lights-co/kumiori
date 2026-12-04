@@ -78,6 +78,12 @@ export interface KumioriLimits {
   // 画像・ファイル・取得
   /** 1 枚の画像のピクセルの数 (EPS の画像の合計、PNG に書き出すときにキャッシュする画像も)。上げ下げできる */
   imagePixels?: number;
+  /** 1 回の呼び出しで読むフォントの表の読みの回数の合計 (フォントを確かめる読み・整形の表・CFF の輪郭)。上げ下げできる */
+  fontReadsTotal?: number;
+  /**
+   * 1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG。JPEG はそのまま PDF に入れるので数えない) のピクセルの合計。上げ下げできる
+   */
+  imagePixelsTotal?: number;
   /** 渡したファイル 1 つ・取得する画像 1 件・EPUB の 1 項目の大きさ (バイト)。上げ下げできる */
   fileBytes?: number;
   /** 取得する CSS 1 件の大きさ (バイト)。上げ下げできる */
@@ -92,6 +98,11 @@ export interface KumioriLimits {
   imageFetchTotalMs?: number;
   /** 1 回の呼び出しでネットワークから取って持つ資源 (画像・CSS・フォント) の大きさの合計 (バイト。gzip などを解いた後の大きさで数える)。上げ下げできる */
   fetchTotalBytes?: number;
+  /**
+   * 1 回の呼び出しのネットワークからの取得 (CSS・フォント・画像・図の中の画像) の全体の時限 (ミリ秒。最初の取得から数える。既定は fetchTimeoutMs の 20 倍)。
+   * 上げ下げできる
+   */
+  fetchTotalMs?: number;
   /** 転送 (redirect) をたどる回数。下げるだけ */
   redirects?: number;
   /** 集める CSS・フォントの参照の数。上げ下げできる */
@@ -234,6 +245,8 @@ export type LimitName = keyof KumioriLimits;
  */
 export const LIMIT_DEFS = {
   // 画像・ファイル・取得
+  fontReadsTotal: { def: 32_000_000, kind: 'size', ceiling: 2 ** 40, ja: '1 回の呼び出しで読むフォントの表の読みの回数の合計 (フォントを確かめる読み・整形の表・CFF の輪郭)', en: 'total number of reads of font tables in one call (checking fonts, layout tables, CFF outlines)' },
+  imagePixelsTotal: { def: 1e9, kind: 'size', ceiling: PIXELS_CEILING * 100, ja: '1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG。JPEG は数えない) のピクセルの合計', en: 'total pixels of the raster images decoded to pixels in one call (GIF, BMP, WebP, TIFF, PNG; JPEG is not counted)' },
   imagePixels: { def: 1e8, kind: 'size', ceiling: PIXELS_CEILING, ja: '1 枚の画像のピクセルの数 (EPS の画像の合計、PNG に書き出すときにキャッシュする画像も)', en: 'pixels in one image (also the total of EPS images, and the images kept when writing PNG)' },
   fileBytes: { def: 256 * MB, kind: 'size', ceiling: BYTES_CEILING, ja: '渡したファイル 1 つ・取得する画像 1 件の大きさ (バイト。画面で EPUB を読むときの 1 項目の大きさにも使う。画面では既定の値)', en: 'size of one given file or one fetched image (bytes; also the size of one EPUB entry when the browser app reads an EPUB, with the default value there)' },
   cssBytes: { def: 16 * MB, kind: 'size', ceiling: BYTES_CEILING, ja: '取得する CSS 1 件の大きさ (バイト)', en: 'size of one fetched CSS file (bytes)' },
@@ -241,6 +254,7 @@ export const LIMIT_DEFS = {
   fontCollectionBytes: { def: 1024 * MB, kind: 'size', ceiling: BYTES_CEILING, ja: 'フォントの集まり (TTC・OTC) から取り出すフォントの合計 (バイト)', en: 'total size of the fonts taken out of a font collection (TTC/OTC) (bytes)' },
   systemFontFaces: { def: 16, kind: 'size', ceiling: 10_000, ja: '1 つの文書で使う OS のフォントの数 (systemFonts)', en: 'OS fonts used in one document (systemFonts)' },
   imageFetchTotalMs: { def: 0, kind: 'size', ja: '文書の画像の取得の全体の時限 (ミリ秒。既定は fetchTimeoutMs の 10 倍)', en: 'time limit for fetching all images of a document (ms; default: 10 times fetchTimeoutMs)' },
+  fetchTotalMs: { def: 0, kind: 'size', ja: '1 回の呼び出しのネットワークからの取得 (CSS・フォント・画像・図の中の画像) の全体の時限 (ミリ秒。最初の取得から数える。既定は fetchTimeoutMs の 20 倍)', en: 'time limit for all network fetches of one call (stylesheets, fonts, images and images inside diagrams; ms, counted from the first fetch; default: 20 times fetchTimeoutMs)' },
   fetchTotalBytes: { def: 512 * MB, kind: 'size', ceiling: BYTES_CEILING, ja: '1 回の呼び出しでネットワークから取って持つ資源 (画像・CSS・フォント) の大きさの合計 (バイト。gzip などを解いた後の大きさで数える)', en: 'total size of the resources (images, CSS, fonts) fetched from the network and kept in one call (bytes; counted after gzip and other content encodings are decoded)' },
   redirects: { def: 20, kind: 'depth', ja: '転送 (redirect) をたどる回数', en: 'redirects to follow' },
   styleRefs: { def: 500, kind: 'size', ja: '集める CSS・フォントの参照の数', en: 'CSS and font references to collect' },

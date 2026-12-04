@@ -447,11 +447,15 @@ function sizeTracks(fns: readonly TrackFn[], W: number, gap: number, items0: rea
     distribute('limit', group, intrinsicMax, (it) => it.minc, intrinsicMax);
     distribute('limit', group, maxContentMax, (it) => it.maxc, maxContentMax);
   }
-  // §11.5 の 4: fr の列を占める項目 (1 列だけのものも) は、fr の列の基準の大きさだけを、係数の比で増やす
+  // §11.5 の 4: fr の列を占める項目 (1 列だけのものも) は、fr の列の基準の大きさだけを、係数の比で増やす。増やすのは、前の段 (§11.5 の 3) と同じく、
+  // 最小の大きさの関数が中身で決まる列だけ (最小が決まった長さの minmax(20px, 1fr) の列は増やさない。ほかの列は決まった大きさの関数として扱う)。
+  // 前は最小が決まった長さの fr の列も、項目の幅まで広げた (Chromium は §11.7 の fr の大きさで決める)
   const flexItems = items.filter(spansFlex);
   if (flexItems.length) {
-    distribute('base', flexItems, flex, (it) => (constraint ? limited(it, it.minc) : minContribution(it)), flex, true);
-    if (constraint === 'max') distribute('base', flexItems, flex, (it) => limited(it, it.maxc), flex, true);
+    const flexIntrinsicMin = (k: number) => flex(k) && intrinsicMin(k);
+    distribute('base', flexItems, flexIntrinsicMin, (it) => (constraint ? limited(it, it.minc) : minContribution(it)), flexIntrinsicMin, true);
+    const flexMaxContentMin = (k: number) => flex(k) && (fns[k].min.k === 'auto' || fns[k].min.k === 'max-content');
+    if (constraint === 'max') distribute('base', flexItems, flexMaxContentMin, (it) => limited(it, it.maxc), flexMaxContentMin, true);
   }
   // §11.5 の 5: 無限のままの成長の上限は、基準の大きさ
   for (let k = 0; k < n; k++) if (!Number.isFinite(limit[k]) || limit[k] < base[k]) limit[k] = base[k];

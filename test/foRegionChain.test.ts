@@ -63,6 +63,21 @@ describe('region-body のつなぎ', () => {
     expect(inB[0].y).toBeCloseTo(5 * MM, 1);
     expect(r.pages.length).toBe(1);
   });
+  it('同じ領域の名前を 2 度書いても、同じ領域に 2 回流さない (2 度目は飛ばして知らせる)', () => {
+    const a = run(['a', 'b']);
+    const r = importXslFo(fo(['a', 'b', 'a'], '', 12), parse, { compat: 'spec' });
+    expect(Object.keys(r.report.unsupported).join()).toContain('fo:flow-target-list');
+    const dup = run(['a', 'b', 'a']);
+    // 字の重なりが無く、つながり方は 2 度目を書かないものと同じ
+    expect(dup.pages).toEqual(a.pages);
+  });
+  it('つないだ領域の流れの span="all" は、組まずに知らせる (段の区切りの後の段が、領域の矩形からはみ出さない)', () => {
+    const body = `<fo:block span="all" line-height="12pt">S</fo:block>${blocks(30)}`;
+    const r = importXslFo(fo(['a', 'b'], 'column-count="2"', 0, body), parse, { compat: 'spec' });
+    expect(Object.keys(r.report.unsupported).join()).toContain('span="all"');
+    const t = E.engine.layout(r.document);
+    expect(JSON.stringify(t.diagnostics ?? [])).not.toContain('line-overflow');
+  });
   it('並びの順に埋める (b を先に書けば、b から)', () => {
     const r = run(['b', 'a']);
     const inB = r.pages[0].filter((l) => l.x >= 50 * MM);

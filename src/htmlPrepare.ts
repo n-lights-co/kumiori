@@ -11,7 +11,7 @@ import { limits, nestLimit, noteLimitReached, NESTING_DEPTHS } from './limits';
 import { parsePageRule } from './htmlImport';
 import { msg } from './messages';
 import { concatCss, matchMedia, matchSupports, mediaDependsOnPageSize, mediaPageOf, parseCss, resolvePageRules, type PageRule, type ParsedCss } from './htmlPaged';
-import { rebaseFontFaceUrls, resolveRef } from './resources';
+import { rebaseFontFaceUrls, rebaseUrls, resolveRef } from './resources';
 import { ALL_AH } from './cssCascade';
 import { diag, type Diagnostic } from './diagnostics';
 import { rejoin, thisCall } from './callContext';
@@ -339,9 +339,12 @@ export async function prepareHtml(
   for (const f of files) {
     if (!(f.css || /\.css$/i.test(f.name))) continue;
     const key = f.url ?? f.name.toLowerCase();
-    const at = f.url ?? f.path?.split('\\').join('/');
+    // ネットワークから取った CSS の場所は、転送を経たときは、その先 (path に入れてある、応答の URL)
+    const at = f.url !== undefined ? (f.path ?? f.url) : f.path?.split('\\').join('/');
     // @font-face の相対の url() は、この CSS の場所を基準に解決した参照にしておく (CSS Fonts 4 §4.3。<style> に差し込むと、どの CSS に書かれていたかが分からなくなる)
-    cssFiles.set(key, at ? rebaseFontFaceUrls(rejoin(thisCall(), await f.text()), at) : rejoin(thisCall(), await f.text()));
+    // ネットワークから取った CSS (url あり) は、ほかの url() (背景の画像など) も、その URL を基準にした参照にしておく
+    const text = rejoin(thisCall(), await f.text());
+    cssFiles.set(key, f.url !== undefined && at && /^https?:/i.test(at) ? rebaseUrls(text, at) : at ? rebaseFontFaceUrls(text, at) : text);
     if (at) cssBases.set(key, at);
     if (f.url !== undefined && !cssByName.has(basename(f.url))) cssByName.set(basename(f.url), key);
   }

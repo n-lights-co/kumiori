@@ -8,10 +8,11 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import { PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { EMOJI_SPEC, FONT_SPECS, LATIN_SPECS, MATH_SPEC, MONO_SPECS, SYMBOL_SPEC } from '../src/fontMapping';
 import { buildTestFont } from './sfntTestFont';
 import { ensureFonts, fontDir } from './helpers';
+import { stalePageFiles } from '../src/cli';
 
 const root = path.resolve(__dirname, '..');
 let work = '';
@@ -1047,6 +1048,147 @@ describe('Node のコマンド', () => {
     expect(b.stderr).toContain('a.png');
     expect(b.stderr).not.toContain('in.png');
   }, 120_000);
+  it('入力のディレクトリの中の、ふつうのファイルでないもの (/dev/zero へのリンク・名前付きパイプ・ディレクトリへのリンク) は、文書のファイルにしない', () => {
+    if (process.platform === 'win32') return;
+    const dir = fs.mkdtempSync(path.join(work, 'special-'));
+    try {
+      fs.symlinkSync('/dev/zero', path.join(dir, 'zero.png'));
+      fs.mkdirSync(path.join(dir, 'realdir'));
+      fs.symlinkSync('realdir', path.join(dir, 'dirlink.png'));
+    } catch {
+      return;
+    }
+    const fifo = spawnSync('mkfifo', [path.join(dir, 'pipe.png')]);
+    const h = path.join(dir, 'a.html');
+    fs.writeFileSync(h, '<p><img src="zero.png"><img src="pipe.png"><img src="dirlink.png"></p>');
+    for (const extra of [[], ['--no-outside-files']]) {
+      // 直す前は、/dev/zero を読み続けてメモリを使い切り、名前付きパイプでは書き手を待って止まり、ディレクトリへのリンクでは EISDIR で全体が止まった
+      const r = spawnSync(process.execPath, [path.join(root, 'dist-cli/cli.js'), h, '-o', path.join(dir, 'a.pdf'), '--font-dir', fontDir, ...extra], { encoding: 'utf8', env: JA_ENV, timeout: 60_000 });
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stderr).toContain('zero.png');
+      expect(r.stderr).toContain('dirlink.png');
+      if (fifo.status === 0) expect(r.stderr).toContain('pipe.png');
+    }
+  }, 180_000);
+  it('file: の URL の大きなファイルは、上限 (fileBytes) + 1 バイトまでしか読まず、同じファイルは 1 度だけ読む', () => {
+    if (process.platform === 'win32') return;
+    const dir = fs.mkdtempSync(path.join(work, 'bigfile-'));
+    const big = path.join(dir, 'huge.bin');
+    // 中身の無い 1.5GB のファイル (直す前は、? を変えた参照ごとに全部を読み、6 回で 5GB を超えて落ちた)
+    fs.closeSync(fs.openSync(big, 'w'));
+    fs.truncateSync(big, 1536 * 1024 * 1024);
+    const h = path.join(dir, 'a.html');
+    fs.writeFileSync(h, `<p>${Array.from({ length: 6 }, (_, k) => `<img src="file://${big}?${k}">`).join('')}</p>`);
+    const r = spawnSync('/usr/bin/time', ['-f', '%M', process.execPath, path.join(root, 'dist-cli/cli.js'), h, '-o', path.join(dir, 'a.pdf'), '--font-dir', fontDir, '--limit', 'fileBytes=1M'], { encoding: 'utf8', env: JA_ENV, timeout: 120_000 });
+    fs.rmSync(big);
+    if (r.error) return; // /usr/bin/time の無い環境
+    expect(r.status, r.stderr).toBe(0);
+    const rssKb = Number(r.stderr.trim().split('\n').pop());
+    expect(rssKb).toBeLessThan(1024 * 1024);
+  }, 180_000);
+  it('既定の出力の名前 (<入力名>.pdf・.breaks.json・ページごとの SVG) がシンボリックリンクなら、リンクの先へ書かない (-o で名指ししたものは書く)', () => {
+    if (process.platform === 'win32') return;
+    const base = fs.mkdtempSync(path.join(work, 'outlink-'));
+    const dir = path.join(base, 'doc');
+    const victim = path.join(base, 'victim');
+    fs.mkdirSync(dir);
+    fs.mkdirSync(victim);
+    fs.writeFileSync(path.join(victim, 'target.txt'), 'keep');
+    try {
+      fs.symlinkSync('../victim/target.txt', path.join(dir, 'a.pdf'));
+      fs.symlinkSync('../victim/new.txt', path.join(dir, 'a.breaks.json'));
+    } catch {
+      return;
+    }
+    const h = path.join(dir, 'a.html');
+    fs.writeFileSync(h, '<p>x</p>');
+    const cli = path.join(root, 'dist-cli/cli.js');
+    const r = spawnSync(process.execPath, [cli, h, '--no-outside-files', '--font-dir', fontDir], { encoding: 'utf8', env: JA_ENV });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('シンボリックリンク');
+    expect(fs.readFileSync(path.join(victim, 'target.txt'), 'utf8')).toBe('keep');
+    const r2 = spawnSync(process.execPath, [cli, h, '-o', path.join(dir, 'b.pdf'), '--explain-breaks', '--font-dir', fontDir], { encoding: 'utf8', env: JA_ENV });
+    expect(r2.status).toBe(0);
+    fs.symlinkSync('../victim/new.txt', path.join(dir, 'c.breaks.json'));
+    const r3 = spawnSync(process.execPath, [cli, h, '-o', path.join(dir, 'c.pdf'), '--explain-breaks', '--font-dir', fontDir], { encoding: 'utf8', env: JA_ENV });
+    expect(r3.status).toBe(1);
+    expect(fs.existsSync(path.join(victim, 'new.txt'))).toBe(false);
+    // -o で名指ししたリンクは、その先へ書く (/dev/stdout などと同じ)
+    const r4 = spawnSync(process.execPath, [cli, h, '-o', path.join(dir, 'a.pdf'), '--font-dir', fontDir], { encoding: 'utf8', env: JA_ENV });
+    expect(r4.status, r4.stderr).toBe(0);
+    expect(fs.readFileSync(path.join(victim, 'target.txt'), 'latin1').startsWith('%PDF')).toBe(true);
+  }, 180_000);
+  it('入力のディレクトリの中のリンクで、. で始まるファイルや、ディレクトリの外のファイルを添付ファイルに入れない', async () => {
+    if (process.platform === 'win32') return;
+    const base = fs.mkdtempSync(path.join(work, 'dotlink-'));
+    const dir = path.join(base, 'doc');
+    fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(base, 'secret'));
+    fs.writeFileSync(path.join(dir, '.env'), 'TOKEN=dotenv-secret');
+    fs.writeFileSync(path.join(dir, '.git', 'config'), 'gitcfg-secret');
+    fs.writeFileSync(path.join(base, 'secret', 's.txt'), 'outside-secret');
+    fs.writeFileSync(path.join(dir, 'ok.txt'), 'ok-attachment');
+    try {
+      fs.symlinkSync('.env', path.join(dir, 'note.txt'));
+      fs.symlinkSync('.git/config', path.join(dir, 'cfg.txt'));
+      fs.symlinkSync('../secret/s.txt', path.join(dir, 'out.txt'));
+    } catch {
+      return;
+    }
+    const att = (f: string) => `<fo:block><fo:inline axf:annotation-type="FileAttachment" axf:annotation-file-attachment="url(${f})">${f}</fo:inline></fo:block>`;
+    const fo = path.join(dir, 'a.fo');
+    fs.writeFileSync(fo, `<?xml version="1.0"?><fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" xmlns:axf="http://www.antennahouse.com/names/XSL/Extensions"><fo:layout-master-set><fo:simple-page-master master-name="p"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="p"><fo:flow flow-name="xsl-region-body">${['note.txt', 'cfg.txt', 'out.txt', 'ok.txt'].map(att).join('')}</fo:flow></fo:page-sequence></fo:root>`);
+    for (const extra of [[], ['--no-outside-files']]) {
+      const out = path.join(dir, 'a.pdf');
+      const r = spawnSync(process.execPath, [path.join(root, 'dist-cli/cli.js'), fo, '-o', out, '--font-dir', fontDir, ...extra], { encoding: 'utf8', env: JA_ENV });
+      expect(r.status, r.stderr).toBe(0);
+      const doc = await PDFDocument.load(fs.readFileSync(out));
+      const pdf = doc.context
+        .enumerateIndirectObjects()
+        .map(([, o]) => (o instanceof PDFRawStream && o.dict.get(PDFName.of('Type'))?.toString() === '/EmbeddedFile' ? Buffer.from(decodePDFRawStream(o).decode()).toString('latin1') : ''))
+        .join('\n');
+      expect(pdf).not.toContain('dotenv-secret');
+      expect(pdf).not.toContain('gitcfg-secret');
+      expect(pdf).not.toContain('outside-secret');
+      expect(pdf).toContain('ok-attachment');
+    }
+  }, 180_000);
+  it('--format png・svg: 途中のページで失敗したら、書けたページも残さない (全部のページを一時のファイルに書いてから置く)', () => {
+    const dir = fs.mkdtempSync(path.join(work, 'pages-fail-'));
+    const h = path.join(dir, 'a.html');
+    fs.writeFileSync(h, '<!doctype html><html lang="en"><style>@page big { size: 3000mm 3000mm } .b { page: big }</style><p>1</p><p style="break-before: page">2</p><p class="b">3</p></html>');
+    const r = spawnSync(process.execPath, [path.join(root, 'dist-cli/cli.js'), h, '--format', 'png', '-o', path.join(dir, 'out.png'), '--font-dir', fontDir], { encoding: 'utf8', env: JA_ENV });
+    expect(r.status).toBe(1);
+    // 直す前は out-1.png・out-2.png が残った
+    expect(fs.readdirSync(dir).filter((f) => f.startsWith('out'))).toEqual([]);
+  }, 120_000);
+  it('--format svg: ページが減ったとき、前の実行の古いページのファイルを消さずに、警告で知らせる', () => {
+    const dir = fs.mkdtempSync(path.join(work, 'pages-stale-'));
+    const h = path.join(dir, 'b.html');
+    const run = (n: number) => {
+      fs.writeFileSync(h, `<!doctype html><html lang="en">${Array.from({ length: n }, (_, k) => `<p style="break-before: page">${k + 1}</p>`).join('')}</html>`);
+      return spawnSync(process.execPath, [path.join(root, 'dist-cli/cli.js'), h, '--format', 'svg', '-o', path.join(dir, 'b.svg'), '--font-dir', fontDir], { encoding: 'utf8', env: JA_ENV });
+    };
+    const r3 = run(3);
+    expect(r3.status, r3.stderr).toBe(0);
+    expect(r3.stderr).not.toContain('警告');
+    const r2 = run(2);
+    expect(r2.status, r2.stderr).toBe(0);
+    expect(r2.stderr).toContain('前の実行のページのファイルが残っています (消していません): b-3.svg');
+    const r1 = run(1);
+    expect(r1.status, r1.stderr).toBe(0);
+    expect(r1.stderr).toContain('(消していません): b-1.svg, b-2.svg, b-3.svg');
+    // 消さない
+    expect(fs.readdirSync(dir).filter((f) => f.endsWith('.svg')).sort()).toEqual(['b-1.svg', 'b-2.svg', 'b-3.svg', 'b.svg']);
+  }, 120_000);
+  it('stalePageFiles: 今回のページに当たらない番号・桁・番号の無い名前だけを返す', () => {
+    const dir = fs.mkdtempSync(path.join(work, 'stale-unit-'));
+    for (const f of ['c.svg', 'c-1.svg', 'c-2.svg', 'c-02.svg', 'c-12.svg', 'c-x.svg', 'c-3.png', 'd-1.svg']) fs.writeFileSync(path.join(dir, f), '');
+    const names = (a: string[]) => a.map((f) => path.basename(f)).sort();
+    expect(names(stalePageFiles(path.join(dir, 'c.svg'), 2, true, '.svg'))).toEqual(['c-02.svg', 'c-12.svg', 'c.svg']);
+    expect(names(stalePageFiles(path.join(dir, 'c.svg'), 1, false, '.svg'))).toEqual(['c-02.svg', 'c-1.svg', 'c-12.svg', 'c-2.svg']);
+    expect(names(stalePageFiles(path.join(dir, 'c.svg'), 12, true, '.svg'))).toEqual(['c-1.svg', 'c-2.svg', 'c.svg']);
+  });
   it('読み込んだプラグインが終わらないときは、何も言わずに 0 で終わらず、誤りとして 1 で終わる', () => {
     const dir = path.join(work, 'hang-plugin');
     fs.mkdirSync(dir, { recursive: true });

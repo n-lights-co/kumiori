@@ -13,7 +13,7 @@ import { PDFDocument as OutDocument } from '../src/pdfDocument';
 import { writePdf } from '../src/pdfWriter';
 import { DOMParser } from '@xmldom/xmldom';
 import { parseArgs } from '../src/cli';
-import { markPdfStandard, pdfStandardOf } from '../src/pdfStandard';
+import { markPdfStandard, pdfAOf, pdfStandardOf } from '../src/pdfStandard';
 import { DEFAULT_FONTS, typesetFo, typesetHtml, type FontSpec } from '../src/index';
 import { verifyPdfX1a, verifyPdfX3, verifyPdfX4 } from '../src/pdfxVerify';
 import { ICC_CMYK_REGISTRY } from '../src/iccRegistry';
@@ -1103,6 +1103,11 @@ describe('PDF/X の検査が、内容の流れだけを読む', () => {
     expect(pdfStandardOf({})?.label).toBe('PDF/X-3');
     expect(pdfStandardOf({ version: 'X-3' })?.label).toBe('PDF/X-3');
     for (const v of ['x4', 'X-5', '']) expect(() => pdfStandardOf({ version: v as never })).toThrow(expect.objectContaining({ name: 'KumioriOptionError', option: 'pdfx.version' }));
+    // オブジェクトでない値は、黙って PDF/X-3 で書かずに誤り (null・false は、指定なし)
+    for (const v of ['X-4', 'x1a', 4, true]) expect(() => pdfStandardOf(v as never)).toThrow(expect.objectContaining({ name: 'KumioriOptionError', option: 'pdfx' }));
+    expect(pdfStandardOf(null as never)).toBeUndefined();
+    expect(pdfStandardOf(false as never)).toBeUndefined();
+    expect(() => pdfAOf('pdfa-2b' as never)).toThrow(expect.objectContaining({ name: 'KumioriOptionError', option: 'pdfa' }));
     const r = await typesetHtml('<p>本文</p>', { loadFont });
     await expect(r.toPdf({ pdfx: { version: 'x4' as never, profile: CMYK_PROFILE } })).rejects.toThrow(/PDF\/X のバージョン "x4" は使えません/);
   });

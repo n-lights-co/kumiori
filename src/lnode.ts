@@ -124,6 +124,8 @@ export interface LNode {
   cellStretchMax?: number;
   /** 内容を padding の外端で切り抜く */
   clip?: boolean;
+  /** 行内の箱 (fo:inline-container) の中身が、参照領域の端からはみ出すときにずらす向き (LInlineContainer.overflowAlign)。行を置くときに使う */
+  ovAlign?: 'start' | 'end' | 'left' | 'right';
   /** 切り抜きの端 (Area.clipEdge) */
   clipEdge?: import('./types').Area['clipEdge'];
   radius?: import('./types').BorderRadius;
@@ -262,6 +264,7 @@ export interface ResolvedStyle {
   kinsoku?: import('./types').TextStyle['kinsoku'];
   lineBreakAutoAh?: boolean;
   lineBreakWp?: boolean;
+  lineAlignGrowDownWp?: boolean;
   punctuationSpacing?: number;
   lineStackingStrategy?: 'max-height' | 'line-height' | 'font-height';
   xslLineStacking?: boolean;
@@ -299,6 +302,11 @@ export interface ResolvedStyle {
   glyphFlip?: boolean;
   /** 行内の要素の relative-position のずらしを、祖先の行内の要素の分まで足したもの (TextStyle.relativeShift) */
   relShift?: { x: number; y: number };
+  /**
+   * 子に relShift を受け継がせない (行内のコンテナー fo:inline-container。コンテナーは行の中の 1 つの箱として relShift でずれるので、
+   * 中の行の並びがもう 1 度ずれないように。受け継がない)
+   */
+  relShiftStop?: true;
   /** 行の中を逆の向きに進める (TextStyle.inlineReverse。writing-mode: sideways-lr) */
   inlineReverse?: boolean;
   /** 行の終わりではみ出した字の描き方 (TextStyle.textOverflow) */
@@ -512,6 +520,7 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     kinsoku: n.kinsoku ? { ...parent.kinsoku, ...n.kinsoku } : parent.kinsoku,
     lineBreakAutoAh: n.lineBreakAutoAh ?? parent.lineBreakAutoAh,
     lineBreakWp: n.lineBreakWp ?? parent.lineBreakWp,
+    lineAlignGrowDownWp: n.lineAlignGrowDownWp ?? parent.lineAlignGrowDownWp,
     punctuationSpacing: n.punctuationSpacing ?? parent.punctuationSpacing,
     lineStackingStrategy: n.lineStackingStrategy ?? parent.lineStackingStrategy,
     xslLineStacking: n.xslLineStacking ?? parent.xslLineStacking,
@@ -545,7 +554,13 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     textOrientation: n.textOrientation ?? parent.textOrientation,
     glyphOrientationHorizontal: n.glyphOrientationHorizontal ?? parent.glyphOrientationHorizontal,
     glyphFlip: n.glyphFlip ?? parent.glyphFlip,
-    relShift: n.relativeShift ? { x: n.relativeShift.x + (parent.relShift?.x ?? 0), y: n.relativeShift.y + (parent.relShift?.y ?? 0) } : parent.relShift,
+    relShift: n.relativeShift
+      ? { x: n.relativeShift.x + (parent.relShiftStop ? 0 : (parent.relShift?.x ?? 0)), y: n.relativeShift.y + (parent.relShiftStop ? 0 : (parent.relShift?.y ?? 0)) }
+      : parent.relShiftStop
+        ? undefined
+        : parent.relShift,
+    // relative-position のずらしは、行内のコンテナーの中の行の並びには受け継がない (XSL 1.1 §7.13.5・CSS2 §9.4.3: ずらすのはその箱だけ)
+    ...((n as { type?: string }).type === 'inline-container' ? { relShiftStop: true as const } : {}),
     ...((n.inlineReverse ?? parent.inlineReverse) ? { inlineReverse: true } : {}),
     ...((n.textOverflow ?? parent.textOverflow) ? { textOverflow: n.textOverflow ?? parent.textOverflow } : {}),
     wordSpaceShrink: n.wordSpaceShrink ?? parent.wordSpaceShrink,

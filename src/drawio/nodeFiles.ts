@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DrawioFile, DrawioStencilFetcher } from './options';
 import { msgIn, type Lang } from './messages';
+import { writeFileAtomic } from '../atomicWrite';
 
 /** ディレクトリの中のファイル (下のディレクトリも。名前の順) */
 function listFiles(dir: string): string[] {
@@ -60,7 +61,8 @@ export function cachedFetcher(cacheDir: string | undefined, lang?: Lang): Drawio
     if (cached && !bad(got) && (bundle ? new StencilRegistry().add(new TextDecoder().decode(got)) : imageMime(got))) {
       try {
         fs.mkdirSync(cacheDir!, { recursive: true });
-        fs.writeFileSync(cached, got);
+        // 隣の一時ファイル (乱数の名前) に書いてから名前を替える (途中で切れたファイル・リンクの先へ書かない)
+        writeFileAtomic(cached, got);
         if (bundle) console.error(msgIn(lang, `draw.io の図形ライブラリを保存しました: ${cached}`, `saved the draw.io shape libraries: ${cached}`));
       } catch (e) {
         console.error(msgIn(lang, `draw.io の図形ライブラリを保存できません: ${String(e instanceof Error ? e.message : e)}`, `could not save the draw.io shape libraries: ${String(e instanceof Error ? e.message : e)}`));

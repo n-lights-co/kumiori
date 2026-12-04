@@ -57,4 +57,49 @@ describe('bounded-in-one-dimension', () => {
     const { tree } = run('', 'page-width="100mm" page-height="indefinite"', '<fo:block line-height="12pt">a<fo:footnote><fo:inline>1</fo:inline><fo:footnote-body><fo:block line-height="12pt">note</fo:block></fo:footnote-body></fo:footnote></fo:block>');
     expect(tree.sheets[0].page.height).toBeCloseTo(20 * MM + 24, 2);
   });
+  it('段組の本文の領域でも、高さを段の中身で決める', () => {
+    const { tree } = run('', 'page-width="200pt" page-height="indefinite"', '<fo:block line-height="12pt">a</fo:block><fo:block line-height="12pt">b</fo:block><fo:block line-height="12pt">c</fo:block>', 'column-count="2"');
+    expect(tree.sheets).toHaveLength(1);
+    // 仮の大きさ (5000mm) にならない
+    expect(tree.sheets[0].page.height).toBeLessThan(20 * MM + 40);
+    expect(tree.sheets[0].page.height).toBeGreaterThanOrEqual(20 * MM + 12 - 0.01);
+  });
+  it('仮の大きさの半分 (2500mm) を超える中身も、脚注と取り違えずに 1 ページに組む', () => {
+    const { tree } = run('', 'page-width="200pt" page-height="indefinite"', '<fo:block line-height="12pt">a</fo:block><fo:block line-height="12pt" space-before="8000pt">b</fo:block>');
+    expect(tree.sheets).toHaveLength(1);
+    expect(tree.sheets[0].page.height).toBeCloseTo(20 * MM + 8024, 1);
+  });
+  it('paginate の indefinite・両方の indefinite は、既定の大きさで組んで知らせる', () => {
+    const a = run('media-usage="paginate"', 'page-width="100mm" page-height="indefinite"', '<fo:block>a</fo:block>');
+    expect(Object.keys(a.r.report.unsupported).join()).toContain('page-height="indefinite"');
+    const b = run('', 'page-width="indefinite" page-height="indefinite"', '<fo:block>a</fo:block>');
+    expect(Object.keys(b.r.report.unsupported).join()).toContain('page-width="indefinite" page-height="indefinite"');
+  });
+  it('メモリ節約の組版 (lowMemory) でも、高さを中身で決める', async () => {
+    const { typesetToPdf } = await import('../src/index');
+    const { loadCachedFont } = await import('./helpers');
+    const { PDFDocument } = await import('pdf-lib');
+    const src = fo('', 'page-width="100mm" page-height="indefinite"', '<fo:block line-height="12pt">a</fo:block>');
+    for (const lowMemory of [false, true]) {
+      const r = await typesetToPdf(src, { kind: 'fo', loadFont: loadCachedFont }, { lowMemory });
+      const h = (await PDFDocument.load(r.pdf)).getPage(0).getHeight();
+      expect(h, `lowMemory=${lowMemory}`).toBeCloseTo(20 * MM + 12, 1);
+    }
+  });
+  it('高さを中身で決める page-sequence を測る組版の間も、止めるシグナルが効く', async () => {
+    const { typesetFo } = await import('../src/index');
+    const { loadCachedFont } = await import('./helpers');
+    const body = Array.from({ length: 4000 }, (_, i) => `<fo:block line-height="12pt">${i} 行の中身を組む</fo:block>`).join('');
+    const src = fo('', 'page-width="100mm" page-height="indefinite"', body);
+    const t0 = Date.now();
+    await typesetFo(src, { loadFont: loadCachedFont });
+    const full = Date.now() - t0;
+    const ac = new AbortController();
+    const t1 = Date.now();
+    setTimeout(() => ac.abort(), 20);
+    await expect(typesetFo(src, { loadFont: loadCachedFont, signal: ac.signal })).rejects.toThrow();
+    // 直す前は、測る組版の間は境目を待たず、止めずに組み終えた
+    expect(Date.now() - t1).toBeLessThan(full * 0.8);
+  }, 120_000);
 });
+

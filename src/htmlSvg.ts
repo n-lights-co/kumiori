@@ -4,7 +4,10 @@
  *
  * HTML の構文で読むと、SVG の要素名は小文字になる。仕様では、SVG の名前空間の中の要素名を、次の表で正しい大文字小文字に戻す
  * (W3C HTML 5.2 勧告 8.2.5.5「外部の内容の字句の処理」の表。https://www.w3.org/TR/2017/REC-html52-20171214/syntax.html 、2026-11-03 取得)。
- * 解析器 (linkedom) がこの表を当てないことがあるので、書き出すときに当てる。属性名の大文字小文字は解析器が残す。
+ * 解析器 (linkedom) がこの表を当てないことがあるので、書き出すときに当てる。
+ * 属性名も、HTML の構文では小文字になり、SVG の名前空間の要素では、次の表で正しい大文字小文字に戻す (HTML の構文解析の
+ * 「adjust SVG attributes」の表。viewbox → viewBox など)。解析器は書いたとおりの綴りを残すので、HTML の構文で読んだ文書
+ * で、小文字で書いた属性名にだけ当てる (XML として読んだ文書 (XHTML) は、綴りのとおり)
  */
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
@@ -51,6 +54,33 @@ const SVG_TAG_CASE: Record<string, string> = Object.assign(Object.create(null), 
     'textPath',
   ].map((n) => [n.toLowerCase(), n]),
 ));
+
+/** 属性名 (小文字) → SVG の属性名 (HTML の構文解析の「adjust SVG attributes」の表) */
+const SVG_ATTR_CASE: Record<string, string> = Object.assign(Object.create(null), Object.fromEntries(
+  [
+    'attributeName', 'attributeType', 'baseFrequency', 'baseProfile', 'calcMode', 'clipPathUnits', 'diffuseConstant', 'edgeMode', 'filterUnits',
+    'glyphRef', 'gradientTransform', 'gradientUnits', 'kernelMatrix', 'kernelUnitLength', 'keyPoints', 'keySplines', 'keyTimes', 'lengthAdjust',
+    'limitingConeAngle', 'markerHeight', 'markerUnits', 'markerWidth', 'maskContentUnits', 'maskUnits', 'numOctaves', 'pathLength',
+    'patternContentUnits', 'patternTransform', 'patternUnits', 'pointsAtX', 'pointsAtY', 'pointsAtZ', 'preserveAlpha', 'preserveAspectRatio',
+    'primitiveUnits', 'refX', 'refY', 'repeatCount', 'repeatDur', 'requiredExtensions', 'requiredFeatures', 'specularConstant', 'specularExponent',
+    'spreadMethod', 'startOffset', 'stdDeviation', 'stitchTiles', 'surfaceScale', 'systemLanguage', 'tableValues', 'targetX', 'targetY', 'textLength',
+    'viewBox', 'viewTarget', 'xChannelSelector', 'yChannelSelector', 'zoomAndPan',
+  ].map((n) => [n.toLowerCase(), n]),
+));
+
+/**
+ * HTML の構文で読んだ文書の要素か (XML として読んだ文書 (XHTML) でない)。contentType を持たない解析器 (linkedom) もあるので、
+ * HTML の名前空間の根元の要素の tagName で見る (HTML の構文で読んだ文書では大文字。DOM §4.9 の qualified name の HTML の大文字。XML は書いたとおり)
+ */
+const htmlSyntax = (e: Element) => {
+  const doc = e.ownerDocument as (Document & { contentType?: string }) | null;
+  if (doc?.contentType) return !/xml/i.test(doc.contentType);
+  const root = doc?.documentElement;
+  return !root || root.namespaceURI !== 'http://www.w3.org/1999/xhtml' || root.tagName === 'HTML';
+};
+
+/** SVG の要素の属性名を、HTML の構文で読んだ文書なら正しい大文字小文字に戻す (SVG_ATTR_CASE) */
+export const svgAttrName = (e: Element, name: string): string => (e.namespaceURI === SVG_NS && htmlSyntax(e) ? (SVG_ATTR_CASE[name] ?? name) : name);
 
 const escText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -146,7 +176,7 @@ export function serializeInlineSvg(root: Element, styleOf?: InlineSvgStyle): str
         value = own ? `${own}; ${added}` : added;
         styled = true;
       }
-      attrs += ` ${a.name}="${escAttr(value)}"`;
+      attrs += ` ${svgAttrName(e, a.name)}="${escAttr(value)}"`;
     }
     if (!styled) attrs += ` style="${escAttr(added)}"`;
     attrs = (isRoot ? ` xmlns="${SVG_NS}" xmlns:xlink="${XLINK_NS}"` : '') + decls + attrs;

@@ -40,6 +40,7 @@ import { msg } from './messages';
 import { diag, type Diagnostic } from './diagnostics';
 import { MAX_PIXELS as IMAGE_MAX_PIXELS } from './imageLimits';
 import { rejoin, thisCall } from './callContext';
+import { maxOf, minOf } from './arrayLoop';
 
 export interface PngRenderOptions {
   /** 解像度 (1 インチ = 72pt あたりの画素の数)。既定 96 */
@@ -2290,10 +2291,10 @@ export function rasterizeProjected(a: Area, h: number[], fonts: FontManager, o: 
   const seen = cs.filter((p): p is { x: number; y: number } => !!p);
   if (!seen.length) return undefined;
   const room = 4 * Math.max(bw, bh);
-  let dx0 = Math.min(...seen.map((p) => p.x));
-  let dy0 = Math.min(...seen.map((p) => p.y));
-  let dx1 = Math.max(...seen.map((p) => p.x));
-  let dy1 = Math.max(...seen.map((p) => p.y));
+  let dx0 = minOf(seen.map((p) => p.x));
+  let dy0 = minOf(seen.map((p) => p.y));
+  let dx1 = maxOf(seen.map((p) => p.x));
+  let dy1 = maxOf(seen.map((p) => p.y));
   if (seen.length < 4) ((dx0 = Math.min(dx0, -room)), (dy0 = Math.min(dy0, -room)), (dx1 = Math.max(dx1, room)), (dy1 = Math.max(dy1, room)));
   dx0 = Math.max(dx0, -room);
   dy0 = Math.max(dy0, -room);

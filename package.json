@@ -70,6 +70,7 @@
     "docs:architecture": "node scripts/build-architecture-pdf.mjs",
     "docs:api": "node scripts/build-api-docs.mjs",
     "ci:local": "node scripts/ci-local.mjs",
+    "fuzz": "node scripts/fuzz.mjs",
     "compare:base": "node scripts/compare-base.mjs",
     "perf:compare": "node scripts/perf-compare.mjs",
     "fingerprints:update": "node scripts/update-fingerprints.mjs",

@@ -608,12 +608,14 @@ describe('公開 API: typeset', () => {
     }
     const png = await encodePng({ width: w, height: h, rgba });
     const r = await typesetHtml('<img src="p.png" style="width: 1in">', { loadFont, files: [{ name: 'p.png', data: png }] });
-    const full = await r.toPdf();
-    const small = await r.toPdf({ imageMaxDpi: 150 });
+    // 日時は固定する (呼ぶたびの日時で、圧縮した XMP などの長さが 1 バイト変わることがある。2 回の呼び出しの間で秒が変わると、長さで比べられない)
+    const date = new Date(Date.UTC(2026, 0, 1));
+    const full = await r.toPdf({ date });
+    const small = await r.toPdf({ imageMaxDpi: 150, date });
     expect(small.length).toBeLessThan(full.length / 4);
     // 置かれる大きさに対して細かくない画像は、縮めない (同じ PDF)
-    const coarse = await r.toPdf({ imageMaxDpi: 5000 });
-    expect(coarse.length).toBe(full.length);
+    const coarse = await r.toPdf({ imageMaxDpi: 5000, date });
+    expect(Buffer.from(coarse).equals(Buffer.from(full))).toBe(true);
   });
 
   it('toPdf の pdfx: RGB の色・画像を CMYK にして書く (灰色は K だけの CMYK)', async () => {

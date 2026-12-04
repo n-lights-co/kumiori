@@ -22,6 +22,8 @@ import { emfRle } from './metafileExpansionInputs';
 import { colorFontOf, prepareColorFont } from '../src/colorGlyph';
 import { svgGlyphReader } from '../src/colorGlyphSvg';
 import type { XmlNode } from '../src/svg';
+import { withoutMcids } from '../src/pdfImageEmbed';
+import { inlineImageHeads } from '../src/pdfxVerify';
 
 beforeAll(async () => {
   await ensureFonts([...DEFAULT_FONTS.base]);
@@ -57,6 +59,44 @@ describe('直した悪い入力', () => {
       server.close();
     }
   }, 120_000);
+  // SEC-23・SEC-26 (直した): ネットワークの CSS・フォントの取得と、図の中の画像の取得には全体の時限が無く、応答しない URL を @import に並べると、
+  // 件数 ÷ 8 × 30 秒 (直す前の main で、@import 160 行が 601 秒) かかった。呼び出しの全体の時限 (limits.fetchTotalMs) で止める
+  it('応答しない URL の @import を並べても、ネットワークからの取得の全体の時限で止まる', async () => {
+    const http = await import('node:http');
+    let requests = 0;
+    const server = http.createServer((_req, res) => {
+      requests++;
+      // 頭だけを返して、本体を送らない
+      res.writeHead(200, { 'content-type': 'text/css' });
+      res.flushHeaders();
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    try {
+      const css = Array.from({ length: 100 }, (_, k) => `@import url(${base}/slow${k}.css);`).join('');
+      const t0 = Date.now();
+      const r = await html(H('<p>x</p>', css), { fetchTimeoutMs: 400, limits: { fetchTotalMs: 1000 } });
+      // 直す前は 100 ÷ 8 × 0.4 秒 = 5 秒ほど、100 件を取りに行った
+      expect(Date.now() - t0).toBeLessThan(4000);
+      expect(requests).toBeLessThan(50);
+      expect(r.diagnostics.some((d) => d.code === 'limit/reached' && JSON.stringify(d.args ?? {}).includes('fetchTotalMs'))).toBe(true);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  }, 60_000);
+  // SEC-04 (直した): pre の中のタブの長い並びが、PDF に書くときの字の並びの元の字を調べ直す手間で、タブの数の 2 乗を超えて伸びた
+  // (直す前の main で、タブ 10 万個が 1.7 秒、20 万個が 10 秒、40 万個が 80 秒)
+  it('pre の中のタブの長い並びの手間は、タブの数にほぼ比例する', async () => {
+    await expectGrowth(8, async (n) => (await html(H(`<pre>${'\t'.repeat(n)}</pre>`))).toPdf(), 50_000, { label: 'pre の中のタブ', reps: 2 });
+  }, 300_000);
+  // SEC-27 (直した): 見出し (h1〜h6) だけを並べた文書は、見出しの既定のスタイル (break-after: avoid) で全体が 1 つのつながりになり、
+  // 改ページを決めるたびに、つながりの端から端までを数え直した (並びの末尾を数える関数を、ループの条件で毎回呼んでいた)。
+  // 直す前の main で、600 個が 18 秒、1200 個が 2 分あまり。つながりの区間を覚える
+  it('見出しだけを並べた文書の手間は、見出しの数にほぼ比例する', async () => {
+    const heads = (n: number) => Array.from({ length: n }, (_, k) => `<h${(k % 6) + 1}>見出し${k}</h${(k % 6) + 1}>`).join('');
+    await expectGrowth(8, (n) => html(H(heads(n))), 300, { label: '見出しの数' });
+  }, 300_000);
   // HTM-204 (直した): 閉じない <li> を並べると、128 段の入れ子の上限で平らにした後も、入れ子の表 (リストも表で組む) の深い段で、
   // ページの残りが無く分けられない段ごとに、行の高さを測る組みをやり直し、中の段を全部組み直した (段の数 × 中身)。
   // 直す前の main で、閉じない <ul><li> × 500 は 1.85 秒、閉じた <li> 500 個の文書は 0.51 秒 (比 3.6。× 4,000 は 11.8 秒)。
@@ -487,3 +527,25 @@ function pngOf(w: number, h: number, color: number, depth: number, raw: Uint8Arr
   for (const p of parts) (out.set(p, o), (o += p.length));
   return out;
 }
+
+describe('画像・埋め込む PDF の悪い入力 (0.9.0 の束 V)', () => {
+  // SEC-22 (直した): 埋め込む PDF の中身の流れに、ID の無い BI を並べると、MCID を外す読み (withoutMcids) が BI ごとに流れの終わりまで ID を探し、
+  // 長さの 2 乗の時間になっていた (直す前の main で、BI 2 万個 (540 バイトの PDF) が 11 秒、4 万個が 49 秒)。PDF/X の検査の同じ形の正規表現も
+  // SEC-02 (直した): フォントの表の読みの予算はフォントごとで、文書の全体の合計が無かった (予算を使い切るフォントを @font-face で並べると、
+  // 1 つにつき数秒ずつ伸びた)。呼び出しの合計 (limits.fontReadsTotal) で縛る。合計を使い切った後のフォントは読めない (代わりのフォントで組むか、誤り)
+  it('フォントの表の読みは、呼び出しの合計の上限で止まる', async () => {
+    await expect(html(H('<p>あいう fi</p>'), { limits: { fontReadsTotal: 1000 } })).rejects.toThrow(/fontReadsTotal/);
+    // 既定の上限では、ふつうの文書は上限に当たらない
+    const r = await html(H('<p>あいう fi</p><p style="font-family:sans-serif">かき</p>'));
+    expect(r.diagnostics.map((d) => d.code)).not.toContain('limit/reached');
+  });
+  it('埋め込む PDF の中身の、ID の無い BI の並びの読みは、長さに比例する', async () => {
+    const bis = (n: number) => new TextEncoder().encode('q BI '.repeat(1) + 'BI '.repeat(n) + 'Q');
+    await expectGrowth(8, (n) => withoutMcids(bis(n), undefined), 20_000, { label: 'withoutMcids の BI' });
+    await expectGrowth(8, (n) => inlineImageHeads(' BI '.repeat(n)), 20_000, { label: 'PDF/X の検査の BI' });
+    // ID のある画像は、これまでどおり読み飛ばす (画素の中の BDC を命令と読まない)
+    const ok = new TextEncoder().encode('BI /W 1 /H 1 ID \x00/X <</MCID 0>> BDC EI /P <</MCID 1>> BDC EMC');
+    expect(new TextDecoder('latin1').decode(withoutMcids(ok, undefined))).toBe('BI /W 1 /H 1 ID \x00/X <</MCID 0>> BDC EI /P BMC EMC');
+    expect(inlineImageHeads('q BI /W 1 /F /Fl ID xx EI BI /W 2 ID yy EI')).toEqual(['/W 1 /F /Fl', '/W 2']);
+  });
+});

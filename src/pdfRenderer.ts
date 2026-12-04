@@ -80,6 +80,7 @@ import type { Annotation, Area, AreaTree, BookmarkArea, FormField, GlyphArea, Im
 import { KumioriOptionError, KumioriPdfError } from './errors';
 import { checkAbort, pacing, pause, rejoin, reportProgress, thisCall } from './callContext';
 import { hrefOfTag } from './xmlAttr';
+import { maxOf, minOf } from './arrayLoop';
 
 export interface PdfRenderOptions {
   title?: string;
@@ -413,11 +414,11 @@ function spotColorSpace(sp: SpotColor, spotPage: SpotPage | undefined): PDFName 
 
 /**
  * 文字の名前 (特色の名前など) の名前オブジェクト。名前のバイト列は UTF-8 (ISO 32000-2 §7.3.5)。
- * PDFName.of (pdfObjects.ts。pdf-lib と同じ) は字の UTF-16 の値の下位バイトを書くので、UTF-8 のバイトを 1 字ずつの文字列にしてから渡す
- * (0x21〜0x7E 以外と区切りの字・# は #xx で書かれる)
+ * PDFName.ofBytes (pdfObjects.ts) は字の UTF-16 の値の下位バイトを書くので、UTF-8 のバイトを 1 字ずつの文字列にしてから渡す
+ * (0x21〜0x7E 以外と区切りの字・# は #xx で書かれる。文字の「#」と 16 進 2 桁は、エスケープとして解かない)
  */
 function textName(s: string): PDFName {
-  return PDFName.of(Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join(''));
+  return PDFName.ofBytes(Array.from(new TextEncoder().encode(s), (b) => String.fromCharCode(b)).join(''));
 }
 
 /**
@@ -1257,7 +1258,7 @@ class PdfPainter implements Painter {
       ctx.contentStream(body, {
         Type: 'XObject',
         Subtype: 'Form',
-        BBox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)],
+        BBox: [minOf(xs), minOf(ys), maxOf(xs), maxOf(ys)],
         Group: { S: 'Transparency', CS: this.spots.cmyk ? 'DeviceCMYK' : 'DeviceRGB' },
         Resources: this.sharedResources(),
       }),
@@ -1355,7 +1356,7 @@ class PdfPainter implements Painter {
     });
     const xs = pts.map((p) => p[0]);
     const ys = pts.map((p) => p[1]);
-    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    return [minOf(xs), minOf(ys), maxOf(xs), maxOf(ys)];
   }
 
   /** 描いている行の番号 (入れ子の行の、いちばん内側。行の外なら 0) */
@@ -2098,7 +2099,7 @@ class PdfPainter implements Painter {
     if (!s || !st || s.v || !s.join || !this.chainable(prev) || r.fakeBold || r.stroke || alphaOf(r.css) < 1) return false;
     // 同じ行の字だけ (表の別のセル・ルビの字は、別の行)
     if (!this.curLine || s.line !== this.curLine) return false;
-    if (text === undefined || st.text === undefined || !text || /^\s/.test(text) || /\s$/.test(st.text)) return false;
+    if (text === undefined || st.text === undefined || !text || /^\s/.test(text) || endsWs(st)) return false;
     if (s.a !== m[0] || s.b !== m[1] || s.c !== m[2] || s.d !== m[3]) return false;
     const det = s.a * s.d - s.b * s.c;
     if (Math.abs(det) < 1e-9) return false;
@@ -2188,12 +2189,12 @@ class PdfPainter implements Painter {
           // 前の字と、空白の字でない広い空きでつながるか (TextSeg.st)
           const st = s.st;
           const sameLine = !!this.curLine && s.line === this.curLine;
-          const connect = sameLine && wide && !!text && !/^\s/.test(text) && st?.text !== undefined && !/\s$/.test(st.text);
+          const connect = sameLine && wide && !!text && !/^\s/.test(text) && st?.text !== undefined && !endsWs(st);
           // フォントの変わる所をまたいだ囲み (joinAcross) は、つながらない字の前で閉じる (この字は新しい字の並びに置く)
           if (r.span && !connect) this.closeSpan(r);
           else {
             if (Math.abs(adj) >= 5e-5) s.parts.push(num(adj));
-            if (connect) st!.text += text;
+            if (connect) appendText(st!, text);
             else s.st = { at: s.parts.length, t, x: px, y: py, text, chains: s.chains.length, chain: { ...s.chains[s.chains.length - 1] } };
             if (r.span) r.span.text += text;
             this.chain(s, ox, oy, text, wide, sameLine);
@@ -2223,14 +2224,15 @@ class PdfPainter implements Painter {
     if (Math.abs(ox - s.ox) > 1e-6 || Math.abs(oy - s.oy) > 1e-6) {
       s.ox = ox;
       s.oy = oy;
-      if (!(sameLine && wide && text && c.text !== undefined && !/\s$/.test(c.text) && !/^\s/.test(text))) {
+      if (!(sameLine && wide && text && c.text !== undefined && !endsWs(c) && !/^\s/.test(text))) {
         s.chains.push({ at: s.parts.length, text });
         return;
       }
     }
     // ほんものの空白の字の前後の空き (語の間を広げた両端揃え) は数えない: 空白の字が、そのまま取り出される
-    if (wide && c.text !== undefined && text !== undefined && !/\s$/.test(c.text) && !/^\s/.test(text)) c.wide = true;
-    c.text = c.text === undefined || text === undefined ? undefined : c.text + text;
+    if (wide && c.text !== undefined && text !== undefined && !endsWs(c) && !/^\s/.test(text)) c.wide = true;
+    if (c.text === undefined || text === undefined) c.text = undefined;
+    else appendText(c, text);
   }
 
   /** ためている文字列を、Tm と Tj (字送りの調整があれば TJ) として run の命令に移す。数値は文字列にして渡す (pdf-lib の PDFNumber を作らない。1/10000 に丸める) */
@@ -5794,4 +5796,21 @@ const ACTUAL_TEXT_SEA = /^[\u0E80-\u0FFF\u1000-\u109F\u1780-\u17FF\uA9E0-\uA9FF\
 /** 例外の文 (警告に書く) */
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * 字の並びの元の字 (text) が空白の字で終わるか。字を 1 つ足すたびに /\s$/ で長い字の並びを調べると、足した字の並び (V8 の連結の文字列) を
+ * 毎回平らにし直すので、1 行の字の数の 2 乗の手間になっていた (pre の中のタブ 40 万個で 80 秒)。足した字で覚えておく (appendText)
+ */
+const wsEnd = new WeakMap<object, boolean>();
+function endsWs(o: { text?: string }): boolean {
+  let v = wsEnd.get(o);
+  if (v === undefined) wsEnd.set(o, (v = o.text !== undefined && /\s$/.test(o.text)));
+  return v;
+}
+/** o.text に add を足す (空白の字で終わるかも覚える) */
+function appendText(o: { text?: string }, add: string): void {
+  const ws = add ? /\s$/.test(add) : endsWs(o);
+  o.text = (o.text ?? '') + add;
+  wsEnd.set(o, ws);
 }

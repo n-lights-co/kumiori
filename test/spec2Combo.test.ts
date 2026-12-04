@@ -70,7 +70,8 @@ describe('box-decoration-break: clone と transform・opacity・背景の層', (
   });
   it('ブロックの clone + 複数の背景・background-clip: どの断片も、背景の層と色の範囲を持つ', async () => {
     const r = await set(
-      '.b { box-decoration-break: clone; border: 4pt solid #000; padding: 6pt; background: url(a.png) no-repeat right bottom, url(b.png) content-box; background-clip: padding-box, content-box; background-color: #ddffdd }',
+      // (高さだけの空の箱の後ろも orphans を守るので、1 ページ目に 1 行だけの断片を置くよう orphans: 1 にする)
+      '.b { orphans: 1; box-decoration-break: clone; border: 4pt solid #000; padding: 6pt; background: url(a.png) no-repeat right bottom, url(b.png) content-box; background-clip: padding-box, content-box; background-color: #ddffdd }',
       '<div style="height: 60pt"></div><div class="b">一行目<br>二行目<br>三行目<br>四行目<br>五行目<br>六行目<br>七行目</div>',
     );
     expect(r.pageCount).toBe(3);

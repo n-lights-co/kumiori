@@ -1,0 +1,10 @@
+{
+ "description": "scripts/layout-chromium-fuzz.mjs の許す一覧。Chromium と箱の位置が違うが、仕様どおりで Chromium が違うもの (か、印刷に関わらないもの)。match は、縮めた文書の組み方の名前 (scripts/docgen.mjs の caseFeatures) のうち、どれも含むときに当たる名前の並び。reason に理由、spec に根拠の仕様の節を書く",
+ "allow": [
+  {
+   "match": ["columns", "float"],
+   "reason": "段組の中の、段の残りに入らない float: Kumiori は、段 (ページ) の高さより高い float だけを分け、段に入る float は分けずに次の段へ送る (後ろの本文は、いまの段に続ける)。Chromium は段の残りで float を分ける。どちらも、float を分けてよい (分けなくてもよい) 所",
+   "spec": "CSS Fragmentation 3 §2・§4.4、CSS 2.1 §9.5.1"
+  }
+ ]
+}

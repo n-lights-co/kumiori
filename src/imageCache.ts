@@ -63,8 +63,11 @@ interface Entry {
   pending?: Promise<CanvasImageSource | undefined>;
   /** 画素の大きさ (幅 × 高さ × 4) */
   bytes: number;
-  /** この画像を使う結果 (dispose していないもの) */
-  owners: Set<ImageCacheOwner>;
+  /**
+   * この画像を使う結果 (dispose していないもの)。弱い参照で持つ (dispose を呼ばずに手放した結果は、GC で消えれば数えない。
+   * 強い参照で持つと、組み直すたびに印が増え続け、どの画像も使っている結果があるように見えていた)
+   */
+  owners: Set<WeakRef<ImageCacheOwner>>;
   /** 描画のために引いている数 (0 でない間は捨てない) */
   pins: number;
   /** 引いている間に clear (releaseCaches) を呼ばれた (引くのを終えたら捨てる) */
@@ -94,6 +97,13 @@ export class ImageCache {
   /** 使った順 (古いものが先。Map の並び) */
   private readonly entries = new Map<string, Entry>();
   private total = 0;
+  /** 持ち主ごとの弱い参照 (同じ持ち主は同じ参照で、Set に 1 つだけ入る) */
+  private readonly refs = new WeakMap<ImageCacheOwner, WeakRef<ImageCacheOwner>>();
+  private refOf(owner: ImageCacheOwner): WeakRef<ImageCacheOwner> {
+    let r = this.refs.get(owner);
+    if (!r) this.refs.set(owner, (r = new WeakRef(owner)));
+    return r;
+  }
   /** デコードする関数 (試しで差し替える) */
   decode: (bytes: Uint8Array, mime: string) => Promise<CanvasImageSource> = decodeImage;
 
@@ -160,7 +170,7 @@ export class ImageCache {
           },
         );
       }
-      e.owners.add(owner);
+      e.owners.add(this.refOf(owner));
       e.pins++;
       held.push(e);
       byKey.set(key, e);
@@ -188,7 +198,8 @@ export class ImageCache {
 
   /** 持ち主 owner (dispose した結果) を外す。その結果だけが使っていた画像は、捨てるときに先に捨てる (いまは捨てない) */
   release(owner: ImageCacheOwner): void {
-    for (const e of this.entries.values()) e.owners.delete(owner);
+    const r = this.refs.get(owner);
+    if (r) for (const e of this.entries.values()) e.owners.delete(r);
     this.trim();
   }
 
@@ -198,7 +209,7 @@ export class ImageCache {
     for (const pass of [0, 1])
       for (const e of [...this.entries.values()]) {
         if (this.total <= limit) return;
-        if (e.pins > 0 || e.pending || (pass === 0 && e.owners.size > 0)) continue;
+        if (e.pins > 0 || e.pending || (pass === 0 && liveOwners(e))) continue;
         this.drop(e);
       }
   }
@@ -217,4 +228,10 @@ export class ImageCache {
     (e.element as { close?: () => void } | undefined)?.close?.();
     e.element = undefined;
   }
+}
+
+/** 画像を使う結果が残っているか (GC で消えた結果の印は、ここで外す) */
+function liveOwners(e: Entry): boolean {
+  for (const r of e.owners) if (r.deref() === undefined) e.owners.delete(r);
+  return e.owners.size > 0;
 }

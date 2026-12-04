@@ -200,8 +200,16 @@ export function diffDomShapes(a: DomShape, b: DomShape, deps: SelectorDeps, body
       if (deps.sibling && b.parent[m] >= 0) allKids[b.parent[m]] = 1;
     }
     if (kidsDiff[m] && deps.sibling) allKids[m] = 1;
-    if (deps.empty && a.empty[o] !== b.empty[m]) mark(m);
-    if (deps.dir && a.autoDir[o] !== b.autoDir[m]) markSub(m);
+    // :empty・:dir() の結果が変わった要素は、兄弟の結合子 (+ ~) の左に書いたセレクターで、後ろの兄弟 (とその子孫) の計算値も変える
+    // (Selectors 4 §16.1・§16.2)。兄弟に依る規則があれば、親の子を全部汚す (属性の違いと同じ)
+    if (deps.empty && a.empty[o] !== b.empty[m]) {
+      mark(m);
+      if (deps.sibling && b.parent[m] >= 0) allKids[b.parent[m]] = 1;
+    }
+    if (deps.dir && a.autoDir[o] !== b.autoDir[m]) {
+      markSub(m);
+      if (deps.sibling && b.parent[m] >= 0) allKids[b.parent[m]] = 1;
+    }
   }
   for (let m = 0; m < n; m++) if (allKids[m]) for (const c of kids(b, m)) markSub(c);
   const dirty = new Uint8Array(n);

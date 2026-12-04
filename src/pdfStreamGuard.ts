@@ -157,6 +157,20 @@ function guardedStream(o: PDFRawStream, objStm: boolean, guard: LoadGuard): PDFR
 }
 
 /**
+ * pdf-lib の読み手の名前 (PDFName.of) は、16 進のエスケープを大文字 (#2F) だけ解き、小文字 (#2f) は「#」の字のまま持つ。ISO 32000-2 §7.3.5 は
+ * 大文字と小文字を区別しないので、渡す前に小文字の 16 進を大文字にする (qpdf で書き直した PDF や、名前を小文字の 16 進で書く作成ソフトの PDF を
+ * 貼ると、資源の鍵・BaseFont が別の名前になり、中身のストリームの名前と合わなくなっていた)。読み手が名前を作る所はこの 1 つなので、1 度だけ包む
+ */
+{
+  const lib = PDFName as unknown as { of: (name: string) => PDFName; kumioriHex?: true };
+  if (!lib.kumioriHex) {
+    const orig = lib.of.bind(PDFName);
+    lib.of = (name: string) => orig(name.includes('#') ? name.replace(/#([\dA-Fa-f]{2})/g, (_, h: string) => `#${h.toUpperCase()}`) : name);
+    lib.kumioriHex = true;
+  }
+}
+
+/**
  * 写し手を作る (pdfImport.ts の PdfObjectImporter。読んだ文書から書き出す文書へ。写すときに、置き換えの表 (replaced) にある流れを、置き換えたものにする。
  * 入れ子の Form などの、MCID を外した流れと、StructParent・StructParents を消した流れ (pdfImageEmbed.ts))
  */
@@ -165,14 +179,71 @@ export function copierWith(src: PDFContext, dest: OutContext, replaced: WeakMap<
   // 要るが、書かない作成元がある)。写し手は、辞書の項目を写す前に辞書そのものを写しに来るので、書体の辞書を写す所で、指す記述子を控える
   const descriptors = new WeakSet<PDFDict>();
   return new PdfObjectImporter(src, dest, {
-    stream: (s) => replaced.get(s) ?? s,
+    stream: (s) => withoutForeignStreamKeys(replaced.get(s) ?? s),
     dict: (d) => {
       const fd = d.get(PDFName.of('FontDescriptor'));
       const desc = fd instanceof PDFRef ? src.lookup(fd) : fd;
       if (desc instanceof PDFDict) descriptors.add(desc);
-      return withoutCidSet(d, descriptors.has(d));
+      return withoutForeignKeys(withoutCidSet(d, descriptors.has(d)));
     },
+    drop: copySkips,
   });
+}
+
+/** 写し手が写さずに null にする辞書・ストリームか (DROPPED_TYPES の種類と、PostScript の XObject) */
+export function copySkips(o: PDFDict | PDFStream): boolean {
+  const d = o instanceof PDFStream ? o.dict : o;
+  const t = d.get(PDFName.of('Type'));
+  if (t instanceof PDFName && DROPPED_TYPES.has(t.asString().slice(1))) return true;
+  // PostScript の XObject (ISO 32000-1 §8.8.2。PDF 2.0 では使わない。ビューアーは描かず、印刷の機械だけが実行する)
+  const st = d.get(PDFName.of('Subtype'));
+  return o instanceof PDFStream && st instanceof PDFName && st.asString() === '/PS';
+}
+
+/** 写し手が辞書 (stream ならストリームの辞書) から外す鍵か (FOREIGN_KEYS・FOREIGN_STREAM_KEYS) */
+export const copyDropsKey = (key: string, stream: boolean): boolean => (stream ? FOREIGN_STREAM_KEYS : FOREIGN_KEYS).includes(key);
+
+/**
+ * 貼る PDF の資源からたどれても、写さない (null にする) 辞書の種類 (/Type)。資源の辞書の知らない鍵 1 つから、元の文書のカタログ
+ * (OpenAction の JavaScript・AcroForm・しおり)・ページ・注釈・動作・添付が届くので、種類で止める (design/pdf-as-image.md の 2.2 節の持ち込まないもの)
+ */
+const DROPPED_TYPES = new Set(['Catalog', 'Pages', 'Page', 'Annot', 'Action', 'Filespec', 'EmbeddedFile', 'Outlines', 'StructTreeRoot', 'StructElem', 'MCR', 'OBJR', 'Metadata', 'Sig', 'Border']);
+
+/**
+ * 貼る PDF の資源の辞書から外す鍵 (design/pdf-as-image.md の 2.2 節):
+ *  - Ref (参照の XObject。ISO 32000-1 §8.10.4: 外の PDF のページを読み込んで描く)・OPI (§14.11.7: 外の高解像度の画像)
+ *  - AF (PDF 2.0 の Associated Files。添付)・Metadata (XMP)・PieceInfo (作成ソフトの私用のデータ。§14.5)
+ *  - A・AA・OpenAction (動作)・Annots・AcroForm・Outlines・Names・Dests (文書の部品。種類 (/Type) を書かない辞書から届くもの)
+ */
+const FOREIGN_KEYS = ['Ref', 'OPI', 'AF', 'Metadata', 'PieceInfo', 'A', 'AA', 'OpenAction', 'Annots', 'AcroForm', 'Outlines', 'Names', 'Dests'];
+/** ストリームの辞書から、さらに外す鍵 (§7.3.8.2 Table 5: F・FFilter・FDecodeParms は、中身を外のファイルから読む指定) */
+const FOREIGN_STREAM_KEYS = [...FOREIGN_KEYS, 'F', 'FFilter', 'FDecodeParms'];
+const cleanedDicts = new WeakMap<PDFDict, PDFDict>();
+const cleanedStreams = new WeakMap<PDFStream, PDFStream>();
+
+/** FOREIGN_KEYS を外した辞書 (無ければ元のまま。同じ辞書には同じ写しを返す) */
+function withoutForeignKeys(d: PDFDict): PDFDict {
+  if (!FOREIGN_KEYS.some((k) => d.get(PDFName.of(k)) !== undefined)) return d;
+  let c = cleanedDicts.get(d);
+  if (!c) {
+    c = d.clone(d.context);
+    for (const k of FOREIGN_KEYS) c.delete(PDFName.of(k));
+    cleanedDicts.set(d, c);
+  }
+  return c;
+}
+
+/** FOREIGN_STREAM_KEYS を外したストリーム (無ければ元のまま。同じストリームには同じ写しを返す) */
+function withoutForeignStreamKeys(s: PDFStream): PDFStream {
+  if (!(s instanceof PDFRawStream) || !FOREIGN_STREAM_KEYS.some((k) => s.dict.get(PDFName.of(k)) !== undefined)) return s;
+  let c = cleanedStreams.get(s);
+  if (!c) {
+    const dict = s.dict.clone(s.dict.context);
+    for (const k of FOREIGN_STREAM_KEYS) dict.delete(PDFName.of(k));
+    c = PDFRawStream.of(dict, s.contents);
+    cleanedStreams.set(s, c);
+  }
+  return c;
 }
 
 /**

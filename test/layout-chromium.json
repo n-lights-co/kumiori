@@ -3764,6 +3764,79 @@
      [33, 0, 30, 3.75]
     ]
    }
+  },
+  {
+   "name": "書字方向: 横書きの中の、中身の無い縦書きのブロックの高さは、枠の太さだけ (CSS Writing Modes 3 §7.3 の fit-content)",
+   "body": "<div style=\"writing-mode:vertical-rl;border:2px solid #888;background:#c00000\"></div><div style=\"background:#00c000\">after</div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 3, 3]
+    ],
+    "#00c000": [
+     [0, 3, 360, 15]
+    ]
+   }
+  },
+  {
+   "name": "inline-block の vertical-align: top・bottom は、行の箱の上端・下端に揃える (CSS 2.1 §10.8.1)",
+   "body": "<div><span style=\"display:inline-block;vertical-align:top;width:120px;height:10px;background:#c00000\"></span>x<span style=\"display:inline-block;vertical-align:bottom;width:50px;height:10px;background:#00c000\"></span></div>",
+   "css": "div { line-height: 40px }",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 90, 7.5]
+    ],
+    "#00c000": [
+     [96, 22.5, 37.5, 7.5]
+    ]
+   }
+  },
+  {
+   "name": "中身の無いブロックの左右の padding は、float の中身の幅に入る (CSS Sizing 3 §5.1)",
+   "body": "<div style=\"float:left\"><div style=\"padding:5px;background:#c00000\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 7.5, 7.5]
+    ]
+   }
+  },
+  {
+   "name": "flex の項目は独立した整形文脈: 中身の無い項目の上下の margin は重ならない (Flexbox 1 §4)",
+   "body": "<div style=\"display:flex;background:#c00000\"><div style=\"margin:9px\"></div></div><div style=\"background:#00c000\">after</div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 13.5]
+    ],
+    "#00c000": [
+     [0, 13.5, 360, 15]
+    ]
+   }
+  },
+  {
+   "name": "縦に並べる flex の交差軸の揃え: flex-start は中身の幅、rtl の flex-end は左、center は中身の幅で中央 (Flexbox 1 §9.4・§2.1)",
+   "body": "<div style=\"display:flex;flex-direction:column;align-items:flex-start\"><div style=\"background:#c00000\">x</div></div><div style=\"direction:rtl;display:flex;flex-direction:column;align-items:flex-end\"><div style=\"background:#00c000;width:25px;height:43px\"></div></div><div style=\"display:flex;flex-direction:column;align-items:center\"><div style=\"background:#0000c0\">xx</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 6, 15]
+    ],
+    "#00c000": [
+     [0, 15, 18.75, 32.25]
+    ],
+    "#0000c0": [
+     [174, 47.25, 12, 15]
+    ]
+   }
+  },
+  {
+   "name": "grid: 最小が決まった長さの fr の列 (minmax(20px, 1fr)) は、項目の幅まで広げない (CSS Grid 2 §11.5 の 4)",
+   "body": "<div style=\"width:157px;display:grid;grid-template-columns:minmax(20px, 1fr) 2fr\"><div style=\"width:77px;background:#c00000;height:5px\"></div><div style=\"background:#00c000;height:39px\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 57.75, 3.75]
+    ],
+    "#00c000": [
+     [39.25, 0, 78.5, 29.25]
+    ]
+   }
   }
  ]
 }

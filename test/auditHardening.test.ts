@@ -158,3 +158,41 @@ describe('文字の走査・書体の集まり', () => {
     expect(extractFromCollection(b.buffer, 0).byteLength).toBe(12 + 16 + 64);
   });
 });
+
+describe('フォントの集まりの取り出し', () => {
+  it('取り出す書体の合計の上限は、取り出す前に、表の目録から数える (上限近くまでの写しを持たない)', async () => {
+    const { collectionFaces } = await import('../src/fontLoader');
+    const { runInCall } = await import('../src/callContext');
+    const { DEFAULT_LIMITS } = await import('../src/limits');
+    // 同じ 1MB の表を指す書体を 2,000 個並べた集まり (取り出すと 2GB)
+    const n = 2000;
+    const tableAt = 12 + n * 4 + 12 + 16;
+    const b = new Uint8Array(tableAt + (1 << 20));
+    const v = new DataView(b.buffer);
+    b.set([0x74, 0x74, 0x63, 0x66]); // ttcf
+    v.setUint32(4, 0x00010000);
+    v.setUint32(8, n);
+    const face = 12 + n * 4;
+    for (let i = 0; i < n; i++) v.setUint32(12 + i * 4, face);
+    v.setUint32(face, 0x00010000);
+    v.setUint16(face + 4, 1);
+    b.set([0x67, 0x6c, 0x79, 0x66], face + 12); // glyf
+    v.setUint32(face + 12 + 8, tableAt);
+    v.setUint32(face + 12 + 12, 1 << 20);
+    const before = process.memoryUsage().arrayBuffers;
+    let peak = before;
+    const t0 = Date.now();
+    expect(() =>
+      runInCall({ lang: 'ja', limits: { ...DEFAULT_LIMITS, fontCollectionBytes: 64 * 1024 * 1024 } }, () => {
+        try {
+          return collectionFaces(b.buffer);
+        } finally {
+          peak = Math.max(peak, process.memoryUsage().arrayBuffers);
+        }
+      }),
+    ).toThrow(/大きすぎ/);
+    // 直す前は、上限 (64MB) に届くまで 64 個の写しを作ってから断った
+    expect(peak - before).toBeLessThan(16 * 1024 * 1024);
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+});

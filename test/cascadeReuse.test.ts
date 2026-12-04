@@ -196,6 +196,23 @@ describe('カスケードの再利用', () => {
       expect(back.reused).toEqual(back.full);
     });
 
+  // :empty・:dir() を兄弟の結合子の左に書いた規則: 中の文字だけの直しで、後ろの兄弟 (とその子孫) の計算値が変わる
+  const SIB_CSS = 'div:empty + p { color: red; font-size: 30px } div:empty ~ p.t { font-weight: bold } div:empty + section span { font-style: italic } div:not(:empty) + p { margin-left: 3px } :dir(rtl) + p { text-align: right } div:dir(rtl) ~ p.t { letter-spacing: 2px }';
+  const SIB = (a: string, b: string) => `<!doctype html><html lang="ja"><head><title>t</title></head><body><div>${a}</div><p class="t">target</p><div>${a}</div><section><span>s</span></section><div dir="auto">${b}</div><p class="t">x</p><p>y</p></body></html>`;
+  for (const [name, from, to] of [
+    ['空 → 空でない (:empty + p)', SIB('', 'hello'), SIB('text', 'hello')],
+    ['空でない → 空', SIB('text', 'hello'), SIB('', 'hello')],
+    ['注釈だけ → 空白 → 文字', SIB('<!-- c -->', 'hello'), SIB(' ', 'hello')],
+    ['書字の向きが変わる (:dir(rtl) + p)', SIB('x', 'hello'), SIB('x', 'שלום')],
+  ] as const)
+    it(`直し: 兄弟の結合子の左の :empty・:dir() (${name})`, () => {
+      const prev = snapshotOf(from, SIB_CSS);
+      const r = both(prev, to, SIB_CSS);
+      expect(r.reused).toEqual(r.full);
+      const third = both(r.next, SIB('x', 'hello'), SIB_CSS);
+      expect(third.reused).toEqual(third.full);
+    });
+
   it('CSS が違えば、全部を計算し直す', () => {
     const prev = snapshotOf(BASE, CSS);
     const r = both(prev, BASE, `${CSS} p { color: red }`);

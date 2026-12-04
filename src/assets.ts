@@ -9,7 +9,9 @@ import { lzwBytes } from './psFilters';
 import { decodeWebp } from './webp';
 import { ccittFits, decodeModifiedHuffman } from './ccitt';
 import { fetchGuarded, urlFunctionBody } from './resources';
-import { fetchLimits } from './imageLimits';
+import { fetchLimits, takeImagePixels, IMAGE_FREE_PIXELS, TIFF_BYTES_PER_BYTE, TIFF_OTHER_BYTES_PER_BYTE } from './imageLimits';
+import { inflateNode } from './imageDeflate';
+import { inflateFast } from './inflateFast';
 import { formatExtensions, formatLoadTimeoutMs, formatOf, formatSvgBudget, IMAGE_FORMATS, type ImageFormat, type ImageFormatContext, type ImageFormatResult } from './imageFormats';
 import { msg } from './messages';
 import { diag, type Diagnostic } from './diagnostics';
@@ -698,6 +700,11 @@ export class AssetStore {
     if (noCanvas()) {
       const size = headerSize(bytes, mime);
       if (!size) return undefined;
+      // ピクセルに展開する形式 (GIF・BMP・WebP は PNG にし、PNG は PDF に入れるときに展開する) は、呼び出しのピクセルの合計 (imagePixelsTotal) から使う
+      if ((mime === 'image/gif' || mime === 'image/bmp' || mime === 'image/webp' || mime === 'image/png') && !takeImagePixels(size.width * size.height)) {
+        const label = mime === 'image/webp' ? 'WebP' : mime.replace(/^image\//, '').toUpperCase();
+        return this.register(name, { mime, bytes, width: size.width, height: size.height, drawable: false, unsupported: msg(`${label} (展開するピクセルの合計が上限 imagePixelsTotal を超える)`, `${label} (the total of decoded pixels exceeds the limit imagePixelsTotal)`) });
+      }
       // GIF・BMP・WebP は画素を読んで PNG にする (大きさは元の画像の大きさ)
       const px = mime === 'image/gif' ? decodeGif(bytes) : mime === 'image/bmp' ? decodeBmp(bytes) : mime === 'image/webp' ? decodeWebp(bytes) : undefined;
       if (px) return this.register(name, { mime: 'image/png', bytes: rejoin(thisCall(), await encodePng(px)), width: size.width, height: size.height, ...(dpi ? { dpi } : {}) });
@@ -1163,9 +1170,9 @@ async function tiffPng(bytes: Uint8Array): Promise<Uint8Array | undefined> {
 }
 
 /** TIFF の最初の画像の画素。fax なら、CCITT の符号は 1 ビットの灰色の PNG で返す (ccittPng) */
-async function tiffPixels(bytes: Uint8Array, fax: true): Promise<Pixels | Uint8Array | undefined>;
-async function tiffPixels(bytes: Uint8Array): Promise<Pixels | undefined>;
-async function tiffPixels(bytes: Uint8Array, faxPng = false): Promise<Pixels | Uint8Array | undefined> {
+export async function tiffPixels(bytes: Uint8Array, fax: true): Promise<Pixels | Uint8Array | undefined>;
+export async function tiffPixels(bytes: Uint8Array): Promise<Pixels | undefined>;
+export async function tiffPixels(bytes: Uint8Array, faxPng = false): Promise<Pixels | Uint8Array | undefined> {
   try {
     const UTIF = rejoin(thisCall(), await import('utif')).default;
     // utif は IFD の並びを確かめないので、渡す前に確かめる (tiffStructureOk)
@@ -1195,6 +1202,8 @@ async function tiffPixels(bytes: Uint8Array, faxPng = false): Promise<Pixels | U
       ifd0[`t${lenTag}`] = Array.from(lens, (v, k) => Math.max(0, Math.min(v, buf.byteLength - (offs[k] ?? 0))));
     }
     if (ifd0.t278?.length) ifd0.t278 = [Math.max(1, Math.min(ifd0.t278[0], tagOf(257)))];
+    // 画素の形・ストリップとタイルの並び・データの大きさを、utif に渡す前に確かめる (tiffWithinLimits)
+    if (!tiffWithinLimits(ifd0, tagOf(256), tagOf(257))) return undefined;
     // LZW (Compression=5) は、自前の展開 (psFilters の lzwBytes。TIFF 6.0 Section 13 の形) に差し替える。utif の展開は、EOI の符号が出るまで、
     // データの終わりを越えても回り続けるので、EOI の無い (途中で切れた・壊れた) データで止まらない。自前の展開は、データの終わりか、
     // 出力の領域の終わりで止まる
@@ -1202,6 +1211,9 @@ async function tiffPixels(bytes: Uint8Array, faxPng = false): Promise<Pixels | U
       if (off >= data.length || toff >= tgt.length) return;
       tgt.set(lzwBytes(data.subarray(off), tgt.length - toff), toff);
     };
+    guardUtifDecompress(UTIF.decode as unknown as UtifDecode);
+    // 呼び出しのピクセルの合計 (imagePixelsTotal) から使う
+    if (!takeImagePixels(tagOf(256) * tagOf(257))) return undefined;
     UTIF.decodeImage(buf, ifds[0], ifds);
     const rgba = paletteWithExtra(ifds[0], buf) ?? UTIF.toRGBA8(ifds[0]);
     const { width, height } = ifds[0];
@@ -1210,6 +1222,96 @@ async function tiffPixels(bytes: Uint8Array, faxPng = false): Promise<Pixels | U
   } catch {
     return undefined;
   }
+}
+
+/** utif の展開の関数 (UTIF.decode._decompress) の形 */
+type UtifDecompress = (img: Record<string, unknown>, ifds: unknown, data: Uint8Array, off: number, len: number, cmpr: number, tgt: Uint8Array, toff: number, fo: number) => void;
+interface UtifDecode {
+  _decompress: UtifDecompress & { kumioriGuarded?: true };
+}
+
+/**
+ * TIFF の画素の形 (BitsPerSample 258・SamplesPerPixel 277)、ストリップ・タイルの並び (273・278・279・322〜325) とデータの大きさが、
+ * utif に渡して手間が寸法に見合う範囲にあるか。ストリップの位置は、寸法から決まる数 (TIFF 6.0 Section 3: StripsPerImage =
+ * floor((ImageLength + RowsPerStrip − 1) / RowsPerStrip)) までに切り詰める (ifd を書き換える)。
+ * utif は、書かれた値のとおりに回る: タイルの幅 0 ではタイルの数が無限になり止まらず、巨大なタイルはタイルごとにその大きさの配列を 0 で埋め直し、
+ * SamplesPerPixel の大きな値は、ストリップごとの後処理 (差分・バイト順) を、確保した画素の何万倍も回し、ストリップの位置の数だけ (同じデータを
+ * 何度も指せる) 展開を繰り返していた
+ */
+export function tiffWithinLimits(ifd: Record<string, number[] | undefined>, width: number, height: number): boolean {
+  const bps = ifd.t258 ?? [1];
+  const spp = ifd.t277?.[0] ?? bps.length;
+  // SamplesPerPixel は BitsPerSample の数と同じ (Section 2 の BitsPerSample: N = SamplesPerPixel)。値を 1 つだけ書くファイルもあるので、1 つは許す。
+  // 1 画素のビット数は 128 まで (32 ビットの 4 成分)
+  if (!(spp >= 1 && spp <= 16) || (bps.length !== 1 && bps.length !== spp)) return false;
+  if (bps.some((b) => !(b >= 1 && b <= 32))) return false;
+  const bipp = Math.min(32, bps[0]) * bps.length;
+  if (Math.max(bipp, Math.min(32, bps[0]) * spp) > 128) return false;
+  const rowBytes = Math.ceil((width * bipp) / 8);
+  const comp = ifd.t259?.[0] ?? 1;
+  const tiled = ifd.t322 !== undefined;
+  const offs = (tiled ? ifd.t324 : ifd.t273) ?? ifd.t324 ?? [];
+  const lens = (tiled ? ifd.t325 : ifd.t279) ?? ifd.t325 ?? [];
+  let need: number;
+  if (tiled) {
+    // タイル (Section 15)。幅・高さは 1 以上で、タイルの数だけ位置がある。タイルは画像の外にはみ出してよいが、タイルの面積の合計は、
+    // 画像の面積の 4 倍 (と 1024 × 1024 画素) まで (正当なタイルは、はみ出しが 1 枚分の幅・高さより小さい)
+    const tw = ifd.t322?.[0] ?? 0;
+    const th = ifd.t323?.[0] ?? 0;
+    if (!(tw >= 1 && th >= 1)) return false;
+    const tx = Math.ceil(width / tw);
+    const ty = Math.ceil(height / th);
+    if (offs.length < tx * ty) return false;
+    const area = tx * ty * tw * th;
+    if (area > Math.max(4 * width * height, IMAGE_FREE_PIXELS) || (tw * th * bipp) / 8 >= 2 ** 30) return false;
+    need = Math.ceil((tw * bipp) / 8) * th * tx * ty;
+  } else {
+    const rps = Math.max(1, Math.min(ifd.t278?.[0] ?? height, height));
+    const strips = Math.ceil(height / rps);
+    if (ifd.t273 && ifd.t273.length > strips) {
+      ifd.t273 = ifd.t273.slice(0, strips);
+      if (ifd.t279) ifd.t279 = ifd.t279.slice(0, strips);
+    }
+    need = rowBytes * height;
+  }
+  // 寸法に見合うデータの大きさか (TIFF_BYTES_PER_BYTE)
+  let data = 0;
+  const n = tiled ? offs.length : Math.min(offs.length, (ifd.t273 ?? offs).length);
+  for (let k = 0; k < n; k++) data += lens[k] ?? 0;
+  const ratio = TIFF_BYTES_PER_BYTE[comp] ?? TIFF_OTHER_BYTES_PER_BYTE;
+  return need <= IMAGE_FREE_PIXELS + ratio * data;
+}
+
+/**
+ * utif の展開 (UTIF.decode._decompress) を包む (1 度だけ):
+ *  - Deflate (Compression=8・32946) は、自前の展開 (出力の上限つき) にする。utif は pako で出力の上限なしに展開するので、8 × 8 の画像の 1MB の
+ *    ストリップが 1GB に膨らんでいた。上限は、そのストリップ (RowsPerStrip の行) かタイルの画素のバイト数
+ *  - タイルの展開では、幅と行の数をタイルのもの (TileWidth・TileLength) にして渡す。utif は画像の幅と RowsPerStrip (無ければ画像の高さ) で
+ *    差分の後処理を回すので、タイルごとに画像の全体の分を回し (タイルの数 × 画像の画素)、差分もタイルの幅で戻らなかった
+ */
+function guardUtifDecompress(decode: UtifDecode): void {
+  const orig = decode._decompress;
+  if (orig.kumioriGuarded) return;
+  const guarded: UtifDecompress & { kumioriGuarded?: true } = (img, ifds, data, off, len, cmpr, tgt, toff, fo) => {
+    const tag = (k: number) => (img[`t${k}`] as number[] | undefined)?.[0];
+    const tw = tag(322);
+    const view = tw !== undefined ? Object.assign(Object.create(img) as Record<string, unknown>, { width: tw, t278: [tag(323) ?? 1] }) : img;
+    if (cmpr === 8 || cmpr === 32946) {
+      const bps = (img.t258 as number[] | undefined) ?? [1];
+      const bipp = Math.min(32, bps[0]) * bps.length;
+      const rows = tw !== undefined ? (tag(323) ?? 1) : (tag(278) ?? Number(img.height));
+      const width = tw ?? Number(img.width);
+      const limit = Math.max(0, Math.min(tgt.length - toff, Math.ceil((width * bipp) / 8) * rows));
+      const src = data.subarray(off, off + Math.max(0, len));
+      const raw = limit > 0 ? (inflateNode(src, limit) ?? inflateFast(src, limit)) : new Uint8Array(0);
+      // 展開したものを、圧縮なしとして渡す (差分・バイト順の後処理は utif のまま)
+      orig(view, ifds, raw, 0, raw.length, 1, tgt, toff, fo);
+      return;
+    }
+    orig(view, ifds, data, off, len, cmpr, tgt, toff, fo);
+  };
+  guarded.kumioriGuarded = true;
+  decode._decompress = guarded;
 }
 
 /** TIFF の最初の画像を、Canvas に描ける画像にする。読めなければ undefined */

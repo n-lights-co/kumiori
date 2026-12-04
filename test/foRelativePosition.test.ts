@@ -93,5 +93,20 @@ describe('z-index の重なりの順 (§7.30.18・§5.4.5)', () => {
   it('ページの絶対配置の箱も、値の小さいものから描く', () => {
     expect(order(`${abs('z-index="2"', 'A')}${abs('z-index="1"', 'B')}<fo:block>D</fo:block>`).out).toEqual(['D', 'B', 'A']);
   });
+  it('fo:inline の中の fo:inline-container は、1 度だけずれ、行と後ろのブロックを動かさない', () => {
+    const body = (rel: string) => `<fo:block>ab<fo:inline ${rel}>XY<fo:inline-container width="20pt"><fo:block>I</fo:block></fo:inline-container>Z</fo:inline>cd</fo:block><fo:block>n</fo:block>`;
+    const a = glyphs(body('')).out;
+    const r = glyphs(body('relative-position="relative" left="30pt" top="50pt"')).out;
+    // 前後の字と後ろのブロックは動かない
+    for (const k of ['a', 'd', 'n']) {
+      expect(r[k].x, k).toBeCloseTo(a[k].x, 3);
+      expect(r[k].y, k).toBeCloseTo(a[k].y, 3);
+    }
+    // ずらした行内の要素の字とコンテナーの中の字は、(30, 50) だけ動く
+    for (const k of ['X', 'Z', 'I']) {
+      expect(r[k].x - a[k].x, k).toBeCloseTo(30, 3);
+      expect(r[k].y - a[k].y, k).toBeCloseTo(50, 3);
+    }
+  });
 });
 

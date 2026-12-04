@@ -3,14 +3,18 @@
  * ファイルシステムを使うので、ブラウザ向けの入口 (index.ts) からは読み込まない。Node のコマンド (cli.ts) と、
  * ライブラリの入口 kumiori/node (node.ts) が使う
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchFont } from './api';
+import { FONT_SHA256 } from './fontDigests';
 import { msg } from './messages';
 import { KumioriFontError } from './errors';
 import type { FontSpec } from './types';
+import { limits } from './limits';
+import { writeFileAtomic } from './atomicWrite';
 
 /** ネットワークからの取得の時限 (ミリ秒) */
 export const FETCH_TIMEOUT_MS = 30_000;
@@ -81,12 +85,17 @@ export function localFont(fontDir: string | undefined, cacheDir: string | undefi
     const local = fontDir && names.map((n) => path.join(fontDir, n)).find((p) => fs.existsSync(p));
     let buf = local ? readFile(local) : undefined;
     if (buf) from = local;
-    // キャッシュ: 壊れたファイル (途中で切れた取得など) は捨てて取り直す
+    // 既定のフォントなら、中身の SHA-256 (fontDigests.ts)。キャッシュのファイルと取得したものを照らす (手元の --font-dir は照らさない:
+    // 利用者が別のバージョン・別のフォントを置いてよい所なので)
+    const digest = spec.urls.map((u) => FONT_SHA256[u]).find((d) => d !== undefined);
+    const matches = (b: ArrayBuffer) => digest === undefined || createHash('sha256').update(new Uint8Array(b)).digest('hex') === digest;
+    // キャッシュ: 壊れたファイル (途中で切れた取得など) と、中身が既定のフォントと違うファイル (ほかの利用者も書けるディレクトリに
+    // 先に置かれたものなど) は捨てて取り直す
     const cached = !buf && cacheDir ? names.map((n) => path.join(cacheDir, n)).find((p) => fs.existsSync(p)) : undefined;
     if (cached) {
       buf = readFile(cached);
       if (buf) from = cached;
-      if (buf && !looksLikeFont(buf)) {
+      if (buf && (!looksLikeFont(buf) || !matches(buf))) {
         buf = undefined;
         from = undefined;
         try {
@@ -98,7 +107,8 @@ export function localFont(fontDir: string | undefined, cacheDir: string | undefi
     }
     if (!buf) {
       buf = await fetchFont(spec, timeoutMs);
-      if (!buf || !looksLikeFont(buf)) {
+      // 取得したものも照らす (違えば、キャッシュに書かず、取得できないエラーにする)
+      if (!buf || !looksLikeFont(buf) || !matches(buf)) {
         // 書体の誤りの型 (code: font/load-failed)。ライブラリの呼び手が、ほかの書体の誤りと同じく code で見分けられるように
         throw new KumioriFontError(
           'font/load-failed',
@@ -113,9 +123,8 @@ export function localFont(fontDir: string | undefined, cacheDir: string | undefi
         const file = path.join(cacheDir, fontFileName(spec));
         try {
           fs.mkdirSync(cacheDir, { recursive: true });
-          const tmp = `${file}.${process.pid}.tmp`;
-          fs.writeFileSync(tmp, new Uint8Array(buf));
-          fs.renameSync(tmp, file);
+          // 一時ファイルは乱数の名前で、既にあれば作らない (writeFileAtomic)
+          writeFileAtomic(file, new Uint8Array(buf));
           from = file;
           log(msg(`フォント ${path.basename(file)} を取得して ${cacheDir} に保存しました`, `fetched the font ${path.basename(file)} and saved it to ${cacheDir}`));
         } catch (e) {
@@ -159,6 +168,54 @@ export function createFontLoader(o: FontLoaderOptions = {}): (spec: FontSpec) =>
 }
 
 /**
+ * ふつうのファイル (シンボリックリンクはたどった先) を、max バイト + 1 までだけ読む (超えれば、読んだ max + 1 バイトを返し、上限の確かめは読む側に任せる)。
+ * ふつうのファイルでないもの (ディレクトリ・名前付きパイプ・/dev/zero のような装置) は読まずに undefined。読むと待つファイル (/proc/kmsg) も、
+ * 待たずに読めなければ undefined (O_NONBLOCK で開く)。ファイルの大きさを見ずに全部を読むと、/dev/zero へのリンクでメモリを使い切り、
+ * 名前付きパイプでは書き手を待って止まり、大きなファイルを何度か参照するだけで、上限 (fileBytes) を確かめる前にメモリを使い切っていた
+ */
+export function readRegularFileSync(p: string, max: number = limits().fileBytes): Uint8Array | undefined {
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(p);
+  } catch {
+    return undefined;
+  }
+  if (!st.isFile()) return undefined;
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+    // 開いた後でも確かめる (確かめてから開くまでに差し替えられたとき)
+    const f = fs.fstatSync(fd);
+    if (!f.isFile()) return undefined;
+    // 大きさが 0 と書かれたファイル (/proc の下など) は、上限まで少しずつ読む
+    const want = Math.min(max + 1, f.size > 0 ? f.size : max + 1);
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const room = Math.min(want - total, 1 << 20);
+      if (room <= 0) break;
+      const buf = new Uint8Array(room);
+      const n = fs.readSync(fd, buf, 0, room, null);
+      if (n <= 0) break;
+      chunks.push(n === room ? buf : buf.subarray(0, n));
+      total += n;
+    }
+    if (chunks.length === 1) return chunks[0];
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const c of chunks) {
+      out.set(c, at);
+      at += c.length;
+    }
+    return out;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/**
  * TypesetOptions.resolveResource に渡す、file: の URL の参照を読む関数。ファイルが無ければ undefined (これまでどおりの扱い)。
  * root を渡すと、その中のファイルだけを読む (他人の書いた文書を組むときに、ほかの場所のファイルを読ませない)。
  * root は 1 つでも、いくつかの並びでもよい (どれかの中にあれば読む)。
@@ -180,6 +237,9 @@ export function createFileResolver(o: { root?: string | readonly string[] } = {}
     const rel = path.relative(root, real);
     return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
   };
+  // 読んだファイルの中身 (同じ実体 (装置と i-node・大きさ・更新の時刻) のファイルは 1 度だけ読み、同じ中身を返す。? を変えた URL で同じ大きなファイルを
+  // 何度も参照されても、中身を 1 つしか持たない)
+  const seen = new Map<string, Uint8Array | undefined>();
   return (url) => {
     if (!/^file:/i.test(url)) return undefined;
     try {
@@ -189,7 +249,13 @@ export function createFileResolver(o: { root?: string | readonly string[] } = {}
         p = fs.realpathSync(p);
         if (!roots.some((r) => inside(r, p))) return undefined;
       }
-      return fs.statSync(p).isFile() ? new Uint8Array(fs.readFileSync(p)) : undefined;
+      const st = fs.statSync(p);
+      if (!st.isFile()) return undefined;
+      const id = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}`;
+      if (seen.has(id)) return seen.get(id);
+      const data = readRegularFileSync(p);
+      seen.set(id, data);
+      return data;
     } catch {
       return undefined;
     }

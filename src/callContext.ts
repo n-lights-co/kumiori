@@ -39,6 +39,11 @@ export interface CallContext {
   readonly limits?: Limits;
   /** この呼び出しで当たった上限の名前 (limits.ts の noteLimitReached が足す。呼び出しの終わりに診断 limit/reached にする) */
   readonly limitsReached?: Set<string>;
+  /**
+   * msg で作った文の、日本語と英語の組 (日本語 → 英語)。タイプセッターを作る間だけ置き、作る間に出た警告 (フォントの読み込みなど) を、
+   * 後の呼び出しの言語の文に直すのに使う (messages.ts の translateMessage)
+   */
+  readonly msgPairs?: Map<string, string>;
 }
 
 /** 文脈の置き場所 */

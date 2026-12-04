@@ -183,6 +183,48 @@ describe('組版', () => {
     expect(fewer).toBe(true);
     expect(imp('<fo:block letter-spacing="1pt" letter-spacing.minimum="0pt">a</fo:block>').report.unsupported).toEqual({});
   });
+  it('letter-spacing を長さで書いた両端揃えの段落も、語間を広げて行の右端を揃える (最後の行を除く。§7.17.2・§7.17.8)', () => {
+    const t = E.engine.layout(imp(`<fo:block-container width="120pt"><fo:block text-align="justify" letter-spacing="1pt">aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii</fo:block></fo:block-container>`).document);
+    // 行ごとの最後の字の右端
+    const rights: number[] = [];
+    const walk = (a: Area, x0: number, line: { r: number } | undefined) => {
+      const g = a as unknown as { type: string; x?: number; width?: number; children?: Area[] };
+      const x = x0 + (g.x ?? 0);
+      if (g.type === 'line') {
+        const l = { r: 0 };
+        for (const c of g.children ?? []) walk(c, x, l);
+        rights.push(l.r);
+        return;
+      }
+      if (g.type === 'glyph' && line) line.r = Math.max(line.r, x + (g.width ?? 0));
+      for (const c of g.children ?? []) walk(c, x, line);
+    };
+    walk(t.sheets[0].page.regionBody, 0, undefined);
+    expect(rights.length).toBeGreaterThan(2);
+    // 最後の行を除く行は、同じ右端にそろう (字間の 1pt の分を除けば、ほぼ 120pt)
+    const body = rights.slice(0, -1);
+    expect(Math.max(...body) - Math.min(...body)).toBeLessThan(1.5);
+  });
+  it('suppress-at-line-break="suppress" の fo:character は、段落の最初の行の始めと、行の終わりでも捨てる (§7.17.3)', () => {
+    const x = '<fo:character character="x" suppress-at-line-break="suppress"/>';
+    const t = E.engine.layout(imp(`<fo:block-container width="60pt"><fo:block>${x}aaaa${x}</fo:block><fo:block>aaaaaaa ${x} bbbbbbb</fo:block></fo:block-container>`).document);
+    const lines: string[] = [];
+    const walk = (a: Area, l: { s: string } | undefined) => {
+      const g = a as unknown as { type: string; text?: string; children?: Area[] };
+      if (g.type === 'line') {
+        const o = { s: '' };
+        for (const c of g.children ?? []) walk(c, o);
+        lines.push(o.s);
+        return;
+      }
+      if (g.type === 'glyph' && l) l.s += g.text ?? '';
+      for (const c of g.children ?? []) walk(c, l);
+    };
+    walk(t.sheets[0].page.regionBody, undefined);
+    // 直す前は、段落の最初の行の始めの x が残った
+    expect(lines[0]).toBe('aaaa');
+    expect(lines.join('|')).not.toMatch(/x(\||$)/);
+  });
   it('glyph-orientation-vertical の 180deg は立てた字を、270deg は倒した字を、さらに 180 度回す (§7.29.3)', () => {
     const rots = (deg: string) => {
       const t = E.engine.layout(imp(`<fo:block-container writing-mode="tb-rl" height="60pt"><fo:block glyph-orientation-vertical="${deg}">あA</fo:block></fo:block-container>`).document);
@@ -200,5 +242,62 @@ describe('組版', () => {
     expect(rots('90deg')).toEqual([90, 90]);
     expect(rots('270deg')).toEqual([270, 270]);
     expect(imp('<fo:block glyph-orientation-vertical="180deg">a</fo:block>').report.unsupported).toEqual({});
+  });
+});
+
+describe('keep-together.within-line の行内の要素', () => {
+  it('幅の狭い fo:inline-container の中でも、字の途中で分けずにはみ出す (§7.20.3)', () => {
+    const t = E.engine.layout(
+      imp(`<fo:block>test<fo:inline-container width="0pt" height="0pt"><fo:block><fo:inline keep-together.within-line="always">(#10000)</fo:inline></fo:block></fo:inline-container> after</fo:block>`).document,
+    );
+    // 直す前は、幅 0 の中で 1 字ずつの行に崩れた (8 行)
+    const inner = JSON.stringify(t.sheets[0].page.regionBody).split('"type":"line"').length - 1;
+    expect(inner).toBe(2);
+  });
+});
+
+describe('axf:inline-overflow-align (fo:inline-container の中身のはみ出し)', () => {
+  const AXF = 'xmlns:axf="http://www.antennahouse.com/names/XSL/Extensions"';
+  const doc = (body: string, compat: 'spec' | 'antenna') => importXslFo(fo(body).replace(`<fo:root ${NS}`, `<fo:root ${NS} ${AXF}`), parse, { compat }).document;
+  // 字の葉の、ページの上の x の範囲
+  const glyphRange = (body: string, compat: 'spec' | 'antenna' = 'spec') => {
+    const t = E.engine.layout(doc(body, compat));
+    let lo = Infinity;
+    let hi = -Infinity;
+    const walk = (a: Area, x: number) => {
+      const ax = x + a.x;
+      if (a.type === 'glyph') {
+        lo = Math.min(lo, ax);
+        hi = Math.max(hi, ax + a.width);
+      }
+      const inner = ax + (a.border.left?.width ?? 0) + a.padding.left;
+      for (const c of (a as { children?: Area[] }).children ?? []) walk(c, inner);
+    };
+    const rb = t.sheets[0].page.regionBody as Area;
+    walk(rb, 0);
+    return { lo, hi };
+  };
+  // 本文の領域: 10mm から 90mm (28.35pt から 255.12pt)
+  const L = 28.3465;
+  const R = 255.1181;
+  const box = (attr: string, align: string) =>
+    `<fo:inline-container width="0pt" height="0pt"${attr}><fo:block text-align="${align}"><fo:inline keep-together.within-line="always">(#10000)</fo:inline></fo:block></fo:inline-container>`;
+  it('end: 参照領域の終わりの端からはみ出す中身を、端に収まるようにずらす。指定が無ければはみ出す', () => {
+    const body = (attr: string) => `<fo:block text-align="end">test${box(attr, 'start')}</fo:block>`;
+    expect(glyphRange(body('')).hi).toBeGreaterThan(R + 10);
+    expect(glyphRange(body(' axf:inline-overflow-align="end"')).hi).toBeCloseTo(R, 1);
+    expect(glyphRange(body(' axf:inline-overflow-align="right"')).hi).toBeCloseTo(R, 1);
+    // normal はずらさない。はみ出さなければずらさない
+    expect(glyphRange(body(' axf:inline-overflow-align="normal"')).hi).toBeGreaterThan(R + 10);
+    expect(glyphRange(`<fo:block>a${box(' axf:inline-overflow-align="end"', 'start')}</fo:block>`).lo).toBeLessThan(L + 20);
+  });
+  it('start: 参照領域の始めの端からはみ出す中身 (互換モードの、終わりにそろえた収まらない行) を、端に収まるようにずらす', () => {
+    const body = (attr: string) => `<fo:block>${box(attr, 'end')} test</fo:block>`;
+    // 互換モード: 収まらない行も終わりにそろえるので、幅 0 の箱の中身は始めの側 (左) へはみ出す
+    expect(glyphRange(body(''), 'antenna').lo).toBeLessThan(L - 10);
+    expect(glyphRange(body(' axf:inline-overflow-align="start"'), 'antenna').lo).toBeCloseTo(L, 1);
+    expect(glyphRange(body(' axf:inline-overflow-align="left"'), 'antenna').lo).toBeCloseTo(L, 1);
+    // 仕様モード: 収まらない行は始めにそろえる (CSS Text 3 §6.1 と同じ) ので、はみ出さない
+    expect(glyphRange(body(''), 'spec').lo).toBeGreaterThanOrEqual(L - 0.01);
   });
 });

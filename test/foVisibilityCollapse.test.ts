@@ -37,4 +37,16 @@ describe('visibility="collapse" の行・列', () => {
     const r = imp(`<fo:table><fo:table-body visibility="collapse"><fo:table-row>${cell('A')}</fo:table-row></fo:table-body><fo:table-body><fo:table-row>${cell('B')}</fo:table-row></fo:table-body></fo:table>`);
     expect(grid(r.document.sequences[0].flow.children[0] as LTable)).toEqual([['B']]);
   });
+  it('取り除く行から始まる行またぎのセルは、残る行に空のセルとして残し、残る行のセルの列を変えない (CSS2 §17.5.5)', () => {
+    const r = imp(
+      `<fo:table><fo:table-column/><fo:table-column/><fo:table-column/><fo:table-body>` +
+        `<fo:table-row visibility="collapse">${cell('A', 'number-rows-spanned="2"')}${cell('B')}${cell('C')}</fo:table-row>` +
+        `<fo:table-row>${cell('D')}${cell('E')}</fo:table-row>` +
+        `<fo:table-row>${cell('F')}${cell('G')}${cell('H')}</fo:table-row>` +
+        `</fo:table-body></fo:table>`,
+    );
+    // D・E は 2・3 列目のまま (直す前は 1・2 列目へ詰まった)
+    expect(grid(r.document.sequences[0].flow.children[0] as LTable)).toEqual([['', 'D', 'E'], ['F', 'G', 'H']]);
+  });
 });
+

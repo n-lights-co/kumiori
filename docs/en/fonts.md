@@ -42,7 +42,7 @@ Besides the default fonts, the document itself can point to fonts.
 
 | Form | Where fonts are kept / offline use |
 | --- | --- |
-| Node CLI | Saves the fetched fonts to the OS cache (`~/.cache/kumiori/fonts` etc.; can be changed with `--font-cache`) and does not use the network from the second run on. For offline use, either run once online to fill the cache, or specify the directory to read with `--font-dir` |
+| Node CLI | Saves the fetched fonts to the OS cache (`~/.cache/kumiori/fonts` etc.; can be changed with `--font-cache`) and does not use the network from the second run on. For offline use, either run once online to fill the cache, or specify the directory to read with `--font-dir`. Cached files and fetched fonts are checked against the SHA-256 of the default fonts' contents and are not used if they differ (a cached file is discarded and fetched again; files in `--font-dir` are not checked) |
 | Web app (browser) | TTFs with the same names placed in `public/fonts/` are used as a fallback (not tracked by git) |
 | Library (`typeset`) | The default fetching tries only `https:` URLs, so pass local fonts via `loadFont`. In Node, `createFontLoader()` from `kumiori/node` reads fonts the same way as the CLI ([`docs/en/library.md`](library.md)) |
 

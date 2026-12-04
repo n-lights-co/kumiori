@@ -47,6 +47,7 @@ import { featureMap } from './featureValues';
 import { IndicShaper } from 'fontkit/shapers/IndicShaper';
 import { msg } from './messages';
 import { LookupBudgetError, ReadBudgetError, disableLayoutTables, withLayoutBudget, withoutLayoutTables, fontNotice, patchLookupBudget, resetLookupBudget } from './fontSanity';
+import { fromCodePoints } from './arrayLoop';
 
 /** 差し替え済みの印 (fontkit の原型に付ける。pdfFont.ts の patchFontkitSubset と同じ決まり) */
 const SHAPING_PATCHED = Symbol.for('kumiori.fontkitShapingPatched');
@@ -164,7 +165,7 @@ function withInvalidClusterMarks(text: string): string | undefined {
     out.push(cps[i], ...hit.slice(0, -1), 0x25cc, hit[hit.length - 1]);
     i += hit.length;
   }
-  return out ? String.fromCodePoint(...out) : undefined;
+  return out ? fromCodePoints(out) : undefined;
 }
 
 /**
@@ -314,11 +315,22 @@ export function patchFontkitShaping(fk: unknown) {
         fontNotice(this, 'layout-run', () => msg(`整形の表 (GSUB・GPOS・morx) で組めない文字の並びがあります (${why})。その並びは、合字・カーニングなどの機能を使わずに組みます`, `some text cannot be shaped with the layout tables (GSUB, GPOS, morx) (${why}); that text is set without ligatures, kerning or other features`));
         return plain;
       }
-      if (depth !== 1 || !budget || !disableLayoutTables(this)) throw e;
-      const why = e instanceof LookupBudgetError ? msg('Lookup の呼び出しが多すぎる', 'too many lookup calls') : msg('表の読みが大きすぎる', 'the tables take too much to read');
-      fontNotice(this, 'layout', () => msg(`整形の表 (GSUB・GPOS・morx) で文字を組めません (${why})。このフォントは、合字・カーニングなどの機能を使わずに組みます`, `cannot shape text with the layout tables (GSUB, GPOS, morx) (${why}); this font is set without ligatures, kerning or other features`));
+      if (depth !== 1 || !budget) throw e;
+      if (disableLayoutTables(this)) {
+        const why = e instanceof LookupBudgetError ? msg('Lookup の呼び出しが多すぎる', 'too many lookup calls') : msg('表の読みが大きすぎる', 'the tables take too much to read');
+        fontNotice(this, 'layout', () => msg(`整形の表 (GSUB・GPOS・morx) で文字を組めません (${why})。このフォントは、合字・カーニングなどの機能を使わずに組みます`, `cannot shape text with the layout tables (GSUB, GPOS, morx) (${why}); this font is set without ligatures, kerning or other features`));
+      }
       resetLookupBudget();
-      return withLayoutBudget(this, () => shaped.call(this, text0, ...rest), true);
+      try {
+        return withLayoutBudget(this, () => shaped.call(this, text0, ...rest), true);
+      } catch (e2) {
+        if (!(e2 instanceof LookupBudgetError || e2 instanceof ReadBudgetError)) throw e2;
+        // 整形の表を止めた後も読みの予算を超えた: 呼び出しのフォントの表の読みの合計の上限 (fontReadsTotal) に当たった後は、残りが 0 なので、
+        // 書体ごとの予算を戻しても、どの読みも超える。前は、この誤り (Kumiori の誤りでない Error) が呼び出しの外へ出て、文書の全体が失敗した
+        // (上限の知らせは「残りのフォントの整形の表を使わずに組む」)。整形の表を使わない組み方は、字ごとに cmap と hmtx を引くだけで、
+        // 読みは字の数に比例する (表の構造を展開しない) ので、予算の外で組む
+        return withoutLayoutTables(this, () => layout.call(this, text0, ...rest));
+      }
     } finally {
       depth--;
     }

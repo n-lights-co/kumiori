@@ -274,3 +274,44 @@ describe('表のセルの intrusion-displace: 組み直しの後の確かめ', (
     expect(r.absTexts.filter((t) => t.includes('ABS')).length).toBe(1);
   });
 });
+
+describe('表のセルをほとんど覆う回り込み', () => {
+  it('狭めた幅が字 2 つ分に満たないセルは、字を 1 つずつの行に崩さず、回り込みの下から組む', () => {
+    const big = '<fo:block>HEAD<fo:float float="start"><fo:block-container width="60mm" height="30mm"><fo:block>F</fo:block></fo:block-container></fo:float></fo:block>';
+    const table = '<fo:table table-layout="fixed" width="80mm"><fo:table-column column-width="40mm"/><fo:table-column column-width="40mm"/><fo:table-body><fo:table-row><fo:table-cell><fo:block>QRS</fo:block></fo:table-cell><fo:table-cell><fo:block>UVW</fo:block></fo:table-cell></fo:table-row></fo:table-body></fo:table>';
+    const r = importXslFo(fo(big + table), parse, { compat: 'spec' });
+    const t = E.engine.layout(r.document);
+    expect(t.sheets).toHaveLength(1);
+    const ys: Record<string, number[]> = {};
+    const walk = (a: Area, y0: number) => {
+      const g = a as unknown as { type: string; y: number; text?: string; children?: Area[] };
+      const y = y0 + (g.y ?? 0);
+      if (g.type === 'glyph' && g.text) (ys[g.text] ??= []).push(y);
+      for (const c of g.children ?? []) walk(c, y);
+    };
+    walk(t.sheets[0].page.regionBody, 0);
+    // 1 列目のセルの字は同じ行にある (直す前は、幅 0 で組み、1 字ずつの行になった)
+    const cell = ['Q', 'R', 'S'].map((k) => ys[k]?.[0]);
+    expect(new Set(cell.map((v) => v?.toFixed(2))).size).toBe(1);
+  });
+});
+
+
+describe('絶対配置のコンテナーの clear', () => {
+  it('絶対配置の fo:block-container に書いた clear は、後ろのブロックを回り込みの下へ下げない', () => {
+    const zY = (clr: string) => {
+      const body = `<fo:block><fo:float float="start"><fo:block-container width="30pt" height="50pt"><fo:block>F</fo:block></fo:block-container></fo:float>x</fo:block><fo:block-container ${clr} absolute-position="absolute" top="0pt" left="100pt"><fo:block>ABS</fo:block></fo:block-container><fo:block>z</fo:block>`;
+      const t = E.engine.layout(importXslFo(fo(body), parse, { compat: 'spec' }).document);
+      let y: number | undefined;
+      const walk = (a: Area, y0: number) => {
+        const g = a as unknown as { type: string; y: number; text?: string; children?: Area[] };
+        const yy = y0 + (g.y ?? 0);
+        if (g.type === 'glyph' && g.text === 'z') y = yy;
+        for (const c of g.children ?? []) walk(c, yy);
+      };
+      walk(t.sheets[0].page.regionBody, 0);
+      return y!;
+    };
+    expect(zY('clear="both"')).toBeCloseTo(zY(''), 3);
+  });
+});
