@@ -96,6 +96,10 @@ export function stripActiveContent(doc: Document): void {
  */
 export function restoreLinkTargets(doc: Document): void {
   for (const el of Array.from(doc.querySelectorAll(`[${JS_HREF_ATTR}]`))) {
+    // コードの静的な解析 (CodeQL の js/xss-through-dom) は、文書の属性の文字列を href に書く所を、DOM の文字を HTML として読み直すと指摘するが、
+    // 悪用できない: (1) setAttribute は属性の値として書くだけで、HTML として読み直さない。(2) この文書は sandbox="allow-same-origin" の iframe の中で、
+    // allow-scripts が無いので、javascript: の URL は実行されない (HTML Standard §4.8.5・「Sandboxing」の sandboxed scripts browsing context flag)。
+    // (3) iframe は画面の外 (left:-100000px) で visibility:hidden なので、利用者がリンクを押すことも無い。戻すのは、Kumiori がリンクの行き先を読んで警告を出すため
     el.setAttribute('href', el.getAttribute(JS_HREF_ATTR) ?? '');
     el.removeAttribute(JS_HREF_ATTR);
   }
