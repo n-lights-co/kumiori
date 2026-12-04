@@ -883,3 +883,5 @@ nameID 1 の名前を、そのフォントだけを指す別名にした (`UserF
   - WeasyPrint の report の 8 ページ (`diagonal-fractions` の「421/42」が分数の字形になる。HarfBuzz と同じ。前は frac が当たらなかった)。
   - 途中で見つけて直したもの: 3.0 は同じ字形でも字ごとに別の物を返すので、ToUnicode に後の字を書いていた (アンテナハウスの見本で、空白が ZWJ・ZWNJ として取り出された)。
     最初の空でない字にした (1.x と同じ。15.1)。
+- `npm run perf:compare -- --base 8c99e21 --head aabdc7f` (組版の CPU の時間。5 組): 遅い文書なし (比 html-spec 1.013・fo-spec 0.913・gen:table 0.951・gen:rules 0.990・gen:para 0.955・gen:fonest 1.073)。
+- `npm test` (6,605 件)・`npm run e2e`・`npm run ci:local -- --worktree` (node-min のほか) が通った (結果は束 C の報告)。
