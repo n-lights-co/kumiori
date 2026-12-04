@@ -19,12 +19,21 @@ export function webFontKind(buf: ArrayBuffer | Uint8Array): 'woff' | 'woff2' | u
   return sig === 'wOFF' ? 'woff' : sig === 'wOF2' ? 'woff2' : undefined;
 }
 
-/** WOFF・WOFF2 なら sfnt に戻す。ほかの書体のファイルはそのまま返す */
+/**
+ * 戻した書体 (WOFF・WOFF2 の中身 → 戻した sfnt)。同じファイルを、読み込み (fontLoader.ts の collectionFaces)・書体の形の読み取り (fontFileStyle)・
+ * 登録 (FontManager.registerBuffer) で、それぞれ戻していた (WOFF2 の Brotli の展開を 3 回)
+ */
+const sfntMemo = new WeakMap<ArrayBuffer, ArrayBuffer>();
+
+/** WOFF・WOFF2 なら sfnt に戻す (同じ中身 (ArrayBuffer) は、1 度戻したものを返す)。ほかの書体のファイルはそのまま返す */
 export function toSfnt(buf: ArrayBuffer): ArrayBuffer {
   const kind = webFontKind(buf);
-  if (kind === 'woff') return woffToSfnt(new Uint8Array(buf));
-  if (kind === 'woff2') return woff2ToSfnt(new Uint8Array(buf));
-  return buf;
+  if (!kind) return buf;
+  const hit = sfntMemo.get(buf);
+  if (hit) return hit;
+  const out = kind === 'woff' ? woffToSfnt(new Uint8Array(buf)) : woff2ToSfnt(new Uint8Array(buf));
+  sfntMemo.set(buf, out);
+  return out;
 }
 
 interface Table {

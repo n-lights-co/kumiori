@@ -390,7 +390,7 @@ const PNG_SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
  * PNG のファイル (署名・IHDR (8 ビット。色の型 colorType は 6 RGBA か 2 RGB)・IDAT・IEND) を、1 つの配列に書く。IDAT の中身 (zLength バイト) は、
  * body が out の at から書く (中身を別の配列に作ってから写す手間を省く)
  */
-function pngFile(width: number, height: number, zLength: number, body: (out: Uint8Array, at: number) => void, colorType = 6): Uint8Array {
+function pngFile(width: number, height: number, zLength: number, body: (out: Uint8Array, at: number) => void, colorType = 6, depth = 8): Uint8Array {
   const out = new Uint8Array(8 + 25 + 12 + zLength + 12);
   const dv = new DataView(out.buffer);
   out.set(PNG_SIG);
@@ -405,7 +405,7 @@ function pngFile(width: number, height: number, zLength: number, body: (out: Uin
   chunk('IHDR', 13, (at) => {
     dv.setUint32(at, width);
     dv.setUint32(at + 4, height);
-    out.set([8, colorType, 0, 0, 0], at + 8);
+    out.set([depth, colorType, 0, 0, 0], at + 8);
   });
   chunk('IDAT', zLength, (at) => body(out, at));
   chunk('IEND', 0, () => {});
@@ -415,13 +415,21 @@ function pngFile(width: number, height: number, zLength: number, body: (out: Uin
 /**
  * 画素を PNG (8 ビット。RGBA、α が全部 255 なら RGB) にする。
  * 不透明の画像を RGB (色の型 2。PNG の仕様 §11.2.2) にするのは、PDF に入れるとき、展開せずに圧縮のデータのまま埋め込めるようにするため
- * (pdfLibPatches の embedPngAsIs。RGBA は、展開して RGB と α に分けてから圧縮し直すので、1 億画素で数秒かかる)
+ * (imageEmbed.ts の embedPngChecked。RGBA は、展開して RGB と α に分けてから圧縮し直すので、1 億画素で数秒かかる)
  */
 export async function encodePng(px: Pixels): Promise<Uint8Array> {
   const rgb = opaque(px.rgba);
   const raw = pngRaw(px, rgb);
   const z = new Uint8Array(rejoin(thisCall(), await new Response(new Blob([raw as BlobPart]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()));
   return pngFile(px.width, px.height, z.length, (out, at) => out.set(z, at), rgb ? 2 : 6);
+}
+
+/**
+ * 1 ビットの灰色の PNG (色の型 0・深さ 1。PNG の仕様 §11.2.2) にする。raw は、行ごとのフィルタの種類 (0) と、1 ビットの画素の並び (行の端はバイトの境目まで埋める)
+ */
+export async function encodeGray1Png(width: number, height: number, raw: Uint8Array): Promise<Uint8Array> {
+  const z = new Uint8Array(rejoin(thisCall(), await new Response(new Blob([raw as BlobPart]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()));
+  return pngFile(width, height, z.length, (out, at) => out.set(z, at), 0, 1);
 }
 
 /**

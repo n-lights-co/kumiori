@@ -9,38 +9,22 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { deflateSync } from 'node:zlib';
-import { Cache, PDFDocument, PDFFlateStream, PDFInvalidObject, PDFRef, StandardFonts } from 'pdf-lib';
+import { PDFDocument as LibDocument } from 'pdf-lib';
+import { PDFInvalidObject, PDFNumber, PDFOperator, PDFOperatorNames as Ops, type PDFRef } from '../src/pdfObjects';
+import { PDFDocument } from '../src/pdfDocument';
+import { StandardFont } from '../src/pdfForm';
+import { libSave } from './pdfLibOracle';
 import { DEFAULT_FONTS, typesetToPdf, type PdfOptions, type TypesetOptions } from '../src/index';
 import { PdfWriter, writePdf, __setPdfWriterForTest, type PdfWriteOptions } from '../src/pdfWriter';
 import { PdfOutputPort } from '../src/pdfOutput';
-import { embedPdfFonts } from '../src/pdfFont';
 import { encodeJpeg } from '../src/jpeg';
 import { encodePng } from '../src/pixels';
 import { makePdf } from './pdfImageFixtures';
 import { ensureFonts, loadCachedFont } from './helpers';
 import { testIccProfile } from './iccTestProfile';
 
-/** 前の書き方: pdf-lib の save と、前の pdfLibPatches.ts の useDeflate (flush の後に、圧縮する流れの覚えを差し替える)・版の書き換え */
-async function legacySave(pdf: PDFDocument, o: PdfWriteOptions): Promise<Uint8Array> {
-  // フォントは自前で埋め込む (pdf-lib の flush は、pdfFont.ts の PdfFont を知らない)。前に pdf-lib が埋め込んでいた時 (flush のたび) に埋め込む
-  const flush = pdf.flush.bind(pdf);
-  pdf.flush = async () => {
-    await embedPdfFonts(pdf);
-    await flush();
-  };
-  if (o.deflate) {
-    const deflate = o.deflate;
-    await pdf.flush();
-    for (const [, obj] of pdf.context.enumerateIndirectObjects()) {
-      if (!(obj instanceof PDFFlateStream)) continue;
-      const s = obj as unknown as { encode: boolean; contentsCache: Cache<Uint8Array>; getUnencodedContents(): Uint8Array };
-      if (s.encode) s.contentsCache = Cache.populatedBy(() => deflate(s.getUnencodedContents()));
-    }
-  }
-  const bytes = await pdf.save({ useObjectStreams: o.objectStreams ?? true, addDefaultPage: o.addDefaultPage ?? true });
-  if (o.version && o.version !== '1.7') bytes.set(new TextEncoder().encode(`%PDF-${o.version}`), 0);
-  return bytes;
-}
+/** 前の書き方: 文書を pdf-lib のオブジェクトに写して、pdf-lib の書き手で書く (pdfLibOracle.ts) */
+const legacySave = libSave;
 
 beforeAll(async () => {
   await ensureFonts(DEFAULT_FONTS.base);
@@ -127,8 +111,13 @@ describe('自前の書き手は、pdf-lib の save と同じバイト列の PDF 
 describe('save と同じ書き方 (文書を直に作る)', () => {
   /** n 個の辞書 (流れでないもの) と流れ 1 つを持つ文書。ページは pages 枚 */
   const make = async (n: number, pages = 1) => {
-    const pdf = await PDFDocument.create({ updateMetadata: false });
-    for (let i = 0; i < pages; i++) pdf.addPage([100, 100]).drawText('x', { font: await pdf.embedFont(StandardFonts.Helvetica) });
+    const pdf = PDFDocument.create({ updateMetadata: false });
+    for (let i = 0; i < pages; i++) {
+      const page = pdf.addPage([100, 100]);
+      const font = new StandardFont(pdf, 'Helvetica');
+      const name = page.node.newFontDictionary('F', font.ref);
+      page.pushOperators(PDFOperator.of(Ops.BeginText), PDFOperator.of(Ops.SetFontAndSize, [name, PDFNumber.of(12)]), PDFOperator.of(Ops.ShowText, [font.encodeText('x')]), PDFOperator.of(Ops.EndText));
+    }
     for (let i = 0; i < n; i++) pdf.context.register(pdf.context.obj({ K: i }));
     return pdf;
   };
@@ -141,9 +130,9 @@ describe('save と同じ書き方 (文書を直に作る)', () => {
 
   it('ページの無い文書は 1 枚足す (addDefaultPage)。足さないときは足さない', async () => {
     const a = await compare(() => make(0, 0));
-    expect((await PDFDocument.load(a)).getPageCount()).toBe(1);
+    expect((await LibDocument.load(a)).getPageCount()).toBe(1);
     const b = await compare(() => make(0, 0), { addDefaultPage: false, objectStreams: false });
-    expect((await PDFDocument.load(b, { ignoreEncryption: true })).getPageCount()).toBe(0);
+    expect((await LibDocument.load(b, { ignoreEncryption: true })).getPageCount()).toBe(0);
   });
 
   it('オブジェクトの流れの区切り (流れでないものが 50 個・100 個の前後) と、相互参照の表', async () => {
@@ -160,14 +149,14 @@ describe('save と同じ書き方 (文書を直に作る)', () => {
     const a = await writePdf(pdf);
     const b = await writePdf(pdf);
     expect(Buffer.from(a).equals(Buffer.from(b))).toBe(true);
-    expect(Buffer.from(await pdf.save()).equals(Buffer.from(a))).toBe(true);
+    expect(Buffer.from(await libSave(pdf)).equals(Buffer.from(a))).toBe(true);
   });
 });
 
 describe('先に書く口 (PdfWriter の release)', () => {
   /** 流れ 6 つ (番号の小さいほうから) と、間に辞書を挟む文書 */
   const make = async () => {
-    const pdf = await PDFDocument.create({ updateMetadata: false });
+    const pdf = PDFDocument.create({ updateMetadata: false });
     pdf.addPage([100, 100]);
     const refs: PDFRef[] = [];
     for (let i = 0; i < 6; i++) {
@@ -219,7 +208,7 @@ describe('先に書く口 (PdfWriter の release)', () => {
   });
 
   it('まだ中身の無い番号 (nextRef で取ったもの) より後ろは待たせる', async () => {
-    const pdf = await PDFDocument.create({ updateMetadata: false });
+    const pdf = PDFDocument.create({ updateMetadata: false });
     pdf.addPage([100, 100]);
     const later = pdf.context.nextRef();
     const s = pdf.context.register(pdf.context.stream('abc'));
@@ -231,12 +220,12 @@ describe('先に書く口 (PdfWriter の release)', () => {
     expect(pdf.context.lookup(s)).toBeUndefined();
     expect(pdf.context.lookup(later)).toBeUndefined();
     const ref = await (async () => {
-      const p = await PDFDocument.create({ updateMetadata: false });
+      const p = PDFDocument.create({ updateMetadata: false });
       p.addPage([100, 100]);
       const l = p.context.nextRef();
       p.context.register(p.context.stream('abc'));
       p.context.assign(l, p.context.stream('def'));
-      return p.save();
+      return libSave(p);
     })();
     expect(Buffer.from(await w.finish()).equals(Buffer.from(ref))).toBe(true);
   });
@@ -245,7 +234,7 @@ describe('先に書く口 (PdfWriter の release)', () => {
 describe('まとめて先に書く口 (releaseAll・defer) と、書き出し先へ流す形', () => {
   /** 中身の無い番号 (書体の辞書の代わり)・流れ・辞書を交ぜた文書。後で中身の無い番号に辞書を入れる */
   const make = async () => {
-    const pdf = await PDFDocument.create({ updateMetadata: false });
+    const pdf = PDFDocument.create({ updateMetadata: false });
     pdf.addPage([100, 100]);
     const later = pdf.context.nextRef();
     const refs: PDFRef[] = [];
@@ -279,7 +268,7 @@ describe('まとめて先に書く口 (releaseAll・defer) と、書き出し先
     expect(pdf.context.lookup(refs[2])).toBeUndefined();
     fill(pdf, later);
     const bytes = await w.finish();
-    const doc = await PDFDocument.load(bytes);
+    const doc = await LibDocument.load(bytes);
     for (const r of refs) expect(doc.context.lookup(r)).toBeDefined();
     const text = Buffer.from(bytes).toString('latin1');
     expect(text.indexOf(`${refs[1].objectNumber} 0 obj`)).toBeGreaterThan(text.indexOf(`${refs[3].objectNumber} 0 obj`));
@@ -313,7 +302,7 @@ describe('まとめて先に書く口 (releaseAll・defer) と、書き出し先
 describe('壊れたオブジェクト (PDFInvalidObject) を含む文書', () => {
   /** 流れの前に、読めなかったオブジェクト (PDF の画像の写しに入りうる) を置いた文書 */
   const make = async () => {
-    const pdf = await PDFDocument.create({ updateMetadata: false });
+    const pdf = PDFDocument.create({ updateMetadata: false });
     pdf.addPage([100, 100]);
     pdf.context.register(PDFInvalidObject.of(new TextEncoder().encode('@@ broken @@')));
     const refs: PDFRef[] = [];
@@ -331,7 +320,7 @@ describe('壊れたオブジェクト (PDFInvalidObject) を含む文書', () =>
   });
 
   it('releaseAll は、前になめた所の続きからなめる (先に書けずに止まっている間も、ページごとに初めからなめ直さない)', async () => {
-    const pdf = await PDFDocument.create({ updateMetadata: false });
+    const pdf = PDFDocument.create({ updateMetadata: false });
     pdf.addPage([100, 100]);
     // 相互参照の表で書くときは、流れでないものも番号の順に書くので、先に書く所はカタログで止まったまま
     const w = new PdfWriter(pdf, { objectStreams: false });

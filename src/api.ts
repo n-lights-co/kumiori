@@ -15,7 +15,7 @@ import { estimateFontBytes, FontManager, FontPrepCache, type LoadedFont } from '
 import { Measurer } from './measurer';
 import { LayoutEngine, SharedLineMemo, type LayoutControl, type PageEmitter, type SheetSource } from './layoutEngine';
 import { areaStructure } from './structure';
-import { encryptIncompatible, renderPdf, renderPdfPages, svgTextWidth, type PdfRenderOptions } from './pdfRenderer';
+import { encryptIncompatible, renderPdf, renderPdfPages, svgTextWidth, type EarlyPainter, type PdfRenderOptions } from './pdfRenderer';
 import { checkEncryptOptions, type PdfEncryptOptions } from './pdfEncrypt';
 import { checkMeasureArgs, measureDocument, measuredLines, styleKeyOf, type MeasuredText, type TextStyle } from './textMeasure';
 import { PdfOutputPort, type PdfOutput } from './pdfOutput';
@@ -25,7 +25,7 @@ import { ImageCache, type ImageCacheLease } from './imageCache';
 import { renderSheetToSvg } from './svgRenderer';
 import { renderSheetToPng } from './pageRaster';
 import { importHtmlparser2, importLinkedom } from './linkedomModules';
-import { AssetStore, imageExtensions, looksLikeImage, mentionedFiles, normalizeSrc } from './assets';
+import { AssetStore, imageExtensions, looksLikeImage, mentionedFiles, normalizeSrc, type ImageAsset } from './assets';
 import { resourceUseOf } from './resourceUse';
 import { formatsOf, pluginProblem, type ImageFormat, type KumioriPlugin } from './imageFormats';
 import type { DrawioOptions } from './drawio/index';
@@ -50,7 +50,7 @@ import { invalidValueText, splitInvalidValueKey, summarizeCounts, unsupportedCss
 import { MESSAGE_LANGS, messageLang, msg, type MessageLang } from './messages';
 import { bound, checkAbort, currentCall, fetchSignal, pacing, pause, rejoin, reportProgress, runInCall, thisCall, untilAbort, type CallContext, type TypesetProgress } from './callContext';
 export type { TypesetProgress } from './callContext';
-import { DEFAULT_LIMITS, limits, noteLimitReached, raisedLimits, resolveLimits, type KumioriLimits, type LimitName, type Limits } from './limits';
+import { DEFAULT_LIMITS, isStackExhausted, limits, noteLimitReached, raisedLimits, resolveLimits, stackExhaustedError, type KumioriLimits, type LimitName, type Limits } from './limits';
 import { tooComplexTotal } from './htmlPaged';
 import { FO_COMPATS, HTML_STYLES, styleCascadeOptions, compatLayoutOptions, compatPdfOptions, htmlImportCompatOptions, isAhCompat, loadFoHyphenators, type FoCompat } from './compat';
 import { FONT_SPECS, FontNameTable, GENERIC_FONT_KEYS, LATIN_SPECS, MATH_SPEC, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, faceFileWeights, hasMissingEmoji, hasMissingGlyphs, missingCharKinds, missingGlyphChars, setGenericFont, setupDefaultFonts, type GenericFontKey } from './fontMapping';
@@ -227,7 +227,7 @@ export interface TypesetOptions {
   fetchStyles?: boolean | ((url: string) => boolean);
   /**
    * PDF の圧縮 (zlib の deflate)。ページの中身・フォント・画像のストリームに使う。Node なら zlib.deflateSync を渡すと速い。
-   * 省くと、画像のストリームは Node の zlib (Node)・CompressionStream (ブラウザー・Web Worker) で、ほかのストリームは pdf-lib の圧縮 (pako) で圧縮する
+   * 省くと、画像のストリームは Node の zlib (Node)・CompressionStream (ブラウザー・Web Worker) で、ほかのストリームは pako (JavaScript) で圧縮する
    */
   deflate?: (data: Uint8Array) => Uint8Array;
   /**
@@ -1326,7 +1326,13 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
     // 測るための文書 (measureText・breakLines) は、文書をまたぐ再利用のキャッシュ (行分け・ページ・フォントの下ごしらえの世代) を変えない
     // (測るたびに、前に組んだ文書の再利用のキャッシュが捨てられないように)
     const measuring = (options as Record<symbol, unknown>)[MEASURE_ONLY] === true;
-    return typesetDocument(text, merged as TypesetOptions, base, loadOptional, baseWarnings, fontNames, pdfOnly, measuring ? undefined : sharedLines, loadSystem, measuring, imageCache);
+    // 呼び出しのスタックが尽きた誤り (読み込み・カスケード・組版・PDF の書き出しのどこでも) は、生の RangeError でなく、
+    // 入れ子の深さの上限の誤り (limit/nesting-depth) にする (limits.ts の STACK_BUDGET_KB)
+    return typesetDocument(text, merged as TypesetOptions, base, loadOptional, baseWarnings, fontNames, pdfOnly, measuring ? undefined : sharedLines, loadSystem, measuring, imageCache).catch(
+      bound((e: unknown) => {
+        throw isStackExhausted(e) ? stackExhaustedError(e) : e;
+      }),
+    );
   };
   return Object.assign(run, {
     memoryUsage: (): TypesetterMemoryUsage => {
@@ -1933,7 +1939,8 @@ async function typesetDocumentBody(
       const emit = !systemUse;
       let pages: SheetSource | undefined;
       const lay = async (emitter?: PageEmitter) => {
-        pages = paced ? rejoin(thisCall(), await engine.layoutSheetsPaced(res.document, emitter)) : engine.layoutSheets(res.document, emitter);
+        // 流して書くときは、組版の待てる所で書き出し先を待つ (背圧。止める合図・進み具合を渡さないときも)
+        pages = paced || (port && emitter) ? rejoin(thisCall(), await engine.layoutSheetsPaced(res.document, emitter)) : engine.layoutSheets(res.document, emitter);
         layoutMs = Date.now() - t0;
       };
       if (!emit) rejoin(thisCall(), await lay());
@@ -1947,9 +1954,11 @@ async function typesetDocumentBody(
           info: res.document.info,
           // 構造の木は、入力の節の並び (組版の番号と同じ並び) から作る (組む前に決まる。組みながら描画するページの印に要る)
           structure: areaStructure(res.document),
+          // 組む前に用意する画像は、文書が参照するものだけ (使わないファイルを用意しない)
+          ...(emit ? { usedImages: referencedImages(res.document, assets) } : {}),
           ...(emit
             ? {
-                layout: (early?: (sheet: SheetArea) => boolean) => lay(early && { page: (_i, sheet) => early(sheet) }),
+                layout: (early?: EarlyPainter) => lay(early && { page: (_i, sheet) => early.paint(sheet), ...(early.ready ? { ready: early.ready } : {}), ...(early.wait ? { wait: early.wait } : {}) }),
               }
             : {}),
           scan: (visit) => {
@@ -2078,10 +2087,13 @@ async function typesetDocumentBody(
     };
     let p: Promise<T>;
     try {
-      p = run();
+      // 呼び出しのスタックが尽きた誤り (描画・PDF の書き出し) は、入れ子の深さの上限の誤り (limit/nesting-depth) にする (組んだときの言語の文)
+      p = run().catch((e: unknown) => {
+        throw isStackExhausted(e) ? runInCall(call, () => stackExhaustedError(e)) : e;
+      });
     } catch (e) {
       done();
-      return Promise.reject(e);
+      return Promise.reject(isStackExhausted(e) ? runInCall(call, () => stackExhaustedError(e)) : e);
     }
     p.then(done, done);
     return p;
@@ -2366,3 +2378,29 @@ async function importHtmlText(
   return { ...imported, report: { ...imported.report, unsupported, unknownCss: cssRep.unknown, invalidCss: cssRep.invalid }, warnings: [...prepared.warnings, ...faceWarnings, ...attrWarnings] };
 }
 
+/**
+ * 文書 (論理の木) が参照する画像 (組みながら描画するとき、組む前に用意するもの。pdfRenderer.ts の PdfPageSource.usedImages)。
+ * 木の中の文字の値のうち、画像の格納先で引ける参照 (画像・背景の画像の URL・data: の URI) を集める (中身の文は、空白を含むので引かない)。
+ * 見落とした画像は、組み終えてから用意するので、結果は変わらない
+ */
+function referencedImages(doc: object, store: AssetStore): (a: ImageAsset) => boolean {
+  const found = new Set<ImageAsset>();
+  const seen = new WeakSet<object>();
+  const stack: unknown[] = [doc];
+  while (stack.length) {
+    const v = stack.pop();
+    if (typeof v === 'string') {
+      if (v.startsWith('data:') || (v.length <= 2048 && !/\s/.test(v) && /[./]/.test(v))) {
+        const a = store.peek(v);
+        if (a) found.add(a);
+      }
+      continue;
+    }
+    if (!v || typeof v !== 'object' || seen.has(v) || ArrayBuffer.isView(v) || v instanceof ArrayBuffer) continue;
+    seen.add(v);
+    if (Array.isArray(v)) for (const x of v) stack.push(x);
+    else if (v instanceof Map) for (const [k, x] of v) stack.push(k, x);
+    else if (!(v instanceof Set)) for (const k of Object.keys(v)) stack.push((v as Record<string, unknown>)[k]);
+  }
+  return (a) => found.has(a);
+}

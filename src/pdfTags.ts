@@ -11,7 +11,8 @@
  * 構造の木の順は、入力の順 (structure.ts)。構造の節の中身の項目 (MCID・注釈) は、描いた順に、子の構造の節の間に入れる
  * (子の構造の節は、その中で最初に描いた項目の位置に置く。目印 (StructNode.anchor) のある節は、目印の節の最初の項目の後ろ)。
  */
-import { PDFDict, PDFHexString, PDFName, PDFNumber, PDFOperator, PDFString, type PDFDocument, type PDFRef } from 'pdf-lib';
+import { PDFDict, PDFHexString, PDFName, PDFNumber, PDFOperator, type PDFRef, PDFString } from './pdfObjects';
+import { type PDFDocument } from './pdfDocument';
 import type { PaintTag } from './paint';
 import { artifactOf, type AreaStructure, type ArtifactKind } from './structure';
 

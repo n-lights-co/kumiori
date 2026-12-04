@@ -14,8 +14,8 @@
 import type { Matrix } from './matrix';
 import { parseColor } from './color';
 import { inflateBytes } from './psFilters';
-import { firstSvgTag, hideGlyphElements, replacePaletteVars } from './linearText';
-import { clipRuns, flattenGroups, parseSvg, type SvgGradient, type SvgShape, type XmlNode } from './svg';
+import { firstSvgTag, glyphElementRanges, glyphOnlyText, hideGlyphElements, replacePaletteVars } from './linearText';
+import { clipRuns, flattenGroups, parseSvg, shapeSegs, type SvgGradient, type SvgShape, type XmlNode } from './svg';
 import type { ColorFill, ColorOp, ColorRef, ColorStop, SvgGlyphReader } from './colorGlyph';
 
 /** currentColor (前景色) の目印にする色。根の要素の color に入れておき、図形の色がこれなら前景色とする */
@@ -74,16 +74,16 @@ function shapeOps(sh: SvgShape): ColorOp[] {
   } else {
     if (sh.fillPaint) {
       const fill = gradientFill(sh.fillPaint, sh.fillOpacity);
-      if (fill) ops.push({ op: 'clip', path: sh.segs, evenOdd: sh.evenOdd, ops: [{ op: 'transform', m: sh.fillPaint.matrix as Matrix, ops: [{ op: 'paint', fill }] }] });
+      if (fill) ops.push({ op: 'clip', path: shapeSegs(sh), evenOdd: sh.evenOdd, ops: [{ op: 'transform', m: sh.fillPaint.matrix as Matrix, ops: [{ op: 'paint', fill }] }] });
     } else {
       const color = colorRef(sh.fill, sh.fillOpacity);
-      if (color && color.a > 0) ops.push({ op: 'fill', path: sh.segs, fill: { kind: 'solid', color }, evenOdd: sh.evenOdd });
+      if (color && color.a > 0) ops.push({ op: 'fill', path: shapeSegs(sh), fill: { kind: 'solid', color }, evenOdd: sh.evenOdd });
     }
     if (sh.strokeWidth > 0 && (sh.stroke || sh.strokePaint)) {
       // 線のグラデーションは、最後の止まり点の色で描く
       const last = sh.strokePaint?.stops[sh.strokePaint.stops.length - 1];
       const color = last ? colorRef(last.color, (last.opacity ?? 1) * sh.strokeOpacity) : colorRef(sh.stroke, sh.strokeOpacity);
-      if (color && color.a > 0) ops.push({ op: 'stroke', path: sh.segs, fill: { kind: 'solid', color }, width: sh.strokeWidth, cap: sh.lineCap, join: sh.lineJoin, miter: sh.miterLimit ?? 4, ...(sh.dash ? { dash: sh.dash, dashOffset: sh.dashOffset ?? 0 } : {}) });
+      if (color && color.a > 0) ops.push({ op: 'stroke', path: shapeSegs(sh), fill: { kind: 'solid', color }, width: sh.strokeWidth, cap: sh.lineCap, join: sh.lineJoin, miter: sh.miterLimit ?? 4, ...(sh.dash ? { dash: sh.dash, dashOffset: sh.dashOffset ?? 0 } : {}) });
     }
   }
   return ops;
@@ -127,15 +127,35 @@ export function ensureSvgGlyphReader(cf: { svgReader?: SvgGlyphReader }, parseXm
  * 文書ごとに 1 度だけ読み (複数の字形の入った文書は、字形ごとに読み直す)、結果は ColorFont が字形ごとに覚える
  */
 export function svgGlyphReader(parseXml: (xml: string) => XmlNode): SvgGlyphReader {
+  /**
+   * 文書ごとの下ごしらえ (文書の位置と長さ → 展開した文字と、字形の要素の範囲)。字形の多い文書を、字形ごとに展開し直し、文書の全体を
+   * 解析し直していた (字形の数 × 文書の長さ)。字形ごとに、ほかの字形の要素を除いた短い文書を解析する (glyphOnlyText)
+   */
+  const prepared = new WeakMap<ArrayBufferLike, Map<string, { text: string; split?: ReturnType<typeof glyphElementRanges> } | null>>();
+  const prepare = (doc: Uint8Array) => {
+    let byBuffer = prepared.get(doc.buffer);
+    if (!byBuffer) prepared.set(doc.buffer, (byBuffer = new Map()));
+    const key = `${doc.byteOffset}:${doc.byteLength}`;
+    let p = byBuffer.get(key);
+    if (p === undefined) {
+      try {
+        const text = new TextDecoder().decode(gunzip(doc));
+        // 字形の範囲を読むのは、2 つ以上の字形の要素のありうる文書だけ
+        const many = (text.match(/\bid\s*=\s*["']glyph\d+["']/g)?.length ?? 0) > 1;
+        p = { text, ...(many ? { split: glyphElementRanges(text) } : {}) };
+      } catch {
+        p = null;
+      }
+      byBuffer.set(key, p);
+    }
+    return p;
+  };
   return (doc, gid, unitsPerEm, palette, budget) => {
     if (budget?.over) return undefined;
-    let text: string;
-    try {
-      text = new TextDecoder().decode(gunzip(doc));
-    } catch {
-      return undefined;
-    }
-    // 解析する文字の数の予算 (呼ぶ側の colorGlyph.ts が決める。文書を字形ごとに解析し直すので)
+    const p = prepare(doc);
+    if (!p) return undefined;
+    let text = (p.split && glyphOnlyText(p.text, p.split, String(gid))) ?? p.text;
+    // 解析する文字の数の予算 (呼ぶ側の colorGlyph.ts が決める。字形ごとに文書を解析するので)
     if (budget && (budget.left -= text.length) < 0) {
       budget.over = true;
       return undefined;

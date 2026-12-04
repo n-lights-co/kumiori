@@ -35,7 +35,7 @@ import { IndicShaper } from 'fontkit/shapers/IndicShaper';
 import { msg } from './messages';
 import { LookupBudgetError, ReadBudgetError, disableLayoutTables, withLayoutBudget, withoutLayoutTables, fontNotice, patchLookupBudget, resetLookupBudget } from './fontSanity';
 
-/** 差し替え済みの印 (fontkit の原型に付ける。pdfLibPatches.ts と同じ決まり) */
+/** 差し替え済みの印 (fontkit の原型に付ける。pdfFont.ts の patchFontkitSubset と同じ決まり) */
 const SHAPING_PATCHED = Symbol.for('kumiori.fontkitShapingPatched');
 const SINHALA_PATCHED = Symbol.for('kumiori.fontkitSinhalaPatched');
 

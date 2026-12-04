@@ -6,7 +6,16 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as fontkit from 'fontkit';
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
+import { inflateSync } from 'node:zlib';
+import * as lib from 'pdf-lib';
+import { useOwnDeflateInPdfLib } from './pdfLibOracle';
+
+// pdf-lib の側も、自前の既定の圧縮 (pako 3) で圧縮する (比べるのは圧縮の関数のほか)
+useOwnDeflateInPdfLib();
+import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFOperator, PDFOperatorNames as Ops, PDFRawStream } from '../src/pdfObjects';
+import { PDFDocument, type PDFPage } from '../src/pdfDocument';
+import { rgb, setFillingColor } from '../src/pdfOperators';
+import { writePdf } from '../src/pdfWriter';
 import { decomposeLigatures, embedPdfFonts, flushPdf, PdfFont } from '../src/pdfFont';
 import { defaultFontBuffer } from './helpers';
 
@@ -51,7 +60,7 @@ const fontkitForPdfLib = {
 
 /** pdf-lib の埋め込みで書いた PDF (前の書き方) */
 async function withPdfLib(subset: boolean, name?: string) {
-  const pdf = await PDFDocument.create({ updateMetadata: false });
+  const pdf = await lib.PDFDocument.create({ updateMetadata: false });
   pdf.registerFontkit(fontkitForPdfLib as never);
   const f = await pdf.embedFont(bytes, { subset, ...(name ? { customName: name } : {}) });
   // 前の Kumiori の差し替え (memoEncode) と同じく、ToUnicode の互換用の合字の字を元の字の並びにする
@@ -63,14 +72,31 @@ async function withPdfLib(subset: boolean, name?: string) {
   return pdf.save({ useObjectStreams: false });
 }
 
+/** pdf-lib の page.drawText (フォントと大きさだけを渡したとき) と同じ命令と資源の名前を、ページに書く */
+function drawText(page: PDFPage, text: string, f: PdfFont, size: number) {
+  const key = page.node.newFontDictionary(f.name, f.ref);
+  const lines = text.replace(/\t|\u0085|\u2028|\u2029/g, '    ').replace(/[\b\v]/g, '').split(/[\n\f\r\u000B]/);
+  const n = (v: number) => PDFNumber.of(v);
+  page.pushOperators(
+    PDFOperator.of(Ops.PushGraphicsState),
+    PDFOperator.of(Ops.BeginText),
+    setFillingColor(rgb(0, 0, 0)),
+    PDFOperator.of(Ops.SetFontAndSize, [key, n(size)]),
+    PDFOperator.of(Ops.SetTextLineHeight, [n(24)]),
+    PDFOperator.of(Ops.SetTextMatrix, [n(1), n(0), n(0), n(1), n(0), n(0)]),
+    ...lines.flatMap((l) => [PDFOperator.of(Ops.ShowText, [f.encodeText(l) as PDFHexString]), PDFOperator.of(Ops.NextLine)]),
+    PDFOperator.of(Ops.EndText),
+    PDFOperator.of(Ops.PopGraphicsState),
+  );
+}
+
 /** 自前の埋め込みで書いた PDF (pdf-lib の drawText と同じ命令をページに書く) */
 async function withPdfFont(subset: boolean, name?: string) {
-  const pdf = await PDFDocument.create({ updateMetadata: false });
+  const pdf = PDFDocument.create({ updateMetadata: false });
   const f = new PdfFont(pdf, bytes, { subset, ...(name ? { name } : {}) });
   const page = pdf.addPage([200, 200]);
-  for (const t of TEXTS) page.drawText(t, { font: f.forPdfLib(), size: 10 });
-  await flushPdf(pdf);
-  return pdf.save({ useObjectStreams: false });
+  for (const t of TEXTS) drawText(page, t, f, 10);
+  return writePdf(pdf, { objectStreams: false });
 }
 
 describe('自前のフォントの埋め込み (pdfFont.ts)', () => {
@@ -85,7 +111,7 @@ describe('自前のフォントの埋め込み (pdfFont.ts)', () => {
   }, 120_000);
 
   it('Type 0 の辞書・CIDFontType2・記述子・ToUnicode を書き、埋め込んだ後に足した字は次の flush で辞書を作り直す', async () => {
-    const pdf = await PDFDocument.create();
+    const pdf = PDFDocument.create();
     const f = new PdfFont(pdf, bytes, { subset: true, name: 'BAAAAA+NotoSansJP' });
     const a = f.encodeText('あい');
     expect(f.encodeText('あい')).toBe(a);
@@ -97,7 +123,7 @@ describe('自前のフォントの埋め込み (pdfFont.ts)', () => {
     const cid = ctx.lookup(type0.lookup(PDFName.of('DescendantFonts'), PDFArray).get(0), PDFDict);
     expect(String(cid.get(PDFName.of('Subtype')))).toBe('/CIDFontType2');
     expect(String(cid.get(PDFName.of('W')))).toBe('[ 1 [ 1000 1000 ] ]');
-    const cmap = new TextDecoder().decode(decodePDFRawStream(ctx.lookup(type0.get(PDFName.of('ToUnicode'))) as PDFRawStream).decode());
+    const cmap = new TextDecoder().decode(inflateSync((ctx.lookup(type0.get(PDFName.of('ToUnicode'))) as PDFRawStream).contents));
     expect(cmap).toContain('2 beginbfchar\n<0001> <3042>\n<0002> <3044>\nendbfchar');
     // 何も足さなければ作り直さない
     const n = ctx.largestObjectNumber;
@@ -112,7 +138,7 @@ describe('自前のフォントの埋め込み (pdfFont.ts)', () => {
   }, 60_000);
 
   it('送りの表と字の並びの符号 (字形の番号から符号にするときも、ToUnicode に字を書く)', async () => {
-    const pdf = await PDFDocument.create();
+    const pdf = PDFDocument.create();
     const f = new PdfFont(pdf, bytes, { subset: true, name: 'CAAAAA+NotoSansJP' });
     const id = f.fk.glyphForCodePoint(0x672c).id;
     const hex = f.encodeGlyphs([id], '本');
@@ -123,7 +149,7 @@ describe('自前のフォントの埋め込み (pdfFont.ts)', () => {
   }, 60_000);
 
   it('ToUnicode の字は、その字形を最初に使ったときの空でない字 (同じ字形を別の字の並びで使っても、後の字で上書きしない)', async () => {
-    const pdf = await PDFDocument.create();
+    const pdf = PDFDocument.create();
     const f = new PdfFont(pdf, bytes, { subset: true, name: 'DAAAAA+NotoSansJP' });
     const id = f.fk.glyphForCodePoint(0x672c).id;
     const id2 = f.fk.glyphForCodePoint(0x6587).id;
@@ -133,7 +159,7 @@ describe('自前のフォントの埋め込み (pdfFont.ts)', () => {
     f.encodeGlyphs([id], 'X');
     await flushPdf(pdf);
     const ctx = pdf.context;
-    const cmap = new TextDecoder().decode(decodePDFRawStream(ctx.lookup(ctx.lookup(f.ref, PDFDict).get(PDFName.of('ToUnicode'))) as PDFRawStream).decode());
+    const cmap = new TextDecoder().decode(inflateSync((ctx.lookup(ctx.lookup(f.ref, PDFDict).get(PDFName.of('ToUnicode'))) as PDFRawStream).contents));
     expect(cmap).toContain('<0001> <672C>');
     expect(cmap).toContain('<0002> <6587>');
   }, 60_000);

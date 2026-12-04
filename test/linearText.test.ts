@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CSS_SPACE, firstLetterOf, firstSvgTag, hideGlyphElements, replacePaletteVars, splitCommasOutsideParens, stripDoctype, trailingResolution, trimAroundNewlines, trimChars } from '../src/linearText';
+import { CSS_SPACE, firstLetterOf, firstSvgTag, glyphElementRanges, glyphOnlyText, hideGlyphElements, replacePaletteVars, splitCommasOutsideParens, stripDoctype, trailingResolution, trimAroundNewlines, trimChars } from '../src/linearText';
 
 // 書き換える前の正規表現 (結果を比べる相手)
 const OLD = {
@@ -90,6 +90,25 @@ describe('linearText: 元の正規表現と結果が同じ', () => {
     }
   });
 
+  it('glyphElementRanges・glyphOnlyText (字形ごとの短い文書)', () => {
+    const t = '<svg><defs><g id="s"/></defs><g id="glyph1"><path d="M0 0"/></g><path id="glyph2" d="M1 1"/><g id="glyph3"><use href="#s"/></g></svg>';
+    const split = glyphElementRanges(t)!;
+    expect([...split.ranges.keys()]).toEqual(['1', '2', '3']);
+    expect(glyphOnlyText(t, split, '2')).toBe('<svg><defs><g id="s"/></defs><path id="glyph2" d="M1 1"/></svg>');
+    expect(glyphOnlyText(t, split, '3')).toBe('<svg><defs><g id="s"/></defs><g id="glyph3"><use href="#s"/></g></svg>');
+    // 読み分けないもの: 入れ子の字形・style・コメント・閉じないタグ
+    expect(glyphElementRanges('<svg><g id="glyph1"><g id="glyph2"/></g></svg>')).toBeUndefined();
+    expect(glyphElementRanges('<svg><style>g{}</style><g id="glyph1"/></svg>')).toBeUndefined();
+    expect(glyphElementRanges('<svg><!-- c --><g id="glyph1"/></svg>')).toBeUndefined();
+    expect(glyphElementRanges('<svg><g id="glyph1"></svg>')).toBeUndefined();
+    // ほかの字形の中の id を参照する字形は、短い文書にしない (共有の部分が参照するなら、どの字形も)
+    const x = '<svg><g id="glyph1"><g id="a"/></g><g id="glyph2"><use href="#a"/></g></svg>';
+    const sx = glyphElementRanges(x)!;
+    expect(glyphOnlyText(x, sx, '2')).toBeUndefined();
+    expect(glyphOnlyText(x, sx, '1')).toBe('<svg><g id="glyph1"><g id="a"/></g></svg>');
+    const y = '<svg><use href="#a"/><g id="glyph1"><g id="a"/></g><g id="glyph2"/></svg>';
+    expect(glyphOnlyText(y, glyphElementRanges(y)!, '2')).toBeUndefined();
+  });
   it('hideGlyphElements (ほかの字形の要素を隠す)', () => {
     const r = rng(6);
     const keep = (name: string, n: string) => n === '1' || name === 'svg';

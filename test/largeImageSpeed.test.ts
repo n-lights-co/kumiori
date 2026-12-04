@@ -10,7 +10,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { constants, crc32, deflateRawSync, deflateSync, inflateSync } from 'node:zlib';
-import { PDFDocument, PDFRawStream } from 'pdf-lib';
+import { PDFDocument } from '../src/pdfDocument';
+import { PDFDocument as LibDocument } from 'pdf-lib';
 import { PNG } from 'pdf-lib/cjs/utils/png';
 import { inflateFast, inflatedLength } from '../src/inflateFast';
 import { inflate } from '../src/psFilters';
@@ -205,18 +206,19 @@ describe('PDF に入れるための PNG の展開 (decodePngForPdf)', () => {
   it('PDF に入れた画像 (RGB と SMask の流れ) は、pdf-lib の embedPng と同じ辞書と、展開すると同じ中身になる (圧縮は pako でないので、バイト列は違う)', async () => {
     const px = new Uint8Array(37 * 23 * 4).map((_, i) => (i * 13) & 255);
     const png = filteredPng(37, 23, 4, px, 2);
-    const streams = async (embed: (pdf: PDFDocument) => Promise<unknown>) => {
-      const pdf = await PDFDocument.create();
-      await embed(pdf);
-      return pdf.context
-        .enumerateIndirectObjects()
+    type Stream = { dict: { toString(): string }; contents: Uint8Array };
+    const streams = (objects: Array<[unknown, unknown]>) =>
+      objects
         .map(([, o]) => o)
-        .filter((o): o is PDFRawStream => o instanceof PDFRawStream)
+        .filter((o): o is Stream => !!o && (o as Stream).contents instanceof Uint8Array)
         .map((o) => [o.dict.toString().replace(/\/Length \d+/, ''), inflateSync(o.contents).toString('hex')]);
-    };
-    const mine = await streams((pdf) => embedPngChecked(pdf, png));
+    const pdf = PDFDocument.create();
+    await embedPngChecked(pdf, png);
+    const mine = streams(pdf.context.enumerateIndirectObjects());
     expect(mine.length).toBe(2);
-    expect(mine).toEqual(await streams((pdf) => pdf.embedPng(png).then((img) => img.embed())));
+    const lib = await LibDocument.create();
+    await (await lib.embedPng(png)).embed();
+    expect(mine).toEqual(streams(lib.context.enumerateIndirectObjects()));
   });
 });
 

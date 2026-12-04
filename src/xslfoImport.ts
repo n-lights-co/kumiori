@@ -15,7 +15,7 @@
  * ファイルの分け方: 親から子へ渡す文脈 (Ctx) は foContext.ts、fo:simple-page-master の読み取りは foPageMaster.ts、
  * 数式用の書体が無いときの MathML の組み替えは foMathFallback.ts。どちらも Importer の読み方 (attr・len・color など) を借りて動く
  */
-import { nestLimit, limits } from './limits';
+import { isStackExhausted, limits, nestLimit, NESTING_DEPTHS, stackExhaustedError } from './limits';
 import { parseTextJustifyTrim } from './textJustifyTrim';
 import { msg } from './messages';
 import { countDroppedLink, judgeExternalLink, type DroppedLinks, type LinkPolicy } from './linkPolicy';
@@ -100,7 +100,7 @@ export const MAX_TABLE_COLUMNS = 1000;
  * JS の呼び出しの深さを使い切る (RangeError)。測ったところ、fo:block だけの入れ子で 800〜1000 段、fo:block-container と
  * fo:block の交互で 600〜800 段で切れるので、その 1/3 ほどにする。実在の文書の入れ子は数十段まで
  */
-export const MAX_FO_NEST = 250;
+export const MAX_FO_NEST = NESTING_DEPTHS.fo;
 /**
  * 段組のコンテナの中の、入れ子のブロックの中の span="all" を外へ出すときに作る、包むブロックの断片の数 (span ごとに 2 × 入れ子の深さ) の上限。
  * 実在の文書は、数段の入れ子の中に数十の span ほど。細工した FO (深い入れ子の一番下に何千もの span) で、断片を何十万も作らない
@@ -193,6 +193,8 @@ export interface ImportOptions {
   mathFont?: MathFont;
   /** 数式の書体に無い字 (和字など) を描く書体 */
   mathFallback?: (ch: string) => FkFont | undefined;
+  /** 数式の字を SVG の文字 (text) として書くときの font-family (mathLayout.ts の MathLayoutOptions.family) */
+  mathFamily?: (fk: FkFont, ch: string) => string | undefined;
 }
 
 export interface ImportReport {
@@ -3604,6 +3606,144 @@ class Importer {
     return out;
   }
 
+  /**
+   * fo:block・fo:table-caption (element0)。element0 の case から分けた (入れ子の要素の段ごとに、element0 の大きなスタックフレームに
+   * 中の case の分まで積まないように。深い入れ子で、スタックの小さい環境 (ブラウザーの worker など) の限りに早く当たる)
+   */
+  private blockElement(n: XEl, ctx: Ctx, tag: string): Array<{ v: LBlockLevel | LInlineLevel; block: boolean }> {
+    const one = (v: LBlockLevel | LInlineLevel, block: boolean) => [{ v, block }];
+    const { style, ctx: c2 } = this.textStyle(n, ctx);
+    const box = this.boxStyle(n, c2, ctx);
+    // 子が継承する indent = この block の内容端 (親の内容端 + margin + border + padding)
+    const edge = (side: 'top' | 'right' | 'bottom' | 'left') =>
+      ((box.margin as Record<string, number> | undefined)?.[side] ?? 0) + ((box.padding as Record<string, number> | undefined)?.[side] ?? 0) + ((box.border as Record<string, { width: number } | undefined> | undefined)?.[side]?.width ?? 0);
+    const c3: Ctx = { ...c2, startIndent: ctx.startIndent + edge(this.phys('start', ctx.wm, ctx.rtl)), endIndent: ctx.endIndent + edge(this.phys('end', ctx.wm, ctx.rtl)) };
+    // 子の包含ブロックの幅 = このブロックの内容の幅
+    const cbw = box.width ?? (this.cbW(ctx) !== undefined ? Math.max(this.cbW(ctx)! - edge(this.phys('start', ctx.wm, ctx.rtl)) - edge(this.phys('end', ctx.wm, ctx.rtl)), 0) : undefined);
+    if (cbw !== undefined) c3.cbW = cbw;
+    // 子の包含ブロックの高さ: このブロックの高さの指定があればその値。無ければ百分率は auto
+    c3.cbH = box.height;
+    if (box.width !== undefined && c3.wm === 'horizontal-tb') c3.width = box.width;
+    // ドロップキャップの性質 (axf:initial-letters-*。継承される) を、子へ渡す
+    const ilInh = this.initialLettersInherited(n, ctx);
+    if (ilInh) c3.initialLetters = ilInh;
+    this.report.counts.blocks++;
+    const blk: LBlock = { type: 'block', ...this.idOf(n), ...style, ...box, children: this.children(n, c3) };
+    // 行グリッド (axf:baseline-grid。HTML の -ah-baseline-grid と同じ受け皿)
+    const grid = this.baselineGridOf(n);
+    if (grid) blk.baselineGrid = grid;
+    // fo:initial-property-set (§6.6.4): 最初の行の書式
+    const ips = this.els(n).find((e) => this.isFo(e) && this.name(e) === 'initial-property-set');
+    if (ips) this.firstLineOf(blk, ips, c3);
+    // ドロップキャップ (アンテナハウスの拡張 axf:initial-letters)
+    if (tag === 'block') this.initialLettersOf(n, blk, c3);
+    const clr = this.clearOf(n);
+    if (clr) blk.clear = clr;
+    // relative-position (§7.13.5): 組んだ箱をずらす。縦書きの箱と、負の z-index (背面に置く) は、組版に受け皿が無いので報告する
+    const rel = this.relativeOffsetOf(n, c2);
+    if (rel && ctx.wm !== 'horizontal-tb') this.miss(msg('relative-position (縦書き)', 'relative-position (vertical writing)'));
+    else if (rel) {
+      if (rel.x || rel.y) blk.relativeOffset = rel;
+      if (this.zIndexOf(n) < 0) this.miss('z-index (relative-position)');
+    }
+    // 互換モード: 中身の無いブロック (空白だけ。枠・背景・寸法も無い) の space-before は、次のブロックの
+    // space-before と重ならずに足し合わさる。その高さの空のブロックにする
+    const bAxis = this.phys('before', ctx.wm, ctx.rtl);
+    const sb = (box.margin as Record<string, number> | undefined)?.[bAxis];
+    if (!this.spec && sb && sb > 0 && !blk.children.length && !box.border && !box.padding && !box.backgroundColor && box.width === undefined && box.height === undefined && !blk.id && ctx.wm === 'horizontal-tb') {
+      const { [bAxis]: _drop, ...restM } = box.margin as Record<string, number>;
+      void _drop;
+      const spacer: LBlock = { type: 'block', ...style, ...box, margin: restM, height: sb, ...(clr ? { clear: clr } : {}), children: [] };
+      delete spacer.retainSpaceBefore;
+      return one(spacer, true);
+    }
+    const ban = this.annotation(n, c3);
+    if (ban) blk.annotation = ban;
+    // axf:outline-level: しおりの項目にする (飛び先の id が無ければ付ける)
+    const ol = parseInt(this.attr(n, 'axf:outline-level') ?? '', 10);
+    // fo:static-content の中のしおりは作らない (未対応として報告する)。static-content はページのマスターごとに読み直し、
+    // 中の id はページに記録しないので、作るとしおりが重なり、どれも飛び先の無いしおりになる。全ページに出る内容の
+    // どのページを指すかは、XSL-FO の仕様にもアンテナハウスの公開の説明にも見当たらない
+    if (Number.isFinite(ol) && ol > 0 && ctx.inStatic) this.miss(msg('axf:outline-level (fo:static-content の中)', 'axf:outline-level (in fo:static-content)'));
+    else if (Number.isFinite(ol) && ol > 0) {
+      blk.id ??= `kumiori-outline-${++this.outlineSeq}`;
+      const title = this.attr(n, 'axf:outline-title') ?? (n.textContent ?? '').replace(/\s+/g, ' ').trim();
+      this.outlines.push({ level: ol, title, id: blk.id, group: this.attr(n, 'axf:outline-group') });
+    }
+    return one(blk, true);
+  }
+
+  /** fo:inline・fo:bidi-override・fo:basic-link・fo:wrapper (element0。blockElement と同じく、element0 の case から分けた) */
+  private inlineElement(n: XEl, ctx: Ctx, tag: string): Array<{ v: LBlockLevel | LInlineLevel; block: boolean }> {
+    const one = (v: LBlockLevel | LInlineLevel, block: boolean) => [{ v, block }];
+    const { style, ctx: c2 } = this.textStyle(n, ctx);
+    const kids = this.children(n, c2, false);
+    const blockish = kids.some((k) => typeof k !== 'string' && ['block', 'table', 'block-container', 'float'].includes((k as { type: string }).type));
+    const link = tag === 'basic-link' ? this.linkOf(n) : undefined;
+    if (blockish) {
+      this.trimInlineEdge(kids, 'start');
+      this.trimInlineEdge(kids, 'end');
+    }
+    // ブロックを含む fo:inline は、割注にしない (割注の 2 行の中にブロックは置けない)。指定を読まなかったことを知らせる
+    if (blockish && tag === 'inline' && this.kumioriAttr(n, 'warichu') === 'auto') this.miss(msg('kumiori:warichu (ブロックを含む fo:inline)', 'kumiori:warichu (fo:inline containing blocks)'));
+    if (blockish) return one({ type: 'block', ...this.idOf(n), ...style, ...(link ? { link } : {}), children: kids } as LBlock, true);
+    const bg = c2.hidden ? undefined : this.color(this.attr(n, 'background-color'));
+    const inl: LInline = { type: 'inline', ...this.idOf(n), ...style, children: kids as LInlineLevel[] };
+    const wari = tag === 'inline' ? this.warichuOf(n) : undefined;
+    if (wari) inl.warichu = wari;
+    // 割注の中の字でない箱 (画像・fo:inline-container など) は組まない (warichu.ts の dropWarichuBoxes)。知らせる
+    if (wari && dropWarichuBoxes(inl.children)) this.miss(msg('割注の中の文字でないボックス (画像・fo:inline-container など)', 'non-character boxes in warichu (images, fo:inline-container, etc.)'));
+    // index-key の付いた行内の要素がページをまたぐとき、領域のあるページすべてを引く (§6.10.6)。行内の id の記録は最初の字の
+    // ページだけなので、中身の終わりに目印 (幅の無い行内の箱) を置いて、最後のページを引けるようにする
+    // 中身の無いもの (索引の位置だけを示す fo:wrapper) は、領域を作らない目印
+    const ie = this.indexEls.get(n);
+    if (ie && !kids.length) ie.point = true;
+    else if (ie && !ie.range) {
+      ie.endId ??= `${ie.id}-kumiori-index-end`;
+      inl.children.push({ type: 'inline', id: ie.endId, children: [] });
+    }
+    if (bg) inl.backgroundColor = bg;
+    // unicode-bidi (embed・bidi-override。§7.29.6): 中身の前後に双方向の制御文字を入れたものとして並べる (§5.8)
+    const ub = this.attr(n, 'unicode-bidi');
+    if (ub === 'embed' || ub === 'bidi-override') inl.unicodeBidi = ub;
+    // 文字を囲む罫線・余白
+    const ib = this.border(n, c2);
+    const ip = this.padding(n, c2);
+    if (ib) inl.border = ib;
+    if (ip) inl.padding = ip;
+    // 背景の色は padding の矩形までに塗る (XSL 1.1 §4.9.4。ブロックの背景と同じく、罫線の下が見える箱だけ)
+    this.clipBackground(inl);
+    // 角丸 (axf:border-radius="水平半径 垂直半径"。ブロックと同じ書き方)
+    const ir = this.borderRadiusAttr(n)?.split(/\s+/).map((v) => this.len(v, c2.fontSize));
+    if (ir?.[0] !== undefined && ir[0] > 0) inl.borderRadius = { rx: ir[0], ry: ir[1] ?? ir[0] };
+    // 行の進む方向の外側の空き: space-start・space-end (§7.12.5・§7.12.6)。無ければ、その辺の margin (§7.11.4 の対応)
+    {
+      const sSide = this.phys('start', c2.wm, c2.rtl);
+      const eSide = this.phys('end', c2.wm, c2.rtl);
+      const sp = (rel: 'start' | 'end', side: string) =>
+        this.len(this.attrOpt(n, `space-${rel}`) ?? this.attr(n, `margin-${side}`), c2.fontSize, this.cbW(ctx));
+      const ms = sp('start', sSide);
+      const me = sp('end', eSide);
+      if (ms || me) inl.inlineMargin = { ...(ms ? { start: ms } : {}), ...(me ? { end: me } : {}) };
+    }
+    // inline の keep-together (略記を含む) は within-line: 行の途中で分割しない
+    if (this.keepOf(n, 'keep-together', ['line', ''])) inl.noBreak = true;
+    const ipd = this.len(this.attr(n, 'inline-progression-dimension.optimum') ?? this.attr(n, 'inline-progression-dimension'), c2.fontSize, ctx.width);
+    if (ipd !== undefined && ipd > 0 && c2.wm === ctx.wm) inl.width = ipd;
+    if (link) inl.link = link;
+    const an = this.annotation(n, c2);
+    if (an) inl.annotation = an;
+    const bs = this.attr(n, 'baseline-shift');
+    if (bs === 'super' || bs === 'sub') inl.baselineShift = bs;
+    else if (bs && bs !== 'baseline') {
+      // em はこの inline の font-size、百分率は親の line-height が基準 (§7.14.3)
+      const v = this.len(bs, c2.fontSize, this.lineHeightOf(ctx));
+      if (v !== undefined) inl.baselineShift = v;
+      else this.miss('baseline-shift');
+    }
+    return one(inl, false);
+  }
+
   private element0(n: XEl, ctx: Ctx): Array<{ v: LBlockLevel | LInlineLevel; block: boolean }> {
     // アンテナハウスの自動脚注番号: 参照側の axf:footnote-number は脚注の自動連番 (footnote() で扱う)、本体の citation は番号に置き換わる
     const axf = n.nodeName.startsWith('axf:') ? this.name(n) : '';
@@ -3641,138 +3781,13 @@ class Importer {
     switch (tag) {
       // 表の見出し (table-caption) は、自身の書式 (文字の大きさ・揃え・余白) を持つブロックとして組む
       case 'table-caption':
-      case 'block': {
-        const { style, ctx: c2 } = this.textStyle(n, ctx);
-        const box = this.boxStyle(n, c2, ctx);
-        // 子が継承する indent = この block の内容端 (親の内容端 + margin + border + padding)
-        const edge = (side: 'top' | 'right' | 'bottom' | 'left') =>
-          ((box.margin as Record<string, number> | undefined)?.[side] ?? 0) + ((box.padding as Record<string, number> | undefined)?.[side] ?? 0) + ((box.border as Record<string, { width: number } | undefined> | undefined)?.[side]?.width ?? 0);
-        const c3: Ctx = { ...c2, startIndent: ctx.startIndent + edge(this.phys('start', ctx.wm, ctx.rtl)), endIndent: ctx.endIndent + edge(this.phys('end', ctx.wm, ctx.rtl)) };
-        // 子の包含ブロックの幅 = このブロックの内容の幅
-        const cbw = box.width ?? (this.cbW(ctx) !== undefined ? Math.max(this.cbW(ctx)! - edge(this.phys('start', ctx.wm, ctx.rtl)) - edge(this.phys('end', ctx.wm, ctx.rtl)), 0) : undefined);
-        if (cbw !== undefined) c3.cbW = cbw;
-        // 子の包含ブロックの高さ: このブロックの高さの指定があればその値。無ければ百分率は auto
-        c3.cbH = box.height;
-        if (box.width !== undefined && c3.wm === 'horizontal-tb') c3.width = box.width;
-        // ドロップキャップの性質 (axf:initial-letters-*。継承される) を、子へ渡す
-        const ilInh = this.initialLettersInherited(n, ctx);
-        if (ilInh) c3.initialLetters = ilInh;
-        this.report.counts.blocks++;
-        const blk: LBlock = { type: 'block', ...this.idOf(n), ...style, ...box, children: this.children(n, c3) };
-        // 行グリッド (axf:baseline-grid。HTML の -ah-baseline-grid と同じ受け皿)
-        const grid = this.baselineGridOf(n);
-        if (grid) blk.baselineGrid = grid;
-        // fo:initial-property-set (§6.6.4): 最初の行の書式
-        const ips = this.els(n).find((e) => this.isFo(e) && this.name(e) === 'initial-property-set');
-        if (ips) this.firstLineOf(blk, ips, c3);
-        // ドロップキャップ (アンテナハウスの拡張 axf:initial-letters)
-        if (tag === 'block') this.initialLettersOf(n, blk, c3);
-        const clr = this.clearOf(n);
-        if (clr) blk.clear = clr;
-        // relative-position (§7.13.5): 組んだ箱をずらす。縦書きの箱と、負の z-index (背面に置く) は、組版に受け皿が無いので報告する
-        const rel = this.relativeOffsetOf(n, c2);
-        if (rel && ctx.wm !== 'horizontal-tb') this.miss(msg('relative-position (縦書き)', 'relative-position (vertical writing)'));
-        else if (rel) {
-          if (rel.x || rel.y) blk.relativeOffset = rel;
-          if (this.zIndexOf(n) < 0) this.miss('z-index (relative-position)');
-        }
-        // 互換モード: 中身の無いブロック (空白だけ。枠・背景・寸法も無い) の space-before は、次のブロックの
-        // space-before と重ならずに足し合わさる。その高さの空のブロックにする
-        const bAxis = this.phys('before', ctx.wm, ctx.rtl);
-        const sb = (box.margin as Record<string, number> | undefined)?.[bAxis];
-        if (!this.spec && sb && sb > 0 && !blk.children.length && !box.border && !box.padding && !box.backgroundColor && box.width === undefined && box.height === undefined && !blk.id && ctx.wm === 'horizontal-tb') {
-          const { [bAxis]: _drop, ...restM } = box.margin as Record<string, number>;
-          void _drop;
-          const spacer: LBlock = { type: 'block', ...style, ...box, margin: restM, height: sb, ...(clr ? { clear: clr } : {}), children: [] };
-          delete spacer.retainSpaceBefore;
-          return one(spacer, true);
-        }
-        const ban = this.annotation(n, c3);
-        if (ban) blk.annotation = ban;
-        // axf:outline-level: しおりの項目にする (飛び先の id が無ければ付ける)
-        const ol = parseInt(this.attr(n, 'axf:outline-level') ?? '', 10);
-        // fo:static-content の中のしおりは作らない (未対応として報告する)。static-content はページのマスターごとに読み直し、
-        // 中の id はページに記録しないので、作るとしおりが重なり、どれも飛び先の無いしおりになる。全ページに出る内容の
-        // どのページを指すかは、XSL-FO の仕様にもアンテナハウスの公開の説明にも見当たらない
-        if (Number.isFinite(ol) && ol > 0 && ctx.inStatic) this.miss(msg('axf:outline-level (fo:static-content の中)', 'axf:outline-level (in fo:static-content)'));
-        else if (Number.isFinite(ol) && ol > 0) {
-          blk.id ??= `kumiori-outline-${++this.outlineSeq}`;
-          const title = this.attr(n, 'axf:outline-title') ?? (n.textContent ?? '').replace(/\s+/g, ' ').trim();
-          this.outlines.push({ level: ol, title, id: blk.id, group: this.attr(n, 'axf:outline-group') });
-        }
-        return one(blk, true);
-      }
+      case 'block':
+        return this.blockElement(n, ctx, tag);
       case 'inline':
       case 'bidi-override':
       case 'basic-link':
-      case 'wrapper': {
-        const { style, ctx: c2 } = this.textStyle(n, ctx);
-        const kids = this.children(n, c2, false);
-        const blockish = kids.some((k) => typeof k !== 'string' && ['block', 'table', 'block-container', 'float'].includes((k as { type: string }).type));
-        const link = tag === 'basic-link' ? this.linkOf(n) : undefined;
-        if (blockish) {
-          this.trimInlineEdge(kids, 'start');
-          this.trimInlineEdge(kids, 'end');
-        }
-        // ブロックを含む fo:inline は、割注にしない (割注の 2 行の中にブロックは置けない)。指定を読まなかったことを知らせる
-        if (blockish && tag === 'inline' && this.kumioriAttr(n, 'warichu') === 'auto') this.miss(msg('kumiori:warichu (ブロックを含む fo:inline)', 'kumiori:warichu (fo:inline containing blocks)'));
-        if (blockish) return one({ type: 'block', ...this.idOf(n), ...style, ...(link ? { link } : {}), children: kids } as LBlock, true);
-        const bg = c2.hidden ? undefined : this.color(this.attr(n, 'background-color'));
-        const inl: LInline = { type: 'inline', ...this.idOf(n), ...style, children: kids as LInlineLevel[] };
-        const wari = tag === 'inline' ? this.warichuOf(n) : undefined;
-        if (wari) inl.warichu = wari;
-        // 割注の中の字でない箱 (画像・fo:inline-container など) は組まない (warichu.ts の dropWarichuBoxes)。知らせる
-        if (wari && dropWarichuBoxes(inl.children)) this.miss(msg('割注の中の文字でないボックス (画像・fo:inline-container など)', 'non-character boxes in warichu (images, fo:inline-container, etc.)'));
-        // index-key の付いた行内の要素がページをまたぐとき、領域のあるページすべてを引く (§6.10.6)。行内の id の記録は最初の字の
-        // ページだけなので、中身の終わりに目印 (幅の無い行内の箱) を置いて、最後のページを引けるようにする
-        // 中身の無いもの (索引の位置だけを示す fo:wrapper) は、領域を作らない目印
-        const ie = this.indexEls.get(n);
-        if (ie && !kids.length) ie.point = true;
-        else if (ie && !ie.range) {
-          ie.endId ??= `${ie.id}-kumiori-index-end`;
-          inl.children.push({ type: 'inline', id: ie.endId, children: [] });
-        }
-        if (bg) inl.backgroundColor = bg;
-        // unicode-bidi (embed・bidi-override。§7.29.6): 中身の前後に双方向の制御文字を入れたものとして並べる (§5.8)
-        const ub = this.attr(n, 'unicode-bidi');
-        if (ub === 'embed' || ub === 'bidi-override') inl.unicodeBidi = ub;
-        // 文字を囲む罫線・余白
-        const ib = this.border(n, c2);
-        const ip = this.padding(n, c2);
-        if (ib) inl.border = ib;
-        if (ip) inl.padding = ip;
-        // 背景の色は padding の矩形までに塗る (XSL 1.1 §4.9.4。ブロックの背景と同じく、罫線の下が見える箱だけ)
-        this.clipBackground(inl);
-        // 角丸 (axf:border-radius="水平半径 垂直半径"。ブロックと同じ書き方)
-        const ir = this.borderRadiusAttr(n)?.split(/\s+/).map((v) => this.len(v, c2.fontSize));
-        if (ir?.[0] !== undefined && ir[0] > 0) inl.borderRadius = { rx: ir[0], ry: ir[1] ?? ir[0] };
-        // 行の進む方向の外側の空き: space-start・space-end (§7.12.5・§7.12.6)。無ければ、その辺の margin (§7.11.4 の対応)
-        {
-          const sSide = this.phys('start', c2.wm, c2.rtl);
-          const eSide = this.phys('end', c2.wm, c2.rtl);
-          const sp = (rel: 'start' | 'end', side: string) =>
-            this.len(this.attrOpt(n, `space-${rel}`) ?? this.attr(n, `margin-${side}`), c2.fontSize, this.cbW(ctx));
-          const ms = sp('start', sSide);
-          const me = sp('end', eSide);
-          if (ms || me) inl.inlineMargin = { ...(ms ? { start: ms } : {}), ...(me ? { end: me } : {}) };
-        }
-        // inline の keep-together (略記を含む) は within-line: 行の途中で分割しない
-        if (this.keepOf(n, 'keep-together', ['line', ''])) inl.noBreak = true;
-        const ipd = this.len(this.attr(n, 'inline-progression-dimension.optimum') ?? this.attr(n, 'inline-progression-dimension'), c2.fontSize, ctx.width);
-        if (ipd !== undefined && ipd > 0 && c2.wm === ctx.wm) inl.width = ipd;
-        if (link) inl.link = link;
-        const an = this.annotation(n, c2);
-        if (an) inl.annotation = an;
-        const bs = this.attr(n, 'baseline-shift');
-        if (bs === 'super' || bs === 'sub') inl.baselineShift = bs;
-        else if (bs && bs !== 'baseline') {
-          // em はこの inline の font-size、百分率は親の line-height が基準 (§7.14.3)
-          const v = this.len(bs, c2.fontSize, this.lineHeightOf(ctx));
-          if (v !== undefined) inl.baselineShift = v;
-          else this.miss('baseline-shift');
-        }
-        return one(inl, false);
-      }
+      case 'wrapper':
+        return this.inlineElement(n, ctx, tag);
       case 'character': {
         // character の値は空白でもよい (前後を削らない)。字の書式 (色・書体など) も当てる (§6.6.3)
         this.markAsked(n, 'character');
@@ -3958,6 +3973,7 @@ class Importer {
     const r = layoutMathML(math as unknown as MNode, {
       font: this.opts.mathFont!,
       fallback: this.opts.mathFallback,
+      ...(this.opts.mathFamily ? { family: this.opts.mathFamily } : {}),
       compat: this.spec ? 'spec' : 'antenna',
       size: ctx.fontSize,
       lineWidth: ctx.width,
@@ -5526,9 +5542,9 @@ export function importXslFo(xml: string, parse: (xml: string) => XNode, opts: Im
     document = importer.convert(root);
     importer.reportUnreadAttributes(root);
   } catch (e) {
-    // 深さの上限 (MAX_FO_NEST) の中でも、呼び出しの深さを使い切ることがありうる (実行環境のスタックが小さいとき)。
-    // そのときも、何が起きたかの分かる誤りにする
-    if (e instanceof RangeError && /call stack|recursion/i.test(e.message)) throw tooDeep();
+    // 深さの上限 (MAX_FO_NEST) の中でも、呼び出しのスタックを使い切ることがありうる (実行環境のスタックが STACK_BUDGET_KB より小さいとき)。
+    // そのときも、何が起きたかの分かる誤りにする (api.ts の入口と同じ誤り)
+    if (isStackExhausted(e)) throw stackExhaustedError(e);
     throw e;
   }
   return { document, report: importer.report };

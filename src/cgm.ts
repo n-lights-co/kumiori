@@ -1259,6 +1259,12 @@ export function cgmToSvg(bytes: Uint8Array): CgmResult | undefined {
   const xfOf = (m: number[]) => (q: Pt): Pt => [m[0] * q[0] + m[1] * q[1] + m[4], m[2] * q[0] + m[3] * q[1] + m[5]];
   const fmtM = (m: number[]) => m.map((v) => String(Math.round(v * 10000) / 10000)).join(' ');
   /** セグメントの要素を読み直し、描いた SVG を返す (状態は元に戻す)。入れ子は 8 段まで (自分を写すセグメントで止まらなくならないように) */
+  /**
+   * 読み直したセグメントの SVG (セグメントと、写す時の状態から受け継ぐ属性の値 → SVG)。同じ状態で写すセグメントは、要素を読み直さずに
+   * 前に作った SVG を使う (前は、写すたびに全部の要素を読み直して SVG に書き直していた)。読み直しの途中で SVG の長さの上限を超えたもの
+   * (途中までの SVG) は、覚えない。定義 (defs) は、初めに読み直した時に足してあり、覚えた SVG はそれを同じ id で参照する
+   */
+  const replayed = new Map<string, string>();
   const replaySegment = (id: number, inheritFrom?: State): string | undefined => {
     const seg = segments.get(id);
     if (!seg) {
@@ -1272,6 +1278,19 @@ export function cgmToSvg(bytes: Uint8Array): CgmResult | undefined {
     }
     // SVG の長さの上限を超えた後は、写さない (写しても何も出ない。写す手間は、セグメントの大きさだけかかる)
     if (overflow) return '';
+    // 写す時の状態から受け継ぐ属性 (INHERITANCE FILTER の state list) の値も鍵に入れる。写す時の状態は、読み直しの全体で同じ値を使う
+    const inheritKeys = inheritFrom?.inherit ?? [];
+    const key = `${id}\0${replayDepth}\0${inheritKeys.length ? JSON.stringify(inheritKeys.map((k) => (k.startsWith('asf') ? inheritFrom!.asf[Number(k.slice(3))] : (inheritFrom as unknown as Record<string, unknown>)[k]))) : ''}`;
+    // 覚えてよいのは、描く要素 (第 1 部 7.6。前の要素とつなぐ CONNECTING EDGE とタイルを除く) と属性 (7.7) だけのセグメント。ほかの要素
+    // (切り抜き・図形の区切り・セグメントの入れ子など) は、読み直すたびに、写した後の状態 (切り抜きなど) を変えうる
+    const pure = seg.els.every((e) => e.cls === 5 || (e.cls === 4 && e.id !== 21 && e.id !== 28 && e.id !== 29));
+    const hit = pure ? replayed.get(key) : undefined;
+    if (hit !== undefined) {
+      // 読み直したときと同じに数える (要素の数と、SVG の長さ)
+      replayBudget -= seg.els.length;
+      if (!room(hit.length)) return '';
+      return hit;
+    }
     const saved = { s, body, fig, pendingText, compound };
     s = cloneState(seg.snap);
     // INHERITANCE FILTER の 'state list' の属性: 写す時の値を使う (セグメントの中の属性の要素も、その属性を変えない)
@@ -1291,12 +1310,18 @@ export function cgmToSvg(bytes: Uint8Array): CgmResult | undefined {
     compound = null;
     replayDepth++;
     try {
+      let whole = true;
       for (const e of seg.els) {
-        if (--replayBudget < 0) break;
+        if (--replayBudget < 0) {
+          whole = false;
+          break;
+        }
         process(e, s, false);
         if (keys.length && (e.cls === 5 || e.cls === 3)) inheritNow();
       }
-      return body.join('');
+      const out = body.join('');
+      if (pure && whole && !overflow) replayed.set(key, out);
+      return out;
     } finally {
       replayDepth--;
       ({ s, body, fig, pendingText, compound } = saved);

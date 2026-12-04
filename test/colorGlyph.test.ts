@@ -13,6 +13,7 @@ import { gzipSync } from 'node:zlib';
 import * as fontkit from 'fontkit';
 import { DOMParser } from '@xmldom/xmldom';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, decodePDFRawStream } from 'pdf-lib';
+import { PDFDocument as OutDocument } from '../src/pdfDocument';
 import { defaultFontBuffer, doc, ensureFonts, extraTestFont, fontBuffer, FAMILY, fontDir } from './helpers';
 import { Bytes, cbdt, colr0, colr1, cpal, paint, sbix, svgTable, withTables } from './colorFontBuilder';
 import { FontManager } from '../src/fontManager';
@@ -407,6 +408,35 @@ describe('SVG の表 (OpenType-SVG)', () => {
     near(ga.bbox, [0, 0, 50, 10]);
     near(cf.glyph(b)!.bbox, [500, 690, 510, 700]);
   });
+  it('字形の多い文書は、字形ごとに、ほかの字形の要素を除いた短い文書で読む (文書の全体を字形の数だけ解析しない)。結果は全体を読んだときと同じ', () => {
+    const a = gid('A');
+    const b = gid('B');
+    const c = gid('C');
+    const body = (n: number, x: number) => `<g id="glyph${n}"><rect x="${x}" y="-100" width="10" height="100" fill="url(#shared)"/></g>`;
+    const text = `<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="shared"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient></defs>${body(a, 0)}${body(b, 100)}${body(c, 200)}</svg>`;
+    const lo = Math.min(a, b, c);
+    const hi = Math.max(a, b, c);
+    // 読んだ文書の長さ (予算から引く字の数) で、短い文書を読んだことを見る
+    const cf = svgFont([{ start: lo, end: hi, doc: text }]);
+    const used: number[] = [];
+    const inner = cf.svgReader!;
+    cf.svgReader = (doc, g, upm, pal, budget) => {
+      const before = budget?.left ?? 0;
+      const r = inner(doc, g, upm, pal, budget);
+      used.push(before - (budget?.left ?? 0));
+      return r;
+    };
+    const boxes = [a, b, c].map((g) => cf.glyph(g)!.bbox);
+    near(boxes[0], [0, 0, 10, 100]);
+    near(boxes[1], [100, 0, 110, 100]);
+    near(boxes[2], [200, 0, 210, 100]);
+    for (const n of used) expect(n).toBeLessThan(text.length - 100);
+    // ほかの字形の要素の中の定義を参照する字形は、文書の全体で読む (取り除くと、参照の先が無くなる)
+    const cross = `<svg xmlns="http://www.w3.org/2000/svg"><g id="glyph${a}"><linearGradient id="inA"><stop offset="0" stop-color="#0f0"/><stop offset="1" stop-color="#00f"/></linearGradient><rect x="0" y="-10" width="10" height="10" fill="red"/></g><g id="glyph${b}"><rect x="0" y="-10" width="10" height="10" fill="url(#inA)"/></g></svg>`;
+    const g = svgFont([{ start: Math.min(a, b), end: Math.max(a, b), doc: cross }]).glyph(b)!;
+    // グラデーションの塗りは、輪郭で切り抜いた中の塗り (clip) になる。参照の先が無ければ、単色 (fill) になる
+    expect(unwrap(g.ops).ops[0].op).toBe('clip');
+  });
   it('グラデーションは、輪郭で切り抜いた中の塗りになる。読み手 (XML を読む関数) が無ければ、SVG だけの字形は色つきにしない', () => {
     const text = `<svg xmlns="http://www.w3.org/2000/svg" id="glyph${gid('A')}"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="0"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff" stop-opacity="0.5"/></linearGradient></defs><rect x="0" y="-100" width="100" height="100" fill="url(#g)"/></svg>`;
     const cf = colorFont({ 'SVG ': svgTable([{ start: gid('A'), end: gid('A'), doc: text }]) });
@@ -544,7 +574,7 @@ describe('PDF: 色つきの書体の字は、Type 3 書体の字として書く'
     await PdfColorGlyphs.prepareGlyphImages(prepared, collector.images);
     expect(PdfColorGlyphs.ready(fonts, g, prepared)).toBe(true);
     // 初めて描く所で埋め込む (imageOf)。埋め込んだ後も、用意してあると見る (直す前は、用意した中身を消すので false になった)
-    const cg = PdfColorGlyphs.lazy(await PDFDocument.create(), fonts, prepared);
+    const cg = PdfColorGlyphs.lazy(OutDocument.create(), fonts, prepared);
     const imageOf = (data: Uint8Array) => (cg as unknown as { imageOf(d: Uint8Array): unknown }).imageOf(data);
     const [data] = collector.images.keys();
     const img = imageOf(data);

@@ -10,8 +10,10 @@
  *   (core/parser/PDFParser.js の parseIndirectObject)。loadPdfGuarded は、読み手が読んだ流れを、解く前に、この縛りで解いた流れに替える。
  *   ObjStm の中のオブジェクトの数 (N) も、解く前に数に入れる (読む前の obj の語の数の見積もりには、ObjStm の中のオブジェクトが入らないため)
  */
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObjectCopier, PDFParser, PDFRawStream, PDFRef, PDFStream, decodePDFRawStream, type PDFContext, type PDFObject } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFParser, PDFRawStream, PDFRef, PDFStream, decodePDFRawStream, type PDFContext, type PDFObject } from 'pdf-lib';
 import { rejoin, thisCall } from './callContext';
+import { PdfObjectImporter } from './pdfImport';
+import type { PDFContext as OutContext } from './pdfObjects';
 import { inflateFast, inflatedLength } from './inflateFast';
 
 /** 解いた結果: バイト列、上限を超えた ('limit')、締め切りを過ぎた ('time')、解けない (undefined) */
@@ -155,25 +157,22 @@ function guardedStream(o: PDFRawStream, objStm: boolean, guard: LoadGuard): PDFR
 }
 
 /**
- * 写し手を作る (PDFObjectCopier。写すときに、置き換えの表 (replaced) にある流れを、置き換えたものにする。
+ * 写し手を作る (pdfImport.ts の PdfObjectImporter。読んだ文書から書き出す文書へ。写すときに、置き換えの表 (replaced) にある流れを、置き換えたものにする。
  * 入れ子の Form などの、MCID を外した流れと、StructParent・StructParents を消した流れ (pdfImageEmbed.ts))
  */
-export function copierWith(src: PDFContext, dest: PDFContext, replaced: WeakMap<PDFStream, PDFStream>): PDFObjectCopier {
-  const copier = PDFObjectCopier.for(src, dest);
-  const c = copier as unknown as { copyPDFStream: (s: PDFStream) => PDFStream; copyPDFDict: (d: PDFDict) => PDFDict };
-  const copyStream = c.copyPDFStream;
-  c.copyPDFStream = (s: PDFStream) => copyStream(replaced.get(s) ?? s);
-  const copyDict = c.copyPDFDict;
+export function copierWith(src: PDFContext, dest: OutContext, replaced: WeakMap<PDFStream, PDFStream>): PdfObjectImporter {
   // 書体の辞書 (Font・CIDFont) の FontDescriptor が指す辞書は、/Type が無くても書体の記述子として扱う (ISO 32000-2 Table 120 では /Type は
   // 要るが、書かない作成元がある)。写し手は、辞書の項目を写す前に辞書そのものを写しに来るので、書体の辞書を写す所で、指す記述子を控える
   const descriptors = new WeakSet<PDFDict>();
-  c.copyPDFDict = (d: PDFDict) => {
-    const fd = d.get(PDFName.of('FontDescriptor'));
-    const desc = fd instanceof PDFRef ? src.lookup(fd) : fd;
-    if (desc instanceof PDFDict) descriptors.add(desc);
-    return copyDict(withoutCidSet(d, descriptors.has(d)));
-  };
-  return copier;
+  return new PdfObjectImporter(src, dest, {
+    stream: (s) => replaced.get(s) ?? s,
+    dict: (d) => {
+      const fd = d.get(PDFName.of('FontDescriptor'));
+      const desc = fd instanceof PDFRef ? src.lookup(fd) : fd;
+      if (desc instanceof PDFDict) descriptors.add(desc);
+      return withoutCidSet(d, descriptors.has(d));
+    },
+  });
 }
 
 /**

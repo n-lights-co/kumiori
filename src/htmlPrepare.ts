@@ -7,7 +7,7 @@
  *  - 印刷の媒体として読む: screen だけの CSS は使わず、@media print の規則は常に効く
  *  - 既定のスタイル (HtmlDefaults) を作成者スタイルシート より前に入れる
  */
-import { limits, nestLimit, noteLimitReached } from './limits';
+import { limits, nestLimit, noteLimitReached, NESTING_DEPTHS } from './limits';
 import { parsePageRule } from './htmlImport';
 import { msg } from './messages';
 import { concatCss, matchMedia, matchSupports, mediaDependsOnPageSize, mediaPageOf, parseCss, resolvePageRules, type PageRule, type ParsedCss } from './htmlPaged';
@@ -229,7 +229,7 @@ export const MAX_IMPORTS = 10000;
  * 小さいことがある。ふつうの文書の入れ子は数十段まで)。ブラウザと同じ 512 段にするには、読み込みと組版の再帰を浅くすることが要る。
  * inline-block・回り込み・段組・絶対配置の深い入れ子は、組版の時間が段数の指数で伸びるので、深い段数では測っていない
  */
-export const MAX_TREE_DEPTH = 128;
+export const MAX_TREE_DEPTH = NESTING_DEPTHS.html;
 
 /**
  * 入れ子の深さを上限 (max) に抑える: 上限の深さの要素の子の要素 (と、その後ろの兄弟) を、その要素のすぐ後ろへ出す

@@ -13,7 +13,9 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PDFDocument, PDFHexString, PDFName, PDFNumber, type PDFDict } from 'pdf-lib';
+import { PDFHexString, PDFName, PDFNumber, type PDFDict } from '../src/pdfObjects';
+import { PDFDocument } from '../src/pdfDocument';
+import { rgb } from '../src/pdfOperators';
 import { DEFAULT_FONTS, createTypesetter, typeset, typesetToPdf, KumioriPdfError, KumioriOptionError, type Typesetter } from '../src/index';
 import { aesCbcJs, defaultBackend, PdfEncryption, permissionBits, webBackend } from '../src/pdfEncrypt';
 import { writePdf } from '../src/pdfWriter';
@@ -246,7 +248,7 @@ describe('暗号化した PDF', () => {
   it.skipIf(!tools.qpdf)('相互参照の表で書く PDF (オブジェクトストリームを使わない) も暗号化できる', async () => {
     const doc = await PDFDocument.create();
     const page = doc.addPage([200, 200]);
-    page.drawText('Hello', { x: 20, y: 100 });
+    page.drawRectangle({ x: 20, y: 100, width: 50, height: 10, color: rgb(0, 0, 1) });
     doc.setTitle('Table');
     const enc = await PdfEncryption.create({ userPassword: 't' });
     const bytes = await writePdf(doc, { objectStreams: false, encryption: enc });

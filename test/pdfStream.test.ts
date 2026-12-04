@@ -13,7 +13,9 @@ import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { PDFDocument, PDFRawStream, PDFRef, PDFStream } from 'pdf-lib';
 import { createTypesetter, DEFAULT_FONTS, typeset, typesetToPdf, typesetToPdfStream, type PdfOptions, type TypesetOptions, type TypesetPdfOptions } from '../src/index';
-import { __setReleasedLookupCheckForTest } from '../src/pdfWriter';
+import { __setReleasedLookupCheckForTest, PdfWriter } from '../src/pdfWriter';
+import { PdfOutputPort } from '../src/pdfOutput';
+import { streamQueueLimit } from '../src/pdfRenderer';
 import { createSha256, Sha256Js, sha256 } from '../src/sha256';
 import { DocumentIdStream, DOCUMENT_ID_MARK } from '../src/pdfStandard';
 import { KumioriOptionError } from '../src/errors';
@@ -318,6 +320,68 @@ describe('誤りと止める合図', () => {
     await typesetToPdfStream(html, opts(), ws, { date: DATE });
     expect(most).toBe(1);
   });
+
+  it('背圧: 組みながら描画する間も、遅い書き出し先が待たせている量は上限まで (page-sequence の境目で待ち、上限を超えたら描画を休む)。同じバイト列', async () => {
+    // 章ごとの page-sequence の XSL-FO (組版の待てる所は page-sequence の境目) と、1 つの page-sequence の HTML
+    const para = '遅い書き出し先に流す確かめの文です。'.repeat(12);
+    const fo = `<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format"><fo:layout-master-set><fo:simple-page-master master-name="A" page-width="100mm" page-height="80mm" margin="10mm"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>${Array.from({ length: 8 }, () => `<fo:page-sequence master-reference="A"><fo:flow flow-name="xsl-region-body">${Array.from({ length: 12 }, () => `<fo:block>${para}</fo:block>`).join('')}</fo:flow></fo:page-sequence>`).join('')}</fo:root>`;
+    const big = `<!doctype html><html lang="ja"><body>${Array.from({ length: 120 }, (_, i) => `<h2>節 ${i}</h2><p>${para}</p>`).join('')}</body></html>`;
+    const port = PdfOutputPort.prototype as unknown as { write(c: Uint8Array): void; queued: number };
+    const write = port.write;
+    let most = 0;
+    // 最後に書くもの (書体・オブジェクトの流れ・相互参照の表) を渡す前までの山 (ページを描画する間の山)
+    let finishing = false;
+    port.write = function (this: { queued: number }, c: Uint8Array) {
+      write.call(this, c);
+      if (!finishing) most = Math.max(most, this.queued);
+    };
+    const writer = PdfWriter.prototype as unknown as { finish(): Promise<Uint8Array> };
+    const finish = writer.finish;
+    writer.finish = function (this: unknown) {
+      finishing = true;
+      return finish.call(this);
+    };
+    const slow = (parts: Uint8Array[]) =>
+      new WritableStream<Uint8Array>(
+        {
+          write: async (c) => {
+            await new Promise((r) => setTimeout(r, 2));
+            parts.push(c.slice());
+          },
+        },
+        { highWaterMark: 1 },
+      );
+    try {
+      for (const [text, o] of [
+        [fo, { kind: 'fo' }],
+        [big, { kind: 'html' }],
+      ] as const) {
+        const options = { ...opts(), ...o };
+        const whole = await typesetToPdf(text, options, { date: DATE });
+        // 上限なし (前の形): 描画したページの塊を、組み終えるまでためる
+        streamQueueLimit.bytes = Infinity;
+        most = 0;
+        finishing = false;
+        const free: Uint8Array[] = [];
+        await typesetToPdfStream(text, options, slow(free), { date: DATE });
+        const unbounded = most;
+        // 上限 1 バイト: 待たせている塊があれば描画を休み、境目で追いつくのを待つ
+        streamQueueLimit.bytes = 1;
+        most = 0;
+        finishing = false;
+        const parts: Uint8Array[] = [];
+        await typesetToPdfStream(text, options, slow(parts), { date: DATE });
+        expect(cat(parts).equals(Buffer.from(whole.pdf)), o.kind).toBe(true);
+        expect(cat(free).equals(Buffer.from(whole.pdf)), o.kind).toBe(true);
+        // ページを描画する間に待たせた量の山: 上限のときは、1 ページ分の塊ほど
+        expect(most, o.kind).toBeLessThan(unbounded / 2);
+      }
+    } finally {
+      port.write = write;
+      writer.finish = finish;
+      streamQueueLimit.bytes = 4 << 20;
+    }
+  }, 120_000);
 });
 
 describe('足していく SHA-256 と、流すときの文書の ID', () => {

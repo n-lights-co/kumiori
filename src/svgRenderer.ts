@@ -26,7 +26,7 @@ import type { AssetStore } from './assets';
 import { areaGlyphs, colorFontOf, COMPOSITE, plainStops, type ColorFill, type ColorOp, type Rgb } from './colorGlyph';
 import { ensureSvgGlyphReader } from './colorGlyphSvg';
 import type { Area, GlyphArea, ImageArea, LinkTarget, Rect, SheetArea } from './types';
-import { parseSvg, resolveNonScaling, type FilterRasterResult, type SvgClip, type SvgDoc, type SvgGradient, type SvgMask, type SvgPattern, type SvgShape, type XmlNode } from './svg';
+import { parseSvg, resolveNonScaling, shapeSegs, type FilterRasterResult, type SvgClip, type SvgDoc, type SvgGradient, type SvgMask, type SvgPattern, type SvgShape, type XmlNode } from './svg';
 import { rasterFilter } from './svgFilterRaster';
 import { foreignObjectShapes, outlineText, registerSvgFonts, svgLanguageTag, type PdfRenderOptions } from './pdfRenderer';
 import { base64 } from './base64';
@@ -896,7 +896,7 @@ class SvgPainter implements Painter {
           const [a, b, c, d, e, f] = sh.image.matrix;
           this.out.push(this.useImage(id, [a, b, -c, -d, c + e, d + f], `${sh.fillOpacity < 1 ? ` opacity="${num(sh.fillOpacity)}"` : ''}${blend ? ` style="${blend}"` : ''}`));
         }
-      } else if (sh.segs.length) {
+      } else if (shapeSegs(sh).length) {
         // 拡大しない線・大きさ (vector-effect): PDF と同じく、SVG を置く拡大率で割った太さ・破線・大きさの、ふつうの図形にする
         // (SVG の vector-effect に任せると、破線の長さと non-scaling-size が PDF と違う)
         if (sh.nonScalingStroke || sh.nonScalingAnchor) sh = resolveNonScaling(sh, 0.75 / this.scale);
@@ -918,7 +918,7 @@ class SvgPainter implements Painter {
           if (sh.dashOffset) attrs += ` stroke-dashoffset="${num(sh.dashOffset)}"`;
         }
         if (blend) attrs += ` style="${blend}"`;
-        this.out.push(`<path d="${pathData(sh.segs)}"${attrs}/>`);
+        this.out.push(`<path d="${pathData(shapeSegs(sh))}"${attrs}/>`);
       }
       this.out.push(close);
     }

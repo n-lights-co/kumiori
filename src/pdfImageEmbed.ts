@@ -2,7 +2,7 @@
  * pdfImageEmbed — PDF の画像 (pdfImage.ts で読んだページ) を、組んだ PDF に Form XObject として埋め込む (design/pdf-as-image.md の 2 節)。
  *
  * - pdf-lib の embedPdf・embedPage は使わない (8 節): ページの辞書を丸ごと写すので、注釈の行き先から元の文書の全体が写りうるため。
- *   ここでは、中身の流れ (Contents) と資源 (Resources) と透明のグループ (Group。§11.6.6) だけを、pdf-lib の写し手 (PDFObjectCopier) で写す。
+ *   ここでは、中身の流れ (Contents) と資源 (Resources) と透明のグループ (Group。§11.6.6) だけを、写し手 (pdfImport.ts。pdf-lib の PDFObjectCopier と同じ順) で写す。
  *   写し手は再帰で写すので、写す前に、資源から届くものを繰り返しでたどって、深さ (pdfImageDepth) と数 (pdfImageObjects) を確かめる
  * - Form の流れは、中身の流れを解いてつなぎ (PDFPageEmbedder と同じ)、Flate で詰め直す。BBox は選んだ箱 (§8.10.1 Table 95)、Matrix は単位の行列。
  *   回転 (/Rotate) と、箱の左下を原点に寄せるのは、描く行列で行う (pdfImageMatrix)
@@ -15,7 +15,12 @@
  *   (PDF/X・PDF/A の検査が解くもの) の合計を pdfImageStreamBytes で縛り、時間を pdfImageLoadMs で縛る。検査 (pdfPageProblems) には、縛りの中で
  *   解けると確かめた流れだけが届く。解いた流れは、解いたバイト列を詰め直したものに置き換えて写す (元の圧縮を、縛りの外の pdf-lib の展開に解かせない)
  */
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObjectCopier, PDFOperator, PDFOperatorNames as Ops, PDFRawStream, PDFRef, PDFStream, concatTransformationMatrix, popGraphicsState, pushGraphicsState, type PDFContext, type PDFObject } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFStream, type PDFContext, type PDFObject } from 'pdf-lib';
+import { PDFName as OutName, PDFOperator as OutOperator, PDFOperatorNames as Ops, type PDFObject as OutObject, type PDFRef as OutRef } from './pdfObjects';
+import { PDFDocument as OutDocument } from './pdfDocument';
+import { concatTransformationMatrix, popGraphicsState, pushGraphicsState } from './pdfOperators';
+import type { PdfObjectImporter } from './pdfImport';
+import { pdfDeflate } from './pdfDeflate';
 import { rejoin, thisCall } from './callContext';
 import { limits, noteLimitReached } from './limits';
 import { msg } from './messages';
@@ -25,7 +30,7 @@ import { writePdf } from './pdfWriter';
 
 /** 埋め込んだページ */
 export interface EmbeddedPdfPage {
-  ref: PDFRef;
+  ref: OutRef;
   /** 持ち込まなかった注釈の数 */
   annots: number;
   /** 埋め込んでいない書体の名前 (BaseFont) */
@@ -59,7 +64,7 @@ type EmbedResult = EmbeddedPdfPage | { error: string } | { refused: PdfPageRefus
  * 解き直さず、出力にも 1 度だけ写す)
  */
 export interface PdfEmbedCache {
-  copiers: Map<PDFContext, PDFObjectCopier>;
+  copiers: Map<PDFContext, PdfObjectImporter>;
   pages: Map<string, Promise<EmbedResult>>;
   forms: Map<string, Promise<EmbedResult>>;
 }
@@ -84,7 +89,7 @@ export function pdfStreamBudget(): PdfStreamBudget {
  * PDF の画像のページを埋め込む。読めない・上限を超えたときは { error }、埋め込む前の検査 (gate) が断ったときは { refused }
  * (どちらも、呼ぶ側が警告にし、仮の枠で描く。断ったページは、出力の PDF に何も写さない)
  */
-export function embedPdfPage(out: PDFDocument, cache: PdfEmbedCache, src: { bytes: Uint8Array; page: number; box: PdfRect }, gate?: PdfPageGate, budget?: PdfStreamBudget): Promise<EmbedResult> {
+export function embedPdfPage(out: OutDocument, cache: PdfEmbedCache, src: { bytes: Uint8Array; page: number; box: PdfRect }, gate?: PdfPageGate, budget?: PdfStreamBudget): Promise<EmbedResult> {
   // 鍵: 同じバイト列の同じページと箱 (バイト列は、文書ごとの覚えの中で、オブジェクトとして見分ける)
   let ids = byteIds.get(cache);
   if (!ids) byteIds.set(cache, (ids = new Map()));
@@ -116,7 +121,7 @@ export async function checkPdfPages(srcs: ReadonlyArray<{ bytes: Uint8Array; pag
   return undefined;
 }
 
-async function embedOnce(out: PDFDocument, cache: PdfEmbedCache, src: { bytes: Uint8Array; page: number; box: PdfRect }, gate?: PdfPageGate, budget?: PdfStreamBudget): Promise<EmbedResult> {
+async function embedOnce(out: OutDocument, cache: PdfEmbedCache, src: { bytes: Uint8Array; page: number; box: PdfRect }, gate?: PdfPageGate, budget?: PdfStreamBudget): Promise<EmbedResult> {
   // 中身の流れ・資源・透明のグループ・箱が、前に埋め込んだページと同じなら、その XObject を使う (注釈の数だけはページのもの)
   const pdf = rejoin(thisCall(), await loadPdfImage(src.bytes));
   const entry = pdf.ok ? pdf.pages[src.page] : undefined;
@@ -131,7 +136,7 @@ async function embedOnce(out: PDFDocument, cache: PdfEmbedCache, src: { bytes: U
   return p;
 }
 
-async function embedPrepared(out: PDFDocument, cache: PdfEmbedCache, src: { bytes: Uint8Array; page: number; box: PdfRect }, gate?: PdfPageGate, budget?: PdfStreamBudget): Promise<EmbedResult> {
+async function embedPrepared(out: OutDocument, cache: PdfEmbedCache, src: { bytes: Uint8Array; page: number; box: PdfRect }, gate?: PdfPageGate, budget?: PdfStreamBudget): Promise<EmbedResult> {
   const prepared = rejoin(thisCall(), await preparePdfPage(src, budget));
   if ('error' in prepared) return prepared;
   const refused = gate && rejoin(thisCall(), await gate(prepared));
@@ -139,6 +144,68 @@ async function embedPrepared(out: PDFDocument, cache: PdfEmbedCache, src: { byte
   let copier = cache.copiers.get(prepared.context);
   if (!copier) cache.copiers.set(prepared.context, (copier = copierWith(prepared.context, out.context, replaced)));
   return { ref: formInto(out, copier, prepared), annots: prepared.annots, unembeddedFonts: prepared.unembeddedFonts };
+}
+
+/**
+ * PDF の画像のページを、埋め込む前に用意したもの (preparePdfPlacement。出力の PDF のオブジェクトを作らない)。commitPdfPlacement が、番号を取って写す。
+ * form は、中身の流れ・資源・透明のグループ・箱が同じページを 1 つの XObject にする見分け (embedOnce と同じ)
+ */
+export interface PdfPagePlan {
+  prepared: PreparedPdfPage;
+  form?: string;
+  annots: number;
+  unembeddedFonts: string[];
+}
+
+/** 用意と埋め込みに分けたときの、文書 1 つ分の覚え (写し手と、埋め込んだ Form XObject。見分けごと) */
+export interface PdfPlanCache {
+  copiers: Map<PDFContext, PdfObjectImporter>;
+  forms: Map<string, OutRef>;
+  plans: Map<string, Promise<{ plan: PdfPagePlan } | { error: string } | { refused: PdfPageRefusal }>>;
+}
+export const pdfPlanCache = (): PdfPlanCache => ({ copiers: new Map(), forms: new Map(), plans: new Map() });
+
+/**
+ * PDF の画像のページを、埋め込む前に用意する (読んで、写すものを確かめ、中身の流れを解き、埋め込む前の検査 (gate) にかける。非同期)。
+ * 出力の PDF には何も写さない (番号を取らない)。結果は embedPdfPage と同じ形の誤り・断り。同じページと箱は 1 度だけ用意する
+ * (ページの範囲で分け合う予算 (budget) を渡したときは覚えない)
+ */
+export function preparePdfPlacement(cache: PdfPlanCache, src: { bytes: Uint8Array; page: number; box: PdfRect }, gate?: PdfPageGate, budget?: PdfStreamBudget): Promise<{ plan: PdfPagePlan } | { error: string } | { refused: PdfPageRefusal }> {
+  let ids = planIds.get(cache);
+  if (!ids) planIds.set(cache, (ids = new Map()));
+  let id = ids.get(src.bytes);
+  if (id === undefined) ids.set(src.bytes, (id = ids.size));
+  const key = `${id}\0${src.page}\0${src.box.join(',')}`;
+  const hit = budget ? undefined : cache.plans.get(key);
+  if (hit) return hit;
+  const p = (async () => {
+    const pdf = rejoin(thisCall(), await loadPdfImage(src.bytes));
+    const entry = pdf.ok ? pdf.pages[src.page] : undefined;
+    const form = pdf.ok && entry ? formKey(pdf.doc.context, entry, src.box) : undefined;
+    const prepared = rejoin(thisCall(), await preparePdfPage(src, budget));
+    if ('error' in prepared) return prepared;
+    const refused = gate && rejoin(thisCall(), await gate(prepared));
+    if (refused) return { refused };
+    return { plan: { prepared, ...(form !== undefined ? { form } : {}), annots: prepared.annots, unembeddedFonts: prepared.unembeddedFonts } };
+  })();
+  if (!budget) cache.plans.set(key, p);
+  return p;
+}
+const planIds = new WeakMap<PdfPlanCache, Map<Uint8Array, number>>();
+
+/**
+ * 用意したページを、出力の PDF に Form XObject として写す (同期。番号を取って入れるだけ)。中身の流れ・資源・透明のグループ・箱が、前に写した
+ * ページと同じなら、その XObject を使う (embedPdfPage と同じ)
+ */
+export function commitPdfPlacement(out: OutDocument, cache: PdfPlanCache, plan: PdfPagePlan): EmbeddedPdfPage {
+  const done = plan.form !== undefined ? cache.forms.get(plan.form) : undefined;
+  if (done) return { ref: done, annots: plan.annots, unembeddedFonts: plan.unembeddedFonts };
+  const prepared = plan.prepared;
+  let copier = cache.copiers.get(prepared.context);
+  if (!copier) cache.copiers.set(prepared.context, (copier = copierWith(prepared.context, out.context, replaced)));
+  const ref = formInto(out, copier, prepared);
+  if (plan.form !== undefined) cache.forms.set(plan.form, ref);
+  return { ref, annots: plan.annots, unembeddedFonts: plan.unembeddedFonts };
 }
 
 /**
@@ -235,8 +302,8 @@ export async function preparePdfPage(src: { bytes: Uint8Array; page: number; box
 }
 
 /** 読んだページを、doc に Form XObject として写す (資源と透明のグループは copier で写す) */
-function formInto(doc: PDFDocument, copier: PDFObjectCopier, p: PreparedPdfPage): PDFRef {
-  const dict: Record<string, PDFObject | string | number | number[]> = {
+function formInto(doc: OutDocument, copier: PdfObjectImporter, p: PreparedPdfPage): OutRef {
+  const dict: Record<string, OutObject | string | number | number[]> = {
     Type: 'XObject',
     Subtype: 'Form',
     FormType: 1,
@@ -261,7 +328,7 @@ export interface ProbeIntent {
  */
 export async function pdfPageProblems(p: PreparedPdfPage, verify: (bytes: Uint8Array) => Promise<string[]>, intent: ProbeIntent): Promise<string[]> {
   const make = async (withPage: boolean) => {
-    const doc = rejoin(thisCall(), await PDFDocument.create({ updateMetadata: false }));
+    const doc = OutDocument.create({ updateMetadata: false });
     const page = doc.addPage([Math.max(1, p.box[2] - p.box[0]), Math.max(1, p.box[3] - p.box[1])]);
     // 出力意図 (検査が色空間を決めるのに読む ICC の頭だけを持つ、試しのもの)
     const icc = new Uint8Array(128);
@@ -271,11 +338,11 @@ export async function pdfPageProblems(p: PreparedPdfPage, verify: (bytes: Uint8A
     put(16, intent.space === 'CMYK' ? 'CMYK' : 'RGB ');
     put(36, 'acsp');
     const profile = doc.context.register(doc.context.stream(icc, { N: intent.space === 'CMYK' ? 4 : 3 }));
-    doc.catalog.set(PDFName.of('OutputIntents'), doc.context.obj([doc.context.obj({ Type: 'OutputIntent', S: intent.s, OutputConditionIdentifier: 'Custom', DestOutputProfile: profile })]));
+    doc.catalog.set(OutName.of('OutputIntents'), doc.context.obj([doc.context.obj({ Type: 'OutputIntent', S: intent.s, OutputConditionIdentifier: 'Custom', DestOutputProfile: profile })]));
     if (withPage) {
       const ref = formInto(doc, copierWith(p.context, doc.context, replaced), p);
       const name = page.node.newXObject('KmP', ref);
-      page.pushOperators(pushGraphicsState(), concatTransformationMatrix(1, 0, 0, 1, -p.box[0], -p.box[1]), PDFOperator.of(Ops.DrawObject, [name]), popGraphicsState());
+      page.pushOperators(pushGraphicsState(), concatTransformationMatrix(1, 0, 0, 1, -p.box[0], -p.box[1]), OutOperator.of(Ops.DrawObject, [name]), popGraphicsState());
     }
     return rejoin(thisCall(), await writePdf(doc, { objectStreams: false, addDefaultPage: false }));
   };
@@ -326,7 +393,8 @@ function withoutStructKeys(s: PDFRawStream, contents: Uint8Array, decoded = fals
   const parms = s.dict.lookup(PDFName.of('DecodeParms'));
   const last = parms instanceof PDFArray ? (parms.size() ? s.dict.context.lookup(parms.get(parms.size() - 1)) : undefined) : parms;
   for (const k of ['Filter', 'DecodeParms', 'Length', 'DL']) dict.delete(PDFName.of(k));
-  const out = s.dict.context.flateStream(contents);
+  // 詰め直しは、書き出す PDF のほかのストリームと同じ圧縮 (pdfDeflate.ts) で行う (読み手の pdf-lib の圧縮 (pako 1) は使わない)
+  const out = PDFRawStream.of(s.dict.context.obj({ Filter: 'FlateDecode' }), pdfDeflate(contents));
   for (const [k, v] of dict.entries()) out.dict.set(k, v);
   if (last instanceof PDFDict && last.get(PDFName.of('Predictor')) !== undefined) out.dict.set(PDFName.of('DecodeParms'), last);
   return out;

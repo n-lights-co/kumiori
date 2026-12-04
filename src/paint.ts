@@ -4,7 +4,7 @@
  * 座標はすべて「Sheet 左上原点・y 下向き・pt」。PDF 側で下原点に変換する。
  */
 import { diag, type Diagnostic } from './diagnostics';
-import { nestLimit } from './limits';
+import { nestLimit, NESTING_DEPTHS } from './limits';
 import { parseColor } from './color';
 import type { Matrix, Seg } from './matrix';
 import type { Area, BorderRadius, BorderSide, GlyphArea, ImageArea, RadiusLength, Rect, SheetArea, TateChuYokoArea } from './types';
@@ -314,7 +314,7 @@ interface OpenBox {
  * までなので、読み込んだ文書はここに届かない。外から渡された Area Tree (parseAreaTree で読んだ木) がこれより深く回転を重ねていたら、
  * スタックを使い切る前に誤りで止める (Node の既定のスタック (984KB) で、PDF の描画は 900 段まで通り、1000 段で切れると測った。その 1/3)
  */
-export const MAX_NESTED_ORIENTATIONS = 300;
+export const MAX_NESTED_ORIENTATIONS = NESTING_DEPTHS.transform;
 let orientationDepth = 0;
 
 /** 子を、描く順に並べる。回り込みの子があれば、上の段の順に分けて描く */

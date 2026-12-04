@@ -15,13 +15,13 @@ HTML+CSS ・ XSL-FO
         ▼
 物理ツリー (Area Tree)
         ├─▶ Canvas (プレビュー)
-        ├─▶ PDF (pdf-lib + fontkit)
+        ├─▶ PDF (自前の PDF の書き手 + fontkit)
         └─▶ SVG ・ PNG
 ```
 
 1. HTML+CSS は自前の CSS カスケード (ブラウザー不要) で、XSL-FO は属性の読み込みで、どちらも **論理ツリー** にします。論理ツリーは、JSON で保存できます (画面)。
 2. XSL-FO の **Area Model** に従って、すべてのボックスを pt 単位で計算し、**物理ツリー (Area Tree)** を組み上げます。
-3. Area Tree を、Canvas と **PDF (pdf-lib + fontkit)** に描画します (SVG・PNG も同じ Area Tree から作ります)。
+3. Area Tree を、Canvas と **PDF (自前の PDF の書き手 + fontkit)** に描画します (SVG・PNG も同じ Area Tree から作ります)。
 
 単位と座標の規則は [`docs/library.md`](library.md) の「単位と座標」、Area Tree の JSON は [`docs/area-tree.md`](area-tree.md) にあります。
 
@@ -72,14 +72,15 @@ page-sequence ごとにページマスターを選び、本文のフロー (`Flo
 
 Area Tree をたどって描画する順を決めるのは `src/paint.ts` の 1 か所だけです。描画する先ごとの違いは、`Painter` インターフェースの実装 (Canvas・SVG・PNG・PDF) に閉じています。
 `renderPage` (Canvas) は非同期で、描画の前にそのページの画像をデコードして `ImageCache` に入れ、そろってから 1 度に描画します (図 9)。PNG は Canvas を使わずに自前でラスタライズするので、Node でも作れます。文書の中の SVG の画像は、どの書き出しでも `src/svg.ts` で図形にしてから描画します。
-PDF だけが使うモジュールには、フォントの埋め込み (`src/pdfFont.ts`。Type 0 のフォント・部分フォント・ToUnicode を直に書く。pdf-lib のフォントの埋め込みは使わない)、PNG・JPEG の画像の埋め込み (`src/imageEmbed.ts`。pdf-lib の画像の埋め込みは使わない) と、暗号化 (`src/pdfEncrypt.ts`。`PdfOptions.encrypt`) もあります。
+PDF だけが使うモジュールには、フォントの埋め込み (`src/pdfFont.ts`。Type 0 のフォント・部分フォント・ToUnicode を直に書く。pdf-lib のフォントの埋め込みは使わない)、PNG・JPEG の画像の埋め込み (`src/imageEmbed.ts`。pdf-lib の画像の埋め込みは使わない)、フォームの欄 (`src/pdfForm.ts`。AcroForm・欄の辞書・見た目のストリームと、Helvetica・ZapfDingbats の字の幅の表を直に書く。pdf-lib のフォームは使わない) と、暗号化 (`src/pdfEncrypt.ts`。`PdfOptions.encrypt`) もあります。
+PDF のオブジェクトの形と描画の命令 (`src/pdfObjects.ts`・`src/pdfOperators.ts`)・文書とページ (`src/pdfDocument.ts`)・書き手 (`src/pdfWriter.ts`・`src/pdfFileParts.ts`) も自前で、書き出す PDF は pdf-lib を使いません。pdf-lib は、PDF を読む所 (PDF の画像を貼るとき (`src/pdfImage.ts`・`src/pdfStreamGuard.ts`) と、PDF/X・PDF/A の確かめ (`src/pdfxVerify.ts`・`src/pdfaVerify.ts`)) だけに使い、読んだオブジェクトは `src/pdfImport.ts` が自前の型に写します。
 
 ### 7. PDF の 3 つの作り方
 
 ![PDF の 3 つの作り方と、持つもの](images/architecture/07-pdf-modes.svg)
 
 `typeset` の結果の `toPdf` は、文書全体の Area Tree を持ったまま PDF を書きます。PDF だけが要るとき (`typesetToPdf`・`typesetToPdfStream`) は、組みながら、確定したページから 1 ページずつ Area を作って描画し、描画したページの組版の途中の木を手放します。文書全体の Area Tree は持ちません。`typesetToPdfStream` は、書き終えた部分からストリームで書き出し先へ書き出します。
-画像は組む前に用意し、そのページを描画する直前に埋め込みます。組む前に用意できない画像や、カラーフォントの字形の画像のあるページからは、組み終えてから 1 ページずつ描画します。PDF/X・PDF/A と OS のフォントを使う文書は、組み終えてから描画します。
+画像は組む前に用意し、そのページを描画する直前に埋め込みます。前向きのページ番号の参照のある文書は、再組版の 2 回目からの回で、引いた値と参照先が決まったページまでを描画します。組む前に用意できない画像 (置く大きさで中身が変わるもの) や、カラーフォントの字形の画像のあるページからは、組み終えてから 1 ページずつ描画します。PDF/X・PDF/A と OS のフォントを使う文書は、組み終えてから描画します。
 `lowMemory` を付けると `layoutLowMemory()` で組み、再組版の回で前の回のページを再利用せず、組み終えた page-sequence の途中の木を手放します (組版の計算量は増えます)。
 
 ### 8. フォント
@@ -129,7 +130,7 @@ PDF だけが使うモジュールには、フォントの埋め込み (`src/pdf
 | `src/layoutEngine.ts` | ブロック/ページネーション/表/絶対配置、論理→物理 (Area Tree) 変換 |
 | `src/footnotes.ts`, `src/tableBorders.ts`, `src/lineBreak.ts`, `src/bidi.ts`, `src/hyphenation.ts`, `src/counterStyle.ts` | 脚注、表の罫線の結合、改行の機会 (UAX #14)、双方向 (UAX #9)、ハイフネーション、CSS の counter-style |
 | `src/paint.ts` | Area Tree 走査 + トンボ幾何 (Canvas / PDF 共通) |
-| `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfFont.ts`, `src/pdfLibPatches.ts`, `src/matrix.ts` | Canvas / PDF レンダラー、PDF へのフォントの埋め込み、pdf-lib の内部の差し替え (1 か所に集約)、行列と Seg |
+| `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfFont.ts`, `src/pdfForm.ts`, `src/pdfObjects.ts`, `src/pdfDocument.ts`, `src/pdfOperators.ts`, `src/pdfWriter.ts`, `src/matrix.ts` | Canvas / PDF レンダラー、PDF へのフォントの埋め込み、PDF のフォームの欄、PDF のオブジェクトの形・文書とページ・描画の命令・書き手、行列と Seg |
 | `src/sampleData.ts`, `src/main.ts`, `index.html` | 究極のサンプルとプレビュー UI |
 | `src/htmlImport.ts`, `src/htmlPaged.ts`, `src/htmlPrepare.ts`, `src/htmlFrame.ts` | HTML+CSS の読み込み (計算値 → 論理ツリー、ページの組版の CSS、CSS の集め方、画面での読み込み (既定は自前のカスケード、比較用にブラウザーの iframe)) |
 | `src/cssCascade.ts`, `src/cssSelector.ts`, `src/cssText.ts` | ブラウザーを使わない CSS の解釈 (カスケード・計算値・セレクター)、CSS の字句の補助 (区切り・長さ・色) |

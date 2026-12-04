@@ -38,6 +38,8 @@ export function checkPdfOutput(o: unknown, path = 'output'): asserts o is PdfOut
 export class PdfOutputPort {
   /** 書き出し先に渡したバイト数 (渡し終えた分) */
   bytes = 0;
+  /** write で受けたが、書き出し先がまだ受け終えていないバイト数 (書き出し先が待たせている量。背圧の見張りに使う) */
+  queued = 0;
   private readonly fn: (chunk: Uint8Array) => void | Promise<void>;
   private writer?: WritableStreamDefaultWriter<Uint8Array>;
   /** まだ渡し終えていない塊の終わり (渡す順に繋ぐ) */
@@ -67,6 +69,7 @@ export class PdfOutputPort {
     this.check();
     if (this.done) throw new Error('Kumiori: PdfOutputPort.write after close');
     if (!chunk.length) return;
+    this.queued += chunk.length;
     if (this.inflight) {
       this.inflight = this.inflight.then(() => (this.failed ? undefined : this.call(chunk)));
       this.track();
@@ -86,10 +89,22 @@ export class PdfOutputPort {
       r = this.fn(chunk);
     } catch (e) {
       this.failed ??= { cause: e };
+      this.queued -= chunk.length;
       throw e;
     }
-    if (r && typeof (r as Promise<void>).then === 'function') return Promise.resolve(r).then(() => void (this.bytes += chunk.length));
+    if (r && typeof (r as Promise<void>).then === 'function')
+      return Promise.resolve(r).then(
+        () => {
+          this.bytes += chunk.length;
+          this.queued -= chunk.length;
+        },
+        (e: unknown) => {
+          this.queued -= chunk.length;
+          throw e;
+        },
+      );
     this.bytes += chunk.length;
+    this.queued -= chunk.length;
     return undefined;
   }
 

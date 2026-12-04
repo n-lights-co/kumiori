@@ -244,9 +244,9 @@ const FIGURES = [
     },
   },
   {
-    id: '06-render', W: 960, H: 380,
+    id: '06-render', W: 960, H: 405,
     title: ['描画: 1 つの走査、4 つの書き出し', 'Rendering: one traversal, four outputs'],
-    refs: ['paint.ts', 'paintSheet', 'paintArea', 'Painter', 'canvasRenderer.ts', 'svgRenderer.ts', 'pageRaster.ts', 'pdfRenderer.ts', 'renderPage', 'renderPageToSvg', 'renderPageToPng', 'toPdf', 'ImageCache', 'colorGlyphPdf.ts', 'pdfFont.ts', 'imageEmbed.ts', 'pdfImageEmbed.ts', 'pdfEncrypt.ts', 'pdfTags.ts', 'pdfStandard.ts', 'pdfFlatten.ts', 'pdfPageLabels.ts'],
+    refs: ['paint.ts', 'paintSheet', 'paintArea', 'Painter', 'canvasRenderer.ts', 'svgRenderer.ts', 'pageRaster.ts', 'pdfRenderer.ts', 'pdfWriter.ts', 'renderPage', 'renderPageToSvg', 'renderPageToPng', 'toPdf', 'ImageCache', 'colorGlyphPdf.ts', 'pdfFont.ts', 'pdfForm.ts', 'imageEmbed.ts', 'pdfImageEmbed.ts', 'pdfEncrypt.ts', 'pdfTags.ts', 'pdfStandard.ts', 'pdfFlatten.ts', 'pdfPageLabels.ts'],
     body: (T) => [
       box(20, 150, 130, 60, ['Area Tree', 'AreaTree'], 'k'),
       box(180, 120, 190, 120, [T('走査と描画の順', 'Traverse, paint order'), 'paintSheet・paintArea', T('背景・罫線・中身・トンボ', 'backgrounds, borders, marks')], 'h'),
@@ -257,13 +257,14 @@ const FIGURES = [
       box(470, 30, 210, 64, [T('Canvas (画面)', 'Canvas (screen)'), 'canvasRenderer・ImageCache', T('renderPage (非同期)', 'renderPage (async)')]),
       box(470, 110, 210, 64, ['SVG', 'svgRenderer', 'renderPageToSvg']),
       box(470, 190, 210, 64, [T('PNG (自前でラスタライズ)', 'PNG (own rasterizer)'), 'pageRaster', 'renderPageToPng']),
-      box(470, 270, 210, 64, ['PDF', 'pdfRenderer (pdf-lib)', 'toPdf・typesetToPdf'], 'k'),
+      box(470, 270, 210, 64, ['PDF', 'pdfRenderer・pdfWriter', 'toPdf・typesetToPdf'], 'k'),
       arrow([[434, 62], [468, 62]]), arrow([[434, 142], [468, 142]]), arrow([[434, 222], [468, 222]]), arrow([[434, 302], [468, 302]]),
-      group(710, 110, 240, 256, T('PDF だけのモジュール', 'PDF only')),
+      group(710, 110, 240, 281, T('PDF だけのモジュール', 'PDF only')),
       ...[
         T('フォントの埋め込み (pdfFont)', 'Font embedding (pdfFont)'), T('カラーフォント (colorGlyphPdf)', 'Color fonts (colorGlyphPdf)'), T('画像の埋め込み (imageEmbed)', 'Images (imageEmbed)'),
         T('PDF の図 (pdfImageEmbed)', 'PDF figures (pdfImageEmbed)'), T('タグ付き PDF (pdfTags)', 'Tagged PDF (pdfTags)'), 'PDF/X・PDF/A (pdfStandard)',
         T('暗号化 (pdfEncrypt)', 'Encryption (pdfEncrypt)'), T('透明のフラット化 (pdfFlatten)', 'Flattening (pdfFlatten)'), T('ページラベル (pdfPageLabels)', 'Page labels (pdfPageLabels)'),
+        T('フォームの欄 (pdfForm)', 'Form fields (pdfForm)'),
       ].map((t, i) => label(726, 152 + i * 25, t, 'start', 'li')),
       arrow([[680, 302], [708, 302]]),
     ].join(''),

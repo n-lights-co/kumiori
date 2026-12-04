@@ -1,14 +1,16 @@
 /**
  * pdfWriter — PDF の書き出しの層 (オブジェクトを番号の順に並べ、相互参照を書く所)。
  *
- * pdf-lib の PDFDocument.save (1.17.1) と同じ前の手順を踏み、同じ書き方 (PDFStreamWriter・PDFWriter の写し) で書くので、
- * 同じ文書からは save と 1 バイトも違わない PDF になる (test/pdfWriter.test.ts が save の結果とバイトで比べる)。
+ * 書き出す文書 (pdfDocument.ts の PDFDocument。オブジェクトは pdfObjects.ts の自前の型) を、前に使っていた pdf-lib の PDFDocument.save (1.17.1) と
+ * 同じ前の手順を踏み、同じ書き方 (PDFStreamWriter・PDFWriter の写し) で書くので、前と 1 バイトも違わない PDF になる
+ * (test/pdfWriter.test.ts が、同じ文書を pdf-lib のオブジェクトに写して pdf-lib の書き手で書いたものとバイトで比べる)。
  * 書き方は pdf-lib (MIT。ライセンスの本文は THIRD_PARTY_NOTICES.md の 1 節、派生元の説明は 3.5 節) の書き手を写したもの。
  * 派生元の著作権の表示: pdf-lib — Copyright (c) 2019 Andrew Dillon (MIT License)
- * オブジェクトの中身のバイト列は、いままでどおりオブジェクト自身 (pdf-lib の sizeInBytes・copyBytesInto) が作る。
- * save と違うのは次のこと (どれもバイト列には関わらない):
+ * オブジェクトの中身のバイト列は、オブジェクト自身 (pdfObjects.ts の sizeInBytes・copyBytesInto) が作る。ファイルの構造の部品 (見出し・相互参照・
+ * オブジェクトのストリーム・trailer) は pdfFileParts.ts。
+ * pdf-lib の save と違うのは次のこと (どれもバイト列には関わらない):
  *  - 見出しの版を選べる (version)。前は 1.7 で書いてから、先頭の 8 バイトを同じ長さの版で書き換えていた
- *  - 圧縮する流れ (PDFFlateStream) を、渡した関数で圧縮する (deflate)。前は pdfLibPatches.ts の useDeflate で差し替えていた
+ *  - 圧縮する流れ (PDFFlateStream) を、渡した関数で圧縮する (deflate)。前は pdf-lib の中の圧縮の覚えを差し替えていた
  *  - 50 個ごとに間をあける所 (pdf-lib の waitForTick。setTimeout(0)) を、Kumiori の止める合図の間 (callContext.ts の pause) にする
  *  - 書き終えた流れを、保存の前に先に書いて文書から除ける (PdfWriter の release・releaseAll。PDF をページごとに流して書くための口)
  *  - 書き出し先 (PdfOutputPort) を渡せば、先に書いたバイト列を 64KB ずつ書き出し先へ流し、finish で残りを流す (PDF の全体を 1 つの配列に持たない)。
@@ -25,10 +27,12 @@
  * 暗号化する (ISO 32000-2 §7.6.2・§7.5.7)。読めなかったオブジェクト (PDFInvalidObject) は中身を読めないので、暗号化しないときはそのまま書き、
  * 暗号化するときは null にする (文字列とストリームを暗号化できず、平文のまま書くと、読む側が復号して壊すため。onInvalidObjectDropped で知らせる)
  */
-import { PDFCrossRefSection, PDFCrossRefStream, PDFDocument, PDFFlateStream, PDFHeader, PDFInvalidObject, PDFName, PDFNull, PDFNumber, PDFObjectStream, PDFRef, PDFStream, PDFTrailer, PDFTrailerDict, Cache } from 'pdf-lib';
-import type { PDFContext, PDFDict, PDFObject } from 'pdf-lib';
+import { PDFFlateStream, PDFInvalidObject, PDFName, PDFNull, PDFNumber, PDFRef, PDFStream, type Deflate, type PDFContext, type PDFDict, type PDFObject } from './pdfObjects';
+import type { PDFDocument } from './pdfDocument';
+import { PDFCrossRefSection, PDFCrossRefStream, PDFHeader, PDFObjectStream, PDFTrailer, PDFTrailerDict } from './pdfFileParts';
 import { KumioriError } from './errors';
 import { flushPdf } from './pdfFont';
+import { PdfForm } from './pdfForm';
 import { msg } from './messages';
 import { pacing, pause, rejoin, thisCall } from './callContext';
 import type { PdfOutputPort } from './pdfOutput';
@@ -42,7 +46,7 @@ export interface PdfWriteOptions {
   version?: string;
   /**
    * 圧縮する流れ (PDFFlateStream。ページの中身・書体のファイルなど) を、この関数で圧縮する。書体と画像を埋め込んだ (flush の) 後で、
-   * ページを足す・フォームの欄の見た目を作り直す前に当てる (前の useDeflate と同じ所)。オブジェクトの流れと相互参照の流れには当てない (pdf-lib の pako のまま)
+   * ページを足す・フォームの欄の見た目を作り直す前に当てる (前の useDeflate と同じ所)。オブジェクトの流れと相互参照の流れには当てない (文脈の圧縮 (pdfDeflate.ts) のまま)
    */
   deflate?: (data: Uint8Array) => Uint8Array;
   /** ページが無ければ 1 枚足す (pdf-lib の save と同じ。既定 true) */
@@ -78,8 +82,8 @@ interface Written {
   offset: number;
 }
 
-/** pdf-lib の中の欄が見つからないときの誤り */
-const internalsChanged = (what: string) => new KumioriError('internal/patch-mismatch', msg(`pdf-lib の ${what} が見つかりません (pdf-lib のバージョンが変わり、pdfWriter.ts のライターが合いません)`, `pdf-lib ${what} not found (the pdf-lib version has changed and the writer in pdfWriter.ts no longer fits)`));
+/** 数えた大きさと書いた大きさが違うときの誤り (オブジェクトの書き方の誤り。相互参照の位置が狂う) */
+const sizeMismatch = (what: string) => new KumioriError('internal/patch-mismatch', msg(`PDF の書き手: ${what} が合いません`, `PDF writer: ${what} do not match`));
 
 /** pdf-lib の書き手の、間をあける数 (save の objectsPerTick の既定) と、1 つのオブジェクトの流れにまとめる数 (PDFStreamWriter の objectsPerStream の既定) */
 const OBJECTS_PER_TICK = 50;
@@ -105,26 +109,16 @@ function putIndirect([ref, obj]: Indirect, buf: Uint8Array, at: number): number 
   return at - start;
 }
 
-/** 見出しの版 ('1.7' など) を、pdf-lib の見出しにする */
+/** 見出しの版 ('1.7' など) の見出し */
 function headerOf(version = '1.7'): PDFHeader {
   const m = /^(\d)\.(\d)$/.exec(version);
   if (!m) throw new Error(`Kumiori: bad PDF version ${version}`);
   return PDFHeader.forVersion(Number(m[1]), Number(m[2]));
 }
 
-/** 圧縮する流れ (PDFFlateStream の encode) を、deflate で圧縮するようにする (前の pdfLibPatches.ts の useDeflate と同じ差し替え) */
-function deflateWith(obj: PDFObject, deflate: (data: Uint8Array) => Uint8Array): void {
-  if (!(obj instanceof PDFFlateStream)) return;
-  const s = obj as unknown as { encode?: unknown; contentsCache?: unknown; getUnencodedContents(): Uint8Array };
-  if (typeof s.encode !== 'boolean' || !(s.contentsCache instanceof Cache)) throw internalsChanged('PDFFlateStream.encode・contentsCache');
-  if (s.encode) s.contentsCache = Cache.populatedBy(() => deflate(s.getUnencodedContents()));
-}
-
-/** 保存の前の手順で作り直すフォームの欄 (pdf-lib の save が、getForm で作ったフォームがあれば updateFieldAppearances を呼ぶのと同じ) */
-function formOf(pdf: PDFDocument): { updateFieldAppearances(): void } | undefined {
-  const cache = (pdf as unknown as { formCache?: unknown }).formCache;
-  if (!(cache instanceof Cache)) throw internalsChanged('PDFDocument.formCache');
-  return cache.getValue() as { updateFieldAppearances(): void } | undefined;
+/** 圧縮する流れ (PDFFlateStream の encode) を、deflate で圧縮するようにする (前の pdfLibPatches.ts の useDeflate と同じ所に当てる) */
+function deflateWith(obj: PDFObject, deflate: Deflate): void {
+  if (obj instanceof PDFFlateStream) obj.useDeflate(deflate);
 }
 
 /** 書き手の 1 回分の時間の区切り (pdf-lib の shouldWaitForTick と同じ数え方で、50 個ごとに pause を呼ぶ) */
@@ -244,6 +238,11 @@ export class PdfWriter {
     this.advance();
   }
 
+  /** 書き出し先がまだ受け終えていないバイト数 (書き出し先に渡して待っている量と、まだ渡していない先のバイト列)。流して書かないときは 0 */
+  get queuedBytes(): number {
+    return this.stream ? this.stream.output.queued + this.pendingBytes : 0;
+  }
+
   /**
    * たまった先のバイト列を、書き出し先へ渡す (ページの終わりに呼ぶ)。書き出し先が待たせるなら、渡し終えるまでの Promise
    * (待たせないなら undefined)。書き出し先の誤りは投げる
@@ -323,8 +322,8 @@ export class PdfWriter {
     const sealed = this.seal(o);
     const buf = new Uint8Array(indirectSize(sealed));
     const n = putIndirect(sealed, buf, 0);
-    // 数えた大きさと書いた大きさが違えば、pdf-lib の部品の書き方が変わっている (相互参照の位置が狂う)
-    if (n !== buf.length) throw internalsChanged(`sizeInBytes と copyBytesInto (${o[0].tag}: ${n} / ${buf.length} バイト)`);
+    // 数えた大きさと書いた大きさが違えば、オブジェクトの書き方に誤りがある (相互参照の位置が狂う)
+    if (n !== buf.length) throw sizeMismatch(`数えた大きさと書いた大きさ (${o[0].tag}: ${n} / ${buf.length} バイト)`);
     this.written.set(o[0].objectNumber, { ref: o[0], offset: this.offset });
     this.ranges.set(o[0].objectNumber, [this.offset, this.offset + buf.length]);
     this.released.delete(o[0].objectNumber);
@@ -380,7 +379,7 @@ export class PdfWriter {
       for (const [, obj] of this.context.enumerateIndirectObjects()) deflateWith(obj, this.opts.deflate);
     }
     if ((this.opts.addDefaultPage ?? true) && pdf.getPageCount() === 0) pdf.addPage();
-    formOf(pdf)?.updateFieldAppearances();
+    PdfForm.get(pdf)?.updateFieldAppearances();
     rejoin(thisCall(), await flushPdf(pdf));
   }
 
@@ -522,8 +521,8 @@ export class PdfWriter {
       buf[at++] = 0x0a;
     }
     at += trailer.copyBytesInto(buf, at);
-    // 数えた大きさと書いた大きさが違えば、pdf-lib の部品の書き方が変わっている
-    if (at + tailStart !== size) throw internalsChanged(`sizeInBytes と copyBytesInto (${at + tailStart} / ${size} バイト)`);
+    // 数えた大きさと書いた大きさが違えば、オブジェクトの書き方に誤りがある
+    if (at + tailStart !== size) throw sizeMismatch(`数えた大きさと書いた大きさ (${at + tailStart} / ${size} バイト)`);
     if (!this.stream) return buf;
     // 流して書く: 先の塊を渡し、最後の塊の文書の ID を決めて、64KB ずつ渡す
     this.emit();
@@ -557,7 +556,7 @@ function watchReleased(ctx: PDFContext, ref: PDFRef): void {
   map.kumioriGone.add(ref);
 }
 
-/** 試験だけで使う: writePdf の代わりに書く関数 (pdf-lib の save で書き、自前の書き手と比べるため) */
+/** 試験だけで使う: writePdf の代わりに書く関数 (pdf-lib の書き手で書き、自前の書き手と比べるため) */
 let writeOverride: ((pdf: PDFDocument, opts: PdfWriteOptions) => Promise<Uint8Array>) | undefined;
 /** 試験だけで使う: writePdf の代わりに書く関数を置く (undefined で戻す) */
 export function __setPdfWriterForTest(f: typeof writeOverride): void {
@@ -577,7 +576,7 @@ export async function writePdf(pdf: PDFDocument, opts: PdfWriteOptions = {}): Pr
 const xmpRanges = new WeakMap<Uint8Array, readonly [number, number] | null>();
 /**
  * writePdf が書いた PDF の、XMP の流れの範囲 (文書の ID の印を探す所)。null は XMP が無いこと。
- * writePdf が書いたものでなければ (試験で pdf-lib の save に替えたとき) undefined
+ * writePdf が書いたものでなければ (試験で pdf-lib の書き手に替えたとき) undefined
  */
 export function writtenXmpRange(bytes: Uint8Array): readonly [number, number] | null | undefined {
   return xmpRanges.get(bytes);

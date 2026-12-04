@@ -859,7 +859,7 @@ async function convert(input: string, output: string, args: Args, text: string) 
     fetchTimeoutMs: FETCH_TIMEOUT_MS,
     drawio: drawioOptions(args),
     ...(args.plugins.length ? { plugins: await loadPlugins(args) } : {}),
-    // PDF の圧縮は Node の zlib (ネイティブ) で行う (pdf-lib の pako より速い)
+    // PDF の圧縮は Node の zlib (ネイティブ) で行う (既定の pako より速い)
     deflate: (b) => deflateSync(b),
     // 組版が実際に引いた画像を知る内部の仕組み (resourceUse.ts)
     [RESOURCE_USE]: use,

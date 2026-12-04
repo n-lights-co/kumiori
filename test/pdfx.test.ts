@@ -9,6 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFString, decodePDFRawStream } from 'pdf-lib';
+import { PDFDocument as OutDocument } from '../src/pdfDocument';
+import { writePdf } from '../src/pdfWriter';
 import { DOMParser } from '@xmldom/xmldom';
 import { parseArgs } from '../src/cli';
 import { markPdfStandard, pdfStandardOf } from '../src/pdfStandard';
@@ -397,7 +399,7 @@ describe('PDF/X-4 の XMP に、XML 1.0 で使えない字を書かない', () =
 
   // 対になっていないサロゲートは、pdf-lib が Info に書くときに U+FFFD にする (XML で使える字なので、そのまま XMP にも書く)
   it('作者・主題・キーワードも、使えない字を除いて、Info と XMP を同じ値にする。タブ・改行・復帰は残す', async () => {
-    const pdf = await PDFDocument.create({ updateMetadata: false });
+    const pdf = OutDocument.create({ updateMetadata: false });
     pdf.addPage();
     pdf.setTitle('\u0001');
     pdf.setAuthor('作者\u0000名\ud800');
@@ -406,7 +408,7 @@ describe('PDF/X-4 の XMP に、XML 1.0 で使えない字を書かない', () =
     pdf.setProducer('p');
     pdf.setCreator('c');
     markPdfStandard(pdf, pdfStandardOf({ version: 'X-4' })!, { version: 'X-4', profile: CMYK_PROFILE }, undefined, false, new Date(0));
-    const out = await PDFDocument.load(await pdf.save({ useObjectStreams: false }), { updateMetadata: false });
+    const out = await PDFDocument.load(await writePdf(pdf, { objectStreams: false }), { updateMetadata: false });
     const x = readXmp(xmpOf(out));
     expect(x).toEqual({ title: 'Untitled', author: '作者名\ufffd', subject: '主題\t1\r\n2\ufffd', keywords: 'kw 😀' });
     for (const [key, v] of [['Title', x.title], ['Author', x.author], ['Subject', x.subject], ['Keywords', x.keywords]] as const) expect(infoTextOf(out, key), key).toBe(v);

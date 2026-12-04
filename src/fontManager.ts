@@ -1,7 +1,7 @@
 /**
  * fontManager — TTF/OTF を 1 回だけ fetch し、
  *   ・Canvas 用: FontFace として document.fonts に登録
- *   ・PDF 用  : 生の ArrayBuffer (pdf-lib + fontkit で埋め込み)
+ *   ・PDF 用  : 生の ArrayBuffer (pdfFont.ts で埋め込み)
  *   ・組版用  : fontkit でパースしたメトリクス (em 内ベースライン位置・字形の有無)
  * を同一バイト列から作る。Canvas と PDF が「同じフォントファイル」を見るため、
  * 文字幅の食い違いが原理的に発生しない。

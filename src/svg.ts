@@ -15,7 +15,7 @@
  *
  * 変換は座標に焼き込む (transform を適用済みの 点列) ので、描画側は cm のネストを持たなくてよい。
  */
-import { nestLimit, cssNestLimit, limits } from './limits';
+import { nestLimit, cssNestLimit, limits, NESTING_DEPTHS } from './limits';
 import { fromBase64 } from './base64';
 import { parseColor } from './color';
 import { createSelectorMemo, matches, parentDecides, parseSelectorList, type Selector, type SelectorMemo } from './cssSelector';
@@ -131,7 +131,31 @@ export interface SvgShape {
    * (ビューアの字の描き方 (ヒンティング) が本文と同じになり、文字として選べる)。
    * matrix は字の座標 (基線の上の原点、x 右向き、y 下向き、単位はユーザー単位) → SVG のルートの座標。size は字の大きさ
    */
-  text?: { chars: TextChars; size: number; matrix: [number, number, number, number, number, number] };
+  text?: {
+    chars: TextChars;
+    size: number;
+    matrix: [number, number, number, number, number, number];
+    /**
+     * 輪郭を後で作る字 (塗りだけの単色の字で、呼ぶ側の書体 (TextOutliner) が輪郭を後で作れるもの)。このとき segs は空で、輪郭 (SVG のルートの座標) は
+     * これを呼んで作る (shapeSegs)。PDF は字を文字として描くので、多くの字では輪郭を作らない (SVG の text の多い文書で、使わない輪郭の線分に
+     * メモリを使い切っていた)
+     */
+    outline?: () => Seg[];
+  };
+}
+
+/**
+ * 図形の形 (SVG のルートの座標)。輪郭を後で作る字 (SvgShape.text の outline) は、ここで作る (1 度作ったものを覚える)。
+ * 図形の形を読む所 (外接矩形・切り抜き・輪郭で描くときなど) は、sh.segs でなく、これを使う
+ */
+export function shapeSegs(sh: SvgShape): Seg[] {
+  return sh.text?.outline ? sh.text.outline() : sh.segs;
+}
+
+/** 1 度だけ作って覚える (輪郭を後で作る字の outline) */
+function once<T>(make: () => T): () => T {
+  let made: { v: T } | undefined;
+  return () => (made ??= { v: make() }).v;
 }
 
 /**
@@ -194,7 +218,7 @@ export function resolveNonScaling(sh: SvgShape, f: number): SvgShape {
   const a = sh.nonScalingAnchor;
   if (a) {
     const sc = (x: number, y: number) => ({ x: a[0] + (x - a[0]) * f, y: a[1] + (y - a[1]) * f });
-    const segs = sh.segs.map((g) =>
+    const segs = shapeSegs(sh).map((g) =>
       g.op === 'Z' ? g : g.op === 'C' ? { op: 'C' as const, ...sc(g.x, g.y), ...((p1, p2) => ({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }))(sc(g.x1, g.y1), sc(g.x2, g.y2)) } : { op: g.op, ...sc(g.x, g.y) },
     );
     sh = { ...sh, segs, nonScalingAnchor: undefined };
@@ -755,7 +779,8 @@ const ROOT_STYLE: Style = { color: '#000000', fill: '#000000', stroke: null, str
 export type TextChars = Array<{ ch: string; font: string; x: number }>;
 /**
  * 文字の輪郭を作る。style は font-style (italic・oblique。立体なら undefined)。
- * ascent・descent は、字の大きさに対する書体の上の高さ・下の深さ (em の割合。dominant-baseline の基線を求めるのに使う。無ければ見積もる)
+ * ascent・descent は、字の大きさに対する書体の上の高さ・下の深さ (em の割合。dominant-baseline の基線を求めるのに使う。無ければ見積もる)。
+ * PDF の文字として描ける字 (chars) は、segs を空にして、輪郭を作る関数 (outline) を返してよい (輪郭は、要るときだけ作る)
  */
 export type TextOutliner = (
   text: string,
@@ -765,7 +790,14 @@ export type TextOutliner = (
   style?: 'italic' | 'oblique',
   /** 縦書きの字 (text-orientation)。このときは 1 字ずつ渡し、原点は字の枠の上端の中央、advance は縦の送り */
   vertical?: 'mixed' | 'upright' | 'sideways',
-) => { segs: Seg[]; advance: number; chars?: TextChars; ascent?: number; descent?: number } | null;
+) => { segs: Seg[]; advance: number; chars?: TextChars; outline?: () => Seg[]; ascent?: number; descent?: number } | null;
+
+/**
+ * TextOutliner の返した字の輪郭。outline (輪郭を後で作れる書体が、chars とともに返すもの) があれば、segs は空で、輪郭はそれを呼んで作る
+ */
+function outlineSegs(ol: { segs: Seg[]; outline?: () => Seg[] }): Seg[] {
+  return ol.outline ? ol.outline() : ol.segs;
+}
 
 export interface ParseSvgOptions {
   /** text 要素を輪郭にして描く (無ければ text を含む SVG はラスタライズ) */
@@ -941,7 +973,7 @@ export const MAX_EXPANDED_SEGS = 5_000_000;
  * 図形になる要素の入れ子は、もともと 32 段まで (walk の depth。超えれば「図形にできない」) なので、これより深い SVG は、どのみち描けない。
  * `<g>` を 10 万段重ねた SVG (700KB) は、XML の解析だけで 5〜10 秒かかるので、解析の前に字の上で段を数えて、読まずに「図形にできない」ものとする
  */
-export const SVG_MAX_NEST = 250;
+export const SVG_MAX_NEST = NESTING_DEPTHS.svg;
 
 /**
  * SVG (XML) の文字列の要素の入れ子が limit 段を超えるか。解析せずに、字の上で開始タグ・終了タグを数える (文字列の長さに比例する手間)。
@@ -2811,7 +2843,8 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           }
           if (sh.image) continue;
           // 写しは「効果で増える分」に数える (filter の付いた g を 8 段重ねると、1 つの図形が 6 の 8 乗 = 168 万個になる)
-          charge(sh.segs.length + 1);
+          const own = shapeSegs(sh);
+          charge(own.length + 1);
           const filled = sh.fill !== undefined || !!sh.fillPaint || !!sh.fillPattern;
           const fillColor = color ?? sh.fill;
           // 色を変えない写しは、模様・グラデーションの塗りと線を、ずらして持たせる (持たせないと、模様は代わりの灰色、グラデーションは
@@ -2823,7 +2856,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           const strokeColor = color ?? sh.stroke ?? (sh.stroke === undefined && fillPattern ? undefined : sh.fill);
           const width = (sh.stroke !== undefined ? sh.strokeWidth : 0) + 2 * grow;
           out.push({
-            segs: sh.segs.map((g) => (g.op === 'Z' ? g : g.op === 'C' ? { ...g, x1: g.x1 + ox, y1: g.y1 + oy, x2: g.x2 + ox, y2: g.y2 + oy, x: g.x + ox, y: g.y + oy } : { ...g, x: g.x + ox, y: g.y + oy })),
+            segs: own.map((g) => (g.op === 'Z' ? g : g.op === 'C' ? { ...g, x1: g.x1 + ox, y1: g.y1 + oy, x2: g.x2 + ox, y2: g.y2 + oy, x: g.x + ox, y: g.y + oy } : { ...g, x: g.x + ox, y: g.y + oy })),
             ...(filled && fillColor ? { fill: fillColor } : {}),
             ...(filled && fillPaint ? { fillPaint } : {}),
             ...(filled && fillPattern ? { fillPattern } : {}),
@@ -3095,7 +3128,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         let sx = 0;
         let sy = 0;
         const tp = (x: number, y: number): [number, number] => [inv[0] * x + inv[2] * y + inv[4], inv[1] * x + inv[3] * y + inv[5]];
-        for (const g of sh.segs) {
+        for (const g of shapeSegs(sh)) {
           if (g.op === 'Z') {
             cx = sx;
             cy = sy;
@@ -3646,12 +3679,19 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     };
 
     /** 図形 (ローカル座標の形) を、塗り・線の指定とともに shapes へ足す */
-    const pushShape = (name: string, segs: Seg[], s: Style, mm: M, o: number, cl: SvgClip[], evenOdd = s.evenOdd, text?: { chars?: TextChars; size: number; t: M }) => {
+    /**
+     * 図形を足す。segs は要素の座標の形。関数なら、輪郭を後で作る字の形 (呼ぶ側の書体が輪郭を後で作れるとき)で、PDF の文字として描ける字
+     * (塗りだけの単色で、線・模様・グラデーション・拡大しない大きさの無いもの) は、輪郭を作らずに足す (SvgShape.text の outline)
+     */
+    const pushShape = (name: string, segsIn: Seg[] | (() => Seg[]), s: Style, mm: M, o: number, cl: SvgClip[], evenOdd = s.evenOdd, text?: { chars?: TextChars; size: number; t: M }) => {
       if (s.hidden) return;
+      let made: Seg[] | undefined = typeof segsIn === 'function' ? undefined : segsIn;
+      const later = typeof segsIn === 'function' ? segsIn : undefined;
+      const segsNow = () => (made ??= later!());
       // 字の paint-order (SVG 2 §13.8): 線を塗りより先にするなら、字ごとに、線と塗りを別の図形にして描く
       if (name === 'text' && s.paintOrder && s.fill && s.stroke && s.paintOrder.indexOf('stroke') < s.paintOrder.indexOf('fill')) {
-        pushShape(name, segs, { ...s, fill: null, paintOrder: undefined }, mm, o, cl, evenOdd, text);
-        pushShape(name, segs, { ...s, stroke: null, paintOrder: undefined }, mm, o, cl, evenOdd, text);
+        pushShape(name, segsIn, { ...s, fill: null, paintOrder: undefined }, mm, o, cl, evenOdd, text);
+        pushShape(name, segsIn, { ...s, stroke: null, paintOrder: undefined }, mm, o, cl, evenOdd, text);
         return;
       }
       const det = Math.abs(mm[0] * mm[3] - mm[1] * mm[2]);
@@ -3664,10 +3704,10 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         const ff = s.fillFrame?.();
         if (typeof s.fill === 'string') fill = s.fill;
         else if (nm(byId.get(s.fill.ref) ?? root) === 'pattern') {
-          const pt = patternOf(s.fill.ref, ff?.segs ?? segs, ff?.m ?? mm);
+          const pt = patternOf(s.fill.ref, ff ? ff.segs : segsNow(), ff?.m ?? mm);
           if (pt) fillPattern = pt;
         } else {
-          const gr = gradientOf(s.fill.ref, ff?.segs ?? segs, ff?.m ?? mm);
+          const gr = gradientOf(s.fill.ref, ff ? ff.segs : segsNow(), ff?.m ?? mm);
           if (typeof gr === 'string') fill = gr;
           else if (gr) fillPaint = gr;
         }
@@ -3678,7 +3718,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         if (typeof s.stroke === 'string') stroke = s.stroke;
         else {
           const sf = s.strokeFrame?.();
-          const gr = gradientOf(s.stroke.ref, sf?.segs ?? segs, sf?.m ?? mm);
+          const gr = gradientOf(s.stroke.ref, sf ? sf.segs : segsNow(), sf?.m ?? mm);
           if (typeof gr === 'string') stroke = gr;
           else if (gr) strokePaint = gr;
         }
@@ -3686,9 +3726,11 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       // non-scaling-size: 要素の原点だけを変換で写し、形は元の大きさのまま、その点の周りに置く
       const anchor: [number, number] | undefined = s.nonScalingSize ? [mm[4], mm[5]] : undefined;
       // use で置き直した text の字の輪郭 (textAgain の説明)
-      if (textAgain) charge(segs.length + 1);
+      if (textAgain) charge(segsNow().length + 1);
+      // 輪郭を後で作る字: PDF の文字として描けるもの (塗りだけの単色。svgTextOps の条件) だけ。ほかは、いま作る
+      const defer = !made && name === 'text' && !!text?.chars?.length && !anchor && fill !== undefined && !fillPaint && !fillPattern && stroke === undefined && !strokePaint;
       target.push({
-        segs: anchor ? transformSegs(segs, [1, 0, 0, 1, anchor[0], anchor[1]]) : transformSegs(segs, mm),
+        segs: defer ? [] : anchor ? transformSegs(segsNow(), [1, 0, 0, 1, anchor[0], anchor[1]]) : transformSegs(segsNow(), mm),
         ...(anchor ? { nonScalingAnchor: anchor } : {}),
         fill: fill ?? (fillPaint ? fillPaint.stops[fillPaint.stops.length - 1].color : fillPattern ? '#808080' : undefined),
         ...(fillPaint ? { fillPaint } : {}),
@@ -3707,7 +3749,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         ...(s.miterLimit !== undefined ? { miterLimit: s.miterLimit } : {}),
         fillOpacity: o * s.fillOpacity * (s.fillAlpha ?? 1),
         strokeOpacity: o * s.strokeOpacity * (s.strokeAlpha ?? 1),
-        ...(text?.chars?.length && !anchor ? { text: { chars: text.chars, size: text.size, matrix: mul(mm, text.t) } } : {}),
+        ...(text?.chars?.length && !anchor ? { text: { chars: text.chars, size: text.size, matrix: mul(mm, text.t), ...(defer ? { outline: once(() => transformSegs(later!(), mm)) } : {}) } } : {}),
         ...(s.link ? { link: s.link } : {}),
       });
     };
@@ -3807,7 +3849,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
               // 字形の無い字は、呼ぶ側の書体で
               const ol = opts.outline(cs[i], family, weight, size, style);
               if (!ol) return null;
-              add(transformSegs(ol.segs, [1, 0, 0, 1, x, 0]));
+              add(transformSegs(outlineSegs(ol), [1, 0, 0, 1, x, 0]));
               x += ol.advance;
               i++;
               continue;
@@ -3948,7 +3990,8 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         const sn = noRotate ? 0 : Math.sin(p.angle);
         // baseline-shift (SVG 1.1 §10.9.2): 字を、パスに垂直な向きにずらす
         const t: M = mul([c, sn, -sn, c, p.x, p.y], [1, 0, 0, 1, -g.ol.advance / 2, g.st.baselineShift ?? 0]);
-        pushShape('text', transformSegs(g.ol.segs, t), g.st, mm, o, cl, false, { chars: g.ol.chars, size: g.st.fontSize, t });
+        const ol = g.ol;
+        pushShape('text', ol.outline ? () => transformSegs(ol.outline!(), t) : transformSegs(ol.segs, t), g.st, mm, o, cl, false, { chars: ol.chars, size: g.st.fontSize, t });
       }
     };
 
@@ -4045,7 +4088,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         for (const ch of r.text) {
           const ol = outline(ch, r.st.fontFamily, r.st.fontWeight, r.st.fontSize, r.st.fontStyle, r.st.vertical ?? 'mixed');
           if (!ol) throw new Unsupported('text outline');
-          chunk.push({ st: r.st, segs: ol.segs, x: px - (r.st.baselineShift ?? 0), y: py, adv: ol.advance, ...(r.rotate ? { rotate: r.rotate } : {}), ...(r.tl ? { tl: r.tl } : {}) });
+          chunk.push({ st: r.st, segs: outlineSegs(ol), x: px - (r.st.baselineShift ?? 0), y: py, adv: ol.advance, ...(r.rotate ? { rotate: r.rotate } : {}), ...(r.tl ? { tl: r.tl } : {}) });
           py += ol.advance + (r.st.letterSpacing ?? 0) + (ch === ' ' ? (r.st.wordSpacing ?? 0) : 0);
         }
       }
@@ -4400,7 +4443,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         const ol = outline(ch, st.fontFamily, st.fontWeight, 1000, st.fontStyle);
         let top = Infinity;
         let bottom = -Infinity;
-        for (const g of ol?.segs ?? []) {
+        for (const g of ol ? outlineSegs(ol) : []) {
           if (g.op === 'Z') continue;
           for (const y of g.op === 'C' ? [g.y1, g.y2, g.y] : [g.y]) {
             top = Math.min(top, y);
@@ -4454,7 +4497,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       // 塊 (x / y の指定で始まる) ごとに置く
       let px = runs[0].x ?? 0;
       let py = runs[0].y ?? 0;
-      let chunk: Array<{ run: Run; segs: Seg[]; at: number; y: number; adv: number; chars?: TextChars; sx?: number }> = [];
+      let chunk: Array<{ run: Run; segs: Seg[]; later?: () => Seg[]; at: number; y: number; adv: number; chars?: TextChars; sx?: number }> = [];
       // textLength・lengthAdjust (SVG 1.1 §10.5): 文字列の長さを textLength にそろえる。spacingAndGlyphs は字ごと横に伸び縮みさせ、
       // spacing は字の間を空ける (詰める)。text-decoration (underline・overline・line-through) は字の色の線を引く
       const textLength = parseFloat(n.getAttribute?.('textLength') ?? '');
@@ -4484,7 +4527,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
             for (const ch of [...c.run.text]) {
               const ol = outline(ch, c.run.st.fontFamily, c.run.st.fontWeight, c.run.st.fontSize, c.run.st.fontStyle);
               if (!ol) continue;
-              glyphs.push({ run: c.run, segs: ol.segs, at, y: c.y, adv: ol.advance, ...(ol.chars ? { chars: ol.chars } : {}) });
+              glyphs.push({ run: c.run, segs: ol.segs, ...(ol.outline ? { later: ol.outline } : {}), at, y: c.y, adv: ol.advance, ...(ol.chars ? { chars: ol.chars } : {}) });
               const gap = (c.run.st.letterSpacing ?? 0) + (ch === ' ' ? (c.run.st.wordSpacing ?? 0) : 0);
               at += ol.advance + gap;
               extra += gap;
@@ -4544,7 +4587,8 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           const [co, si] = [Math.cos(rad), Math.sin(rad)];
           const kx = k * (c.sx ?? 1);
           const t: M = c.run.rotate ? [kx * co, kx * si, -ky * si, ky * co, x0 + (c.at - x0) * k + shift, c.y] : [kx, 0, 0, ky, x0 + (c.at - x0) * k + shift, c.y];
-          pushShape('text', transformSegs(c.segs, t), c.run.st, mm, o, cl, false, { chars: c.chars, size: c.run.st.fontSize, t });
+          const later = c.later;
+          pushShape('text', later ? () => transformSegs(later(), t) : transformSegs(c.segs, t), c.run.st, mm, o, cl, false, { chars: c.chars, size: c.run.st.fontSize, t });
           placed.push({ x: t[4], adv: c.adv * k, y: c.y, fs: c.run.st.fontSize * ky, deco: c.run.st.decorations });
         }
         // 線と点 (字の色。太さは字の大きさの 0.06。位置は基線から下 0.12・上 0.85・0.3 の高さ)
@@ -4611,7 +4655,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         if (textAgain) charge(r.text.length);
         const ol = outline(r.text, r.st.fontFamily, r.st.fontWeight, r.st.fontSize, r.st.fontStyle);
         if (!ol) throw new Unsupported('text outline');
-        chunk.push({ run: r, segs: ol.segs, at: px, y: py + (r.st.baselineShift ?? 0) + baselineOffset(r.st, ol), adv: ol.advance, ...(ol.chars ? { chars: ol.chars } : {}) });
+        chunk.push({ run: r, segs: ol.segs, ...(ol.outline ? { later: ol.outline } : {}), at: px, y: py + (r.st.baselineShift ?? 0) + baselineOffset(r.st, ol), adv: ol.advance, ...(ol.chars ? { chars: ol.chars } : {}) });
         px += ol.advance;
       }
       flush();
@@ -4658,7 +4702,10 @@ export function transformShape(sh: SvgShape, m: Matrix, opacity = 1, clipMemo = 
   if (sh.strokePaint) out.strokePaint = { ...sh.strokePaint, matrix: mul(m, sh.strokePaint.matrix) };
   if (sh.fillPattern) out.fillPattern = { ...sh.fillPattern, matrix: mul(m, sh.fillPattern.matrix) };
   if (sh.group) out.group = { shapes: sh.group.shapes.map((x) => transformShape(x, m, 1, clipMemo)) };
-  if (sh.text) out.text = { ...sh.text, matrix: mul(m, sh.text.matrix) };
+  if (sh.text) {
+    const later = sh.text.outline;
+    out.text = { ...sh.text, matrix: mul(m, sh.text.matrix), ...(later ? { outline: once(() => transformSegs(later(), m)) } : {}) };
+  }
   return out;
 }
 

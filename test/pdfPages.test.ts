@@ -5,8 +5,10 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, fill, popGraphicsState, pushGraphicsState, rectangle, setFillingRgbColor } from 'pdf-lib';
-import { sealPageContents } from '../src/pdfLibPatches';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import { PDFArray as OutArray, PDFName as OutName, PDFNumber, PDFOperator, PDFOperatorNames as Ops, PDFRawStream as OutRawStream } from '../src/pdfObjects';
+import { PDFDocument as OutDocument } from '../src/pdfDocument';
+import { fill, popGraphicsState, pushGraphicsState, rgb, setFillingColor } from '../src/pdfOperators';
 import { writePdf } from '../src/pdfWriter';
 import { encodePngStored } from '../src/pixels';
 import { DEFAULT_FONTS, createTypesetter, typeset, typesetToPdf, walkAreaTree, type FontSpec, type PdfOptions, type TypesetOptions } from '../src/index';
@@ -321,55 +323,50 @@ describe('typesetToPdf (ページごとに書く PDF) は、typeset + toPdf と�
     for (const u of [USAGE_JA, USAGE_EN]) expect(u.split('\n').filter((l) => l.includes('--low-memory')).length).toBeGreaterThanOrEqual(3);
   });
 
-  it('描き終えたページの命令を圧縮したバイト列にしても (sealPageContents)、書き出す PDF は同じ。その後でページに描こうとすると誤り', async () => {
+  const rectangle = (x: number, y: number, w: number, h: number) => PDFOperator.of(Ops.AppendRectangle, [x, y, w, h].map((n) => PDFNumber.of(n)));
+  it('描き終えたページの命令を圧縮したバイト列にしても (PDFPage.seal)、書き出す PDF は同じ。その後でページに描こうとすると誤り', async () => {
     const make = async (seal: boolean, deflate?: (b: Uint8Array) => Uint8Array) => {
-      const pdf = await PDFDocument.create({ updateMetadata: false });
+      const pdf = OutDocument.create({ updateMetadata: false });
       for (let k = 0; k < 3; k++) {
         const page = pdf.addPage([200, 200]);
-        page.pushOperators(pushGraphicsState(), setFillingRgbColor(k / 3, 0, 0), rectangle(10 * k, 10, 50, 50), fill(), popGraphicsState());
-        if (seal) sealPageContents(pdf, page, deflate);
+        page.pushOperators(pushGraphicsState(), setFillingColor(rgb(k / 3, 0, 0)), rectangle(10 * k, 10, 50, 50), fill(), popGraphicsState());
+        if (seal) page.seal(deflate);
       }
       return writePdf(pdf, deflate ? { deflate } : {});
     };
     expect(Buffer.from(await make(true)).equals(Buffer.from(await make(false)))).toBe(true);
     expect(Buffer.from(await make(true, (b) => deflateSync(b))).equals(Buffer.from(await make(false, (b) => deflateSync(b))))).toBe(true);
-    const pdf = await PDFDocument.create();
+    const pdf = OutDocument.create();
     const page = pdf.addPage([100, 100]);
     page.pushOperators(pushGraphicsState(), popGraphicsState());
-    sealPageContents(pdf, page);
-    expect(() => page.pushOperators(pushGraphicsState())).toThrow(/sealPageContents/);
+    page.seal();
+    expect(() => page.pushOperators(pushGraphicsState())).toThrow(/seal/);
   });
 
-  it('sealPageContents の後、ページの内容の流れは圧縮したバイト列 (PDFRawStream) に置き換わり、命令を持たない。pdf-lib の形が変わったら誤りにする', async () => {
+  it('PDFPage.seal の後、ページの内容の流れは圧縮したバイト列 (PDFRawStream) に置き換わり、命令を持たない', async () => {
     for (const deflate of [undefined, (b: Uint8Array) => deflateSync(b)]) {
-      const pdf = await PDFDocument.create({ updateMetadata: false });
+      const pdf = OutDocument.create({ updateMetadata: false });
       const page = pdf.addPage([200, 200]);
-      page.pushOperators(pushGraphicsState(), setFillingRgbColor(1, 0, 0), rectangle(10, 10, 50, 50), fill(), popGraphicsState());
+      page.pushOperators(pushGraphicsState(), setFillingColor(rgb(1, 0, 0)), rectangle(10, 10, 50, 50), fill(), popGraphicsState());
       const contentsRef = () => {
         const c = page.node.Contents();
-        return c instanceof PDFArray ? c.get(0) : c;
+        return c instanceof OutArray ? c.get(0) : c;
       };
       const ref = contentsRef()!;
       const before = pdf.context.lookup(ref);
-      expect(before).not.toBeInstanceOf(PDFRawStream);
-      sealPageContents(pdf, page, deflate);
+      expect(before).not.toBeInstanceOf(OutRawStream);
+      page.seal(deflate);
       // 同じ番号のまま、圧縮したバイト列の流れになる (命令の並びを手放す)
       expect(contentsRef()).toBe(ref);
       const after = pdf.context.lookup(ref);
-      expect(after).toBeInstanceOf(PDFRawStream);
-      expect((after as PDFRawStream).dict.get(PDFName.of('Filter'))).toBe(PDFName.of('FlateDecode'));
-      expect(Buffer.from(inflateSync((after as PDFRawStream).contents)).toString('latin1')).toMatch(/q\s+1 0 0 rg\s+10 10 50 50 re\s+f\s+Q/);
-      // ページは命令の並びを持たない (印に替わる。中を見ると誤りになるので、同じものかだけを見る)
-      expect((page as unknown as { contentStream: unknown }).contentStream === before).toBe(false);
+      expect(after).toBeInstanceOf(OutRawStream);
+      expect((after as OutRawStream).dict.get(OutName.of('Filter'))).toBe(OutName.of('FlateDecode'));
+      expect(Buffer.from(inflateSync((after as OutRawStream).contents)).toString('latin1')).toMatch(/q\s+1 0 0 rg\s+10 10 50 50 re\s+f\s+Q/);
+      // ページは命令の並びを持たない (読むと誤り)
+      expect(() => page.operators()).toThrow(/seal/);
     }
     // 何も描いていないページは、置き換えるものが無い (誤りにしない)
-    const empty = (await PDFDocument.create()).addPage([10, 10]);
-    expect(() => sealPageContents(empty.doc, empty)).not.toThrow();
-    // pdf-lib の欄が見つからない (版が変わった) ときは、黙って何もしないのでなく、誤りにする
-    const pdf = await PDFDocument.create();
-    const page = pdf.addPage([100, 100]);
-    page.pushOperators(pushGraphicsState(), popGraphicsState());
-    delete (page as unknown as { contentStreamRef?: unknown }).contentStreamRef;
-    expect(() => sealPageContents(pdf, page)).toThrow(/pdf-lib .*contentStream/);
+    const empty = OutDocument.create().addPage([10, 10]);
+    expect(() => empty.seal()).not.toThrow();
   });
 });

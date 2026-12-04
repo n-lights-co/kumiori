@@ -11,6 +11,8 @@
  *  - fonest: XSL-FO の入れ子 (fo:block・fo:block-container・fo:list-block・fo:inline。深さは 1〜40 段)
  *  - fotable: XSL-FO の n 行 5 列の表 (number-columns-spanned・number-rows-spanned を乱数で混ぜる)
  *
+ * 深い入れ子の形 (DEEP_SHAPES: deepli・deeptd・deeptable) は、閉じない要素を並べた文書 (組版の時間の比べに使う。書き出す一揃いには入れない)。
+ *
  * 使い方: node scripts/gen-stress-docs.mjs <出力のディレクトリ> [--scale <倍率>]
  *   形ごとに 1 つの文書 (大きさは STANDARD_SIZES × 倍率) と、文書ごとの形と大きさを書いた meta.json を置く。
  *   npm run compare:base の generated の群でも組む (scripts/compare-base.mjs の gens)。
@@ -460,6 +462,21 @@ export const REUSE_SHAPES = {
   fotoc: { make: tocFo, ext: 'fo' },
 };
 export const REUSE_SIZES = { fofootnotes: 8, fomarkers: 8, fofootinline: 8, footdisplay: 8, toc: 14, fotoc: 14 };
+
+/**
+ * 閉じない要素を並べた深い入れ子の文書 (乱数は使わない。書き出す一揃い・指標の試験には入れない)。組版の時間の比べ (npm run perf:compare の --doc gen:deepli など) に使う。
+ * HTML の読み込みは、入れ子の深さの上限 (128 段) より深い要素を、128 段目の要素の後ろに並べるので、上限の段の中に残りが並ぶ:
+ *  - deepli:    閉じない <ul><li>x を n 回 (入れ子のリスト。リストも表で組む)
+ *  - deeptd:    閉じない <table><tr><td>x を n 回 (入れ子の表。祖先の段ごとに、中身の幅を測る)
+ *  - deeptable: <table> を n 回開く (128 段の入れ子の中に、空の表が並ぶ)
+ */
+const deepHtml = (open) => (n) => `<!doctype html><html><head><meta charset="utf-8"><title>deep</title></head><body>${open.repeat(n)}</body></html>`;
+export const DEEP_SHAPES = {
+  deepli: { make: deepHtml('<ul><li>x'), ext: 'html' },
+  deeptd: { make: deepHtml('<table><tr><td>x'), ext: 'html' },
+  deeptable: { make: deepHtml('<table>'), ext: 'html' },
+};
+export const DEEP_SIZES = { deepli: 2000, deeptd: 1000, deeptable: 10000 };
 
 /** 続きから組む作りの確かめに使う形 (SHAPES と同じ形。書き出す一揃い・指標の試験には入れない)。大きさは RESUME_SIZES */
 export const RESUME_SHAPES = {

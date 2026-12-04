@@ -10,8 +10,42 @@
  *  - 上げても、ファイルの大きさによる縛り (符号の密度・展開の比。imageLimits.ts) は変えない。上げた上限まで使えるのは、それに見合う大きさのファイルだけ
  */
 import { currentCall } from './callContext';
-import { KumioriOptionError } from './errors';
+import { KumioriLimitError, KumioriOptionError } from './errors';
 import { msg } from './messages';
+
+/**
+ * 要素の入れ子の深さの、種類ごとの既定の上限 (段の数)。nestingDepth の既定は、このいちばん大きい値。値を渡すと、種類ごとの既定とその値の小さい方を使う (nestLimit)。
+ *  - html: HTML の要素 (html 要素を 1 と数える)。超えた要素は、上限の段の要素の後ろに並べて組み、警告 limit/nesting-depth を出す (htmlPrepare.ts の limitTreeDepth)
+ *  - fo: XSL-FO の要素。超えたら KumioriLimitError (limit/nesting-depth)
+ *  - svg: SVG の要素 (svg.ts)。math: MathML の要素 (mathLayout.ts)。transform: 変換・回転した領域の入れ子 (paint.ts。超えたら limit/transform-nesting)。
+ *    drawio: draw.io の図の XML (drawio/drawioXml.ts の MAX_DEPTH。部品は単独で読めるように、そちらにも同じ値を書く。test/limits.test.ts が確かめる)
+ * 既定の上限いっぱいの入れ子は、どの種類も、STACK_BUDGET_KB の呼び出しのスタックで組め、PDF にでき、描画できる (test/smallStack.test.ts)。
+ * 再帰の道に大きなスタックフレームを積まないように書いてある (layoutEngine.ts の layoutBlock・layoutTable・layoutCell など)
+ */
+export const NESTING_DEPTHS = Object.freeze({ html: 128, fo: 250, svg: 250, math: 300, transform: 300, drawio: 256 });
+
+/**
+ * 既定の上限いっぱいの入れ子を組むのに足りる、呼び出しのスタックの大きさ (KB)。Node・Chrome の既定 (984KB) の約半分。
+ * これより小さいスタックの環境で、深い入れ子のためにスタックが尽きたときは、KumioriLimitError (limit/nesting-depth) にする (stackExhaustedError)
+ */
+export const STACK_BUDGET_KB = 512;
+
+/** 呼び出しのスタックが尽きた誤りか (V8・JavaScriptCore の RangeError「Maximum call stack size exceeded」、SpiderMonkey の InternalError「too much recursion」) */
+export function isStackExhausted(e: unknown): boolean {
+  return (e instanceof RangeError || (e instanceof Error && e.name === 'InternalError')) && /call stack|recursion/i.test(e.message);
+}
+
+/** 呼び出しのスタックが尽きたときの誤り (code は limit/nesting-depth。いまの呼び出しの言語の文) */
+export function stackExhaustedError(cause: unknown): KumioriLimitError {
+  return new KumioriLimitError(
+    'limit/nesting-depth',
+    msg(
+      `呼び出しのスタックが尽きたので、組めませんでした (実行環境のスタックが小さいか、入れ子が深すぎます)。入れ子の深さの上限を limits.nestingDepth (コマンドでは --limit nestingDepth=<値>) で下げてください (既定の上限までの入れ子は、${STACK_BUDGET_KB}KB のスタックで組めます)`,
+      `the call stack ran out (the runtime stack is small, or the nesting is too deep); lower the nesting-depth limit with limits.nestingDepth (--limit nestingDepth=<value> on the command line) (nesting up to the default limits fits in a ${STACK_BUDGET_KB}KB stack)`,
+    ),
+    { cause },
+  );
+}
 
 /** 上限の種類: 'size' は上げ下げでき、'depth' は下げるだけ */
 export type LimitKind = 'size' | 'depth';
@@ -146,6 +180,13 @@ export interface KumioriLimits {
   svgCssMatches?: number;
   /** SVG の filter をピクセルで計算する計算量 (1 つの SVG)。上げ下げできる */
   svgFilterWork?: number;
+  /**
+   * SVG の filter をピクセルで計算する計算量 (1 回の呼び出しの全部の SVG の合計)。上げ下げできる
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
+   */
+  svgFilterWorkTotal?: number;
   /** 1 ページの SVG のリンク (a) の注釈の数。上げ下げできる */
   svgLinksPerPage?: number;
   // 描画 (PNG・画面・PDF/X のフラット化)
@@ -224,7 +265,7 @@ export const LIMIT_DEFS = {
   epubEntries: { def: 65_535, kind: 'depth', ja: 'EPUB の項目の数 (zip の項目・章の並び) (画面で EPUB を読むときだけ使う。画面では既定の値。API・コマンドは EPUB を読まないので、limits・--limit で変えても効かない)', en: 'entries in an EPUB (zip entries, chapters in the spine) (used only when the browser app reads an EPUB, with the default value there; the API and the command line do not read EPUB, so limits and --limit have no effect on it)' },
   epubTextChars: { def: 2 ** 27, kind: 'size', ceiling: STRING_CEILING, ja: 'EPUB の章と CSS の文字の数の合計 (画面で EPUB を読むときだけ使う。画面では既定の値。API・コマンドは EPUB を読まないので、limits・--limit で変えても効かない)', en: 'total characters of the chapters and stylesheets of an EPUB (used only when the browser app reads an EPUB, with the default value there; the API and the command line do not read EPUB, so limits and --limit have no effect on it)' },
   // 文書の木・CSS・XML (入れ子の深さは下げるだけ。種類ごとの既定の上限と、この値の小さい方を使う: nestLimit・cssNestLimit)
-  nestingDepth: { def: 300, kind: 'depth', ja: '要素の入れ子の深さ。既定の 300 は、いちばん大きい種類の値で、実際の既定は種類ごと (HTML 128・XSL-FO 250・SVG 250・MathML 300・変換の入れ子 300・draw.io 256)。値を渡すと、種類ごとの既定とその値の小さい方を使うので、下げると全部の種類に効く (HTML が 300 段まで組めるわけではない)', en: 'element nesting depth. The default 300 is the value of the largest kind; the actual defaults are per kind (HTML 128, XSL-FO 250, SVG 250, MathML 300, transforms 300, draw.io 256). A given value is combined with each default by taking the smaller, so lowering it affects every kind (HTML cannot be nested 300 levels deep)' },
+  nestingDepth: { def: Math.max(...Object.values(NESTING_DEPTHS)), kind: 'depth', ja: '要素の入れ子の深さ。既定の 300 は、いちばん大きい種類の値で、実際の既定は種類ごと (HTML 128・XSL-FO 250・SVG 250・MathML 300・変換の入れ子 300・draw.io 256)。値を渡すと、種類ごとの既定とその値の小さい方を使うので、下げると全部の種類に効く (HTML が 300 段まで組めるわけではない)', en: 'element nesting depth. The default 300 is the value of the largest kind; the actual defaults are per kind (HTML 128, XSL-FO 250, SVG 250, MathML 300, transforms 300, draw.io 256). A given value is combined with each default by taking the smaller, so lowering it affects every kind (HTML cannot be nested 300 levels deep)' },
   cssNesting: { def: 64, kind: 'depth', ja: 'CSS の入れ子の深さ。既定の 64 は、いちばん大きい種類の値で、実際の既定は種類ごと (規則の入れ子・@supports・calc() 64、@layer の名前・数学の関数・セレクター・SVG の calc() 32)。値を渡すと、種類ごとの既定とその値の小さい方を使うので、下げると全部の種類に効く', en: 'CSS nesting depth. The default 64 is the value of the largest kind; the actual defaults are per kind (nested rules, @supports and calc() 64; @layer names, math functions, selectors and calc() in SVG 32). A given value is combined with each default by taking the smaller, so lowering it affects every kind' },
   entityDepth: { def: 8, kind: 'depth', ja: 'XML の内部実体の入れ子の深さ', en: 'nesting depth of XML internal entities' },
   entityChars: { def: 2 ** 27, kind: 'size', ceiling: STRING_CEILING, ja: 'XML の内部実体の展開で増える文字の数', en: 'characters added by expanding XML internal entities' },
@@ -242,6 +283,7 @@ export const LIMIT_DEFS = {
   svgPathSegments: { def: 5_000_000, kind: 'size', ja: 'SVG の広げたパスの区間の数の絶対の上限 (ファイルの大きさによる制約は変えない)', en: 'absolute limit on expanded SVG path segments (the limit by file size is unchanged)' },
   svgCssMatches: { def: 500_000, kind: 'size', ja: 'SVG の中の CSS の照合の回数', en: 'CSS matches inside an SVG' },
   svgFilterWork: { def: 400_000_000, kind: 'size', ja: 'SVG の filter をピクセルで計算する計算量 (1 つの SVG)', en: 'work for computing SVG filters in pixels (one SVG)' },
+  svgFilterWorkTotal: { def: 4_000_000_000, kind: 'size', ja: 'SVG の filter をピクセルで計算する計算量 (文書の全体。1 回の呼び出しの全部の SVG の合計)', en: 'work for computing SVG filters in pixels (whole document: all SVGs in one call)' },
   svgLinksPerPage: { def: 5000, kind: 'size', ja: '1 ページの SVG のリンク (a) の注釈の数', en: 'link annotations from SVG a elements on one page' },
   // 描く (PNG・画面・PDF/X の平らにする処理)
   pngPixels: { def: 40_000_000, kind: 'size', ceiling: 2 ** 28, ja: 'PNG に書き出す 1 枚のピクセルの数', en: 'pixels in one PNG page' },

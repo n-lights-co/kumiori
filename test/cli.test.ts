@@ -8,7 +8,6 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import { EMOJI_SPEC, FONT_SPECS, LATIN_SPECS, MATH_SPEC, MONO_SPECS, SYMBOL_SPEC } from '../src/fontMapping';
 import { buildTestFont } from './sfntTestFont';
@@ -334,31 +333,21 @@ describe('Node のコマンド', () => {
     const body = (p: string) =>
       `<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><body><p>式 <${p}math xmlns${p ? ':m' : ''}="http://www.w3.org/1998/Math/MathML"><${p}mfrac><${p}mi>a</${p}mi><${p}mi>b</${p}mi></${p}mfrac></${p}math> です</p></body></html>`;
     /**
-     * 描いた図形の曲線 (c) の数 (数式は字の輪郭の図形で描く。本文の字は書体で描くので曲線は無い)。
-     * 図形の命令は、ページの内容の流れか、使い回す Form XObject (Subtype が Form) にある
+     * 数式用の書体 (STIX Two Math) を埋め込んだ数 (数式は数式用の書体の文字として描く。本文の字は本文の書体で描く)。
+     * PDF の書体の辞書 (Type が Font) の BaseFont (埋め込みの印の接頭辞を付けた名前) で見る
      */
-    const curves = (pdf: PDFDocument) => {
-      const contents = [...pdf.context.enumerateIndirectObjects()]
+    const mathFonts = (pdf: PDFDocument) =>
+      [...pdf.context.enumerateIndirectObjects()]
         .map(([, o]) => o)
-        .filter((o): o is PDFRawStream => {
-          if (!(o instanceof PDFRawStream) || o.dict.get(PDFName.of('Length1'))) return false;
-          const form = o.dict.get(PDFName.of('Subtype')) === PDFName.of('Form');
-          return form || (!o.dict.get(PDFName.of('Subtype')) && !o.dict.get(PDFName.of('Type')));
-        });
-      return contents.reduce((n, o) => {
-        const flate = String(o.dict.get(PDFName.of('Filter'))) === '/FlateDecode';
-        const text = Buffer.from(flate ? zlib.inflateSync(o.contents) : o.contents).toString('latin1');
-        return n + (text.match(/ c\n/g)?.length ?? 0);
-      }, 0);
-    };
+        .filter((o): o is PDFDict => o instanceof PDFDict && o.get(PDFName.of('Type')) === PDFName.of('Font') && /STIXTwoMath/.test(String(o.get(PDFName.of('BaseFont'))))).length;
     const plain = path.join(dir, 'plain.html');
     fs.writeFileSync(plain, body(''));
-    expect(curves((await run(plain)).pdf)).toBeGreaterThan(0);
+    expect(mathFonts((await run(plain)).pdf)).toBeGreaterThan(0);
     // HTML の構文では m:math は MathML にならない (字を並べる)。--xhtml なら MathML
     const prefixed = path.join(dir, 'prefixed.html');
     fs.writeFileSync(prefixed, body('m:'));
-    expect(curves((await run(prefixed)).pdf)).toBe(0);
-    expect(curves((await run(prefixed, '--xhtml')).pdf)).toBeGreaterThan(0);
+    expect(mathFonts((await run(prefixed)).pdf)).toBe(0);
+    expect(mathFonts((await run(prefixed, '--xhtml')).pdf)).toBeGreaterThan(0);
   }, 180_000);
 
   it('文書が参照する画像 (下のディレクトリも) は読み、参照していない画像は読まない', async () => {

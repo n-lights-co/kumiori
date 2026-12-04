@@ -5,7 +5,7 @@
  * 数式用の書体があるときは使われない (xslfoImport の mathFormula が mathLayout で組む)。
  * 属性・長さ・色の読み方は Importer (xslfoImport.ts) のものを FoMathHost として借りる。処理は Importer にあったものをそのまま移した
  */
-import { nestLimit } from './limits';
+import { nestLimit, NESTING_DEPTHS } from './limits';
 import type { LBlock, LInline, LInlineContainer, LInlineLevel, LTable, LTableCell, TextAlign } from './types';
 import { toCss } from './color';
 import { utf8Base64, type XEl } from './foDom';
@@ -29,7 +29,7 @@ export interface FoMathHost {
  * 要素の入れ子の深さの上限 (数式用の書体で組むときの mathLayout の MAX_MATH_NEST と同じ値)。JS の呼び出しの深さを使い切らないよう、
  * これより深い要素は空にする。実在の数式の入れ子は数十段まで
  */
-const MAX_MATH_NEST = 300;
+const MAX_MATH_NEST = NESTING_DEPTHS.math;
 
 /** 最大値 (Math.max(...list) は、要素の数が引数の数の上限 (十数万) を超えると RangeError になる) */
 function maxOf(list: readonly number[], init: number): number {

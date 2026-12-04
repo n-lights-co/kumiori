@@ -7,13 +7,20 @@
  *  - expectRatio: 悪い入力と、同じ量のふつうの入力 (閉じた要素・飾りの無い規則など) を交互に測り、CPU の時間の比を見る
  *  - expectGrowth: 大きさ n と 4n で測り、比を見る (線形なら 4、2 乗なら 16。上限は 8)
  *
- * まだ直していない入力は it.skip にしてある。直す束は、直したら skip を外し、通ることを確かめる
- * (いまの main で測った時間を、それぞれのコメントに書いた。外したときに上限を超えれば、直しが足りない)。
+ * まだ直していない入力は it.skip にして置く。直す束は、直したら skip を外し、通ることを確かめる
+ * (測った時間を、それぞれのコメントに書く。外したときに上限を超えれば、直しが足りない)。
  */
 import { beforeAll, describe, expect, it } from 'vitest';
+import { deflateSync } from 'node:zlib';
+import * as fontkit from 'fontkit';
+import { DOMParser } from '@xmldom/xmldom';
 import { DEFAULT_FONTS, typesetHtml } from '../src/index';
-import { ensureFonts, loadCachedFont } from './helpers';
+import { defaultFontBuffer, ensureFonts, loadCachedFont } from './helpers';
 import { expectGrowth, expectRatio } from './timing';
+import { svgTable, withTables } from './colorFontBuilder';
+import { colorFontOf, prepareColorFont } from '../src/colorGlyph';
+import { svgGlyphReader } from '../src/colorGlyphSvg';
+import type { XmlNode } from '../src/svg';
 
 beforeAll(async () => {
   await ensureFonts([...DEFAULT_FONTS.base]);
@@ -24,27 +31,33 @@ beforeAll(async () => {
 const H = (body: string, css = '') => `<!doctype html><html><head><style>${css}</style></head><body>${body}</body></html>`;
 const html = (text: string, o: Record<string, unknown> = {}) => typesetHtml(text, { loadFont: loadCachedFont, ...o });
 
-describe('まだ直していない悪い入力 (直す束が skip を外す)', () => {
-  // 深い入れ子の表の手間 (0.7.0 で直す。台帳の HTM-204): 閉じない <li> を並べると、128 段の入れ子の上限で平らにした後も、入れ子の表
-  // (リストも表で組む) の深い段を組む手間が大きい。ページの残りが無く分けられない深い段で、測る組みを段ごとにやり直すため。
-  // 閉じない <ul><li> × 500 は 3.7 秒、閉じた <li> 500 個の文書は 0.37 秒 (比 10)。× 1 万で 49 秒・3.7GB (レビューの値)
-  it.skip('閉じない <ul><li> を並べた文書も、閉じた同じ数の <li> の文書の数倍で組む (深い入れ子の表。0.7.0)', async () => {
+describe('直した悪い入力', () => {
+  // HTM-204 (直した): 閉じない <li> を並べると、128 段の入れ子の上限で平らにした後も、入れ子の表 (リストも表で組む) の深い段で、
+  // ページの残りが無く分けられない段ごとに、行の高さを測る組みをやり直し、中の段を全部組み直した (段の数 × 中身)。
+  // 直す前の main で、閉じない <ul><li> × 500 は 1.85 秒、閉じた <li> 500 個の文書は 0.51 秒 (比 3.6。× 4,000 は 11.8 秒)。
+  // 組んだセルの箱の木をキャッシュして再利用する直し (Flow.layoutCell) で、0.54 秒と比 2.5 ほど
+  it('閉じない <ul><li> を並べた文書も、閉じた同じ数の <li> の文書の数倍で組む (深い入れ子の表)', async () => {
     const n = 500;
     await expectRatio(4, () => html(H('<ul><li>x'.repeat(n))), () => html(H('<ul>' + '<li>x</li>'.repeat(n) + '</ul>')), { label: '閉じない <li>' });
   }, 300_000);
 
-  // 深い入れ子の表の手間 (0.7.0 で直す。台帳の HTM-204・LAY-22): 閉じない <table><tr><td> を並べると、128 段の入れ子の中に表が並び、
-  // 祖先の段ごとの計測で中の表を組み直す。× 250 は 4.5 秒、× 1000 は 22 秒。閉じた行 250 個の表は 0.35 秒 (比 13)
-  it.skip('閉じない <table><tr><td> を並べた文書も、閉じた同じ数の行の表の数倍で組む (深い入れ子の表。0.7.0)', async () => {
+  // HTM-204・LAY-22 (直した): 閉じない <table><tr><td> を並べると、128 段の入れ子の中に表が並び、祖先の段ごとの計測 (中身の幅) と
+  // 行の高さを測る組みで、中の表を組み直した (段の数 × 中身)。直す前の main で、× 250 は 4.0 秒、閉じた行 250 個の表は 0.40 秒 (比 10)。
+  // × 1,000 は 17.7 秒。直した後は × 250 が 1.4 秒ほど (比 3 ほど)
+  it('閉じない <table><tr><td> を並べた文書も、閉じた同じ数の行の表の数倍で組む (深い入れ子の表)', async () => {
     const n = 250;
     await expectRatio(4, () => html(H('<table><tr><td>x'.repeat(n))), () => html(H('<table>' + '<tr><td>x</td></tr>'.repeat(n) + '</table>')), { label: '閉じない <td>' });
   }, 300_000);
-});
 
-describe('直した悪い入力', () => {
+  // LAY-22 (直した): <table> を 1 万回開く文書 (70KB) は、128 段の入れ子の中に 1 万個の表が並び、祖先の段ごとに中の表を組み直した
+  // (直す前の main で 43 秒)。直した後は 2 秒ほど。2,000 個と 8,000 個で伸び方を見る (段の数は 128 段で変わらない)
+  it('<table> を開き続ける文書の手間は、表の数にほぼ比例する (128 段の入れ子の中の表)', async () => {
+    await expectGrowth(8, (n) => html(H('<table>'.repeat(n))), 2000, { label: '<table> を開き続ける' });
+  }, 300_000);
+
   // HTM-202 の一部 (直した): 入れ子の表 (リストも表で組む) で、外の段の行をページで分けるたびに、中の段の行を測る組みをやり直し、段 k の表を k 回組んだ。
   // 直す前の main で、32 段の入れ子のリストの中の <p> 1000 個は、入れ子の無い <p> 1000 個の 2.7 倍 (0.97 秒と 0.36 秒)。
-  // 分けると決まる行では、前に測った高さを使って測る組みを省く直しで 1.3 倍。ページの残りが無く分けられない深い段の手間 (閉じない <li> を並べたもの) は、上の skip のもの
+  // 分けると決まる行では、前に測った高さを使って測る組みを省く直しで 1.3 倍。ページの残りが無く分けられない深い段の手間 (閉じない <li> を並べたもの) は、上の HTM-204 のもの
   it('入れ子のリストの中の長い中身も、入れ子の無い同じ中身の 2 倍までで組む (HTM-202 の一部)', async () => {
     const body = '<p>y</p>'.repeat(1000);
     await expectRatio(2, () => html(H('<ul><li>x'.repeat(32) + body)), () => html(H(body)), { label: '32 段の入れ子のリスト' });
@@ -109,8 +122,122 @@ describe('直した悪い入力', () => {
     });
   }, 120_000);
 
+  // SVG-30 (直した): SVG の text の字を、PDF の文字として描くのに、字の輪郭の線分も作って捨てていた (和字 9.6 万字の 1 つの text で 17.5 秒・RSS 5.1GB)。
+  // PDF の文字として描ける字は、輪郭を要るときだけ作る直しで 2.8 秒・341MB。同じ字を本文の段落に置いた文書と比べる
+  it('多数の字の SVG の text も、同じ字の段落の数倍で PDF にする (字の輪郭を作らない)', async () => {
+    const n = 6000;
+    const text = '漢字の多い文書を組む試し'.repeat(n / 12);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><text x="0" y="20" font-size="2">${text}</text></svg>`;
+    await expectRatio(1.5, async () => (await html(H(svg))).toPdf(), async () => (await html(H(`<p>${text}</p>`))).toPdf(), { label: 'SVG の text の字' });
+  }, 300_000);
+
+  // FO-32 (直した): 数式の字を 1 字ずつ輪郭の path にして SVG に書き、data: の URI で往復させていた (4 万桁の mn で 7.2 秒・995MB・PDF 5.5MB)。
+  // 数式の書体の字そのものの字形は SVG の文字にし、PDF の文字として描く直しで 3.1 秒・363MB・92KB。同じ数字の段落と比べる
+  it('長い数の数式も、同じ数字の段落の数倍で PDF にする (字を輪郭にしない)', async () => {
+    const digits = '1234567890'.repeat(400);
+    await expectRatio(4, async () => (await html(H(`<p><math><mn>${digits}</mn></math></p>`))).toPdf(), async () => (await html(H(`<p>${digits}</p>`))).toPdf(), { label: '数式の数字' });
+  }, 300_000);
+
+  // IMG-48 の一部 (直した): CCITT の G4 の白紙 (10000 × 10000。1,375 バイト) を、1 ビットの画素を RGBA (400MB) にして PNG に書き、PDF で読み直していた
+  // (3.9 秒・RSS 1.6GB)。1 ビットの灰色の PNG に直接書く直しで 1.3 秒・252MB。同じ大きさの白い 1 ビットの PNG と比べる
+  it('CCITT の白紙の TIFF も、同じ大きさの白い 1 ビットの PNG の数倍で PDF にする', async () => {
+    const side = 4000;
+    const tif = blankG4(side, side);
+    const png = whitePng1(side, side);
+    await expectRatio(3, async () => (await html(H('<img src="a.tif" style="width:10cm">'), { files: [{ name: 'a.tif', data: tif }] })).toPdf(), async () => (await html(H('<img src="a.png" style="width:10cm">'), { files: [{ name: 'a.png', data: png }] })).toPdf(), { label: 'CCITT の白紙' });
+  }, 300_000);
+
+  // IMG-33 (直した): draw.io の html=0 の 5 万行のラベル (49KB) は 7.6 秒。本体が 1 字ずつ書体で組み直していた (fontkit の組みの下ごしらえ)。
+  // 書体と字ごとに組みを覚える直しと、輪郭を作らない直しで 3.3 秒。同じ行を pre で置いた文書と比べる
+  it('draw.io の行の多いラベルも、同じ行の pre の数倍で PDF にする', async () => {
+    const n = 1000;
+    const lines = Array.from({ length: n }, (_, i) => `line ${i}`);
+    const drawio = new TextEncoder().encode(`<mxfile><diagram id="d" name="p"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="${lines.join('&#xa;')}" style="text;html=0;whiteSpace=nowrap;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="100" height="100" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>`);
+    await expectRatio(1.5, async () => (await html(H('<img src="a.drawio" style="width:10cm">'), { files: [{ name: 'a.drawio', data: drawio }] })).toPdf(), async () => (await html(H(`<pre>${lines.join('\n')}</pre>`))).toPdf(), { label: 'draw.io のラベルの行' });
+  }, 300_000);
+
+  // OUT-32 (直した): 字形の多い SVG の表の文書を、字形ごとに文書の全体を解析していた (字形の数 × 文書の長さ)。字形ごとに、ほかの字形の要素を除いた
+  // 短い文書を解析する直しで、字形ごとに別の文書に入れた書体と同じほどの手間になる
+  it('字形の多い SVG の表の文書も、字形ごとの文書に分けた書体の数倍で、字形を全部読む', async () => {
+    const tinos = await defaultFontBuffer('Tinos-Regular.ttf');
+    const reader = svgGlyphReader((t: string) => new DOMParser().parseFromString(t, 'image/svg+xml') as unknown as XmlNode);
+    const n = 300;
+    const glyph = (i: number) => `<g id="glyph${i}"><path d="M0 -10 L${10 + (i % 7)} -10 L10 0 Z" fill="#c00"/><circle cx="5" cy="-5" r="${2 + (i % 3)}" fill="#00c"/></g>`;
+    const svg = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
+    const run = (docs: Parameters<typeof svgTable>[0]) => () => {
+      const buffer = withTables(tinos, { 'SVG ': svgTable(docs) });
+      const fk = fontkit.create(new Uint8Array(buffer));
+      prepareColorFont(fk);
+      const cf = colorFontOf({ fk, buffer })!;
+      cf.svgReader = reader;
+      for (let g = 1; g <= n; g++) expect(cf.glyph(g)).toBeDefined();
+    };
+    const ids = Array.from({ length: n }, (_, i) => i + 1);
+    await expectRatio(3, run([{ start: 1, end: n, doc: svg(ids.map(glyph).join('')) }]), run(ids.map((i) => ({ start: i, end: i, doc: svg(glyph(i)) }))), { label: 'SVG の表の字形' });
+  }, 300_000);
+
   it('閉じた <li> を並べた文書の手間は、<li> の数に比例する', async () => {
-    // 閉じない <li> の形 (上の skip のもの) と比べる元。1 万個で 2.5 秒ほど
+    // 閉じない <li> の形 (上の HTM-204 のもの) と比べる元。1 万個で 2.5 秒ほど
     await expectGrowth(8, (n) => html(H('<ul>' + '<li>x</li>'.repeat(n) + '</ul>')), 500, { label: '<li> の並び' });
   }, 120_000);
 });
+
+/** 白紙の CCITT G4 の TIFF (行ごとに V0 の 1 ビット。side は 8 の倍数) */
+function blankG4(w: number, h: number): Uint8Array {
+  const data = new Uint8Array(h / 8 + 3).fill(0xff);
+  data.fill(0, h / 8);
+  const entries: Array<[number, number, number]> = [[256, 4, w], [257, 4, h], [258, 3, 1], [259, 3, 4], [262, 3, 0], [273, 4, 0], [277, 3, 1], [278, 4, h], [279, 4, data.length]];
+  const ifdOff = 8;
+  const dataOff = ifdOff + 2 + entries.length * 12 + 4;
+  const buf = new Uint8Array(dataOff + data.length);
+  const v = new DataView(buf.buffer);
+  buf.set([0x49, 0x49, 42, 0]);
+  v.setUint32(4, ifdOff, true);
+  v.setUint16(ifdOff, entries.length, true);
+  entries.forEach(([tag, type, val], i) => {
+    const p = ifdOff + 2 + i * 12;
+    v.setUint16(p, tag, true);
+    v.setUint16(p + 2, type, true);
+    v.setUint32(p + 4, 1, true);
+    const value = tag === 273 ? dataOff : val;
+    if (type === 3) v.setUint16(p + 8, value, true);
+    else v.setUint32(p + 8, value, true);
+  });
+  buf.set(data, dataOff);
+  return buf;
+}
+
+/** 白い 1 ビットの灰色の PNG */
+function whitePng1(w: number, h: number): Uint8Array {
+  const stride = Math.ceil(w / 8) + 1;
+  const raw = new Uint8Array(stride * h).fill(0xff);
+  for (let y = 0; y < h; y++) raw[y * stride] = 0;
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (b: Uint8Array) => {
+    let c = 0xffffffff;
+    for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, body: Uint8Array) => {
+    const out = new Uint8Array(12 + body.length);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, body.length);
+    out.set(new TextEncoder().encode(type), 4);
+    out.set(body, 8);
+    dv.setUint32(8 + body.length, crc(out.subarray(4, 8 + body.length)));
+    return out;
+  };
+  const ihdr = new Uint8Array(13);
+  new DataView(ihdr.buffer).setUint32(0, w);
+  new DataView(ihdr.buffer).setUint32(4, h);
+  ihdr.set([1, 0, 0, 0, 0], 8);
+  const parts = [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', new Uint8Array(deflateSync(raw))), chunk('IEND', new Uint8Array(0))];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) (out.set(p, o), (o += p.length));
+  return out;
+}

@@ -237,8 +237,9 @@ describe('止める合図', () => {
 });
 
 // 何ページかになる HTML (目次のページ番号の参照で、組み直しの回が 2 回になる)
-const longHtml = `<!DOCTYPE html><html><head><style>@page { size: A6 } a::after { content: target-counter(attr(href), page) }</style></head><body>` +
-  `<p><a href="#s5">5 へ</a></p>` +
+// 初めに総ページ数を引くので、組みながら描画しない (PDF の進み具合は、ページごとに来る)
+const longHtml = `<!DOCTYPE html><html><head><style>@page { size: A6 } a::after { content: target-counter(attr(href), page) } .n::after { content: counter(pages) }</style></head><body>` +
+  `<p><a href="#s5">5 へ</a> <span class="n">全</span></p>` +
   Array.from({ length: 8 }, (_, k) => `<h2 id="s${k}">節 ${k}</h2>` + `<p>${'本文の字を並べて、ページを送ります。'.repeat(12)}</p>`).join('') +
   `</body></html>`;
 // page-sequence の多い XSL-FO (境目ごとに間をあける)。force-page-count="even" の白ページと、最後のページのマスター (page-position="last") も
@@ -328,6 +329,12 @@ describe('組版と PDF の、止める合図と進み具合', () => {
       expect(pdf.every((x) => x.total === p.pageCount)).toBe(true);
       // 組版の進み具合が先に来る
       expect(seen.findIndex((x) => x.phase === 'layout')).toBeLessThan(seen.findIndex((x) => x.phase === 'pdf'));
+      // 組みながら全部のページを描画する文書 (前向きの参照だけ) は、組み終えた所で、描画したページの数を 1 度知らせる
+      if (!lowMemory) {
+        const early: TypesetProgress[] = [];
+        const q = await typesetToPdf(longHtml.replace(' <span class="n">全</span>', ''), { name: 'a.html', loadFont: loadCachedFont, onProgress: (x) => early.push(x) });
+        expect(early.filter((x) => x.phase === 'pdf')).toEqual([{ phase: 'pdf', pages: q.pageCount, total: q.pageCount }]);
+      }
       const ac2 = new AbortController();
       const e = await reasonOf(typesetToPdf(longHtml, { name: 'a.html', loadFont: loadCachedFont, signal: ac2.signal, onProgress: (x) => x.phase === 'pdf' && x.pages === 1 && ac2.abort() }, { lowMemory }));
       expect(isAbortError(e)).toBe(true);

@@ -9,7 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import zlib from 'node:zlib';
-import { PDFDocument, PDFName, PDFNumber, PDFRawStream } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
+import { PDFNumber } from '../src/pdfObjects';
 import { DEFAULT_FONTS, typeset, typesetFo, walkAreaTree, type FontSpec } from '../src/index';
 import { parsePageSize } from '../src/htmlImport';
 import { ensureFonts, fontDir } from './helpers';
@@ -101,7 +102,7 @@ describe('小さすぎる用紙の大きさ', () => {
     expect(s.height).toBeGreaterThan(100);
   });
   it('PDF の数は、PDF の実数の最も小さい正規の値 (約 1.175e-38) より小さい数だけを 0 にする', async () => {
-    // 差し替えは PDF を作るときに入る (上の試験で toPdf を呼んだ)
+    // PDF の数 (pdfObjects.ts の PDFNumber.of) の抑え
     expect(PDFNumber.of(1e-320).toString()).toBe('0');
     expect(PDFNumber.of(-1e-40).toString()).toBe('0');
     // 大きな viewBox の SVG を置く倍率ほどの小さい数は、0 にしない (0 にすると絵が消える)

@@ -3,7 +3,7 @@ import { epsPreview, imageInfo, isPdf, pixelDensity } from './imageInfo';
 import { fromBase64 } from './base64';
 import { epsBudgetOf } from './epsInfo';
 import { parseSvg, type XmlNode } from './svg';
-import { decodeBmp, decodeGif, encodePng, maxPixels, pngWithinLimits, type Pixels } from './pixels';
+import { decodeBmp, decodeGif, encodeGray1Png, encodePng, maxPixels, pngWithinLimits, type Pixels } from './pixels';
 import { lzwBytes } from './psFilters';
 import { decodeWebp } from './webp';
 import { ccittFits, decodeModifiedHuffman } from './ccitt';
@@ -605,19 +605,24 @@ export class AssetStore {
     if (info) {
       // EPS は PostScript を実行して描く (図形と画像。eps.ts)。描けないもの (解釈系が warnings に入れる。CMYK の JPEG・一部の複合書体の文字など) があり、プレビューを持つときは、プレビューで描く
       let epsSvg: string | undefined;
+      /** EPS を描いたときの、描けなかったもの (解釈系の warnings) と、途中で止まった理由 (error)。描いた画像の notes にして、組版の警告に出す (前は捨てていた) */
+      const epsNotes: string[] = [];
       if (info.mime === 'application/postscript') {
         // 実行の時間は、この入れ物 (文書) の EPS の合計にも上限がある (eps.ts の EPS_DOCUMENT_MILLIS)
         // PostScript の解釈系 (eps.ts と psInterp.ts など) は、EPS が出てきたときだけ読み込む (画面・ブラウザ向けのライブラリでは別のチャンク)
         const { epsToSvg } = rejoin(thisCall(), await import('./eps'));
         const r = rejoin(thisCall(), await epsToSvg(bytes, { budget: epsBudgetOf(this) }).catch(() => undefined));
-        if (r && r.count > 0 && (!r.warnings.length || !epsPreview(bytes))) epsSvg = r.svg;
+        if (r && r.count > 0 && (!r.warnings.length || !epsPreview(bytes))) {
+          epsSvg = r.svg;
+          epsNotes.push(...r.warnings, ...r.notes, ...(r.error ? [r.error] : []));
+        }
       }
       // TIFF と、TIFF のプレビューを持つ EPS は、画素を読んで描く (大きさは元の形式の値)
       const tiff = epsSvg ? undefined : info.mime === 'image/tiff' ? bytes : info.mime === 'application/postscript' ? epsPreview(bytes) : undefined;
       const isTiff = !!tiff && tiff[0] === tiff[1] && (tiff[0] === 0x49 || tiff[0] === 0x4d);
       // 画像を描けない環境 (Node): 画素を PNG にして PDF に入れる
-      const px = isTiff && noCanvas() ? rejoin(thisCall(), await tiffPixels(tiff!)) : undefined;
-      if (px) return this.register(name, { mime: 'image/png', bytes: rejoin(thisCall(), await encodePng(px)), width: info.width, height: info.height });
+      const png = isTiff && noCanvas() ? rejoin(thisCall(), await tiffPng(tiff!)) : undefined;
+      if (png) return this.register(name, { mime: 'image/png', bytes: png, width: info.width, height: info.height });
       const element = isTiff ? rejoin(thisCall(), await decodeTiff(tiff!)) : undefined;
       if (element) return this.register(name, { mime: info.mime, bytes, width: info.width, height: info.height, element });
       // WMF・EMF (と WMF のプレビューを持つ EPS) は、描画命令を SVG にして描く (PDF にはベクターのまま入る)
@@ -625,7 +630,7 @@ export class AssetStore {
       // CGM は要素を読んで SVG にする (cgm.ts)
       // 描けなかった要素・上限を超えて描かなかった画像の警告 (cgm.ts の CgmResult.warnings・metafile.ts の warnings) は、描いた画像の notes にして
       // 組版の警告に出す (前は捨てていた)
-      const notes: string[] = [];
+      const notes: string[] = [...epsNotes];
       // CGM・WMF・EMF の処理 (cgm.ts・metafile.ts) も、その画像が出てきたときだけ読み込む (別のチャンク)
       const cgm = !epsSvg && info.mime === 'image/cgm' ? rejoin(thisCall(), await import('./cgm')).cgmToSvg(bytes) : undefined;
       if (cgm) notes.push(...cgm.warnings);
@@ -967,14 +972,59 @@ export function ccittWithinLimits(ifd: { [k: string]: unknown }, buf: ArrayBuffe
  */
 export function ccittPixels(ifd: { [k: string]: unknown }, buf: ArrayBuffer): Pixels | undefined {
   const tag = (k: number) => ifd[`t${k}`] as number[] | undefined;
+  const width = tag(256)?.[0] ?? 0;
+  const height = tag(257)?.[0] ?? 0;
+  // 白 (不透明) で埋めた画素は、黒い画素が出てきたときに作る (読めない符号で、大きな領域を確保しない)
+  let rgba: Uint8Array | undefined;
+  const ok = ccittDecode(ifd, buf, (x, y) => {
+    rgba ??= new Uint8Array(width * height * 4).fill(255);
+    const q = (y * width + x) * 4;
+    rgba[q] = rgba[q + 1] = rgba[q + 2] = 0;
+  });
+  return ok ? { width, height, rgba: rgba ?? new Uint8Array(width * height * 4).fill(255) } : undefined;
+}
+
+/**
+ * CCITT の符号の TIFF (Compression=2・3・4) を、1 ビットの灰色の PNG (色の型 0・深さ 1。PNG の仕様 §11.2.2) にする (黒は 0、白は 1)。
+ * 画素を RGBA (1 画素 4 バイト) にしないので、大きな白紙の FAX (10000 × 10000 の 1,375 バイトの G4) を、400MB の RGBA と、
+ * その PNG を作り直さずに描ける (PDF には、灰色の PNG は展開せずに入る。imageEmbed.ts の embedPngAsIs)。対象でなければ、または読めなければ undefined
+ */
+export async function ccittPng(ifd: { [k: string]: unknown }, buf: ArrayBuffer): Promise<Uint8Array | undefined> {
+  const tag = (k: number) => ifd[`t${k}`] as number[] | undefined;
+  const width = tag(256)?.[0] ?? 0;
+  const height = tag(257)?.[0] ?? 0;
+  const stride = Math.ceil(width / 8) + 1;
+  let raw: Uint8Array | undefined;
+  const ok = ccittDecode(ifd, buf, (x, y) => {
+    // 走査線は、フィルタの種類 (0) と、白 (1) で埋めた 1 ビットの並び。黒の画素だけ 0 にする
+    raw ??= whiteRows(height, stride);
+    raw[y * stride + 1 + (x >> 3)] &= ~(0x80 >> (x & 7));
+  });
+  if (!ok) return undefined;
+  return encodeGray1Png(width, height, raw ?? whiteRows(height, stride));
+}
+
+/** 1 ビットの灰色の PNG の走査線 (各行の頭はフィルタの種類 0) を、すべて白 (1) で */
+function whiteRows(height: number, stride: number): Uint8Array {
+  const raw = new Uint8Array(stride * height).fill(0xff);
+  for (let y = 0; y < height; y++) raw[y * stride] = 0;
+  return raw;
+}
+
+/**
+ * CCITT の符号の TIFF の画素を展開し、黒い画素を put で知らせる (画像の中の画素だけ。呼ぶ側は白で埋めておく)。
+ * PhotometricInterpretation が WhiteIsZero (0) なら CCITT の白を白に、BlackIsZero (1) なら白と黒を入れ替える (TIFF 6.0 Section 10・11)。
+ * 対象でない・読めなければ false
+ */
+function ccittDecode(ifd: { [k: string]: unknown }, buf: ArrayBuffer, put: (x: number, y: number) => void): boolean {
+  const tag = (k: number) => ifd[`t${k}`] as number[] | undefined;
   const comp = tag(259)?.[0];
-  if (comp !== 2 && comp !== 3 && comp !== 4) return undefined;
+  if (comp !== 2 && comp !== 3 && comp !== 4) return false;
   const t4 = comp === 3 ? (tag(292)?.[0] ?? 0) : 0;
   const width = tag(256)?.[0] ?? 0;
   const height = tag(257)?.[0] ?? 0;
-  if (!width || !height || !ccittWithinLimits(ifd, buf)) return undefined;
+  if (!width || !height || !ccittWithinLimits(ifd, buf)) return false;
   const photo = tag(262)?.[0] ?? 0;
-  const rgba = new Uint8Array(width * height * 4);
   /** 1 つの塊 (ストリップ・タイル) を展開し、画像の (x0, y0) から w × rows を写す (ImageWidth・ImageLength の外の埋めた画素は捨てる) */
   const segment = (off: number, count: number, w: number, rows: number, x0: number, y0: number): boolean => {
     const len = Math.min(count, Math.max(buf.byteLength - off, 0));
@@ -983,10 +1033,7 @@ export function ccittPixels(ifd: { [k: string]: unknown }, buf: ArrayBuffer): Pi
     for (let r = 0; r < rows && y0 + r < height; r++) {
       for (let c = 0; c < w && x0 + c < width; c++) {
         const black = (bits[r * w + c] === 1) !== (photo === 1);
-        const v = black ? 0 : 255;
-        const q = ((y0 + r) * width + x0 + c) * 4;
-        rgba[q] = rgba[q + 1] = rgba[q + 2] = v;
-        rgba[q + 3] = 255;
+        if (black) put(x0 + c, y0 + r);
       }
     }
     return true;
@@ -1002,18 +1049,18 @@ export function ccittPixels(ifd: { [k: string]: unknown }, buf: ArrayBuffer): Pi
     // 同じデータを指す項目を並べて、1 項目 (8 バイト) ごとにタイル 1 枚ぶんを展開させられる
     const count = Math.min(toffs.length, across * Math.ceil(height / tl));
     for (let k = 0; k < count; k++) {
-      if (!segment(toffs[k], tlens[k] ?? 0, tw, tl, (k % across) * tw, Math.floor(k / across) * tl)) return undefined;
+      if (!segment(toffs[k], tlens[k] ?? 0, tw, tl, (k % across) * tw, Math.floor(k / across) * tl)) return false;
     }
-    return { width, height, rgba };
+    return true;
   }
   const offs = tag(273) ?? [];
   const lens = tag(279) ?? [];
-  if (!offs.length) return undefined;
+  if (!offs.length) return false;
   const perStrip = Math.min(tag(278)?.[0] ?? height, height);
   for (let s = 0, y = 0; s < offs.length && y < height; s++, y += perStrip) {
-    if (!segment(offs[s], lens[s] ?? 0, width, Math.min(perStrip, height - y), 0, y)) return undefined;
+    if (!segment(offs[s], lens[s] ?? 0, width, Math.min(perStrip, height - y), 0, y)) return false;
   }
-  return { width, height, rgba };
+  return true;
 }
 
 /**
@@ -1071,7 +1118,17 @@ export function tiffStructureOk(b: Uint8Array): boolean {
 }
 
 /** TIFF の最初の画像の画素 (utif で読む)。読めなければ undefined */
-async function tiffPixels(bytes: Uint8Array): Promise<Pixels | undefined> {
+/** TIFF の最初の画像を PNG にする (CCITT の符号は 1 ビットの灰色の PNG に直接。ほかは画素にしてから)。読めなければ undefined */
+async function tiffPng(bytes: Uint8Array): Promise<Uint8Array | undefined> {
+  const px = rejoin(thisCall(), await tiffPixels(bytes, true));
+  if (!px) return undefined;
+  return px instanceof Uint8Array ? px : rejoin(thisCall(), await encodePng(px));
+}
+
+/** TIFF の最初の画像の画素。fax なら、CCITT の符号は 1 ビットの灰色の PNG で返す (ccittPng) */
+async function tiffPixels(bytes: Uint8Array, fax: true): Promise<Pixels | Uint8Array | undefined>;
+async function tiffPixels(bytes: Uint8Array): Promise<Pixels | undefined>;
+async function tiffPixels(bytes: Uint8Array, faxPng = false): Promise<Pixels | Uint8Array | undefined> {
   try {
     const UTIF = rejoin(thisCall(), await import('utif')).default;
     // utif は IFD の並びを確かめないので、渡す前に確かめる (tiffStructureOk)
@@ -1079,7 +1136,7 @@ async function tiffPixels(bytes: Uint8Array): Promise<Pixels | undefined> {
     const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     const ifds = UTIF.decode(buf);
     if (!ifds.length) return undefined;
-    const fax = ccittPixels(ifds[0], buf);
+    const fax = faxPng ? rejoin(thisCall(), await ccittPng(ifds[0], buf)) : ccittPixels(ifds[0], buf);
     if (fax) return fax;
     // 画素の数の上限 (imageLimits.ts の MAX_PIXELS)。utif は、IFD に書かれた寸法 (ImageWidth × ImageLength。TIFF 6.0 Section 8) のとおりに
     // 画素の領域を確保してから展開する。PackBits・LZW・Deflate はデータの長さで縛れないので、寸法を先に確かめる

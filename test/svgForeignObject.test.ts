@@ -55,8 +55,9 @@ describe('SVG の foreignObject の中身を、本文と同じ組版で組む', 
     const r = await typesetHtml('<img src="m.svg" style="width:200px">', { loadFont, files: [{ name: 'm.svg', data: svgFile(body) }] });
     expect(r.warnings.join('\n')).not.toMatch(/プレースホルダー/);
     const ops = await pageOps(await r.toPdf());
-    // 分数の線と字 (輪郭の曲線)
-    expect((ops.match(/ c\n/g) ?? []).length).toBeGreaterThan(5);
+    // 分数の字は、数式の書体の文字として描く (PDF の文字。輪郭の曲線ではない)。分数の線は図形
+    expect((ops.match(/ Tj\n/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    expect(ops).toMatch(/\nf\n/);
   }, 120_000);
 });
 
