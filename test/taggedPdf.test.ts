@@ -99,6 +99,10 @@ describe('タグ付き PDF: 構造の木', () => {
     expect(pdf.catalog.lookup(PDFName.of('MarkInfo'), PDFDict).get(PDFName.of('Marked'))?.toString()).toBe('true');
   });
 
+  it('subgrid の中の項目は、親の grid の項目として置いても、構造の木では subgrid の要素の子 (入れ子の subgrid も、文書の順)', async () => {
+    const pdf = await pdfOf('<div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr"><p>A</p><section style="grid-column:2 / 5;display:grid;grid-template-columns:subgrid"><h2>B</h2><article style="grid-column:2 / 4;display:grid;grid-template-columns:subgrid"><p>D</p><p style="order:-1">E</p></article></section><p style="grid-row:1;grid-column:1">F</p></div>');
+    expect(shape(structTree(pdf))).toBe('Document(Div(P,Sect(H2,Art(P,P)),P))');
+  });
   it('ARIA の役: role="heading" と aria-level は見出し、alt の空の画像と aria-hidden の中身は飾り (構造の木に入れない)', async () => {
     const pdf = await pdfOf(`<div role="heading" aria-level="3">見出し</div><p>本文</p><img src="${SVG}" alt=""><p aria-hidden="true">隠す</p>`);
     expect(shape(structTree(pdf))).toBe('Document(H3,P)');

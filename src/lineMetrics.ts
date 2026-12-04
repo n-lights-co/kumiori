@@ -41,6 +41,14 @@ export interface LineMetrics {
 /** atom の基線の上下 (em の箱。箱はその上下、ルビは下側の張り出しを含む) */
 export function atomAboveBelow(a: Atom, wm: WritingMode): { above: number; below: number } {
   const fs = a.st.fontSize;
+  if (a.box && wm !== 'horizontal-tb' && a.st.textOrientation === 'sideways') {
+    // 字をすべて横倒しにする行 (sideways-rl・sideways-lr・text-orientation: sideways) の箱: 行の基線は欧文の基線 (CSS Writing Modes 4 §7.5・
+    // CSS Inline 3 §4.1: 横倒しの組み方の dominant-baseline は alphabetic)。箱の下端 (行の under の側) を欧文の基線に置き、over の側へ伸ばす。
+    // 縦書きの行の基線は中央なので、欧文の基線は中央から under の側へ (基線の比 − 0.5) × 字の大きさ
+    // above は block の始めの側: vertical-rl は右 (over の側)、vertical-lr (sideways-lr はこれを 180° 回す) は左 (under の側)
+    const d = ((a.primaryRatio ?? DEFAULT_BASELINE_RATIO) - 0.5) * fs;
+    return wm === 'vertical-lr' ? { above: d, below: a.box.cross - d } : { above: a.box.cross - d, below: d };
+  }
   if (a.box) return wm !== 'horizontal-tb' ? { above: a.box.cross / 2, below: a.box.cross / 2 } : { above: a.box.above, below: a.box.below };
   // 下側のルビは、親文字の下に張り出す
   // (ruby-position: under のルビ (roomExtent) は、上側のルビと同じく行の高さに数えない。CSS Ruby 1 §3.6)

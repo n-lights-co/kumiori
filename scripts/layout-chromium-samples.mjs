@@ -316,6 +316,86 @@ SAMPLES.push(
     body: '<div style="position:relative;display:grid;grid-template-columns:80px 80px;grid-template-rows:30px 50px;justify-content:center;height:150px;width:300px;background:#c0c0c0"><div style="background:#0000c0">a</div><div style="position:absolute;grid-column:2;grid-row:2;inset:4px;background:#c00000"></div><div style="position:absolute;grid-area:1 / 1 / 3 / 2;left:0;bottom:0;width:20px;height:20px;background:#00c000"></div></div>',
   },
   {
+    name: '縦並びの flex: 幅の決まった項目の align-items・align-self (center・flex-end。高さの決まった容器も)',
+    body: '<div style="display:flex;flex-direction:column;align-items:center;width:300px;background:#c0c0c0"><div style="width:100px;height:20px;background:#c00000"></div><div style="width:60px;height:20px;align-self:flex-end;background:#00c000"></div></div><div style="display:flex;flex-direction:column;align-items:flex-end;height:80px;width:300px;background:#c0c0c1"><div style="width:100px;height:20px;background:#c00001"></div></div>',
+  },
+  {
+    name: '段組: 中身の無い高さだけの箱を釣り合わせる (段の終わりから始まる箱は次の段へ。高い箱は段をまたいで分ける)',
+    body: '<div style="columns:3;column-gap:0;width:300px;background:#c0c0c0"><div style="height:30px;background:#c00000"></div><div style="height:30px;background:#00c000"></div><div style="height:30px;background:#0000c0"></div></div><div style="columns:2;column-gap:0;width:300px;margin-top:10px;background:#c0c0c1"><div style="height:50px;background:#c00001"></div><div style="height:50px;background:#00c001"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 00: row (既定)',
+    body: '<div style="writing-mode:vertical-rl;display:flex;width:150px;height:200px;background:#c0c0c0"><div style="width:30px;height:40px;background:#c00000"></div><div style="width:20px;height:30px;background:#00c000"></div><div style="width:40px;height:20px;background:#0000c0"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 01: justify-content:center',
+    body: '<div style="writing-mode:vertical-rl;display:flex;justify-content:center;width:150px;height:200px;background:#c0c0c0"><div style="width:30px;height:40px;background:#c00000"></div><div style="width:20px;height:30px;background:#00c000"></div><div style="width:40px;height:20px;background:#0000c0"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 02: justify-content:space-between',
+    body: '<div style="writing-mode:vertical-rl;display:flex;justify-content:space-between;width:150px;height:200px;background:#c0c0c0"><div style="width:30px;height:40px;background:#c00000"></div><div style="width:20px;height:30px;background:#00c000"></div><div style="width:40px;height:20px;background:#0000c0"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 03: align-items:center',
+    body: '<div style="writing-mode:vertical-rl;display:flex;align-items:center;width:150px;height:200px;background:#c0c0c0"><div style="width:30px;height:40px;background:#c00000"></div><div style="width:20px;height:30px;background:#00c000"></div><div style="width:40px;height:20px;background:#0000c0"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 04: align-items:flex-end',
+    body: '<div style="writing-mode:vertical-rl;display:flex;align-items:flex-end;width:150px;height:200px;background:#c0c0c0"><div style="width:30px;height:40px;background:#c00000"></div><div style="width:20px;height:30px;background:#00c000"></div><div style="width:40px;height:20px;background:#0000c0"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 05: align-items:stretch (幅の無い項目)',
+    body: '<div style="writing-mode:vertical-rl;display:flex;width:150px;height:200px;background:#c0c0c0"><div style="height:40px;background:#c00000"></div><div style="height:30px;background:#00c000"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 06: column',
+    body: '<div style="writing-mode:vertical-rl;display:flex;flex-direction:column;width:200px;height:150px;background:#c0c0c0"><div style="width:30px;height:40px;background:#c00000"></div><div style="width:20px;height:30px;background:#00c000"></div><div style="width:40px;height:20px;background:#0000c0"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 07: column と align-items:center',
+    body: '<div style="writing-mode:vertical-rl;display:flex;flex-direction:column;align-items:center;width:200px;height:150px;background:#c0c0c0"><div style="width:30px;height:40px;background:#c00000"></div><div style="width:20px;height:30px;background:#00c000"></div><div style="width:40px;height:20px;background:#0000c0"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 08: wrap',
+    body: '<div style="writing-mode:vertical-rl;display:flex;flex-wrap:wrap;width:150px;height:70px;background:#c0c0c0"><div style="width:30px;height:40px;background:#c00000"></div><div style="width:20px;height:30px;background:#00c000"></div><div style="width:40px;height:20px;background:#0000c0"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 09: gap',
+    body: '<div style="writing-mode:vertical-rl;display:flex;gap:10px;width:150px;height:200px;background:#c0c0c0"><div style="width:30px;height:40px;background:#c00000"></div><div style="width:20px;height:30px;background:#00c000"></div><div style="width:40px;height:20px;background:#0000c0"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 10: flex-grow',
+    body: '<div style="writing-mode:vertical-rl;display:flex;width:150px;height:200px;background:#c0c0c0"><div style="width:30px;height:40px;flex-grow:1;background:#c00000"></div><div style="width:20px;height:30px;background:#00c000"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 11: 幅の指定の無い容器',
+    body: '<div style="writing-mode:vertical-rl;display:flex;height:200px;background:#c0c0c0"><div style="width:30px;height:40px;background:#c00000"></div><div style="width:20px;height:30px;background:#00c000"></div><div style="width:40px;height:20px;background:#0000c0"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 12: row-reverse',
+    body: '<div style="writing-mode:vertical-rl;display:flex;flex-direction:row-reverse;width:150px;height:200px;background:#c0c0c0"><div style="width:30px;height:40px;background:#c00000"></div><div style="width:20px;height:30px;background:#00c000"></div><div style="width:40px;height:20px;background:#0000c0"></div></div>',
+  },
+  {
+    name: '横書きの中の縦書きの flex 13: vertical-lr',
+    body: '<div style="writing-mode:vertical-lr;display:flex;width:150px;height:200px;background:#c0c0c0"><div style="width:30px;height:40px;background:#c00000"></div><div style="width:20px;height:30px;background:#00c000"></div><div style="width:40px;height:20px;background:#0000c0"></div></div>',
+  },
+  {
+    name: 'sideways-lr・sideways-rl: 行の中の inline-block と画像は、欧文の基線にそろえる',
+    body: '<div style="writing-mode:sideways-lr;height:200px;font:20px/40px sans-serif;background:#c0c0c0">ab<span style="display:inline-block;width:12px;height:16px;background:#c00000"></span>cd</div><div style="writing-mode:sideways-rl;height:200px;font:20px/40px sans-serif;background:#c0c0c1">ab<span style="display:inline-block;width:12px;height:16px;background:#00c000"></span>cd</div>',
+  },
+  {
+    name: '絶対配置: 位置を指定しない回り込みを間に挟む (基準は外の relative の箱。位置の指定の無い向きは回り込みの中の見つけた所)',
+    body: '<div style="position:relative;width:300px;height:120px;background:#c0c0c0"><div style="float:left;width:100px;height:60px;margin:10px;background:#0000c0"><div style="height:20px"></div><div style="position:absolute;width:20px;height:10px;right:5px;bottom:5px;background:#c00000"></div><div style="position:absolute;width:20px;height:10px;left:30px;background:#00c000"></div></div></div>',
+  },
+  {
+    name: '絶対配置: 位置を指定しない段組・高さの決まった flex を間に挟む (基準は外の relative の箱)',
+    body: '<div style="position:relative;width:300px;height:200px;background:#c0c0c0"><div style="columns:2;column-gap:0;height:60px;background:#0000c0"><div style="height:80px"></div><div style="position:absolute;width:20px;height:10px;right:0;top:0;background:#c00000"></div></div><div style="display:flex;height:50px;margin-top:10px;background:#c0c000"><div style="width:50px;height:20px;background:#00c0c0"></div><div style="position:absolute;width:20px;height:10px;left:5px;bottom:5px;background:#00c000"></div></div></div>',
+  },
+  {
+    name: '絶対配置: 位置を指定しない inline-block・inline-table を間に挟む (基準は外の relative の箱)',
+    body: '<div style="position:relative;width:300px;height:100px;background:#c0c0c0">ab <span style="display:inline-block;width:60px;height:30px;background:#0000c0"><span style="position:absolute;width:20px;height:10px;right:10px;top:10px;background:#c00000"></span></span> <span style="display:inline-table;width:60px;height:30px"><span style="display:table-cell"><span style="position:absolute;width:20px;height:10px;left:10px;bottom:10px;background:#00c000"></span></span></span></div>',
+  },
+  {
     name: 'subgrid: 両方の軸の subgrid の中の項目は、親の列・行に置き、subgrid の padding・border を端の項目の余白にする (CSS Grid 2 §9)',
     body: '<div style="display:grid;grid-template-columns:80px 1fr 60px;grid-template-rows:30px auto;gap:6px;width:300px;background:#c0c0c0"><div style="background:#0000c0">a</div><div style="grid-column:2 / 4;grid-row:1 / 3;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;padding:4px 8px;border:2px solid #000;background:#c0c000"><div style="background:#c00000;height:20px"></div><div style="background:#00c000;grid-row:2;grid-column:1 / 3;height:40px"></div><div style="background:#00c0c0;height:10px"></div></div><div style="background:#c000c0;grid-column:1;grid-row:2;height:25px"></div></div>',
   },
@@ -338,5 +418,45 @@ SAMPLES.push(
   {
     name: '絶対配置: 縦書きの flex の容器を基準にする',
     body: '<div style="height:50px"></div><div style="position:relative;writing-mode:vertical-rl;display:flex;width:200px;height:100px;margin-left:40px;background:#c0c0c0"><div style="position:absolute;bottom:10px;left:10px;width:30px;height:20px;background:#c00000"></div><div style="position:absolute;top:5px;right:15px;width:20px;height:20px;background:#00c000"></div></div>',
+  },
+  {
+    name: '絶対配置: 幅を指定しない縦書きの flex の容器を基準にする (幅は中身で決まる)',
+    body: '<div style="height:30px"></div><div style="position:relative;writing-mode:vertical-rl;display:flex;height:100px;margin-left:40px;background:#c0c0c0"><div style="width:60px;background:#0000c0"></div><div style="width:40px;background:#00c0c0"></div><div style="position:absolute;bottom:10px;left:10px;width:30px;height:20px;background:#c00000"></div><div style="position:absolute;top:5px;right:15px;width:20px;height:20px;background:#00c000"></div><div style="position:absolute;width:10px;height:10px;background:#c0c000"></div></div>',
+  },
+  {
+    name: '絶対配置: 幅を指定しない縦書きの grid の容器を基準にする',
+    body: '<div style="position:relative;writing-mode:vertical-rl;display:grid;grid-template-columns:50px 30px;height:120px;background:#c0c0c0"><div style="background:#0000c0"></div><div style="background:#00c0c0"></div><div style="position:absolute;left:0;bottom:0;width:20px;height:30px;background:#c00000"></div><div style="position:absolute;inset:5px auto auto 5px;width:10px;height:10px;background:#00c000"></div></div>',
+  },
+  {
+    name: '絶対配置: sideways-rl・sideways-lr の箱を基準にする (sideways-lr の中のブロックの inline の向きの寄せは別の課題なので、inline の大きさを埋める箱だけ)',
+    body: '<div style="position:relative;writing-mode:sideways-rl;width:120px;height:100px;background:#c0c0c0"><div style="width:30px;background:#0000c0;height:40px"></div><div style="position:absolute;left:10px;bottom:10px;width:20px;height:20px;background:#c00000"></div><div style="position:absolute;width:10px;height:10px;background:#00c000"></div></div><div style="position:relative;writing-mode:sideways-lr;width:120px;height:100px;background:#c0c0c1"><div style="width:30px;background:#0000c1"></div><div style="position:absolute;right:10px;top:10px;width:20px;height:20px;background:#c00001"></div></div>',
+  },
+  {
+    name: 'subgrid: 親の grid の線の名前と、親の領域の名前を、subgrid の中で使う (CSS Grid 2 §9)',
+    body: '<div style="display:grid;grid-template-columns:[a] 50px [b] 60px [c] 70px [d] 40px [e];grid-template-rows:20px 30px;grid-template-areas:\'. x x .\' \'. y y y\';width:300px;background:#c0c0c0"><div style="grid-column:1 / 5;grid-row:1 / 3;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;background:#c0c000"><div style="grid-column:c / e;grid-row:1;background:#c00000"></div><div style="grid-area:y;background:#00c000"></div><div style="grid-column:x;grid-row:1;height:10px;background:#0000c0"></div></div></div>',
+  },
+  {
+    name: 'subgrid: subgrid の column-gap・row-gap (親の間隔との差の半分を、中の境の項目の余白にする)',
+    body: '<div style="display:grid;grid-template-columns:repeat(4, 60px);grid-template-rows:30px 30px;column-gap:10px;row-gap:4px;width:300px;background:#c0c0c0"><div style="grid-column:1 / 4;grid-row:1 / 3;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;column-gap:20px;row-gap:12px;background:#c0c000"><div style="background:#c00000"></div><div style="background:#00c000"></div><div style="background:#0000c0"></div><div style="background:#00c0c0"></div><div style="background:#c000c0"></div><div style="background:#c0c0c1"></div></div><div style="background:#800000"></div></div>',
+  },
+  {
+    name: 'subgrid: 縦書きの grid の中の、同じ縦書きの subgrid',
+    body: '<div style="writing-mode:vertical-rl;display:grid;grid-template-columns:40px 50px 30px;grid-template-rows:60px 80px;column-gap:6px;height:250px;background:#c0c0c0"><div style="background:#0000c0"></div><div style="grid-column:1 / 4;grid-row:2;display:grid;grid-template-columns:subgrid;padding:4px 8px;border-right:3px solid #000;background:#c0c000"><div style="background:#c00000"></div><div style="background:#00c000;grid-column:3"></div></div></div>',
+  },
+  {
+    name: 'subgrid: 左から右の grid の中の、右から左 (direction: rtl) の subgrid (線の番号を裏返す)',
+    body: '<div style="display:grid;grid-template-columns:[a] 40px [b] 60px [c] 80px [d] 50px [e];grid-template-rows:30px;width:300px;background:#c0c0c0"><div style="grid-column:1 / 5;display:grid;grid-template-columns:subgrid;direction:rtl;padding-left:4px;padding-right:10px;background:#c0c000"><div style="background:#c00000"></div><div style="grid-column:3;background:#00c000"></div><div style="grid-column:c / d;grid-row:1;background:#0000c0;height:10px"></div></div></div>',
+  },
+  {
+    name: 'subgrid: 横書きの grid の中の、縦書きの subgrid (subgrid の列は親の行、行は親の列を右から)',
+    body: '<div style="display:grid;grid-template-columns:50px 70px 60px;grid-template-rows:30px 40px 25px;column-gap:4px;row-gap:3px;width:300px;background:#c0c0c0"><div style="grid-column:1 / 4;grid-row:1 / 4;writing-mode:vertical-rl;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;padding-top:5px;padding-right:7px;background:#c0c000"><div style="background:#c00000"></div><div style="background:#00c000;grid-column:2;grid-row:3"></div><div style="background:#0000c0;grid-column:3;grid-row:1 / 3"></div></div></div>',
+  },
+  {
+    name: 'subgrid: 縦書きの grid の中の、横書きの subgrid (行だけ。縦書きの grid の、直交する項目の伸ばしは別の課題なので、高さを決めた項目)',
+    body: '<div style="writing-mode:vertical-rl;display:grid;grid-template-columns:40px 50px 30px;grid-template-rows:60px 80px;height:200px;background:#c0c0c0"><div style="background:#0000c0"></div><div style="grid-column:1 / 4;grid-row:2;writing-mode:horizontal-tb;display:grid;grid-template-rows:subgrid;padding-top:6px"><div style="background:#c00000;height:15px"></div><div style="background:#00c000;grid-row:3;height:10px"></div></div></div>',
+  },
+  {
+    name: 'grid: 縦書きの grid の、項目の無い行 (block の向きの空き)',
+    body: '<div style="writing-mode:vertical-rl;display:grid;grid-template-columns:40px 50px 30px;grid-template-rows:60px 80px 30px;row-gap:5px;height:200px;background:#c0c0c0"><div style="grid-column:1 / 4;grid-row:2;background:#c0c000"></div></div><div style="writing-mode:vertical-lr;display:grid;grid-template-columns:40px;grid-template-rows:20px 30px 25px;height:60px;background:#c0c0c1"><div style="grid-row:2;background:#c0c001"></div></div>',
   },
 );

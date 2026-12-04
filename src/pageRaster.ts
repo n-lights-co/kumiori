@@ -2210,6 +2210,8 @@ export interface ProjectedOptions {
   budget?: { used: number; limit: number; warned?: boolean };
   /** 用意した画像 (PNG の書き出しの描き手が、ページの画像を持つとき)。無ければ assets から用意する */
   images?: Map<string, Prepared>;
+  /** 図形にした SVG の画像 (src と、置いた所の言語。描画先が用意したもの)。無ければ、SVG の画像はプレースホルダーにする */
+  svgDoc?: (src: string, lang: string) => SvgDoc | undefined;
 }
 
 /** 描画先の、透視の入る変換の箱の画像の鍵の通し番号 (描き手の画像の表の、ほかの画像の src と重ならない名前にする) */
@@ -2250,13 +2252,17 @@ export function rasterizeProjected(a: Area, h: number[], fonts: FontManager, o: 
   const b = { x0: 0, y0: 0, x1: a.width, y1: a.height };
   const stack: Array<{ n: Area; x: number; y: number; d: number }> = [{ n: a, x: 0, y: 0, d: 0 }];
   const srcs = new Set<string>();
+  const langsOf = new Map<string, Set<string>>();
   while (stack.length) {
     const { n, x, y, d } = stack.pop()!;
     b.x0 = Math.min(b.x0, x);
     b.y0 = Math.min(b.y0, y);
     b.x1 = Math.max(b.x1, x + n.width);
     b.y1 = Math.max(b.y1, y + n.height);
-    if (n.type === 'image' && !n.missing) srcs.add(n.src);
+    if (n.type === 'image' && !n.missing) {
+      srcs.add(n.src);
+      if (n.language) (langsOf.get(n.src) ?? langsOf.set(n.src, new Set()).get(n.src)!).add(n.language);
+    }
     if (n.backgroundImage) {
       srcs.add(n.backgroundImage.src);
       for (const l of n.backgroundImage.under ?? []) srcs.add(l.src);
@@ -2307,6 +2313,14 @@ export function rasterizeProjected(a: Area, h: number[], fonts: FontManager, o: 
   const images = o.images ?? new Map<string, Prepared>();
   if (!o.images) for (const src of srcs) {
     const asset = o.assets?.get(src);
+    if (asset?.mime === 'image/svg+xml' && o.svgDoc) {
+      // SVG の画像: 描画先が図形にしたもの (置いた所の言語ごと)
+      for (const lang of ['', ...(langsOf.get(src) ?? [])]) {
+        const doc = o.svgDoc(src, lang);
+        if (doc) images.set(imageKey(src, lang), { kind: 'svg', doc });
+      }
+      continue;
+    }
     if (!asset?.bytes || asset.drawable === false || asset.pdfSource || asset.mime === 'image/svg+xml') continue;
     images.set(imageKey(src, ''), { kind: 'raster', src, mime: asset.mime, bytes: asset.bytes });
   }
@@ -2341,6 +2355,10 @@ export function rasterizeProjected(a: Area, h: number[], fonts: FontManager, o: 
   const out = new Uint8Array(tw * th * 4);
   // 行の中では、逆の射影の分子・分母は u の 1 次式なので、1 画素ごとに足して進める
   const du = 1 / s;
+  // 元の範囲の 4 つの角がみな視点より前なら、範囲の中の点もみな前 (w は 1 次式): 画素ごとに確かめない
+  const allFront = seen.length === 4;
+  const sw1 = sw - 1;
+  const sh1 = sh - 1;
   for (let j = 0; j < th; j++) {
     const v = dy0 + (j + 0.5) / s;
     const u0 = dx0 + 0.5 / s;
@@ -2354,11 +2372,11 @@ export function rasterizeProjected(a: Area, h: number[], fonts: FontManager, o: 
       if (Math.abs(W) < 1e-12) continue;
       const x = nx / W;
       const y = ny / W;
-      // 元の点が、視点より前 (w > 0) に写るものだけ
-      if (!(h[6] * x + h[7] * y + h[8] > 1e-9)) continue;
       const fx = (x - b.x0) * s - 0.5;
       const fy = (y - b.y0) * s - 0.5;
       if (fx < -1 || fy < -1 || fx > sw || fy > sh) continue;
+      // 元の点が、視点より前 (w > 0) に写るものだけ
+      if (!allFront && !(h[6] * x + h[7] * y + h[8] > 1e-9)) continue;
       const x0 = Math.floor(fx);
       const y0 = Math.floor(fy);
       const ax = fx - x0;
@@ -2367,7 +2385,19 @@ export function rasterizeProjected(a: Area, h: number[], fonts: FontManager, o: 
       let g = 0;
       let bl = 0;
       let al = 0;
-      for (let q = 0; q < 4; q++) {
+      if (x0 >= 0 && y0 >= 0 && x0 < sw1 && y0 < sh1) {
+        // 4 つの画素がみな元の範囲の中 (多くの画素): 確かめずに引く。足す順は下の繰り返しと同じ
+        const k0 = (y0 * sw + x0) * 4;
+        const k2 = k0 + sw * 4;
+        const w0 = (1 - ax) * (1 - ay);
+        const w1 = ax * (1 - ay);
+        const w2 = (1 - ax) * ay;
+        const w3 = ax * ay;
+        r = src[k0] * w0 + src[k0 + 4] * w1 + src[k2] * w2 + src[k2 + 4] * w3;
+        g = src[k0 + 1] * w0 + src[k0 + 5] * w1 + src[k2 + 1] * w2 + src[k2 + 5] * w3;
+        bl = src[k0 + 2] * w0 + src[k0 + 6] * w1 + src[k2 + 2] * w2 + src[k2 + 6] * w3;
+        al = src[k0 + 3] * w0 + src[k0 + 7] * w1 + src[k2 + 3] * w2 + src[k2 + 7] * w3;
+      } else for (let q = 0; q < 4; q++) {
         const xx = x0 + (q & 1);
         const yy = y0 + (q >> 1);
         if (xx < 0 || yy < 0 || xx >= sw || yy >= sh) continue;

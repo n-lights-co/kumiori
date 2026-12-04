@@ -608,7 +608,11 @@ class CanvasPainter implements Painter {
   /** 透視の入る変換の箱 (Painter.projected): 画素にして射影した画像を、別の板に写してから描く */
   projected(a: Area, x: number, y: number, h: readonly number[]): boolean {
     if (typeof ImageData === 'undefined') return false;
-    const r = projectedForPainter(a, x, y, h, this.fonts, { dpi: this.perspectiveDpi, ...(this.assets ? { assets: this.assets } : {}), ...(this.parseXml ? { parseXml: this.parseXml } : {}), ...(this.warn ? { warn: this.warn } : {}), budget: this.perspectiveBudget });
+    const svgDoc = (src: string, lang: string) => {
+      const asset = this.assets?.get(src);
+      return asset ? this.svgShapesOf(asset, lang || undefined) : undefined;
+    };
+    const r = projectedForPainter(a, x, y, h, this.fonts, { dpi: this.perspectiveDpi, ...(this.assets ? { assets: this.assets } : {}), ...(this.parseXml ? { parseXml: this.parseXml } : {}), ...(this.warn ? { warn: this.warn } : {}), budget: this.perspectiveBudget, svgDoc });
     if (!r) return false;
     const off = scratchCanvas(r.px.width, r.px.height);
     const octx = off?.getContext('2d') as CanvasRenderingContext2D | null | undefined;

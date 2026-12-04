@@ -9,15 +9,21 @@ export async function kumioriBoxes(html: string): Promise<Record<string, number[
   const r = await typesetHtml(html, { loadFont: loadCachedFont });
   const out: Record<string, number[][]> = {};
   const sh = r.areaTree.sheets[0];
-  const rec = (a: AreaNode, ox: number, oy: number) => {
-    const g = a as unknown as { x?: number; y?: number; width?: number; height?: number; backgroundColor?: string; padding?: { left?: number; top?: number }; border?: { left?: { width: number }; top?: { width: number } } };
+  // 180° 回した領域 (sideways-lr の行: Area.orientation) の中の箱は、その領域の中で点対称に置き直す (描画と同じ)
+  type Box = { key: string; b: number[] };
+  const rec = (a: AreaNode, ox: number, oy: number, sink: Box[]) => {
+    const g = a as unknown as { x?: number; y?: number; width?: number; height?: number; backgroundColor?: string; orientation?: number; padding?: { left?: number; top?: number }; border?: { left?: { width: number }; top?: { width: number } } };
     const x = ox + (g.x ?? 0);
     const y = oy + (g.y ?? 0);
     const key = g.backgroundColor && g.backgroundColor !== 'transparent' ? String(g.backgroundColor).toLowerCase() : undefined;
-    if (key && a.type !== 'line' && a.type !== 'inline') (out[key] ??= []).push([x, y, g.width ?? 0, g.height ?? 0].map((v) => Math.round(v * 100) / 100));
-    for (const c of childrenOf(a)) rec(c, x + (g.padding?.left ?? 0) + (g.border?.left?.width ?? 0), y + (g.padding?.top ?? 0) + (g.border?.top?.width ?? 0));
+    if (key && a.type !== 'line' && a.type !== 'inline') sink.push({ key, b: [x, y, g.width ?? 0, g.height ?? 0] });
+    const inner: Box[] = g.orientation === 180 ? [] : sink;
+    for (const c of childrenOf(a)) rec(c, x + (g.padding?.left ?? 0) + (g.border?.left?.width ?? 0), y + (g.padding?.top ?? 0) + (g.border?.top?.width ?? 0), inner);
+    if (g.orientation === 180) for (const k of inner) sink.push({ key: k.key, b: [2 * x + (g.width ?? 0) - k.b[0] - k.b[2], 2 * y + (g.height ?? 0) - k.b[1] - k.b[3], k.b[2], k.b[3]] });
   };
-  rec(sh.page as unknown as AreaNode, 0, 0);
+  const all: Box[] = [];
+  rec(sh.page as unknown as AreaNode, 0, 0, all);
+  for (const { key, b } of all) (out[key] ??= []).push(b.map((v) => Math.round(v * 100) / 100));
   return out;
 }
 
