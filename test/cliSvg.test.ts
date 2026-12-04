@@ -44,6 +44,8 @@ describe('--format・--pages', () => {
     expect(() => parseArgs(['a.html', '--no-spacing-actual-text', '--format', 'svg'])).toThrow(/--no-spacing-actual-text/);
   });
   it('--image-max-dpi の数の書き方は --dpi と同じ (数字と小数点。前は 0x10・1e3 も通った)', () => {
+    expect(parseArgs(['a.html', '--perspective-dpi', '600']).perspectiveDpi).toBe(600);
+    for (const bad of ['0', '-1', '2401', 'x', '1e3']) expect(() => parseArgs(['a.html', '--perspective-dpi', bad]), bad).toThrow(/--perspective-dpi/);
     expect(parseArgs(['a.html', '--image-max-dpi', '300']).imageMaxDpi).toBe(300);
     expect(parseArgs(['a.html', '--image-max-dpi', '150.5']).imageMaxDpi).toBe(150.5);
     for (const bad of ['0x10', '1e3', 'Infinity', '0.5', '-300', '', ' ', '9'.repeat(400)]) expect(() => parseArgs(['a.html', '--image-max-dpi', bad]), bad).toThrow(/--image-max-dpi/);

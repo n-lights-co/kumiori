@@ -122,7 +122,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `systemFonts` | 読み込んだどのフォントにも字形の無い文字を、OS のフォントで組むコンポーネント。既定は使わない。Node では `kumiori/node` の `createSystemFonts()` を渡す ([Node のモジュール](#node-のモジュール-kumiorinode))。既定のフォント・記号と絵文字のフォントのどれにも無い文字だけを、その文字に限って OS のフォントで組み (ほかの文字のフォントは変わらない)、組むのに使ったフォントを、そのフォントで組んだ文字と一緒に `font/system-fallback` で通知する (組んだ後に、使ったフォントごとに 1 件)。明朝の文脈 (指定の書体が明朝・セリフ体) の文字は明朝の OS のフォント、ゴシックの文脈の文字はゴシックの OS のフォントを先に使い (書体の種類は OS/2 の PANOSE・sFamilyClass と名前で決める。種類の分からない指定の書体は明朝の側)、種類の合うフォントが無い文字は、種類の分からないフォント・ほかの種類のフォントで補う。読み込むのは、文書で要る種類のフォントだけ (明朝の文脈にしか無い文字に、ゴシックのフォントを読まない)。文書の `font-family` からは OS のフォントを名前で指定できない。組んだ結果が組む機械のフォントで変わり、組んだ PDF から機械に入っているフォントが分かるので、他人の書いた文書を組むときは渡さない。`createTypesetter` の設定 (`SystemFontSource` を自分で作る受け口は実験的) | `--system-fonts` |
 | `loadFont` | 既定のフォントの読み方。省略すれば Google Fonts から取得する (`https:` の URL だけを試す) | |
 | `svgLanguages` | SVG の `systemLanguage` を照合する言語タグの配列 | `--svg-lang` |
-| `perspectiveDpi` | (実験的) 透視の入る変換のボックス (perspective) を画像にする解像度 (dpi。既定 300。PNG の書き出しでは PNG の解像度と大きい方) | — |
+| `perspectiveDpi` | (実験的) 透視の入る変換のボックス (perspective) を画像にする解像度 (dpi。既定 300。PNG の書き出しでは PNG の解像度と大きい方) | `--perspective-dpi` |
 
 ### PDF の作り
 
@@ -1266,7 +1266,7 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 | `TypesetOptions.explainBreaks`・`AreaTree.pageBreaks`・`PageBreakInfo`・`PageBreakRule` | 改ページの説明 ([改ページの説明と組版の検品の報告](#改ページの説明と組版の検品の報告-explainbreaksinspect)) |
 | `TypesetOptions.inspect`・`TypesetResult.inspection`・`TypesetInspection`・`TypesetIssue`・`TypesetIssueKind` | 組版の検品の報告 (同じ節) |
 
-コマンドでは、`--no-drawio`・`--drawio-stencils`・`--drawio-stencils-url`・`--fetch-drawio-stencils`・`--plugin`・`--plugin-option`・`--spacing-actual-text`・`--no-spacing-actual-text`・`--explain-breaks`・`--inspect` が実験的です。
+コマンドでは、`--perspective-dpi`・`--no-drawio`・`--drawio-stencils`・`--drawio-stencils-url`・`--fetch-drawio-stencils`・`--plugin`・`--plugin-option`・`--spacing-actual-text`・`--no-spacing-actual-text`・`--explain-breaks`・`--inspect` が実験的です。
 
 ### 約束の外のもの
 

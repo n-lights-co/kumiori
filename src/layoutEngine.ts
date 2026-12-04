@@ -1836,6 +1836,8 @@ interface FlowInit {
     vertical?: boolean;
     /** 百分率の top・bottom・height (cbPercent) のある箱で、コンテナの高さが中身で決まるもの: コンテナを組み終えてから組む */
     late?: Array<{ node: LBlockContainer; st: ResolvedStyle }>;
+    /** 縦書きのコンテナで、block の向きの大きさ (幅) が中身で決まるもの: 中の箱は、組み終えた幅で置く (late) */
+    widthLate?: boolean;
   };
   /** ページの大きさ。body は版面 (本文の領域) の、組む向きでの大きさ (width は横、height は縦。本文の領域を回すときは回す前) */
   pageSize: () => PageSizeInfo;
@@ -3654,7 +3656,9 @@ class Flow {
         const need = f.contentStartB + total - (f.usedB ?? 0);
         // 断片の末尾に残す罫線・余白 (box-decoration-break: clone・conditionality="retain") の分は、内容の箱に使えない
         const pageEnd = this.room;
-        if (this.cursor >= need - EPS || need + d.bpEnd <= pageEnd + d.keepEnd.size + EPS || pageEnd - f.contentStartB <= EPS) break;
+        // 箱がページ (段) の終わりから始まるときも、前に中身があれば次のページへ送る (送れば進む。前は、そのまま下へはみ出させていたので、
+        // 段組の中の中身の無い箱が釣り合わなかった)。ページの先頭なら、送っても進まないので打ち切る
+        if (this.cursor >= need - EPS || need + d.bpEnd <= pageEnd + d.keepEnd.size + EPS || (pageEnd - f.contentStartB <= EPS && !this.pageHasContent && f.contentStartB <= EPS)) break;
         if (guard >= 50) {
           this.host.warn(withSource(diag('layout/height-cut', msg('高さの指定が 50 ページを超えるボックスは、50 ページで打ち切ります', 'a box whose specified height exceeds 50 pages is cut off at 50 pages')), f.node));
           break;
@@ -5410,7 +5414,8 @@ class Flow {
         sx = mark.i;
         sy = mark.b;
       } else if (it.anchor) {
-        const at = locateNode(frags, it.anchor);
+        // 目印の箱が断片の外にあるとき (回り込みの箱はページの根の子): ページの根の中の位置から、同じ根の中の断片の位置を引く
+        const at = locateNode(frags, it.anchor) ?? locateViaRoot(this.root, frags, it.anchor);
         if (!at) continue;
         frag = at.k;
         sx = at.i;
@@ -7059,9 +7064,11 @@ class Flow {
     const st = resolveStyle(ps, c);
     const wmC = st.wm;
     const desc = describeBox(c, wmC);
+    // 包含ブロックでない inline-block・inline-table (absThrough): 中で見つけた、外の包含ブロックを基準にする箱を集め、組んだ箱を目印にして外へ渡す
+    const through = !!c.absThrough && !this.host.xslSpace;
     const lay = (contentI: number, host: FlowHost = this.host) => {
       // 中の脚注は、中の行に持たせる (holdFootnotes)。この箱を含む行が、自分の脚注として積む (heldFootnotes)
-      const sub = new Flow(host, { wm: wmC, rootI: Math.max(contentI, 0), abs: () => [], pageSize: this.pageSize, measure: true, referenceArea: true, footnotes: this.foot, holdFootnotes: true });
+      const sub = new Flow(host, { wm: wmC, rootI: Math.max(contentI, 0), abs: () => [], pageSize: this.pageSize, measure: true, referenceArea: true, footnotes: this.foot, holdFootnotes: true, ...(through ? { collectAbs: true } : {}) });
       sub.layoutChildren(c.children, st);
       return { sub, used: sub.finishAtomic() };
     };
@@ -7127,6 +7134,7 @@ class Flow {
     if (c.rotation) node.rot = c.rotation;
     if (c.formField) node.form = c.formField;
     if (c.overflow === 'hidden') node.clip = true;
+    if (through && r.sub.foreignAbs.length) this.handOffAbs(r.sub.foreignAbs, node);
     if (lineWm === 'horizontal-tb') {
       // 外側のマージンは行の中での寸法に含める (箱を余白の分ずらした入れ物で包む)
       const m = desc.marginP;
@@ -7580,13 +7588,19 @@ class Flow {
       const la = this.localAbs;
       // 百分率の top・bottom・height で、コンテナの高さが中身で決まる: 高さが決まってから組む (CSS 2.1 §10.5)
       // grid の線で囲む領域が基準の箱 (CSS Grid 2 §9.1) も、行の位置が決まってから組む
-      if ((la.h == null && cbPercentB(node)) || (node.gridArea && !la.vertical)) {
+      if ((la.h == null && cbPercentB(node)) || (node.gridArea && !la.vertical) || la.widthLate) {
         (la.late ??= []).push({ node, st });
         return;
       }
       const n = this.buildContainer(withCbPercent(node, la.h ?? page.height, la.w, la.vertical), st, la.w, la.h ?? page.height);
       la.list.push({ n, node, sy: Math.max(this.cursor + this.pendingValue(), 0), col: this.pages?.columnIndex?.() ?? 0 });
       this.noteIds(n);
+      return;
+    }
+    if (node.absolutePosition && node.positionInContainer && this.measureOnly && this.host.volatile?.active) {
+      // 中身の大きさを測るだけの組み (memoMeasure・intrinsicMemo の中) で、基準の箱がこの流れの外にある箱: 絶対配置の箱は、中身の大きさに
+      // 寄与しない (CSS 2.1 §10.3.7・CSS Sizing 3 §5: 流れの外の箱) ので、組まない。ページの置き場 (試し組みでは trialAbs) に置くと、
+      // 測りの結果を覚えられなくなり、入れ子の段ごとに組む回数が何倍にもなる
       return;
     }
     if (node.absolutePosition) {
@@ -8261,6 +8275,8 @@ class Flow {
     let kids: LNode[];
     /** 中の絶対配置の箱 (余った高さを子に分けるとき、後ろの子と一緒に下げない: 位置は包含ブロックで決まる。CSS 2.1 §10.1) */
     const absKids = new Set<LNode>();
+    /** 包含ブロックでない箱 (absThrough) の中身の流れで見つけた、外の包含ブロックを基準にする箱 (組み終えてから外へ渡す) */
+    let handIn: CbItem[] | undefined;
     if (node.columns && node.columns.count > 1) {
       if (contentB == null && roomB !== undefined && this.columnRoom === undefined) this.columnRoom = roomB;
       // 段組の max-height (HTML。aspect-ratio の無い箱): 段の高さは、その内側に取る (CSS Multi-column 1 §7.1。箱の高さは抑えない)。
@@ -8270,8 +8286,13 @@ class Flow {
     } else {
       // 中の絶対配置の箱 (positionInContainer) は、このコンテナの内容の箱を基準にする。縦書きのコンテナは、block の向きの大きさ (幅) が
       // 決まっているときだけ (w・h は物理の幅と高さ)
-      const localAbs: FlowInit['localAbs'] = horizontal && !rot ? { list: [], w: Math.max(isize - desc.bpI, 0), h: contentB } : !rot && contentB != null ? { list: [], w: contentB, h: Math.max(isize - desc.bpI, 0), vertical: true } : undefined;
+      // 包含ブロックでない箱 (absThrough。CSS の通り抜ける箱) は、中で見つけた外の包含ブロックの箱を集め (collectAbs)、組み終えてから外へ渡す
+      // (handOffAbs。表のセルと同じ。design/abs-containing-block-handoff.md)
+      const through = !!node.absThrough && !this.host.xslSpace;
+      // 縦書きのコンテナの、block の向きの大きさ (幅) が中身で決まるもの (CSS のみ): 中の箱は組み終えた幅で置く
+      const localAbs: FlowInit['localAbs'] = through ? undefined : horizontal && !rot ? { list: [], w: Math.max(isize - desc.bpI, 0), h: contentB } : !rot && contentB != null ? { list: [], w: contentB, h: Math.max(isize - desc.bpI, 0), vertical: true } : !rot && !this.host.xslSpace ? { list: [], w: 0, h: Math.max(isize - desc.bpI, 0), vertical: true, widthLate: true } : undefined;
       const sub = new Flow(this.host, {
+        ...(through ? { collectAbs: true } : {}),
         wm: wmC,
         markerSink: this.markerSink,
         footnotes: this.foot,
@@ -8339,6 +8360,7 @@ class Flow {
         } else used = sub.finishAtomic();
         kids = sub.root.children;
       }
+      if (through && sub.foreignAbs.length) handIn = sub.foreignAbs;
       // 内容の箱の中の位置 (buildContainer が phys に入れた値) を、子の位置にする
       for (const { n: a, node: an } of localAbs?.list ?? []) {
         if (localAbs!.vertical) {
@@ -8372,6 +8394,22 @@ class Flow {
       // 百分率の top・bottom・height の箱: 組み終えた内容の高さ (+ padding = padding の箱の高さ) を基準に組んで置く
       const lateGrid = localAbs?.late?.length ? gridOfContainer(node).grid : undefined;
       for (const { node: an, st: ast } of localAbs?.late ?? []) {
+        if (localAbs!.widthLate) {
+          // 縦書きのコンテナ (幅が中身で決まる): 組み終えた幅 (used) と高さの内容の箱を基準に、物理の位置で置く (上の縦書きの置き方と同じ)
+          const W = used;
+          const H = localAbs!.h ?? 0;
+          const a = this.buildContainer(withCbPercent(an, H, W, true), ast, W, H);
+          const at = a.phys ?? { x: 0, y: 0 };
+          const sa = an.staticAlign;
+          const bb = bboxOf(a);
+          a.phys = {
+            x: an.left == null && an.right == null ? (sa?.x !== undefined ? sa.x * (W - bb.width) : W - bb.width) : at.x,
+            y: an.top == null && an.bottom == null && sa?.y !== undefined ? sa.y * (H - bb.height) : at.y,
+          };
+          kids.push(a);
+          absKids.add(a);
+          continue;
+        }
         const area = an.gridArea && lateGrid ? gridAreaRect(kids, lateGrid, an.gridArea, localAbs!.w, localAbs!.h ?? used, desc.paddingP) : undefined;
         if (area) {
           const a = this.buildContainer(withCbPercent(an, area.h, area.w), ast, area.w, area.h);
@@ -8635,6 +8673,8 @@ class Flow {
       const y = node.top ?? (node.bottom != null ? pageH - node.bottom - s.height : 0);
       out.phys = { x, y };
     }
+    // 中身の流れで見つけた、外の包含ブロックを基準にする箱を、組んだ箱を目印にして外の流れへ渡す (見つけた所は、この箱の内容の箱からの位置)
+    if (handIn) this.handOffAbs(handIn, out);
     return out;
   }
 
@@ -8700,6 +8740,9 @@ class Flow {
     // 位置を指定した段組の容器 (基準の箱): 中の絶対配置の箱 (positionInContainer) を、段の流れの中で集めて、段組の容器の内容の箱を基準に置く
     // (CSS Multi-column 1: 段の箱は包含ブロックを作らない。CSS Position 3 §2.1)。静的な位置は、見つけた段の中の位置
     const colAbs: FlowInit['localAbs'] = (node as { containingBlock?: boolean }).containingBlock && wm === 'horizontal-tb' ? { list: [], w: innerI, h: contentB } : undefined;
+    // 包含ブロックでない段組 (absThrough): 最後の組みで、外の包含ブロックを基準にする箱を集め、段の箱を目印にして外へ渡す
+    const colThrough = !colAbs && !!node.absThrough && !this.host.xslSpace;
+    let colForeign: CbItem[] = [];
     const run = (limit: number, final: boolean) => {
       const roots: LNode[] = [newNode('block', wm, { isize: colI })];
       const used: number[] = [];
@@ -8730,6 +8773,9 @@ class Flow {
         },
         abs: final ? this.abs : this.trialAbs,
         ...(final && colAbs ? { localAbs: colAbs } : {}),
+        // 試し組みでも集める (集めた箱は捨てる)。集めないと、外を基準にする箱を試し組みのたびに組み (置き場は trialAbs)、入れ子の段組で
+        // 組む回数が段ごとに何倍にもなる
+        ...(colThrough ? { collectAbs: true } : {}),
         pageSize: this.pageSize,
         footnotes: this.foot,
         holdFootnotes: true,
@@ -8746,6 +8792,7 @@ class Flow {
         flow.layoutChildren(node.children, st);
       } else flow.layoutChildren(columnChildren(node), st);
       flow.finishPaginated();
+      if (final && colThrough) colForeign = flow.foreignAbs;
       return { roots, used, after: flow.afterBelowUsed, broke: flow.brokeKeep, deferred: flow.deferredBefore, over: flow.overflowedLine, split: flow.splitKeepTogether };
     };
     /** 釣り合わせた段の高さ (試し組みで探す) */
@@ -8867,6 +8914,11 @@ class Flow {
     const colAt = (k: number) => (rtl ? innerI - colI - k * (colI + gap) : k * (colI + gap));
     for (let k = 0; k < Math.min(n, roots.length); k++) {
       kids.push(newNode('block', wm, { i: colAt(k), b: 0, isize: colI, bsize: used[k] ?? 0, children: roots[k].children }));
+    }
+    // 包含ブロックでない段組の中で見つけた、外の包含ブロックを基準にする箱: 見つけた段の箱を目印にして外の流れへ渡す
+    for (const it of colForeign) {
+      const col = kids[Math.min(it.frag, kids.length - 1)];
+      if (col) this.handOffAbs([it.anchor ? it : { ...it, frag: 0 }], col);
     }
     // 段組の容器を基準にする絶対配置の箱 (colAbs): 位置の指定のある向きは容器の内容の箱から、無い向きは見つけた段の中の位置 (静的な位置)
     for (const { n: a, node: an, sy, col } of colAbs?.list ?? []) {
@@ -11719,6 +11771,17 @@ function gridAreaRect(kids: readonly LNode[], grid: GridTemplate, area: NonNulla
   const y0 = (area.r0 !== undefined ? rows[area.r0]?.top : undefined) ?? -pad.top;
   const y1 = (area.r1 !== undefined ? rows[area.r1 - 1]?.bottom : undefined) ?? h + pad.bottom;
   return { x: x0, y: y0, w: Math.max(x1 - x0, 0), h: Math.max(y1 - y0, 0) };
+}
+
+/** 目印の箱 target を、ページの根 root の中で探し、同じ根の中にある断片 frags[k] の内容の箱からの位置にする (無ければ undefined) */
+function locateViaRoot(root: LNode, frags: readonly LNode[], target: LNode): { k: number; i: number; b: number } | undefined {
+  const t = locateNode([root], target);
+  if (!t) return undefined;
+  for (let k = 0; k < frags.length; k++) {
+    const f = locateNode([root], frags[k]);
+    if (f) return { k, i: t.i - f.i, b: t.b - f.b };
+  }
+  return undefined;
 }
 
 function locateNode(frags: readonly LNode[], target: LNode): { k: number; i: number; b: number } | undefined {

@@ -2863,6 +2863,10 @@ class HtmlImporter {
         }
         const mh = stretch ? cssLen(ic('max-height')) : undefined;
         const stretchMax = mh === undefined ? undefined : mh + (ic('box-sizing') === 'border-box' ? 0 : (cssLen(ic('padding-top')) ?? 0) + (cssLen(ic('padding-bottom')) ?? 0) + (cssLen(ic('border-top-width')) ?? 0) + (cssLen(ic('border-bottom-width')) ?? 0));
+        // 中身の無い項目 (背景・罫線だけのもの): 組版は中身も高さも無いブロックの箱を作らないので、伸ばす箱が無い。伸ばす項目には、ごく小さい
+        // 最小の高さを付けて箱を作り、行の高さまで伸ばす (grid の項目と同じ。前は、伸ばす中身の無い flex の項目を描かなかった)
+        const nb = n as LBlock;
+        if (stretch && nb.type === 'block' && !nb.children.some((x) => typeof x !== 'string' || x.trim()) && (nb.backgroundColor || nb.backgroundImage || nb.border) && nb.minBlockSize === undefined) nb.minBlockSize = 0.011;
         return { type: 'table-cell', keepEdgeSpace: true, ...(blockAlign ? { blockAlign } : {}), ...(stretch ? { stretchContent: true } : {}), ...(stretchMax !== undefined ? { stretchMax } : {}), children: [n] };
       };
       /** 支柱のもとの行 → 畳む前の行を組んだ表 (測るだけ組む。基線の揃えで行が高くなる分も入る。Flexbox 1 §9.4 の 8) */
@@ -3070,6 +3074,7 @@ class HtmlImporter {
       ...(innerH !== undefined ? { height: innerH } : {}),
       stretchRows: ac === 'normal' || ac === 'stretch',
       rtl: c('direction') === 'rtl',
+      ...(/^(vertical|sideways)-(rl|lr)$/.test(c('writing-mode')) ? { vertical: c('writing-mode').endsWith('lr') ? ('lr' as const) : ('rl' as const) } : {}),
       yields: !this.opts.avoidRowOverflowAh,
       items: bItems,
     };
@@ -3183,8 +3188,8 @@ class HtmlImporter {
   /**
    * grid の項目 k が、親の grid に中の項目を置く subgrid (CSS Grid 2 §9) なら、その軸と線の名前。subgrid でない軸 (片方だけが subgrid の
    * とき) は、大きさの語が 1 つ以下 (none か 1 つの列・行) で、領域の名前の無いものに限る (その軸の中の項目は、subgrid の領域の全体を
-   * 占める)。縦書き・書字方向の違う subgrid、position の付いた subgrid (中の絶対配置の箱の基準になる) は、ふつうの grid にする
-   * (subgrid は none と同じ。未対応として知らせる)
+   * 占める)。position の付いた subgrid (中の絶対配置の箱の基準になる) は、ふつうの grid にする (subgrid は none と同じ。未対応として知らせる)。
+   * 書字方向・書く向きの違う subgrid は、軸を親の軸へ物理の向きで対応させる (gridLayout.ts の placeSubgridItems)
    */
   /** 要素の中の字 (ブロックの境目には空白を入れる。表示しない要素は飛ばす)。透視の入る変換の箱の代わりの文 */
   private boxText(el: Element): string {
@@ -3223,7 +3228,19 @@ class HtmlImporter {
     const v = (n: string) => cssLen(kc(n)) ?? 0;
     const side = (sd: string) => v(`margin-${sd}`) + v(`padding-${sd}`) + (/^(none|hidden)$/.test(kc(`border-${sd}-style`)) ? 0 : v(`border-${sd}-width`));
     const flow = kc('grid-auto-flow').toLowerCase();
-    return { cols: m.cols, rows: m.rows, colNames: m.colNames, rowNames: m.rowNames, column: /\bcolumn\b/.test(flow), dense: /\bdense\b/.test(flow), edges: { top: side('top'), right: side('right'), bottom: side('bottom'), left: side('left') } };
+    // subgrid の間隔 (normal は親の間隔のまま: CSS Grid 2 §9.2。百分率は、親の間隔のまま)
+    const gap = (n: string) => (kc(n) === 'normal' || /%/.test(kc(n)) ? undefined : cssLen(kc(n)));
+    const cg = gap('column-gap');
+    const rg = gap('row-gap');
+    return { cols: m.cols, rows: m.rows, colNames: m.colNames, rowNames: m.rowNames, column: /\bcolumn\b/.test(flow), dense: /\bdense\b/.test(flow), edges: { top: side('top'), right: side('right'), bottom: side('bottom'), left: side('left') }, ...this.gridAxesOf(kc), ...(cg !== undefined ? { colGap: cg } : {}), ...(rg !== undefined ? { rowGap: rg } : {}) };
+  }
+
+  /** grid の容器の軸の向き (GridBuildSpec・GridSubgrid の vertical・rtl): 縦書きか、行の中が物理の逆の向きか (rtl。sideways-lr は下から上) */
+  private gridAxesOf(c: (p: string) => string): { vertical?: 'rl' | 'lr'; rtl?: boolean } {
+    const wm = c('writing-mode');
+    const v = /^(vertical|sideways)-(rl|lr)$/.test(wm) ? (wm.endsWith('lr') ? ('lr' as const) : ('rl' as const)) : undefined;
+    const rtl = (c('direction') === 'rtl') !== (wm === 'sideways-lr');
+    return { ...(v ? { vertical: v } : {}), ...(rtl ? { rtl: true } : {}) };
   }
 
   private subgridOf(k: Element): Omit<SubgridMark, 'el' | 'parent'> | undefined {
@@ -3237,15 +3254,12 @@ class HtmlImporter {
     const single = (v: string) => v === 'none' || expandTrackList(v, 1, 2).sizes.length <= 1;
     const ok =
       !!p &&
-      kc('writing-mode') === this.cs(p)('writing-mode') &&
-      !/^(vertical|sideways|tb)/.test(kc('writing-mode')) &&
-      kc('direction') === this.cs(p)('direction') &&
       (!kc('position') || kc('position') === 'static') &&
       (kc('grid-template-areas') || 'none') === 'none' &&
       (cols || single(kc('grid-template-columns'))) &&
       (rows || single(kc('grid-template-rows')));
     if (!ok) {
-      this.miss(msg('grid-template-columns・grid-template-rows: subgrid (縦書き・書字方向の違うもの、position の付いたもの、subgrid でない軸に 2 つ以上の列・行のあるもの)', 'grid-template-columns, grid-template-rows: subgrid (vertical or with a different direction, positioned, or with two or more tracks in the axis that is not subgridded)'));
+      this.miss(msg('grid-template-columns・grid-template-rows: subgrid (position の付いたもの、subgrid でない軸に 2 つ以上の列・行のあるもの)', 'grid-template-columns, grid-template-rows: subgrid (positioned, or with two or more tracks in the axis that is not subgridded)'));
       return undefined;
     }
     const names = (v: string) => [...v.replace(/^subgrid/i, '').matchAll(/\[([^\]]*)\]/g)].map((m) => m[1].trim().split(/\s+/).filter(Boolean));
@@ -3801,6 +3815,7 @@ class HtmlImporter {
     const f: LFloat = { type: 'float', float: side, children: [inner], ...(side === 'start' || side === 'end' || side === 'inside' || side === 'outside' ? { cssPlacement: true } : {}) };
     const shape = this.shapeOutsideOf(e);
     if (shape) f.shapeOutside = shape;
+    if (this.absThroughEls.has(e)) f.absThrough = true;
     // 箱の寸法・余白・枠・背景は float に移す (外側の余白は本文との間隔、幅は回り込みの幅になる)
     // 内容による大きさ (inlineSizing) と、その長さの上限・下限も、float の箱が持つ
     // 中の絶対配置の箱の基準 (位置を指定した回り込み。CSS Position 3 §2.1) も、float の箱 (padding の箱・高さ) が持つ
@@ -3892,8 +3907,8 @@ class HtmlImporter {
    */
   private plainBlock(p: Element): boolean {
     const c = this.cs(p);
+    // sideways-rl・sideways-lr の箱は、ブロックとしては vertical-rl・vertical-lr と同じに組む (行だけを横倒し・180° 回す) ので、縦書きと同じに扱う
     if (!/^(block|flow-root)$/.test(c('display')) || (c('float') || 'none') !== 'none' || /^(img|svg|object|math|table)$/.test(p.localName)) return false;
-    if (/sideways/.test(c('writing-mode'))) return false;
     if ((c('column-count') && c('column-count') !== 'auto') || (c('column-width') && c('column-width') !== 'auto')) return false;
     const pg = this.pg(p);
     return !pg.float && !/running\(/.test(pg.position ?? '');
@@ -3914,20 +3929,24 @@ class HtmlImporter {
   /**
    * 絶対配置の基準の箱を探すときの、祖先の要素の種類: 'block' はそのまま組むブロック (plainBlock と、ブロックとして組むリストの項目)、
    * 'cell' は表のセル (と、表の行にして組んだリストの項目の本文)、'table' は表、'pass' は表の行・行グループ (箱を作らず、中のセルが表の行に並ぶ)。
-   * どれでもなければ undefined (組版が、その中の絶対配置の箱を外の基準の箱へ運べない: flex・grid・行内の箱・回り込み・段組など)
+   * 'through' は、別の流れで組む、包含ブロックでない箱 (位置を指定しない回り込み・段組・inline-block・inline-table・高さの決まった横書きの flex・grid)。
+   * どれでもなければ undefined (組版が、その中の絶対配置の箱を外の基準の箱へ運べない: 位置を指定しない縦書きの flex・grid・ページの回り込み・inline-flex など)
    */
-  private cbPart(p: Element): 'block' | 'cell' | 'table' | 'pass' | undefined {
+  private cbPart(p: Element): 'block' | 'cell' | 'table' | 'pass' | 'through' | undefined {
     if (this.plainBlock(p)) return 'block';
     const c = this.cs(p);
     // 位置を指定した回り込みは、中の絶対配置の箱の基準 (CSS Position 3 §2.1: position が static でない箱。回り込みの中身は、回り込みの箱の
-    // 流れで組むので、その箱を基準にできる)。位置を指定しない回り込みは、その外の基準へ通さない (中身の流れが別)
-    if ((c('float') || 'none') !== 'none') return this.makesCb(p) && !/sideways/.test(c('writing-mode')) && !this.pg(p).float ? 'block' : undefined;
-    if (/sideways/.test(c('writing-mode'))) return undefined;
+    // 流れで組むので、その箱を基準にできる)。位置を指定しない回り込みは通り抜ける ('through': 中身の流れで見つけた箱を、組版が外の流れの
+    // 基準へ渡す。design/abs-containing-block-handoff.md)
+    if ((c('float') || 'none') !== 'none') return this.pg(p).float ? undefined : this.makesCb(p) ? 'block' : 'through';
     const pg = this.pg(p);
     if (pg.float || /running\(/.test(pg.position ?? '')) return undefined;
     const d = c('display');
-    // 位置を指定した段組の容器は、中の絶対配置の箱の基準 (CSS Multi-column 1 §: 段の箱は包含ブロックを作らず、基準は段組の容器の padding の箱)
-    if (/^(block|flow-root)$/.test(d) && this.isMulticolContainer(p)) return this.makesCb(p) ? 'block' : undefined;
+    // 位置を指定した段組の容器は、中の絶対配置の箱の基準 (CSS Multi-column 1 §: 段の箱は包含ブロックを作らず、基準は段組の容器の padding の箱)。
+    // 位置を指定しない段組の容器は通り抜ける
+    if (/^(block|flow-root)$/.test(d) && this.isMulticolContainer(p)) return this.makesCb(p) ? 'block' : 'through';
+    // inline-block・inline-table (位置を指定しないもの) は通り抜ける (中身は別の流れで組む)
+    if (/^inline-(block|table)$/.test(d) && !this.makesCb(p)) return 'through';
     if (d === 'list-item') return this.liRows.has(p) ? 'cell' : 'block';
     if (d === 'table-cell') return 'cell';
     if (d === 'table' && p.localName !== 'img') return 'table';
@@ -3936,8 +3955,10 @@ class HtmlImporter {
     // 絶対配置の子の包含ブロックは、ふつうの CSS 2.1 §10.1 の決め方による)。間の要素 (position が static) としては、高さが中身で決まる
     // (ブロックの箱に組む) 容器だけを通す (高さの決まった容器は、組版が中の絶対配置の箱を、その容器の内容の箱を基準に置くため)
     if (/^(flex|grid)$/.test(d) && !/^(vertical|sideways|tb)/.test(c('writing-mode')) && (this.makesCb(p) || this.src.isAuto?.(p, 'height') !== false)) return 'block';
-    // 縦書きの flex・grid の容器: 位置を指定し、block の向きの大きさ (幅) が決まっているものを基準にする (組版が、その幅と高さの内容の箱を基準に置く)
-    if (/^(flex|grid)$/.test(d) && /^(vertical|tb)/.test(c('writing-mode')) && this.makesCb(p) && this.src.isAuto?.(p, 'width') === false) return 'block';
+    // 高さの決まった横書きの flex・grid の容器 (位置を指定しないもの) は通り抜ける (組版は、その容器を別の流れで組む)
+    if (/^(flex|grid)$/.test(d) && !/^(vertical|sideways|tb)/.test(c('writing-mode'))) return 'through';
+    // 縦書きの flex・grid の容器: 位置を指定したものを基準にする (幅が決まっていなければ、組版が組んだ後の幅で置く)
+    if (/^(flex|grid)$/.test(d) && /^(vertical|sideways|tb)/.test(c('writing-mode')) && this.makesCb(p)) return 'block';
     return undefined;
   }
 
@@ -4049,9 +4070,11 @@ class HtmlImporter {
       const pos = this.cs(p)('position');
       const part = this.cbPart(p);
       // 変換の付いた箱は、中の絶対配置・固定配置の箱の基準になる (Transforms 1 §3: containing block for all descendants)。perspective の付いた箱も同じ (Transforms 2 §7.1)
-      if ((!pos || pos === 'static') && (this.paintEffectOf(p)?.transform || this.paintEffectOf(p)?.perspectiveRoot)) return part && part !== 'pass' ? p : undefined;
+      if ((!pos || pos === 'static') && (this.paintEffectOf(p)?.transform || this.paintEffectOf(p)?.perspectiveRoot)) return part && part !== 'pass' && part !== 'through' ? p : undefined;
+      // 通り抜ける箱 (別の流れで組む、包含ブロックでない箱): 組版が、中で見つけた箱を外へ渡せるように印を付ける
+      if (part === 'through' && (!pos || pos === 'static')) this.absThroughEls.add(p);
       if (pos && pos !== 'static') {
-        if (/^(relative|sticky)$/.test(pos)) return part && part !== 'pass' ? p : undefined;
+        if (/^(relative|sticky)$/.test(pos)) return part && part !== 'pass' && part !== 'through' ? p : undefined;
         if (/^(absolute|fixed)$/.test(pos)) return p.localName !== 'img' && !/vertical|sideways/.test(this.cs(p)('writing-mode')) ? p : undefined;
         return undefined;
       }
@@ -4094,6 +4117,8 @@ class HtmlImporter {
   private inlineCbKeys = new Map<Element, number>();
   /** 行内の箱を基準にする絶対配置の箱 → その基準の要素 (箱を、基準の要素を出た所の行の並びに置く。flowChildren) */
   private inlineCbEl = new WeakMap<LBlockContainer, Element>();
+  /** 中に、外の包含ブロックを基準にする絶対配置の箱がある、通り抜ける箱の要素 (cbPart の 'through'。組版に渡す節に absThrough を付ける) */
+  private absThroughEls = new Set<Element>();
   /** 絶対配置の箱 → その要素 (grid の容器を基準にする箱の、grid の線の領域を解く: CSS Grid 2 §9.1) */
   private positionedEl = new WeakMap<LBlockContainer, Element>();
   /** 行内の要素の中で見つけた絶対配置の箱 (行内の要素を出た所の行の並びに置く) */
@@ -6274,6 +6299,9 @@ class HtmlImporter {
       if (ec('box-sizing') === 'border-box') extra.boxSizing = 'border-box';
       // 'start' は始めの側の余白に足す (箱は終わりへ寄る)
       extra.autoMargins = al === 'center' ? 'center' : 'start';
+    } else if (al && (b.type === 'block' || b.type === 'block-container') && autoOf(e, 'width') === false && ec('margin-left') !== 'auto' && ec('margin-right') !== 'auto') {
+      // 幅の決まった項目: 箱の幅のまま、残りを余白に配って寄せる (Flexbox 1 §8.3。前は始めの側に置いたままだった)
+      extra.autoMargins = al === 'center' ? 'center' : 'start';
     }
     if (H === undefined) return this.withExtra(b, extra);
     const wrap = c('flex-wrap') !== 'nowrap';
@@ -7971,7 +7999,14 @@ class HtmlImporter {
     const d = this.display(el);
     if (!plain && /^(inline-)?(flex|grid)$/.test(d)) {
       const fg = this.flexGrid(el, parent);
-      if (fg) return fg;
+      if (fg) {
+        // 親と書字方向の違う (直交する) flex・grid の容器: 箱の書字方向を付ける (block() と同じ。付けないと、縦書きの容器の項目の表を、
+        // 親の横書きのまま組んでいた。CSS Writing Modes 4 §7)
+        const wm = this.wm(this.cs(el)('writing-mode'));
+        if (wm && wm !== this.wm(this.cs(parent)('writing-mode')) && !(fg as LBlock).writingMode) (fg as LBlock).writingMode = wm;
+        if (this.absThroughEls.has(el)) (fg as LBlock).absThrough = true;
+        return fg;
+      }
     }
     if (d === 'table' || el.localName === 'table') return this.splitTableByPage(this.table(el, parent));
     // 別行立ての数式 (display: block math): 数式の箱を、内容の箱の中央に置く (MathML Core §2.1 の math 要素。
@@ -8113,7 +8148,7 @@ class HtmlImporter {
         const bb = c('box-sizing') === 'border-box' ? ['padding-top', 'padding-bottom', 'border-top-width', 'border-bottom-width'].reduce((a, p) => a + (cssLen(c(p)) ?? 0), 0) : 0;
         rest.maxBlockSize = Math.max(0, (cssLen(c('max-height')) ?? 0) - bb);
       }
-      return { ...rest, type: 'block-container', columns: colSpec } as LBlockContainer;
+      return { ...rest, type: 'block-container', columns: colSpec, ...(this.absThroughEls.has(el) ? { absThrough: true as const } : {}) } as LBlockContainer;
     }
     // アンテナハウスの -ah-display-align: 高さの決まったブロックは、中身を箱の中の上下の中央・末尾に寄せる
     // (たとえば div.Back { -ah-display-align: after; height: 100vh } は、中身をページの下端に寄せる)
@@ -8780,6 +8815,7 @@ class HtmlImporter {
       else if (iva === 'bottom' || iva === 'text-bottom') ic.alignmentBaseline = 'after-edge';
       // top・bottom の箱は、自分の部分木を作る (CSS 2.1 §10.8.1。囲む top・bottom の行内の要素の部分木に入れない)
       if (iva === 'top' || iva === 'bottom') ic.ownLineAlign = true;
+      if (this.absThroughEls.has(el)) ic.absThrough = true;
       return [ic];
     }
     // inline-block: 行内の箱 (中にブロックを持てる。幅の指定が無ければ中身に合わせた幅)
@@ -8811,6 +8847,7 @@ class HtmlImporter {
       else if (iva === 'bottom' || iva === 'text-bottom') ic.alignmentBaseline = 'after-edge';
       // top・bottom の箱は、自分の部分木を作る (CSS 2.1 §10.8.1。囲む top・bottom の行内の要素の部分木に入れない)
       if (iva === 'top' || iva === 'bottom') ic.ownLineAlign = true;
+      if (this.absThroughEls.has(el)) ic.absThrough = true;
       return [ic];
     }
     // display: contents (CSS Display 3 §2.5): 箱を作らないので、罫線・背景・内側と外側の余白・vertical-align は付けず、受け継ぐ書式だけを中身に渡す

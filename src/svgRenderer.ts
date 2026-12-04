@@ -428,7 +428,11 @@ class SvgPainter implements Painter {
   projected(a: Area, x: number, y: number, h: readonly number[]): boolean {
     const o = this.perspective;
     if (!o) return false;
-    const r = projectedForPainter(a, x, y, h, this.fonts, { dpi: o.dpi, ...(o.assets ? { assets: o.assets } : {}), ...(this.parseXml ? { parseXml: this.parseXml } : {}), ...(o.warn ? { warn: o.warn } : {}), budget: o.budget });
+    const svgDoc = (src: string, lang: string) => {
+      const p = this.images.get(imageKey(src, lang)) ?? this.images.get(imageKey(src, ''));
+      return p?.kind === 'svg' ? p.doc : undefined;
+    };
+    const r = projectedForPainter(a, x, y, h, this.fonts, { dpi: o.dpi, ...(o.assets ? { assets: o.assets } : {}), ...(this.parseXml ? { parseXml: this.parseXml } : {}), ...(o.warn ? { warn: o.warn } : {}), budget: o.budget, svgDoc });
     if (!r) return false;
     this.images.set(imageKey(r.area.src, ''), { kind: 'raster', uri: `data:image/png;base64,${base64(encodePngSync(r.px))}` });
     this.drawImage(r.area, r.x, r.y);
@@ -466,6 +470,18 @@ class SvgPainter implements Painter {
   }
 
   /** 本文のリンク: 領域の矩形 (透明で押せる。pointer-events の既定 visiblePainted は、塗りが none でなければ当たる。SVG 2 §16.6) */
+  /** 透視の入る変換の箱の中のリンク (Painter.markQuad): 射影した先の四角を、透明な polygon のリンクにする */
+  markQuad(a: Area, quad: ReadonlyArray<readonly [number, number]>) {
+    if (!a.link || this.capturing) return;
+    const href = this.hrefOf(a.link);
+    if (href === undefined) return;
+    const c = this.ctm;
+    const tf = c[0] === 1 && c[1] === 0 && c[2] === 0 && c[3] === 1 && c[4] === 0 && c[5] === 0 ? '' : ` transform="${matrixAttr(c)}"`;
+    const [tl, tr, bl, br] = quad;
+    const pts = [tl, tr, br, bl].map(([x, y]) => `${num(x)},${num(y)}`).join(' ');
+    this.linkEls.push(`<a xlink:href="${esc(href)}"><polygon points="${pts}"${tf} fill="#ffffff" fill-opacity="0"/></a>`);
+  }
+
   mark(a: Area, x: number, y: number) {
     if (!a.link || this.capturing || !(a.width > 0 && a.height > 0)) return;
     const href = this.hrefOf(a.link);

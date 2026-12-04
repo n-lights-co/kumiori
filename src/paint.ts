@@ -138,6 +138,11 @@ export interface Painter {
    * paint は、箱の 3 つの角を合わせた 2D の変換で近似して描く
    */
   projected?(a: Area, x: number, y: number, h: readonly number[]): boolean;
+  /**
+   * 画像にして描いた透視の入る変換の箱 (projected) の中の、リンク・注釈の領域 a。quad は、その箱を射影した先の 4 つの角 (Sheet 座標。左上・右上・
+   * 左下・右下の順)。PDF は、四角の外接矩形を Rect、4 つの角を QuadPoints にした注釈を作る (ISO 32000-1 §12.5.6.5)
+   */
+  markQuad?(a: Area, quad: ReadonlyArray<readonly [number, number]>): void;
   /** 座標変換 m = [a,b,c,d,e,f] (局所 → Sheet 座標, x' = a·x + c·y + e, y' = b·x + d·y + f) の中で draw を実行する */
   transform(m: Matrix, draw: () => void): void;
   /**
@@ -579,6 +584,37 @@ function skipInkClips(a: Area, cx: number, cy: number, p: Painter): void {
   }
 }
 
+/**
+ * 画像にした透視の入る変換の箱 a (左上の Sheet 座標 X・Y、射影 h) の中の、リンク・注釈の領域を、射影した先の四角として描画先に渡す
+ * (Painter.markQuad)。タグ付き PDF の印は、その領域の入力の節のもの
+ */
+function projectedMarks(a: Area, X: number, Y: number, h: readonly number[], p: Painter, up: TagCtx | undefined) {
+  const at = (x: number, y: number): [number, number] | undefined => {
+    const w = h[6] * x + h[7] * y + h[8];
+    return w > 1e-9 ? [X + (h[0] * x + h[1] * y + h[2]) / w, Y + (h[3] * x + h[4] * y + h[5]) / w] : undefined;
+  };
+  const stack: Array<{ n: Area; x: number; y: number; d: number }> = [{ n: a, x: 0, y: 0, d: 0 }];
+  while (stack.length) {
+    const { n, x, y, d } = stack.pop()!;
+    if (n.link || n.annotation) {
+      const an = n.annotation;
+      const bx = x + (n.link ? 0 : (an?.dx ?? 0));
+      const by = y + (n.link ? 0 : (an?.dy ?? 0));
+      const bw = n.link ? n.width : (an?.width ?? 100);
+      const bh = n.link ? n.height : (an?.height ?? 60);
+      const q = [at(bx, by), at(bx + bw, by), at(bx, by + bh), at(bx + bw, by + bh)];
+      if (q.every(Boolean)) {
+        if (p.tag) p.tag(tagCtxOf(n, up));
+        p.markQuad!(n, q as Array<[number, number]>);
+      }
+    }
+    if (d > 256 || n.type === 'glyph' || n.type === 'image' || n.type === 'ruby' || n.type === 'tate-chu-yoko' || n.type === 'page') continue;
+    const cx = x + (n.border.left?.width ?? 0) + n.padding.left;
+    const cy = y + (n.border.top?.width ?? 0) + n.padding.top;
+    for (const k of (n as { children?: Area[] }).children ?? []) stack.push({ n: k, x: cx + k.x, y: cy + k.y, d: d + 1 });
+  }
+}
+
 function openArea1(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase, up?: TagCtx, siblings?: readonly Area[]): OpenBox | undefined {
   const tc = p.tag ? tagCtxOf(a, up) : undefined;
   if (a.projective) {
@@ -589,7 +625,10 @@ function openArea1(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhas
     const X = ox + a.x;
     const Y = oy + a.y;
     if (tc) p.tag!(tc);
-    if (p.projected?.(rest as Area, X, Y, h)) return undefined;
+    if (p.projected?.(rest as Area, X, Y, h)) {
+      if (p.markQuad) projectedMarks(rest as Area, X, Y, h, p, tc ?? up);
+      return undefined;
+    }
     // 近似: 箱の左上・右上・左下の角を射影の先に合わせる 2D の変換
     const at = (x: number, y: number) => {
       const w = h[6] * x + h[7] * y + h[8];

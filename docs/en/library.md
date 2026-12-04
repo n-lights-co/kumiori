@@ -122,7 +122,7 @@ The tables below list all the options. Their types and the finer rules are in th
 | `systemFonts` | A finder that sets characters no loaded font has a glyph for in OS fonts. Not used by default. In Node, pass `createSystemFonts()` from `kumiori/node` ([Node helpers](#node-helpers-kumiorinode)). Only characters that neither the default fonts nor the symbol and emoji fonts have are set in an OS font, limited to those characters (the fonts of other characters do not change), and each OS font used for typesetting is reported with `font/system-fallback`, with the characters set in it (after typesetting, one per font used). Characters in a serif (Mincho) context prefer a serif OS font, and characters in a sans-serif (Gothic) context prefer a sans-serif one (the kind comes from the OS/2 PANOSE and sFamilyClass and from the name; a specified font of unknown kind counts as serif); characters no font of the matching kind has are filled in from fonts of unknown or the other kind. Only the kinds of font the document needs are loaded (a sans-serif font is not loaded for characters that appear only in a serif context). A document's `font-family` cannot name an OS font. The result depends on the fonts of the machine, and the PDF reveals which fonts the machine has, so do not pass it when typesetting documents written by others. A `createTypesetter` option (implementing `SystemFontSource` yourself is experimental) | `--system-fonts` |
 | `loadFont` | How to load the default fonts. If omitted, they are fetched from Google Fonts (only `https:` URLs are tried) | |
 | `svgLanguages` | An array of language tags to match SVG `systemLanguage` against | `--svg-lang` |
-| `perspectiveDpi` | (experimental) The resolution (dpi) at which boxes with perspective transforms are drawn as images (300 by default; when writing PNG, the larger of this and the PNG resolution) | — |
+| `perspectiveDpi` | (experimental) The resolution (dpi) at which boxes with perspective transforms are drawn as images (300 by default; when writing PNG, the larger of this and the PNG resolution) | `--perspective-dpi` |
 
 ### PDF
 
@@ -1264,7 +1264,7 @@ These may change incompatibly in a minor version even after 1.0. Such a change i
 | `TypesetOptions.explainBreaks`, `AreaTree.pageBreaks`, `PageBreakInfo`, `PageBreakRule` | page break explanations ([Explaining page breaks and inspecting the typesetting](#explaining-page-breaks-and-inspecting-the-typesetting-explainbreaks-inspect)) |
 | `TypesetOptions.inspect`, `TypesetResult.inspection`, `TypesetInspection`, `TypesetIssue`, `TypesetIssueKind` | the typesetting inspection (same section) |
 
-In the command, `--no-drawio`, `--drawio-stencils`, `--drawio-stencils-url`, `--fetch-drawio-stencils`, `--plugin`, `--plugin-option`, `--spacing-actual-text`, `--no-spacing-actual-text`, `--explain-breaks` and `--inspect` are experimental.
+In the command, `--perspective-dpi`, `--no-drawio`, `--drawio-stencils`, `--drawio-stencils-url`, `--fetch-drawio-stencils`, `--plugin`, `--plugin-option`, `--spacing-actual-text`, `--no-spacing-actual-text`, `--explain-breaks` and `--inspect` are experimental.
 
 ### Not promised
 

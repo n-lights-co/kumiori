@@ -1283,7 +1283,7 @@ class PdfPainter implements Painter {
 
   /** リンク・注釈 (PDF 座標の矩形 [x1, y1, x2, y2])。全ページを作った後で注釈の辞書にする */
   /** tag・seq: タグ付き PDF の、注釈を置いた所の印と描いた順の番号 (リンクの注釈を構造の木に入れる) */
-  marks: Array<{ rect: number[]; popup?: number[]; link?: LinkTarget; annot?: Annotation; form?: FormField; tag?: PdfTag; seq?: number }> = [];
+  marks: Array<{ rect: number[]; quad?: number[]; popup?: number[]; link?: LinkTarget; annot?: Annotation; form?: FormField; tag?: PdfTag; seq?: number }> = [];
 
   /** Sheet 座標の矩形を、いまの変換を掛けた PDF 座標の外接矩形にする */
   private pdfRect(x: number, y: number, w: number, h: number): number[] {
@@ -1351,6 +1351,24 @@ class PdfPainter implements Painter {
     this.flushText();
     this.page.pushOperators(PDFOperator.of('EMC' as never));
     this.tagOpen = undefined;
+  }
+
+  /** 透視の入る変換の箱の中のリンク・注釈 (Painter.markQuad): 4 つの角を PDF の座標にして、外接矩形を Rect、角を QuadPoints にする */
+  markQuad(a: Area, quad: ReadonlyArray<readonly [number, number]>) {
+    if (this.fl?.noMarks) return;
+    const m = this.ctm;
+    const pts = quad.map(([px, py]) => {
+      const qy = this.H - py;
+      return [m[0] * px + m[2] * qy + m[4], m[1] * px + m[3] * qy + m[5]];
+    });
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    const rect = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    const tagged = this.tags ? { tag: this.tagWant, seq: this.tags.tagger.nextSeq() } : {};
+    // QuadPoints の角の順は、左上・右上・左下・右下 (ISO 32000-1 §12.5.6.10 の注の、ビューアーの実際の読み方)
+    if (a.link) this.marks.push({ rect, quad: pts.flat(), link: a.link, ...tagged });
+    const an = a.annotation;
+    if (an) this.marks.push({ rect, ...(an.kind === 'text' || an.kind === 'file-attachment' ? { popup: rect } : {}), annot: an, ...tagged });
   }
 
   mark(a: Area, x: number, y: number) {
@@ -1547,7 +1565,7 @@ class PdfPainter implements Painter {
   projected(a: Area, x: number, y: number, h: readonly number[]): boolean {
     const o = this.perspective;
     if (!o || this.fl || !this.fonts) return false;
-    const r = projectedForPainter(a, x, y, h, this.fonts, { dpi: o.dpi, ...(o.assets ? { assets: o.assets } : {}), ...(o.parseXml ? { parseXml: o.parseXml } : {}), warn: this.warn, budget: o.budget });
+    const r = projectedForPainter(a, x, y, h, this.fonts, { dpi: o.dpi, ...(o.assets ? { assets: o.assets } : {}), ...(o.parseXml ? { parseXml: o.parseXml } : {}), warn: this.warn, budget: o.budget, svgDoc: (src, lang) => (lang ? this.vectorOf(`${src}\0${lang}`) : undefined) ?? this.vectorOf(src) });
     if (!r) return false;
     this.syncTag();
     this.flushText();
@@ -5417,7 +5435,7 @@ function addAnnotations(
       const base = { Type: 'Annot', Rect: m.rect, P: pages[k].ref };
       if (m.link) {
         // PDF/A: 注釈には印刷の印 (F の 3 ビット目 = 4) が要る (ISO 19005-2 §6.3.2)
-        const dict: Record<string, unknown> = { ...base, Subtype: 'Link', Border: [0, 0, 0], ...(a ? { F: 4 } : {}) };
+        const dict: Record<string, unknown> = { ...base, Subtype: 'Link', Border: [0, 0, 0], ...(m.quad ? { QuadPoints: m.quad } : {}), ...(a ? { F: 4 } : {}) };
         if (m.link.external) {
           // 書いてよくない動作 (linkPolicy) のリンクは、注釈を作らない (字はそのまま)
           let ar = actionRefs.get(m.link.external);

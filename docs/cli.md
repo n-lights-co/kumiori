@@ -119,7 +119,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 ## オプション一覧
 
 表の「既定」の「—」は、書かなければその働きをしないことです。「何度でも」と書いたものは、同じオプションを何度でも書けます。
-説明に「(実験的)」と書いたオプション (draw.io の図・プラグイン・`--spacing-actual-text`・`--no-spacing-actual-text`) は、1.0 の後も minor のバージョンで変わることがあります (`--help` では `[実験的]`)。ほかのオプション・終了ステータス・環境変数・`--diagnostics json` の形は、1.0 からは互換を保ちます ([API の安定性](library.md#api-の安定性-バージョンをまたいだ約束))。
+説明に「(実験的)」と書いたオプション (draw.io の図・プラグイン・`--spacing-actual-text`・`--no-spacing-actual-text`・`--perspective-dpi`) は、1.0 の後も minor のバージョンで変わることがあります (`--help` では `[実験的]`)。ほかのオプション・終了ステータス・環境変数・`--diagnostics json` の形は、1.0 からは互換を保ちます ([API の安定性](library.md#api-の安定性-バージョンをまたいだ約束))。
 
 ### 基本
 
@@ -215,6 +215,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 | `--print` | — | — | トンボと塗り足し (3mm) を付ける |
 | `--spot-colors` | JSON のファイル | — (代わりの RGB で塗る) | 特色の名前と、濃度 100% の代わりの CMYK |
 | `--image-max-dpi` | 数 (1 以上。`300`・`150.5` のように数字と小数点で書く) | 元のまま | 置かれる大きさに対してこれより細かい JPEG の写真を、この解像度に縮めて符号化し直す (PDF を小さくする) |
+| `--perspective-dpi` | 数 (0 より大きく 2400 以下) | 300 | (実験的) 透視の入る変換のボックス (`perspective`) を画像にする解像度。PNG では `--dpi` と大きい方 |
 | `--pdfx` | `x1a` \| `x1a:2003` \| `x3` \| `x4` | — | 入稿用の PDF/X-1a:2001・PDF/X-1a:2003・PDF/X-3:2003・PDF/X-4 の印を付ける。⚠️ ページの中のリンク・注釈・フォームフィールドは書かない |
 | `--output-profile` | ICC のファイル | — | 出力の CMYK の ICC プロファイル。`--pdfx x4` では必須 |
 | `--output-condition` | 名前 | `--output-profile` の説明 (desc)。無ければ `JC200103` | 印刷条件の名前 (ICC の登録名など) |

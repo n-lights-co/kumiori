@@ -119,7 +119,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 ## Options
 
 A "—" in the "Default" column means that the behavior is off unless the option is given. Options marked "repeatable" may be given several times.
-Options marked "(experimental)" (draw.io diagrams, plugins, `--spacing-actual-text` and `--no-spacing-actual-text`) may change in a minor version even after 1.0 (`[experimental]` in `--help`). The other options, the exit status, the environment variables and the `--diagnostics json` format keep compatibility from 1.0 ([API stability](library.md#api-stability-what-is-kept-across-versions)).
+Options marked "(experimental)" (draw.io diagrams, plugins, `--spacing-actual-text`, `--no-spacing-actual-text` and `--perspective-dpi`) may change in a minor version even after 1.0 (`[experimental]` in `--help`). The other options, the exit status, the environment variables and the `--diagnostics json` format keep compatibility from 1.0 ([API stability](library.md#api-stability-what-is-kept-across-versions)).
 
 ### Basics
 
@@ -215,6 +215,7 @@ Options marked "(experimental)" (draw.io diagrams, plugins, `--spacing-actual-te
 | `--print` | — | — | add trim marks and 3mm bleed |
 | `--spot-colors` | JSON file | — (painted with the alternate RGB) | spot color names and the alternate CMYK at 100% tint |
 | `--image-max-dpi` | number (1 or more, written with digits and a decimal point, such as `300` or `150.5`) | left as is | JPEG photos finer than this relative to the size they are placed at are downscaled to this resolution and re-encoded (makes the PDF smaller) |
+| `--perspective-dpi` | number (greater than 0, at most 2400) | 300 | (experimental) the resolution at which boxes with perspective transforms are drawn as images; for PNG, the larger of this and `--dpi` |
 | `--pdfx` | `x1a` \| `x1a:2003` \| `x3` \| `x4` | — | write PDF/X-1a:2001, PDF/X-1a:2003, PDF/X-3:2003 or PDF/X-4 markers for print submission. ⚠️ Links, annotations and form fields on the pages are not written |
 | `--output-profile` | ICC file | — | output CMYK ICC profile; required with `--pdfx x4` |
 | `--output-condition` | name | the description (desc) of `--output-profile`; `JC200103` without one | printing condition name (such as an ICC registry name) |

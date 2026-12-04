@@ -852,6 +852,12 @@ export interface BoxShadow {
 }
 
 export interface BoxStyle {
+  /**
+   * CSS: この箱は絶対配置の包含ブロックではなく、中に、この箱の外の包含ブロックを基準にする絶対配置の箱がある (位置を指定していない回り込み・
+   * 段組のコンテナー・高さの決まった flex・grid のコンテナー・inline-block・inline-table)。組版は、この箱の中身の流れで見つけた箱を、
+   * 外の流れの包含ブロックへ渡す (表のセルと同じ。design/abs-containing-block-handoff.md)
+   */
+  absThrough?: true;
   /** block 方向の内容の寸法の最小値 (pt。XSL の block-progression-dimension.minimum)。中身が少なくても、この高さを取る */
   minBlockSize?: number;
   /**
