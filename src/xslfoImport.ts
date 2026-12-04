@@ -51,6 +51,7 @@ import type {
   LBlockLevel,
   LDocument,
   LFloat,
+  AhLength,
   LFlow,
   LFootnote,
   LImage,
@@ -1569,6 +1570,8 @@ class Importer {
   // ── 長さ・色 ──
   /** lh の単位の基準 (いま読んでいる要素の行の高さ。互換モードだけ。textStyle が決め、children を抜けると戻る) */
   private lenLh?: number;
+  /** gr の長さを報告しない間 (段組の領域の全体を基準にする float の中身。LFloat.spanGr) */
+  private grWidthOk = false;
 
   len(v: string | undefined, fs: number, pct?: number, lh?: number): number | undefined {
     if (!v) return undefined;
@@ -1587,7 +1590,7 @@ class Importer {
       const unit = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)([a-z]+)$/i.exec(v.trim());
       if (this.spec && /\ddcem\b/i.test(v)) this.miss(msg(`単位 dcem (長さ "${v.trim().slice(0, 20)}"。--compat antenna のときだけ解釈する値)`, `unit dcem (length "${v.trim().slice(0, 20)}"; a value read only with --compat antenna)`));
       else if (unit && this.spec && unit[1].toLowerCase() === 'lh') this.miss(msg(`単位 lh (長さ "${v.trim().slice(0, 20)}"。--compat antenna のときだけ解釈する値)`, `unit lh (length "${v.trim().slice(0, 20)}"; a value read only with --compat antenna)`));
-      else if (unit) this.miss(msg(`単位 ${unit[1].toLowerCase()} (長さ "${v.trim().slice(0, 20)}")`, `unit ${unit[1].toLowerCase()} (length "${v.trim().slice(0, 20)}")`));
+      else if (unit && !(this.grWidthOk && unit[1].toLowerCase() === 'gr')) this.miss(msg(`単位 ${unit[1].toLowerCase()} (長さ "${v.trim().slice(0, 20)}")`, `unit ${unit[1].toLowerCase()} (length "${v.trim().slice(0, 20)}")`));
     }
     return r;
   }
@@ -4708,7 +4711,10 @@ class Importer {
     const an = this.annotation(n, c2);
     if (an) inl.annotation = an;
     const bs = this.attr(n, 'baseline-shift');
-    if (bs === 'super' || bs === 'sub') inl.baselineShift = bs;
+    // super の上げ幅 (XSL 1.1 §7.14.3: 書体の上付きの位置。組版は親の字の大きさの 0.35): 互換モードでは、親の字の大きさの 1/3
+    // (アンテナハウスの見本 footnote-1・char-attr-1 などの上付きの字の位置。親が 8pt・10pt・12pt のどれも 1/3)
+    if (bs === 'super' && !this.spec) inl.baselineShift = ctx.fontSize / 3;
+    else if (bs === 'super' || bs === 'sub') inl.baselineShift = bs;
     else if (bs && bs !== 'baseline') {
       // em はこの inline の font-size、百分率は親の line-height が基準 (§7.14.3)
       const v = this.len(bs, c2.fontSize, this.lineHeightOf(ctx));
@@ -5899,9 +5905,11 @@ class Importer {
       c2.refSize = { w: box.width ?? ctx.width, h: box.height };
       c2.inContainer = true;
     } else c2.inContainer = false;
-    if (this.spec) {
-      // 仕様モード (§5.3.2): block-container は参照領域を作るので、中の要素の start-indent / end-indent は、コンテナの内容端から測る。
-      // 中の要素は、コンテナの start-indent の値 (指定・継承・margin + border + padding) を受け継ぐので、その分だけ内側へ下がる
+    {
+      // §5.3.2: block-container は参照領域を作るので、中の要素の start-indent / end-indent は、コンテナの内容端から測る。
+      // 中の要素は、コンテナの start-indent の値 (指定・継承・margin + border + padding) を受け継ぐので、その分だけ内側へ下がる。
+      // 互換モードも同じ (前は持ち込まなかった。アンテナハウスの見本 axf-float-x-alternate-1・axf-baseline-grid-1 などで、中の段落が
+      // コンテナの start-indent の分だけ下がる)
       const startP = this.phys('start', ctx.wm, ctx.rtl);
       const endP = this.phys('end', ctx.wm, ctx.rtl);
       const edge = (side: 'top' | 'right' | 'bottom' | 'left') =>
@@ -5916,9 +5924,6 @@ class Importer {
       const ei = ownEnd ?? (mr !== undefined ? ctx.endIndent + mr + edge(endP) : ctx.endIndent);
       const inner = this.children(n, { ...c2, startIndent: si, endIndent: ei, width: innerW, cbW: innerW, cbH: box.height });
       kids = si || ei ? [{ type: 'block', margin: { [startP]: si, [endP]: ei }, children: inner }] : inner;
-    } else {
-      // 互換モード: コンテナの外の indent を中へ持ち込まない (従来どおり)
-      kids = this.children(n, { ...c2, width: innerW, cbW: innerW, cbH: box.height });
     }
     if (ccIn > 1) kids = this.liftColumnSpans(kids, c2.wm);
     // 行グリッド (axf:baseline-grid): コンテナの中身は別の流れなので、中身を、その指定を持つブロックで包む (new・root)。
@@ -6081,6 +6086,8 @@ class Importer {
     const ah = this.ahFloat(n);
     let columnBefore = false;
     let atY: LFloat['atY'];
+    let pageTarget: number | undefined;
+    let breakY = false;
     const place: NonNullable<LFloat['ahPlace']> = {};
     if (ah && ((ah.x && ah.x !== 'none') || (ah.y && ah.y !== 'none'))) {
       // アンテナハウスのフロートの拡張: float-y が none・anchor なら、アンカーの高さの横の回り込み (float-x の側)。
@@ -6114,56 +6121,126 @@ class Importer {
         if (xs) side = xs;
       }
       // 送り方: auto・auto-next は、入らなければ次の段・ページへ (組版の既定)。auto-move (アンカーと前後の本文も動く) は auto-next と
-      // 同じに組む。next は、いつも次へ。keep・keep-float (入らなければアンカーの前で区切る)・after-edge・ページ番号は、まだ組まない
+      // 同じに組む。next は、いつも次へ。keep・keep-float は、入らなければアンカーの前で区切る (アンカーは段落の頭とみなす。keep-float との違いの
+      // keep-with-next は付けない)。after-edge・ページ番号は、まだ組まない
       const sideways = side !== 'before' && side !== 'after';
       if (ah.move === 'next' && sideways) place.next = true;
-      else if (ah.move && !/^(auto|auto-next|auto-move)$/.test(ah.move)) this.miss(`axf:float-move="${ah.move}"`);
+      else if ((ah.move === 'keep' || ah.move === 'keep-float') && sideways) place.keep = true;
+      else if (ah.move === 'after-edge' && sideways && (y === 'none' || y === 'anchor')) place.afterEdge = true;
+      else if (ah.move && /^\d+$/.test(ah.move)) {
+        // ページ番号: そのページまで送る (float-y が none・anchor のときは、説明書のとおり auto と同じ)
+        if (y !== 'none' && y !== 'anchor') pageTarget = parseInt(ah.move, 10);
+      } else if (ah.move && !/^(auto|auto-next|auto-move)$/.test(ah.move)) this.miss(`axf:float-move="${ah.move}"`);
       if (ah.wrap === 'skip' && sideways) place.skip = true;
-      // 本文との間 (1 つか 2 つの値。margin-x は start・end、margin-y は before・after)、寄せる端からのずれ、回り込む幅の下限と、
-      // 中央に置く幅 (長さだけ。百分率 (包含ブロックに対して) は、まだ組まない)
+      // 本文との間 (1 つか 2 つの値。margin-x は start・end、margin-y は before・after)、寄せる端からのずれ、回り込む幅の下限、中央に置く幅と、
+      // 段の角の float の上下に残る本文の高さの下限・中央に置く高さ。長さか百分率 (百分率の基準は組版が決める。LFloat.ahPlace)
       const fs = ctx.fontSize;
-      const lens = (k: string): number[] | undefined => {
+      const lens = (k: string): AhLength[] | undefined => {
         const raw = this.attr(n, k)?.trim();
         if (!raw || raw === 'normal' || raw === 'none') return undefined;
-        const vs = raw.split(/\s+/).map((t) => (/%$/.test(t) ? undefined : this.len(t, fs)));
+        const vs = raw.split(/\s+/).map((t): AhLength | undefined => {
+          const m = /^([+-]?(?:\d+\.?\d*|\.\d+))%$/.exec(t);
+          return m ? { pct: parseFloat(m[1]) } : this.len(t, fs);
+        });
         if (!sideways || vs.length > 2 || vs.some((v) => v === undefined)) {
           this.miss(`${k}="${raw.slice(0, 20)}"`);
           return undefined;
         }
-        return vs as number[];
+        return vs as AhLength[];
       };
+      const nz = (v: AhLength | undefined) => (v === undefined || v === 0 || (typeof v === 'object' && v.pct === 0) ? undefined : v);
       const textStart = side === 'end' || side === 'outside' || side === 'inside';
       const mx = lens('axf:float-margin-x');
-      if (mx) place.marginX = textStart ? mx[0] : (mx[1] ?? mx[0]);
+      const mxv = nz(mx ? (textStart ? mx[0] : (mx[1] ?? mx[0])) : undefined);
+      if (mxv !== undefined) place.marginX = mxv;
       const my = lens('axf:float-margin-y');
       if (my) {
-        place.marginB = my[0];
-        place.marginA = my[1] ?? my[0];
+        const b = nz(my[0]);
+        const a = nz(my[1] ?? my[0]);
+        if (b !== undefined) place.marginB = b;
+        if (a !== undefined) place.marginA = a;
       }
-      const ofx = lens('axf:float-offset-x')?.[0];
-      if (ofx) place.offsetX = ofx;
-      const ofy = lens('axf:float-offset-y')?.[0];
-      if (ofy) place.offsetY = ofy;
-      const mwx = lens('axf:float-min-wrap-x')?.[0];
-      if (mwx) place.minWrapX = mwx;
+      const ofx = nz(lens('axf:float-offset-x')?.[0]);
+      if (ofx !== undefined) place.offsetX = ofx;
+      const ofy = nz(lens('axf:float-offset-y')?.[0]);
+      if (ofy !== undefined) place.offsetY = ofy;
+      const mwx = nz(lens('axf:float-min-wrap-x')?.[0]);
+      if (mwx !== undefined) place.minWrapX = mwx;
       const cxRaw = this.attr(n, 'axf:float-centering-x')?.trim();
       if (cxRaw === 'auto') {
-        if (mwx) place.centerX = mwx;
+        if (mwx !== undefined) place.centerX = mwx;
       } else {
-        const cx = lens('axf:float-centering-x')?.[0];
-        if (cx) place.centerX = cx;
+        const cx = nz(lens('axf:float-centering-x')?.[0]);
+        if (cx !== undefined) place.centerX = cx;
       }
-      // 組み直しの要る指定は、まだ組まない: 前後の本文の高さの下限 (min-wrap-y)、前後が狭いときに中央に置く (centering-y)、
-      // ページ・段で分ける float (breaking-y)、float どうしの間を本文との間より狭くする指定 (float-float-margin。auto は本文との間と同じで、
-      // 積んだ float の間は、もう本文との間 (margin-y) が空く)
-      for (const k of ['axf:float-min-wrap-y', 'axf:float-centering-y', 'axf:float-breaking-y', 'axf:float-float-margin-x', 'axf:float-float-margin-y']) {
-        const raw = this.attr(n, k)?.trim();
-        if (raw && raw !== 'auto' && raw !== 'none' && raw !== 'normal') this.miss(`${k}="${raw.slice(0, 20)}"`);
+      // 上下の本文の高さ (段の角の float だけ。説明書の auto-next・auto-move のアンカーの高さの float の min-wrap-y は、まだ組まない)
+      const mwyRaw = this.attr(n, 'axf:float-min-wrap-y')?.trim();
+      const cyRaw = this.attr(n, 'axf:float-centering-y')?.trim();
+      if ((mwyRaw && mwyRaw !== 'normal') || (cyRaw && cyRaw !== 'none')) {
+        if (!atY) {
+          // アンカーの高さの float: min-wrap-y・centering-y は、送り方が auto・auto-next・auto-move のときだけ効く (min-wrap-y の説明書のとおり。
+          // min-wrap-y は下の隙間を 0 にし、centering-y は段の上下の中央に置く。centering-y の auto は min-wrap-y と同じ値)
+          const mv = ah.move ?? 'auto';
+          const movable = /^(auto|auto-next|auto-move)$/.test(mv);
+          const mwy = movable && mwyRaw && mwyRaw !== 'normal' ? nz(lens('axf:float-min-wrap-y')?.[0]) : undefined;
+          if (mwy !== undefined) place.minWrapY = mwy;
+          if (movable && cyRaw && cyRaw !== 'none') {
+            const cy = cyRaw === 'auto' ? mwy : nz(lens('axf:float-centering-y')?.[0]);
+            if (cy !== undefined) place.centerY = cy;
+          }
+        } else {
+          const mwy = nz(lens('axf:float-min-wrap-y')?.[0]);
+          if (mwy !== undefined) place.minWrapY = mwy;
+          if (cyRaw === 'auto') {
+            if (mwy !== undefined) place.centerY = mwy;
+          } else {
+            const cy = nz(lens('axf:float-centering-y')?.[0]);
+            if (cy !== undefined) place.centerY = cy;
+          }
+        }
+      }
+      // float-breaking-y: true は、float-y が before (上端) の float の中身をページで分ける。float-x の無い上端の float と、上端の角の横の float
+      // (説明書の float-breaking-y の項: float-y が before で、参照領域が page・multicol・column の float)。アンカーの高さの横の float も分ける
+      // (説明書の制限の項: float-y が none の float は、ページ・段で分かれることがある)。中央・下端の角の float は分けない (説明書は before だけ)。
+      // false・auto (設定ファイルの値。既定は分けない) は分けない
+      const by = this.attr(n, 'axf:float-breaking-y')?.trim();
+      if (by === 'true' && (side === 'before' || (sideways && (!atY || atY === 'top')))) breakY = true;
+      else if (by === 'true') this.miss(`axf:float-breaking-y="${by}"`);
+      // float-float-margin-x: 同じ角に横に並べた float どうしの間 (説明書の float-float-margin-x の項。auto は float-margin-x と同じ値で、
+      // float-margin-x を超えない)。値は start・end の順で、並べる float は、前の float の行の向きの内側 (start の側の float なら end の側) に
+      // 置くので、前の float との間は、start の側の float なら 1 つ目の値、end の側の float なら 2 つ目の値
+      if (atY) {
+        const ffxRaw = this.attr(n, 'axf:float-float-margin-x')?.trim();
+        const ffx = ffxRaw && ffxRaw !== 'auto' ? lens('axf:float-float-margin-x') : undefined;
+        const v = ffx ? (textStart ? (ffx[1] ?? ffx[0]) : ffx[0]) : undefined;
+        if (v !== undefined) place.floatMarginI = v;
+      }
+      // float-float-margin-y: 同じ側に積んだ、前の float との間 (auto は、本文との間と同じ。1 つ目の値を使う)
+      const ffy = this.attr(n, 'axf:float-float-margin-y')?.trim();
+      if (ffy && ffy !== 'auto' && ffy !== 'none' && ffy !== 'normal') {
+        const v = lens('axf:float-float-margin-y')?.[0];
+        if (v !== undefined) place.floatMarginB = v;
       }
     } else if (f === 'none') this.note(msg('float="none" は start として扱いました', 'float="none" was treated as start'));
+    // 段組の領域の全体を基準にする角の float (axf:float-reference="multicol"・"page"): 中身の block-container の幅が gr (段と段間を交互に数える
+    // 長さ) なら、その幅で、またぐ段のそれぞれに置く (組版の LFloat.spanGr。1 つの箱に組む段組の中だけ。ほかは、いまの段の角)
+    let spanGr: number | undefined;
+    if (atY && ah && (ah.ref === 'multicol' || ah.ref === 'page')) {
+      const firstEl = this.els(n).find((e) => this.name(e) === 'block-container' || this.name(e) === 'block');
+      const w = firstEl ? /^\s*([\d.]+)gr\s*$/i.exec(this.attr(firstEl, 'width') ?? '') : null;
+      if (w) spanGr = parseFloat(w[1]);
+    }
     const { style, ctx: c2 } = this.textStyle(n, ctx);
-    const kids = this.children(n, c2);
-    const out: LFloat = { type: 'float', float: side, anchorIsContent: true, ...style, children: kids, ...(columnBefore ? { beforeInColumn: true } : {}), ...(atY ? { atY } : {}), ...(Object.keys(place).length ? { ahPlace: place } : {}) };
+    // gr の幅は、組版が段の幅から決めるので、中身の width の gr は報告しない
+    const grWas = this.grWidthOk;
+    if (spanGr !== undefined) this.grWidthOk = true;
+    let kids: ReturnType<typeof this.children>;
+    try {
+      kids = this.children(n, c2);
+    } finally {
+      this.grWidthOk = grWas;
+    }
+    const out: LFloat = { type: 'float', float: side, anchorIsContent: true, ...style, children: kids, ...(columnBefore ? { beforeInColumn: true } : {}), ...(atY ? { atY } : {}), ...(spanGr !== undefined ? { spanGr } : {}), ...(pageTarget !== undefined && pageTarget >= 1 ? { ahPage: pageTarget } : {}), ...(breakY ? { ahBreakY: true as const } : {}), ...(Object.keys(place).length ? { ahPlace: place } : {}) };
     // clear (§7.19.1): fo:float も、その側の先の float の下に置く (組版の FloatBox.clear)
     const clr = this.clearOf(n);
     if (clr) out.clear = clr;
@@ -6182,12 +6259,12 @@ class Importer {
       out.marginal = true;
       return out;
     }
-    // 行の進む方向の寸法には、内容のブロックの start-indent・end-indent (margin + 枠 + パディング) を足す
-    // (内容のブロックの配置の矩形がフロートに収まるように。indent が 0 以下の側は足さない)
-    const horiz = ctx.wm === 'horizontal-tb';
+    // 寸法には、内容のブロックの margin + 枠 + パディングを足す (内容のブロックの配置の矩形がフロートに収まるように。0 以下の側は足さない)。
+    // 行の進む方向 (start-indent・end-indent) も、ブロックの進む方向 (上下の margin など) も足す: ブロックの進む方向を足さないと、
+    // float の箱が中身より低く、後ろの行が中身の下端に重なる (アンテナハウスの見本 axf-float-x-alternate-1 の、margin-top・margin-bottom の付いた中身)
     const extra = (a: string, b: string) => Math.max(indentOf(a), 0) + Math.max(indentOf(b), 0);
-    if (first && first.width) out.width = first.width + (horiz ? extra('left', 'right') : 0);
-    if (first && first.height) out.height = first.height + (horiz ? 0 : extra('top', 'bottom'));
+    if (first && first.width) out.width = first.width + extra('left', 'right');
+    if (first && first.height) out.height = first.height + extra('top', 'bottom');
     return out;
   }
 
@@ -6235,7 +6312,9 @@ class Importer {
         if (v > 0) out.referenceScale = v;
       } else out.referenceScale = 1;
       const bs = refInline ? this.attr(refInline, 'baseline-shift') : undefined;
-      if (bs === 'super' || bs === 'sub') out.referenceShift = bs;
+      // 互換モードの super は、親の字の大きさの 1/3 (上の inline と同じ)
+      if (bs === 'super' && !this.spec) out.referenceShift = ctx.fontSize / 3;
+      else if (bs === 'super' || bs === 'sub') out.referenceShift = bs;
       else if (bs && bs !== 'baseline') {
         const fsRef = (out.referenceScale ?? 1) * ctx.fontSize;
         const v = this.len(bs, fsRef, this.lineHeightOf(ctx));

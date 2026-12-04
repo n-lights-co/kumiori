@@ -427,6 +427,9 @@ export async function collectResources(text: string, o: CollectOptions): Promise
   }
   /** 中身の取れた参照 */
   const have = new Set<string>();
+  // 取った CSS の長さの合計 (バイト)。組版の側の CSS の長さの合計の上限 (limits.importedCssChars。@import で広げた CSS の字の合計) を超える分は、
+  // 取っても使えないので取らない (1 件の上限 cssBytes と件数の上限 styleRefs だけでは、16MB × 500 件をためられた)
+  let cssTotal = 0;
   // 1 つの参照を処理する: files にあれば何もしない。resolveResource に問い合わせ、無ければ http(s) の CSS・書体を取る
   const one = async (it: Item) => {
     const url = it.url;
@@ -435,13 +438,20 @@ export async function collectResources(text: string, o: CollectOptions): Promise
     if (it.kind === 'font' && it.ranges && chars && !it.ranges.some(([a, b]) => [...chars].some((c) => c >= a && c <= b))) return;
     let data = toBytes(o.resolve ? rejoin(thisCall(), await o.resolve(url)) : undefined);
     if (!data && (it.kind === 'css' || it.kind === 'font') && /^https?:/i.test(url)) {
+      const cssLeft = limits().importedCssChars - cssTotal;
+      if (it.kind === 'css' && cssLeft <= 0) {
+        noteLimitReached('importedCssChars');
+        warnings.push(`css-fetch-failed\t${url}`);
+        return;
+      }
       if (o.fetchStyle(url)) {
-        // 転送の先も fetchStyle に聞く。大きさの上限は種類ごと (fetchLimits)
-        data = rejoin(thisCall(), await fetchGuarded(url, { timeoutMs: o.timeoutMs, maxBytes: it.kind === 'css' ? fetchLimits.cssBytes : fetchLimits.fontBytes, allow: o.fetchStyle }))?.bytes;
+        // 転送の先も fetchStyle に聞く。大きさの上限は種類ごと (fetchLimits)。CSS は、CSS の長さの合計の残りまで
+        data = rejoin(thisCall(), await fetchGuarded(url, { timeoutMs: o.timeoutMs, maxBytes: it.kind === 'css' ? Math.min(fetchLimits.cssBytes, cssLeft) : fetchLimits.fontBytes, allow: o.fetchStyle }))?.bytes;
         if (!data) warnings.push(`${it.kind}-fetch-failed\t${url}`);
       } else warnings.push(`${it.kind}-not-fetched\t${url}`);
     }
     if (!data) return;
+    if (it.kind === 'css') cssTotal += data.length;
     have.add(url);
     files.push({ name: url.split(/[?#]/)[0], url, data, css: it.kind === 'css' });
     if (it.kind === 'css') {
@@ -581,8 +591,39 @@ export async function fetchGuarded(url: string, o: GuardedFetchOptions): Promise
   }
 }
 
-/** 応答の本体を、上限 max バイトまで読む。超えたら読むのをやめて undefined */
+/**
+ * 呼び出しごとの、ネットワークから取って持っている量 (バイト。gzip などを解いた後の大きさ)。読みながら足し、合計の上限
+ * (limits.fetchTotalBytes) を超えたら、その応答を読むのをやめる。1 件の上限 (fileBytes・cssBytes・fontBytes) だけでは、
+ * 件数 × 1 件の上限を同時に持てた (gzip で縮めた応答なら、送る側は 1/1000 ほどの量で済む)。
+ * 取った後で使わなかった本体 (画像でない中身など) は releaseFetched で返す
+ */
+const fetchMeters = new WeakMap<object, { used: number }>();
+function fetchMeter(): { used: number } | undefined {
+  const call = thisCall();
+  if (!call) return undefined;
+  let m = fetchMeters.get(call);
+  if (!m) fetchMeters.set(call, (m = { used: 0 }));
+  return m;
+}
+/** 取った本体を持たなくなったとき、その大きさを合計から引く (fetchMeter) */
+export function releaseFetched(bytes: number): void {
+  const m = fetchMeter();
+  if (m) m.used = Math.max(0, m.used - bytes);
+}
+/** 呼び出しの合計の上限 (fetchTotalBytes) の残り (呼び出しの外なら無限) */
+export function fetchTotalLeft(): number {
+  const m = fetchMeter();
+  return m ? limits().fetchTotalBytes - m.used : Infinity;
+}
+
+/** 応答の本体を、上限 max バイトまで読む。超えたら読むのをやめて undefined。呼び出しの合計の上限 (fetchTotalBytes) も見る */
 async function readLimited(res: Response, max: number): Promise<Uint8Array | undefined> {
+  const meter = fetchMeter();
+  let charged = 0;
+  const over = () => {
+    if (meter) meter.used -= charged;
+    return undefined;
+  };
   // Content-Length は、送られてくる (圧縮されたままの) 本体の長さ。それだけで上限を超えていれば、読まない
   if (Number(res.headers.get('content-length') ?? 0) > max) {
     rejoin(thisCall(), await res.body?.cancel().catch(() => undefined));
@@ -590,7 +631,15 @@ async function readLimited(res: Response, max: number): Promise<Uint8Array | und
   }
   if (!res.body) {
     const all = new Uint8Array(rejoin(thisCall(), await res.arrayBuffer()));
-    return all.length > max ? undefined : all;
+    if (all.length > max) return undefined;
+    if (meter) {
+      if (meter.used + all.length > limits().fetchTotalBytes) {
+        noteLimitReached('fetchTotalBytes');
+        return undefined;
+      }
+      meter.used += all.length;
+    }
+    return all;
   }
   const reader = res.body.getReader();
   const parts: Uint8Array[] = [];
@@ -601,7 +650,17 @@ async function readLimited(res: Response, max: number): Promise<Uint8Array | und
     total += value.length;
     if (total > max) {
       rejoin(thisCall(), await reader.cancel().catch(() => undefined));
-      return undefined;
+      return over();
+    }
+    // 呼び出しの合計 (同時に取っている応答の分も含む) が上限を超えたら、読むのをやめる
+    if (meter) {
+      meter.used += value.length;
+      charged += value.length;
+      if (meter.used > limits().fetchTotalBytes) {
+        noteLimitReached('fetchTotalBytes');
+        rejoin(thisCall(), await reader.cancel().catch(() => undefined));
+        return over();
+      }
     }
     parts.push(value);
   }

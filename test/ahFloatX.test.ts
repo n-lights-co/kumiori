@@ -3,7 +3,7 @@
  *  - position: running() の要素の -ah-float-x: inside・outside は、余白の箱の中でノドの側・小口の側の端に寄せる
  *    (余白の箱より幅の広い箱は、反対の側へはみ出す。左ページのツメが本文に重ならない)
  *  - 本文の要素の -ah-float-x は、同じ側の float と同じに組む。読まない値 (center など・-ah-float-y との組) は、指定の無いときと同じ
- *  - --style ah: running() の要素の書体は、要素に font-family の指定が無ければ、出す先の余白の箱から受け継ぐ
+ *  - --style ah: running() の要素の書体は、要素に font-family の指定が無ければ (親と同じ書体を自分に指定したときは、その書体)、出す先の余白の箱から受け継ぐ
  * 値の意味は、アンテナハウスの公開の説明 (AH Formatter のオンラインマニュアル「フロート拡張」) による
  */
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -136,6 +136,11 @@ describe('HTM-31 running() の要素の書体 (--style ah: 要素に font-family
   it('--style ah: 余白の箱の書体 (ゴシック) で組む。要素に font-family があれば、その書体', async () => {
     expect(await fontOf('', 'ah')).toBe(await fontOf('font-family: sans-serif;', 'ah'));
     expect(await fontOf('font-family: monospace;', 'ah')).not.toBe(await fontOf('', 'ah'));
+    // 親と同じ書体 (serif) を自分に指定した要素は、その書体で組む (指定の無い要素と見分ける)
+    expect(await fontOf('font-family: serif;', 'ah')).not.toBe(await fontOf('', 'ah'));
+    expect(await fontOf('font-family: serif;', 'ah')).toBe(await fontOf('font-family: serif;'));
+    // inherit は、指定の無いものとみなす
+    expect(await fontOf('font-family: inherit;', 'ah')).toBe(await fontOf('', 'ah'));
     // 太さを変えない要素も同じ (余白の箱の書体)
     const plain = (own: string) => typeset('<p class="tab">A</p><p>本文</p>', css(own).replace('font-weight: 900;', ''), 'ah').then((t) => scan(t, 0).glyphs.find((g) => g.text === 'A')!.font);
     expect(await plain('')).toBe(await plain('font-family: sans-serif;'));

@@ -862,6 +862,7 @@ function openArea1(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhas
       p.fillRect(r.x, r.y, r.width, r.height, a.backgroundColor);
     }
   }
+  if (box && a.type === 'table') paintCollapsedEdgeCellBackgrounds(a, x, y, p);
   if (box && a.backgroundImage) {
     if (a.slice) {
       // 断片をつないだ仮の箱 (box-decoration-break: slice。CSS Fragmentation 3 §5.4) に描いて、この断片の箱で切り分ける
@@ -1003,7 +1004,16 @@ function closeArea(o: OpenBox, p: Painter) {
       const border: Area['border'] = {};
       for (const k of SIDES) {
         const sd = a.border[k];
-        if (sd) border[k] = alphaOf(sd) === alpha ? { ...sd, color: sd.color.slice(0, alpha < 1 ? 7 : undefined) } : { ...sd, color: 'transparent' };
+        if (sd) {
+          if (alphaOf(sd) === alpha) border[k] = { ...sd, color: sd.color.slice(0, alpha < 1 ? 7 : undefined) };
+          else {
+            // ほかの濃さの辺は描かないが、角の突き合わせの形 (斜めの境) は残す (残さないと、この辺が角まで四角く伸び、ほかの辺の台形と
+            // 重なって濃くなる。CSS Backgrounds 3 §4.4: 色・線種の違う辺の角は、斜めに分ける)
+            const ghost = { ...sd, color: 'transparent' };
+            ghostSides.add(ghost);
+            border[k] = ghost;
+          }
+        }
       }
       const draw = () => closeArea({ ...o, a: { ...a, clip: false, border, diagonals: undefined } as Area }, p);
       if (alpha < 1 && p.group) p.group(alpha, draw);
@@ -1286,8 +1296,73 @@ const DARK = -1 / 3;
  * 角を外の角と内の角を結ぶ線で分ける。実線は隣の辺と色か種類が違うときだけ
  * (同じ色の実線を台形に分けると、継ぎ目に細い隙間が見えることがある)
  */
+/**
+ * 罫線をつぶした表 (border-collapse: collapse) の外周のセルの背景を、表の外枠の内側の半分にも塗る (CSS 2.1 §17.6.2: つぶした罫線の
+ * 組み方では、セルの border の箱は罫線の中央まで広がり、背景はそこまで塗る。表の外枠は、表が子の後に描くので、背景の上に重なる)。
+ * Kumiori の表は外枠の罫線を表の箱が持ち、セルはその内側に置くので、表を描くとき (子より前) に、外周のセルの背景を外枠の帯へ延ばして塗る
+ * (外枠が半透明・破線のときに、Chromium と同じに下のセルの背景が見える)
+ */
+function paintCollapsedEdgeCellBackgrounds(a: Area, x: number, y: number, p: Painter) {
+  const B = a.border;
+  const bt = B.top?.width ?? 0;
+  const br = B.right?.width ?? 0;
+  const bb = B.bottom?.width ?? 0;
+  const bl = B.left?.width ?? 0;
+  if (!(bt || br || bb || bl)) return;
+  const kids = (n: Area) => ((n as { children?: Area[] }).children ?? []) as Area[];
+  const rows: Array<{ r: Area; dx: number; dy: number }> = [];
+  const walkRows = (n: Area, dx: number, dy: number, d: number) => {
+    for (const k of kids(n)) {
+      const t = k.type as string;
+      if (t === 'table-row') rows.push({ r: k, dx: dx + k.x, dy: dy + k.y });
+      else if (d < 3 && (t === 'block' || t === 'table-row-group' || t === 'table-body')) walkRows(k, dx + k.x, dy + k.y, d + 1);
+    }
+  };
+  walkRows(a, 0, 0, 0);
+  const cells = rows.flatMap(({ r, dx, dy }) => kids(r).filter((c) => c.type === 'table-cell').map((c) => ({ c, X: dx + c.x, Y: dy + c.y })));
+  // つぶした罫線の表か (セルの辺に、重ね合わせの印がある)
+  if (!cells.some(({ c }) => Object.values(c.border).some((sd) => !!(sd as BorderSide | undefined)?.collapse))) return;
+  const cx = x + bl + a.padding.left;
+  const cy = y + bt + a.padding.top;
+  const cw = a.width - bl - br - a.padding.left - a.padding.right;
+  const ch = a.height - bt - bb - a.padding.top - a.padding.bottom;
+  const E = 0.01;
+  for (const { c, X, Y } of cells) {
+    const color = c.backgroundColor;
+    if (!color || color === 'transparent') continue;
+    const left = X <= E ? bl / 2 : 0;
+    const top = Y <= E ? bt / 2 : 0;
+    const right = X + c.width >= cw - E ? br / 2 : 0;
+    const bottom = Y + c.height >= ch - E ? bb / 2 : 0;
+    if (!(left || top || right || bottom)) continue;
+    const rx = cx + X - left;
+    const ry = cy + Y - top;
+    const rw = c.width + left + right;
+    const rh = c.height + top + bottom;
+    // セルの箱の中は、セルが自分で塗るので、外枠の帯の部分だけ (セルの箱を除いた部分) を塗る
+    const path: PathSeg[] = [
+      { op: 'M', x: rx, y: ry },
+      { op: 'L', x: rx + rw, y: ry },
+      { op: 'L', x: rx + rw, y: ry + rh },
+      { op: 'L', x: rx, y: ry + rh },
+      { op: 'Z' },
+      { op: 'M', x: cx + X, y: cy + Y },
+      { op: 'L', x: cx + X, y: cy + Y + c.height },
+      { op: 'L', x: cx + X + c.width, y: cy + Y + c.height },
+      { op: 'L', x: cx + X + c.width, y: cy + Y },
+      { op: 'Z' },
+    ];
+    const alpha = /^#[0-9a-f]{8}$/i.test(color) ? parseInt(color.slice(7), 16) / 255 : undefined;
+    p.fillPath(path, alpha !== undefined ? color.slice(0, 7) : color, true, alpha ?? 1);
+  }
+}
+
+/** 半透明の罫線を濃さごとに描くときの、描かない辺 (角の突き合わせの形だけに使う。closeArea) */
+const ghostSides = new WeakSet<BorderSide>();
+
 function mitreWith(sd: BorderSide | undefined, adj: BorderSide | undefined): boolean {
-  if (!sd || !adj || adj.collapse?.noPaint || adj.color === 'transparent') return false;
+  if (!sd || !adj || adj.collapse?.noPaint || (adj.color === 'transparent' && !ghostSides.has(adj))) return false;
+  if (ghostSides.has(adj) && (sd.style ?? 'solid') === 'solid') return true;
   const st = sd.style ?? 'solid';
   const at = adj.style ?? 'solid';
   // 波線は、隣の辺の中心線との交わりから描く (隣の辺の太さを使う)

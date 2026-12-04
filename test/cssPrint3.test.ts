@@ -396,7 +396,7 @@ describe("vertical-align: bottom・top の画像 (CSS 2.1 §10.8.1)", () => {
 });
 
 describe("float: multicol top (アンテナハウスの拡張)", () => {
-  it("段組の箱の先頭へ、段をまたぐブロックとして移し、gr の幅を段の幅から決める", () => {
+  it("段組の箱の先頭へ移し、段組の領域の上端の角の float にする (gr の幅は組版が段の幅から決める。LFloat.spanGr)", () => {
     const r = load(
       '<div class="m"><p>a</p><div style="float: multicol top; width: 1gr; box-sizing: border-box">F</div><p>b</p></div>',
       "div.m { column-count: 3; column-gap: 10pt; width: 320pt }",
@@ -421,9 +421,7 @@ describe("float: multicol top (アンテナハウスの拡張)", () => {
         .find(Boolean);
     const box = find(r.document.sequences[0].flow.children as unknown as B[])!;
     expect(box.type).toBe("block-container");
-    expect(box.children[0]).toMatchObject({ type: "block", span: "all" });
-    // 1gr = 段の幅 ((320pt − 段の間 2 つ) / 3)
-    expect(box.children[0].width).toBeCloseTo(100, 1);
+    expect(box.children[0]).toMatchObject({ type: "float", float: "start", atY: "top", spanGr: 1, spanGrBox: "border" });
   });
 });
 

@@ -767,6 +767,7 @@ The limits (also printed by `kumiori --list-limits`). A default shown as "(see t
 | `fontCollectionBytes` | 1GB | raise or lower | total size of the fonts taken out of a font collection (TTC/OTC) (bytes) |
 | `systemFontFaces` | 16 | raise or lower | OS fonts used in one document (systemFonts) |
 | `imageFetchTotalMs` | (see text) | raise or lower | time limit for fetching all images of a document (ms; default: 10 times fetchTimeoutMs) |
+| `fetchTotalBytes` | 512MB | raise or lower | total size of the resources (images, CSS, fonts) fetched from the network and kept in one call (bytes; counted after gzip and other content encodings are decoded) |
 | `redirects` | 20 | lower only | redirects to follow |
 | `styleRefs` | 500 | raise or lower | CSS and font references to collect |
 | `importDepth` | 8 | lower only | levels of @import in fetched CSS |

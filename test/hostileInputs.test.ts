@@ -33,6 +33,30 @@ const H = (body: string, css = '') => `<!doctype html><html><head><style>${css}<
 const html = (text: string, o: Record<string, unknown> = {}) => typesetHtml(text, { loadFont: loadCachedFont, ...o });
 
 describe('直した悪い入力', () => {
+  // SEC-11・SEC-10 (直した): gzip で縮めた応答 (8MB の空白は 8KB) の @import を並べた数 KB の文書が、件数 × 1 件の上限 (cssBytes 16MB) を
+  // 取ってためた (直す前の main で、15MB の CSS の @import 100 件が 3.5GB・67 秒)。取る CSS の長さの合計を importedCssChars で止め、
+  // 取って持つ量の合計 (画像・フォントも) を fetchTotalBytes で止める (詳しい試験は test/fetchTotalLimit.test.ts)
+  it('gzip で縮めたネットワークの CSS の @import を並べても、CSS の長さの合計の上限までしか取らない', async () => {
+    const http = await import('node:http');
+    const { gzipSync } = await import('node:zlib');
+    const body = gzipSync(Buffer.alloc(8 * 1024 * 1024, 0x20));
+    let requests = 0;
+    const server = http.createServer((_req, res) => {
+      requests++;
+      res.writeHead(200, { 'content-type': 'text/css', 'content-encoding': 'gzip' });
+      res.end(body);
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    try {
+      const css = Array.from({ length: 100 }, (_, k) => `@import url(${base}/c${k}.css);`).join('');
+      await html(H('<p>x</p>', css));
+      expect(requests).toBeLessThanOrEqual(8);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  }, 120_000);
   // HTM-204 (直した): 閉じない <li> を並べると、128 段の入れ子の上限で平らにした後も、入れ子の表 (リストも表で組む) の深い段で、
   // ページの残りが無く分けられない段ごとに、行の高さを測る組みをやり直し、中の段を全部組み直した (段の数 × 中身)。
   // 直す前の main で、閉じない <ul><li> × 500 は 1.85 秒、閉じた <li> 500 個の文書は 0.51 秒 (比 3.6。× 4,000 は 11.8 秒)。

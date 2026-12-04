@@ -767,6 +767,7 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 | `fontCollectionBytes` | 1GB | 上げ下げ | フォントの集まり (TTC・OTC) から取り出すフォントの合計 (バイト) |
 | `systemFontFaces` | 16 | 上げ下げ | 1 つの文書で使う OS のフォントの数 (systemFonts) |
 | `imageFetchTotalMs` | (説明のとおり) | 上げ下げ | 文書の画像の取得の全体の時限 (ミリ秒。既定は fetchTimeoutMs の 10 倍) |
+| `fetchTotalBytes` | 512MB | 上げ下げ | 1 回の呼び出しでネットワークから取って持つ資源 (画像・CSS・フォント) の大きさの合計 (バイト。gzip などを解いた後の大きさで数える) |
 | `redirects` | 20 | 下げるだけ | 転送 (redirect) をたどる回数 |
 | `styleRefs` | 500 | 上げ下げ | 集める CSS・フォントの参照の数 |
 | `importDepth` | 8 | 下げるだけ | 取得する CSS の @import の段の数 |

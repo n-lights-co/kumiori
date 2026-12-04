@@ -100,7 +100,7 @@ FO が指定する MS 明朝・MS ゴシックなどのフォントは同梱で�
 ## 未対応 (レポートに件数を出す)
 
 知らない要素 (`fo:*`・MathML・`instream-foreign-object` の中身)・知らないリージョン名、`reference-orientation` の 90 の倍数以外の値 (0 として組む)、長さの式の知らない関数、読めない色、`font-variant`・`word-spacing`・`font-stretch` の読めない値、`text-decoration`・`text-transform`・`baseline-shift` の読めない値、`overflow` の auto・visible 以外、`axf:punctuation-trim`・`axf:field-type`・`axf:field-checked-style`・`axf:field-font-size`・`axf:annotation-type`・`axf:annotation-flags` の知らない値、`axf:printer-marks` の画像、添付するファイルの無い FileAttachment の注釈 (テキスト注釈にする)。
-アンテナハウスのフロートの拡張 (`axf:float`・`axf:float-x`・`axf:float-y`・`axf:float-reference`・`axf:float-move`・`axf:float-wrap` など。ページ・段を基準に置く回り込み) は、どのモードでも読む。アンカーの高さの横の回り込み、段・ページの上と下、段の角 (上端・中央・下端の左右) に置き、段の途中に現れた上端・中央の float は、次の段・ページの同じ位置へ送る。まだ組まない値 (page・multicol の参照領域の全体の角、gr の単位、`axf:float-move` の keep・after-edge・ページ番号など) は、名前と値で件数に出す (`BACKLOG.md` の「アンテナハウスのフロートの拡張」の項)。
+アンテナハウスのフロートの拡張 (`axf:float`・`axf:float-x`・`axf:float-y`・`axf:float-reference`・`axf:float-move`・`axf:float-wrap` など。ページ・段を基準に置く回り込み) は、どのモードでも読む。アンカーの高さの横の回り込み、段・ページの上と下、段の角 (上端・中央・下端の左右) に置き、段の途中に現れた上端・中央の float は、次の段・ページの同じ位置へ送る。まだ組まない値 (中央・下端の角の横の float の `axf:float-breaking-y="true"` など) は、名前と値で件数に出す (`BACKLOG.md` の「アンテナハウスのフロートの拡張」の項)。
 数式のフォントが読めないときのフォールバックの組み方では、数式の細部 (Content MathML・maligngroup・mlabeledtr) は、件数には出さずに描画できないまま (`BACKLOG.md` の「`fo:instream-foreign-object`」の項。数式のフォントで組むときは対応する)。
 
 未対応の一覧と優先度は [BACKLOG.md](BACKLOG.md) に記録している。

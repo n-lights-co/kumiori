@@ -355,7 +355,7 @@ export interface StyleSource {
   /** 疑似要素に当たる規則があるか (::first-letter・::first-line を作るか決める)。分からなければ undefined */
   hasPseudo?(el: Element, pseudo: PseudoSel): boolean;
   /** 指定が auto か (幅・高さ。ブラウザの確定値は auto でも寸法になるので、別に確かめる)。分からなければ undefined */
-  isAuto?(el: Element, prop: 'width' | 'height' | 'top' | 'right' | 'bottom' | 'left'): boolean | undefined;
+  isAuto?(el: Element, prop: 'width' | 'height' | 'top' | 'right' | 'bottom' | 'left' | 'font-family'): boolean | undefined;
   /**
    * 指定が百分率 (calc() の中の百分率も) か (幅・高さとその上限・下限)。百分率は、包含ブロックの大きさの見積もりから長さにしてある
    * (中身の幅を測るときは auto として扱う。CSS Sizing 3 §5.2.1)。分からなければ undefined
@@ -516,6 +516,11 @@ export interface HtmlImportOptions {
    * (アンテナハウス互換。LTable.collapseSpillAh)
    */
   tableCollapseSpillAh?: boolean;
+  /**
+   * 幅の指定のある絶対配置の表 (position: absolute の table) を、罫線・余白・背景を持つ箱にし、罫線をつぶした表は、外枠の外へ出る半分だけ
+   * 箱を広げて、外枠の罫線をまるごと箱の内側に置く (WeasyPrint の既定のスタイル。既定は、流れの中の表と同じに、表の箱が罫線を持つ)
+   */
+  absTableBoxWp?: boolean;
   /** 行をまたぐセルの中央寄せで、またいだ行の間の間隔を除く (アンテナハウス互換。LTable.rowspanMiddleAh) */
   tableRowspanMiddleAh?: boolean;
   /**
@@ -523,6 +528,11 @@ export interface HtmlImportOptions {
    * 無ければ、CSS Fragmentation 3 §4.4 のとおり、入らないときは avoid を緩めて行の中で分ける (LTableRow.keepTogetherYields)
    */
   avoidRowOverflowAh?: boolean;
+  /**
+   * アンテナハウス互換: 段組の中の break-before・break-after・break-inside の avoid-page を、段の区切りも避ける指定として読む
+   * (アンテナハウスの見本で、avoid-page の項目を段に分けず 1 段目に入れる。仕様では avoid-page は段の区切りを避けない。CSS Fragmentation 3 §3.1・§3.2)
+   */
+  avoidPageColumnsAh?: boolean;
   /** アンテナハウス互換: lang が日本語・中国語・韓国語の行は、和文の字の書体の上下で行の基準線を決める (TextStyle.primaryFontByLang) */
   primaryFontByLangAh?: boolean;
   /**
@@ -540,6 +550,11 @@ export interface HtmlImportOptions {
    */
   superShiftAh?: boolean;
   /**
+   * vertical-align: super・sub の上げ幅・下げ幅を、その要素の字の大きさの半分にする (WeasyPrint の既定のスタイル。WeasyPrint 70.0 の
+   * css/computed_values.py の vertical_align: Pango の SUPERSUB_RISE と同じに ±0.5em)。既定は親の字の大きさの 0.35 倍・0.2 倍
+   */
+  superSubShiftWp?: boolean;
+  /**
    * text-align の inside・outside を読む (アンテナハウス互換。アンテナハウスの拡張の値で、CSS Text 3 §6.1 の text-align には無い。
    * 既定は、無効の値として捨てる)。inside はページのノドの側、outside は小口の側にそろえる (XSL 1.1 §7.16.9 の inside・outside と同じ。
    * 左右のページは @page :left・:right と同じ判定: 横書きは、奇数ページが右ページでノドは左)。
@@ -551,6 +566,8 @@ export interface HtmlImportOptions {
    * 小書きの仮名・長音記号・繰返し記号の前でも改行する
    */
   lineBreakAutoAh?: boolean;
+  /** WeasyPrint (Pango 1.52) の改行の規則: 斜線の後ろの字数の下限と、語頭のハイフンの規則 (UAX #14 LB20a) を使わない (TextStyle.lineBreakWp) */
+  lineBreakWp?: boolean;
   /**
    * 行内の箱の始まりの側の margin (横書きの margin-left) が、折り返した行の先頭に来たとき、その空きを捨てる (アンテナハウス互換)。
    * CSS では、分けていない箱の端の margin は行頭でも効く (CSS 2.1 §9.4.2。ブラウザも同じ)。アンテナハウスの出力では、行頭に来た
@@ -579,6 +596,18 @@ export interface HtmlImportOptions {
    * 無ければ、CSS 2.1 §9.4.2 のとおり、その行は無いものとして相殺する (Chromium と同じ)
    */
   idLinesSeparateMarginsWp?: boolean;
+  /**
+   * WeasyPrint の組み方: ページで分ける表の行で、1 つのセルの段落が orphans・widows を守れずに次の断片へ移っても、ほかのセルの中身が
+   * 最初の断片に入れば、行を分ける (LDocument.cellOrphansSplit)。無ければ、行ごと次のページへ送る (Chromium と同じ)
+   */
+  cellOrphansSplitWp?: boolean;
+  /**
+   * WeasyPrint の組み方: 下に padding・罫線のある箱の中の段落は、最後の行の後ろの margin-bottom まで、ページに入るときだけ置く
+   * (LDocument.marginInPaddedBox)。無ければ、ページの終わりの margin は捨てる (CSS Fragmentation 3 §5.2。Chromium と同じ)
+   */
+  marginInPaddedBoxWp?: boolean;
+  /** WeasyPrint の組み方: 表のセルの中身の最初・最後の子の break-before・break-after の避ける値を、行の前後の区切りへ伝えない (CSS Fragmentation 3 §3.1.1 では伝える) */
+  noCellEdgeAvoidWp?: boolean;
   /** WeasyPrint の組み方: 見つからないページ番号の参照 (target-counter()) を空にする。無ければ「?」(どちらも警告は出す) */
   unresolvedCitationEmptyWp?: boolean;
   /**
@@ -4466,9 +4495,25 @@ class HtmlImporter {
     }
     // 縦書きの箱は、行の向きの大きさが高さ: 高さの指定が無ければ shrink-to-fit (§10.3.7 を行の向きに当てる。CSS Writing Modes 3 §7.2)
     if (cont.height === undefined && /^vertical/.test(this.wm(c('writing-mode')) ?? '')) cont.shrinkToFit = true;
-    // 絶対配置の表 (table#total { position: absolute; width: 18cm; border-width: 2cm 3cm } など): CSS の表の width は罫線を含む幅
-    // (CSS 2.1 §17.4 の表の箱。ブラウザ・WeasyPrint と同じ) なので、箱は border-box にし、中の表はその内側いっぱいに広げる
-    if (e.localName === 'table' && cont.width !== undefined) {
+    // 絶対配置の表: 罫線・内側の余白・背景・角丸・影は表の箱のもので、表を包む箱は位置と margin だけを持つ (CSS 2.1 §17.4)。
+    // 包む箱 (cont) は飾りを持たず、中の表 (this.table) が、流れの中の表と同じに持つ (罫線をつぶした表も、流れの中の表と同じ範囲に組む。
+    // Chromium と同じ)。margin は位置に足してあるので、中の表からは除く。
+    // 前は包む箱にも付けたので、幅の指定の無い表は罫線が 2 重になり、外枠の太さの分だけ大きくなった
+    if (e.localName === 'table' && !src && !(this.opts.absTableBoxWp && cont.width !== undefined)) {
+      const deco = cont as unknown as Record<string, unknown>;
+      for (const k of ['border', 'padding', 'backgroundColor', 'backgroundImage', 'borderRadius', 'boxShadow']) delete deco[k];
+      for (const ch of cont.children) {
+        if (typeof ch === 'string' || ch.type !== 'table') continue;
+        delete ch.margin;
+        delete ch.autoMargins;
+        // 幅の指定は表の箱の幅 (罫線を含む)。包む箱は飾りを持たないので、同じ幅
+        if (cont.width !== undefined) ch.width = cont.width;
+      }
+    }
+    // WeasyPrint の既定のスタイル (absTableBoxWp): 幅の指定のある絶対配置の表は、包む箱が罫線・余白・背景を持ち、罫線をつぶした表は、
+    // 外へ出る半分だけ箱を広げる (外枠の罫線は、まるごと箱の内側。WeasyPrint の見本 invoice の合計の表 table#total と同じ)。
+    // 箱は border-box にし、中の表はその内側いっぱいに広げる
+    if (e.localName === 'table' && !src && this.opts.absTableBoxWp && cont.width !== undefined) {
       cont.boxSizing = 'border-box';
       const side = (sd: 'left' | 'right') => {
         const b = box.border;
@@ -4477,8 +4522,7 @@ class HtmlImporter {
         const pw = p === undefined ? 0 : typeof p === 'number' ? p : (p[sd] ?? 0);
         return bw + pw;
       };
-      // 罫線を重ねる表 (border-collapse: collapse): 表の幅は罫線の半分だけを含み、残りの半分は表の外へ出る (CSS 2.1 §17.6.2)。
-      // 中身の幅は width − 左右の罫線の半分、箱は外へ出る分だけ広い (WeasyPrint の invoice の合計の表と同じ)
+      // 罫線を重ねる表 (border-collapse: collapse): 中身の幅は width − 左右の罫線の半分、箱は外へ出る分だけ広い
       if (c('border-collapse') === 'collapse') cont.width += (side('left') + side('right')) / 2;
       const inner = Math.max(cont.width - side('left') - side('right'), 0);
       for (const ch of cont.children) {
@@ -4783,6 +4827,8 @@ class HtmlImporter {
   private multicolTop = new WeakMap<LFloat, string | undefined>();
   /** float: multicol top の箱のうち、box-sizing: border-box のもの (gr の幅を罫線・内側の余白込みの幅にする) */
   private multicolTopBorderBox = new WeakSet<LFloat>();
+  /** float: multicol top の箱のうち、x の側が終わり (end) のもの */
+  private multicolTopEnd = new WeakSet<LFloat>();
   /** float: multicol top の箱が入る行グリッド (-ah-baseline-grid の new・root。継承した値も) */
   private multicolTopGrid = new WeakMap<LFloat, 'new' | 'root'>();
 
@@ -6308,11 +6354,14 @@ class HtmlImporter {
     // break-before: avoid は、直前の箱との間で分けない (CSS Fragmentation 3 §3.1。例: 索引の項目の直後の説明)
     if (avoids(bbf)) o.keepWithPrevious = true;
     // avoid-page は、ページの区切りだけを避け、段組の中の段の区切りは避けない (§3.1・§3.2: avoid-page は page break を避ける値で、
-    // column break は避けない)。page-break-inside などの古い名前の avoid は、avoid と同じ (§3.4)
+    // column break は避けない)。page-break-inside などの古い名前の avoid は、avoid と同じ (§3.4)。
+    // アンテナハウス互換では、段の区切りも避ける (avoidPageColumnsAh。keepPageOnly を付けず、avoid と同じにする)
     const po: NonNullable<LBlock['keepPageOnly']> = {};
-    if (c('break-inside') === 'avoid-page') po.together = true;
-    if (c('break-after') === 'avoid-page') po.next = true;
-    if (c('break-before') === 'avoid-page') po.previous = true;
+    if (!this.opts.avoidPageColumnsAh) {
+      if (c('break-inside') === 'avoid-page') po.together = true;
+      if (c('break-after') === 'avoid-page') po.next = true;
+      if (c('break-before') === 'avoid-page') po.previous = true;
+    }
     if (po.together || po.next || po.previous) o.keepPageOnly = po;
     // clear: その側の回り込みの下まで下げる (左右は行の始端・終端。右から左へ書く段落では入れ替わる)
     const cl = c('clear');
@@ -7297,9 +7346,11 @@ class HtmlImporter {
     const run = /running\(\s*([-\w\u0080-\uffff]+)\s*\)/.exec(pg.position ?? '');
     if (!run) return false;
     this.inRunning = true;
-    // アンテナハウス互換: 要素に font-family の指定が無ければ (親と同じ値なら)、書体は、この要素を出す余白の箱から受け継ぐ
-    // (指定の有無は、計算値が親と同じかどうかで見る。親と同じ書体を自分に指定した要素は、指定の無いものと見分けない)
-    const ctxFamily = this.opts.runningFontFromPageContextAh && this.cs(e)('font-family') === this.cs(parent)('font-family') ? this.runningContextFamily(run[1]) : undefined;
+    // アンテナハウス互換: 要素に font-family の指定が無ければ、書体は、この要素を出す余白の箱から受け継ぐ。
+    // 指定の有無は、要素の宣言 (cascaded の値。inherit・unset などは指定の無いものとみなす) で見る (親と同じ書体を自分に指定した要素は、
+    // その書体で組む)。宣言を見られない読み込み元では、計算値が親と同じかどうかで見る
+    const ownFamily = this.src.isAuto ? this.src.isAuto(e, 'font-family') === false : this.cs(e)('font-family') !== this.cs(parent)('font-family');
+    const ctxFamily = this.opts.runningFontFromPageContextAh && !ownFamily ? this.runningContextFamily(run[1]) : undefined;
     if (ctxFamily) this.runningFamily = { from: this.cs(e)('font-family'), names: ctxFamily };
     // 横へ寄せる指定 (-ah-float-x の left・right・start・end・inside・outside。ahFloatX) のある要素は、余白の箱の中でも回り込みの箱として置く:
     // 余白の箱の内容の端 (inside はノドの側、outside は小口の側。ページの偶奇で決まる) に寄り、余白の箱より幅の広い箱は、反対の側へはみ出す
@@ -7616,6 +7667,9 @@ class HtmlImporter {
     const fv = this.float(e, inline ? (this.flowBlockEl ?? parent) : parent, fl, !!pg.float && /\bsidenote\b/i.test(pg.float));
     if (pg.float && /\bmulticol\b/i.test(pg.float) && (fl === 'top' || fl === 'before')) {
       this.multicolTop.set(fv, /^\s*([\d.]+)gr\s*$/i.exec(pg.width ?? '')?.[1]);
+      // x の側 (float: multicol top end・right は終わりの側。right は右から左へ書く段落では始まりの側)
+      const rtl = this.cs(e)('direction') === 'rtl';
+      if (/\bend\b/i.test(pg.float) || (/\bright\b/i.test(pg.float) && !rtl) || (/\bleft\b/i.test(pg.float) && rtl)) this.multicolTopEnd.add(fv);
       if (this.cs(e)('box-sizing') === 'border-box') this.multicolTopBorderBox.add(fv);
       const grid = this.inheritedGrid(e);
       if (grid) this.multicolTopGrid.set(fv, grid);
@@ -8317,37 +8371,25 @@ class HtmlImporter {
       const { fill, ...colSpecBase } = cols;
       // column-fill: auto (CSS Multi-column 1 §7.1) は、ページで分ける段組を順に埋める。balance (初期値) は釣り合わせる
       const colSpec: NonNullable<LBlockContainer['columns']> = fill === 'auto' ? { ...colSpecBase, fill: 'auto' } : colSpecBase;
-      // アンテナハウスの拡張 float: multicol top: 段組の箱の先頭に、段をまたいで置く (段の本文はどれもその下から始まる)。
-      // 段をまたぐブロック (column-span: all) にして先頭へ移す。幅 (1gr など) はそのまま
+      // アンテナハウスの拡張 float: multicol top: 段組の箱の先頭へ移し、段組の領域の上端の、x の側 (start・end) の角に、段をまたいで置く。
+      // 幅の gr (段と段間を交互に 1 つずつ数える長さ) は組版が段の幅から決め、またぐ段だけが、その下から始まる (ほかの段は段の上端から。
+      // LFloat.spanGr)。gr でない幅の箱は、全部の段をまたぐ (spanGr を段の数から決める)
       const tops = rest.children.filter((k): k is LFloat => typeof k === 'object' && k.type === 'float' && this.multicolTop.has(k));
       if (tops.length) {
-        // gr: 段の幅と段の間の幅を、段・間・段… の順に 1 つずつ数える長さ (n 段なら (2n − 1)gr。端数も使える)
-        const cwPx = this.src.contentWidth?.(el);
-        const cw = cwPx !== undefined ? cwPx * PT_PER_PX : undefined;
-        const colW = cw !== undefined ? (cw - (cols.count - 1) * cols.gap) / cols.count : undefined;
-        const grLen = (n: number) => {
-          let w = 0;
-          for (let k = 0; k < Math.ceil(n); k++) w += Math.min(1, n - k) * (k % 2 === 0 ? colW! : cols.gap);
-          return w;
-        };
         const spans = tops.map((f) => {
-          const { type: _a, float: _b, children: ch, cssPlacement: _c, clear: _d, ...bx } = f;
-          void [_a, _b, _c, _d];
           const gr = this.multicolTop.get(f);
           // 行グリッドの中の段組フロートの中身は、表のセルと同じに行グリッドの領域にする (最初の行の前と最後の行の後ろに半行間を付けず、
           // new なら em の箱を積む)。見本の PDF: CSS-Print 第 4 版の 9.3.6 の段組フロート (-ah-baseline-grid: new の段組の中の
           // float: multicol top start。罫線 3pt・内側の余白 3pt) の箱の高さは、罫線と内側の余白に字の em の箱を足したもの (半行間が無い)
           const grid = this.multicolTopGrid.get(f);
-          const inner = grid ? [{ type: 'block', baselineGrid: grid, ...(grid === 'new' ? { baselineGridStack: true } : {}), children: ch } as LBlock] : ch;
-          const b2 = { type: 'block', span: 'all', ...bx, children: inner } as unknown as LBlock;
-          // width は box-sizing のとおり (border-box なら罫線・内側の余白込み)。値は gr を pt に直したもの。
-          // ブロックの width は内容の幅なので、border-box なら左右の内側の余白と罫線を引く (1gr の箱が段の幅になる)
-          if (gr !== undefined && colW !== undefined) {
-            const b3 = b2 as unknown as { padding?: { left?: number; right?: number }; border?: { left?: { width?: number }; right?: { width?: number } } };
-            const hb = this.multicolTopBorderBox.has(f) ? (b3.padding?.left ?? 0) + (b3.padding?.right ?? 0) + (b3.border?.left?.width ?? 0) + (b3.border?.right?.width ?? 0) : 0;
-            b2.width = Math.max(0, grLen(parseFloat(gr)) - hb);
-          }
-          return b2;
+          const inner = grid ? [{ type: 'block', baselineGrid: grid, ...(grid === 'new' ? { baselineGridStack: true } : {}), children: f.children } as LBlock] : f.children;
+          const side = this.multicolTopEnd.has(f) ? 'end' : 'start';
+          // anchorIsContent: 箱 (行グリッドの箱など) を、float の所で開く (段の本文の行グリッドを、段組の箱の内容の上端から引く)
+          const out: LFloat = { ...f, float: side, atY: 'top', anchorIsContent: true, children: inner, spanGr: gr !== undefined ? parseFloat(gr) : 2 * cols.count - 1, spanGrBox: this.multicolTopBorderBox.has(f) ? 'border' : 'content' };
+          delete out.width;
+          delete out.cssPlacement;
+          delete out.clear;
+          return out;
         });
         rest.children = [...spans, ...rest.children.filter((k) => !tops.includes(k as LFloat))];
       }
@@ -9225,6 +9267,7 @@ class HtmlImporter {
     const c = this.cs(el, pseudo);
     const va = c('vertical-align');
     if (va === 'super' && this.opts.superShiftAh) inl.baselineShift = (cssLen(this.cs(parent)('font-size')) ?? 12) / 3;
+    else if ((va === 'super' || va === 'sub') && this.opts.superSubShiftWp) inl.baselineShift = (va === 'super' ? 0.5 : -0.5) * (cssLen(c('font-size')) ?? 12);
     else if (va === 'super' || va === 'sub') inl.baselineShift = va;
     // top・bottom・middle・text-top・text-bottom (CSS 2.1 §10.8.1): 行の中身にするとき (inlineFlatten.ts) に位置を決める
     else if (va === 'top' || va === 'bottom' || va === 'middle' || va === 'text-top' || va === 'text-bottom') inl.verticalAlign = va;
@@ -9689,7 +9732,8 @@ class HtmlImporter {
       if (/avoid/.test(rc('break-inside') || rc('page-break-inside'))) {
         row.keepTogether = true;
         // avoid-page は、段組の中の段の区切りは避けない (CSS Fragmentation 3 §3.2)
-        if (rc('break-inside') === 'avoid-page') row.keepPageOnly = true;
+        // (アンテナハウス互換では、段の区切りも避ける。avoidPageColumnsAh)
+        if (rc('break-inside') === 'avoid-page' && !this.opts.avoidPageColumnsAh) row.keepPageOnly = true;
         // 新しいページにも入らない高さの行は、avoid を緩めて行の中で分ける (CSS Fragmentation 3 §4.4: 区切りを避ける指定は、
         // ほかに区切れる所が無ければ守らない)。アンテナハウス互換では、これまでどおりはみ出させる
         if (!this.opts.avoidRowOverflowAh) row.keepTogetherYields = true;
@@ -9716,8 +9760,12 @@ class HtmlImporter {
       // セルの中身の最初の子の break-before・最後の子の break-after の避ける値も、行の前後の区切りの値 (§3.1.1。どれかが避けるなら、
       // そこでは分けない: §4.4 の Rule 1)。強制の区切りがあれば、強制が勝つ (§4.3)
       const spanless = row.cells.filter((cell) => (cell.rowSpan ?? 1) === 1);
-      if (!fb && spanless.some((cell) => this.edgeAvoidOf(cell.children, 'before'))) row.keepWithPrevious = true;
-      if (!fa && spanless.some((cell) => this.edgeAvoidOf(cell.children, 'after'))) row.keepWithNext = true;
+      // WeasyPrint の組み方 (noCellEdgeAvoidWp): セルの中身の避ける値は、行の前後へ伝えない (WeasyPrint 70.0 の layout/block.py の
+      // _add_break_values は、ブロック・行グループ・行だけをたどり、セルの中へ下りない)
+      if (!this.opts.noCellEdgeAvoidWp) {
+        if (!fb && spanless.some((cell) => this.edgeAvoidOf(cell.children, 'before'))) row.keepWithPrevious = true;
+        if (!fa && spanless.some((cell) => this.edgeAvoidOf(cell.children, 'after'))) row.keepWithNext = true;
+      }
       paintCells(row, bgOf(tr));
       // 行の罫線は、罫線を重ねる表でだけ使う (CSS 2.1 §17.6.1: 罫線を分ける表の行・行グループには罫線が無い)
       const rb = collapse ? this.boxStyle(tr).border : undefined;
@@ -10513,6 +10561,8 @@ class HtmlImporter {
       // 百分率・em・キーワードの基準は、脚注の要素の字の大きさ (::footnote-call は、その脚注の要素の疑似要素。GCPM 3 §2.5)
       const callFs = (call['font-size'] ? fontSizePt(call['font-size'], fnFs, this.rootFsPx * PT_PER_PX) : undefined) ?? fnFs;
       if (call['font-size']) out.referenceScale = callFs / parentFs;
+      // WeasyPrint の既定のスタイル: 上げ幅は、参照番号の字の大きさの半分 (superSubShiftWp)
+      if (this.opts.superSubShiftWp && cva === 'super') out.referenceShift = callFs * 0.5;
       // 行の高さ (line-height) も脚注の要素から受け継ぐ (GCPM 3 §2.6 の既定のスタイルは line-height: inherit)。
       // 数値 (1.2 など) は参照番号の字の大きさに掛ける。置く所の行の line-height を小さな字に当てると、字の箱が支柱の下へはみ出して行が広がる
       // アンテナハウス互換: 行の高さは置く所の要素から受け継ぐ (数値は参照番号の字の大きさに掛かる)。参照番号には渡さず、置く所の書式のまま
@@ -11245,6 +11295,7 @@ class HtmlImporter {
     // 和欧間アキの既定 (CSS Text 4 §8.4 の初期値 normal)。指定のある要素は、その指定 (spacing) で上書きする
     if (rootStyle.textAutospace === undefined) rootStyle.textAutospace = this.opts.autospaceInitial ?? true;
     if (this.opts.lineBreakAutoAh) rootStyle.lineBreakAutoAh = true;
+    if (this.opts.lineBreakWp) rootStyle.lineBreakWp = true;
     if (this.opts.jaDefaultsAh) {
       rootStyle.punctuationTrimParagraphStart = true;
       // 両端揃えで、約物の前後も字間を空ける (見本の PDF: CSS-Print 第 4 版は「き、」「す。」の間なども空ける)
@@ -11403,6 +11454,8 @@ class HtmlImporter {
       ...(roots.length ? { bookmarks: roots } : {}),
       sequences,
       ...(this.opts.idLinesSeparateMarginsWp ? { idLinesSeparateMargins: true } : {}),
+      ...(this.opts.cellOrphansSplitWp ? { cellOrphansSplit: true } : {}),
+      ...(this.opts.marginInPaddedBoxWp ? { marginInPaddedBox: true } : {}),
       ...(this.opts.unresolvedCitationEmptyWp ? { unresolvedCitationEmpty: true } : {}),
       // ページの左右は、ページの順で決める (CSS Paged Media 3 §3.3。HtmlImportOptions.pageSidesByNumber)
       ...(this.opts.pageSidesByNumber ? {} : { pageSidesByOrder: true }),
