@@ -37,14 +37,14 @@ import { createSha256, sha256 } from './sha256';
 
 /** 入稿用 (PDF/X) の出力の指定 (PdfRenderOptions.pdfx) */
 export interface PdfXOptions {
-  /** 版: 'X-3' (PDF/X-3:2003。既定)、'X-4' (PDF/X-4)、'X-1a' (PDF/X-1a:2001)、'X-1a:2003' (PDF/X-1a:2003)。ほかの値は誤り (KumioriOptionError) */
+  /** バージョン: 'X-3' (PDF/X-3:2003。既定)、'X-4' (PDF/X-4)、'X-1a' (PDF/X-1a:2001)、'X-1a:2003' (PDF/X-1a:2003)。ほかの値はエラー (KumioriOptionError) */
   version?: 'X-3' | 'X-4' | 'X-1a' | 'X-1a:2003';
   /**
    * 印刷条件の名前 (OutputConditionIdentifier。ICC の登録名など)。書かなければ、プロファイル (profile) を渡したときはその説明 (desc のタグの文) にし、
    * プロファイルも無ければ JC200103 (Japan Color 2001 Coated の登録名)。
-   * 登録名は、ICC の登録簿 (registry.color.org の CMYK Characterization Data) の Reference name: JC200103 は Japan Color 2001 Coated
+   * 登録名は、ICC のレジストリ (registry.color.org の CMYK Characterization Data) の Reference name: JC200103 は Japan Color 2001 Coated
    * (オフセット、光沢・マットのコート紙)。ほかに Japan Color 2011 (JCS2011)・Japan Color 2001 Uncoated (JC200104) などがある。
-   * ここに書いた名前か既定の JC200103 が登録簿に載っている (ICC_CMYK_REGISTRY) ときだけ、出力意図に RegistryName を書く
+   * ここに書いた名前か既定の JC200103 がレジストリに載っている (ICC_CMYK_REGISTRY) ときだけ、出力インテントに RegistryName を書く
    * (プロファイルの説明を名前にしたときは書かない)。載っていない名前なら、プロファイル (profile) が要る
    */
   condition?: string;
@@ -53,19 +53,19 @@ export interface PdfXOptions {
   /** 出力の CMYK の ICC プロファイル (DestOutputProfile として埋め込む。RGB の色・画像はこの表で CMYK にする) */
   profile?: Uint8Array;
   /**
-   * 警告を足す配列
-   * @deprecated 渡すと警告 api/deprecated-option。結果の diagnostics の pdfx/*・pdfa/* で見分ける。次の主なバージョンで外す
+   * 警告を追加する配列
+   * @deprecated 渡すと警告 api/deprecated-option。結果の diagnostics の pdfx/*・pdfa/* で見分ける。次のメジャーバージョンで外す
    */
   warnings?: string[];
 }
 
 /** 長期保存用 (PDF/A) の出力の指定 (PdfRenderOptions.pdfa) */
 export interface PdfAOptions {
-  /** 版と水準: 'A-2b' (PDF/A-2b。ISO 19005-2) か 'A-3b' (PDF/A-3b。ISO 19005-3) */
+  /** バージョンと水準: 'A-2b' (PDF/A-2b。ISO 19005-2) か 'A-3b' (PDF/A-3b。ISO 19005-3) */
   version: 'A-2b' | 'A-3b';
   /**
-   * 警告を足す配列
-   * @deprecated 渡すと警告 api/deprecated-option。結果の diagnostics の pdfx/*・pdfa/* で見分ける。次の主なバージョンで外す
+   * 警告を追加する配列
+   * @deprecated 渡すと警告 api/deprecated-option。結果の diagnostics の pdfx/*・pdfa/* で見分ける。次のメジャーバージョンで外す
    */
   warnings?: string[];
 }

@@ -14,7 +14,7 @@
 
 /** horizontal-tb (lr-tb) / vertical-rl (tb-rl: 行を右から左へ積む縦書き) / vertical-lr (tb-lr: 行を左から右へ積む縦書き) */
 export type WritingMode = 'horizontal-tb' | 'vertical-rl' | 'vertical-lr';
-/** 箱の回転 (反時計回りの度数。XSL-FO の reference-orientation と同じ向き) */
+/** ボックスの回転 (反時計回りの度数。XSL-FO の reference-orientation と同じ向き) */
 export type Rotation = 0 | 90 | 180 | 270;
 /** inside / outside は、ページの綴じ側 (奇数ページは左・偶数ページは右) を基準にした start / end。組むページの偶奇で決まる */
 export type TextAlign = 'start' | 'center' | 'end' | 'justify' | 'inside' | 'outside';
@@ -57,14 +57,14 @@ export type BorderPrecedence = Partial<Record<'top' | 'right' | 'bottom' | 'left
 export interface BorderSide {
   /** 太さ (pt) */
   width: number;
-  /** 色。'transparent' は描かない (太さは取る)。#rrggbbaa (半透明) は、その濃さで下の背景に重ねて描く */
+  /** 色。'transparent' は描画しない (太さは取る)。#rrggbbaa (半透明) は、その濃さで下の背景に重ねて描画する */
   color: string;
   /** 線種。省略は solid */
   style?: BorderLineStyle;
   /**
-   * 破線・点線・鎖線の模様を、辺ごとに辺の中央に対して左右 (上下) 対称に置く (両端の角が同じ形になる。上と下、左と右の辺は同じ模様)。
+   * 破線・点線・鎖線のパターンを、辺ごとに辺の中央に対して左右 (上下) 対称に置く (両端の角が同じ形になる。上と下、左と右の辺は同じパターン)。
    * CSS の罫線 (CSS Backgrounds 3 §3.2 の注記は、角が対称になる間隔を勧める)。
-   * 無ければ、辺を時計回りにたどり、模様を角をまたいで続ける (XSL-FO の文書)
+   * 無ければ、辺を時計回りにたどり、パターンを角をまたいで続ける (XSL-FO の文書)
    */
   symmetric?: boolean;
   /**
@@ -73,20 +73,20 @@ export interface BorderSide {
    */
   waveStroke?: number;
   waveLength?: number;
-  /** 表の罫線の重ね合わせ (collapse) で決めた、セルの辺の描き方 (Area Tree の版 2。組版が付ける) */
+  /** 表の罫線の重ね合わせ (collapse) で決めた、セルの辺の描画の方法 (Area Tree のバージョン 2。組版が付ける) */
   collapse?: CollapsedSide;
 }
 
-/** 表の罫線の重ね合わせ (collapse) で決めた、セルの辺の描き方 */
+/** 表の罫線の重ね合わせ (collapse) で決めた、セルの辺の描画の方法 */
 export interface CollapsedSide {
   /**
-   * 隣のセルと罫線を半分ずつ持つときの、描く線の太さ。width はセルが取る場所 (線の太さの半分)。
-   * 線はこの太さで、箱の外へ (paintWidth − width) だけはみ出して描く (グリッド線を中心に描くため)。
-   * paintWidth が width より小さいときは、箱の縁から (width − paintWidth) だけ内に描く (表の外周や、互換の組み方の内側の線で、
+   * 隣のセルと罫線を半分ずつ持つときの、描画する線の太さ。width はセルが取る場所 (線の太さの半分)。
+   * 線はこの太さで、ボックスの外へ (paintWidth − width) だけはみ出して描画する (グリッド線を中心に描画するため)。
+   * paintWidth が width より小さいときは、ボックスの縁から (width − paintWidth) だけ内に描画する (表の外周や、互換の組み方の内側の線で、
    * 太さの違う線の中心をそろえるため。場所は、その線のいちばん太い線の半分と、自分の線の半分)
    */
   paintWidth?: number;
-  /** 罫線の幅 (width) だけ場所を取り、線は描かない (隣のセルが描く) */
+  /** 罫線の幅 (width) だけ場所を取り、線は描画しない (隣のセルが描画する) */
   noPaint?: boolean;
   /** 表の外周にあるセルの辺。角の突き合わせを、表の外の角だけにするのに使う */
   tableEdge?: boolean;
@@ -94,7 +94,7 @@ export interface CollapsedSide {
 /** 入力用: 全辺共通 or 辺ごと */
 export type BorderInput = BorderSide | Partial<Record<keyof Edges, BorderSide>>;
 
-/** 箱の 4 辺の罫線 (無い辺は罫線なし) */
+/** ボックスの 4 辺の罫線 (無い辺は罫線なし) */
 export interface BorderStyle {
   top?: BorderSide;
   right?: BorderSide;
@@ -731,17 +731,17 @@ export type TransformFunction =
   | { fn: 'perspective'; d?: number };
 
 /**
- * 輪郭線 (CSS の outline。CSS UI 4 §3)。罫線の箱の外側に、offset だけ離して (負の値は内側へ) 描く線。場所を取らず、ほかの箱を動かさない。
+ * 輪郭線 (CSS の outline。CSS UI 4 §3)。罫線のボックスの外側に、offset だけ離して (負の値は内側へ) 描画する線。場所を取らず、ほかのボックスを動かさない。
  * 4 辺とも同じ太さ・線種・色 (§3.1 の注記: 辺ごとの指定は無い)
  */
 export interface Outline {
   /** 太さ (pt) */
   width: number;
-  /** 色。#rrggbbaa (半透明) は、その濃さで重ねて描く */
+  /** 色。#rrggbbaa (半透明) は、その濃さで重ねて描画する */
   color: string;
   /** 線種。省略は solid (hidden は無い。§3.3) */
   style?: Exclude<BorderLineStyle, 'hidden' | 'dot-dash' | 'dot-dot-dash' | 'wave'>;
-  /** 罫線の箱の端から輪郭線の内側までの距離 (pt。outline-offset。負の値は箱の内側へ。省略は 0) */
+  /** 罫線のボックスの端から輪郭線の内側までの距離 (pt。outline-offset。負の値はボックスの内側へ。省略は 0) */
   offset?: number;
 }
 
@@ -809,7 +809,7 @@ export interface WritingFlip {
 
 /**
  * 罫線の画像 (CSS の border-image。CSS Backgrounds 3 §6)。罫線の線種の代わりに、画像を 9 つに切り分けて (§6.2)、罫線の画像の領域
- * (border の箱を outset だけ広げたもの。§6.4) の角・辺・中に置く。罫線の太さ (場所) は変わらない。値は上・右・下・左の順
+ * (border のボックスを outset だけ広げたもの。§6.4) の角・辺・中に置く。罫線の太さ (場所) は変わらない。値は上・右・下・左の順
  */
 export interface BorderImage {
   /** 画像の名前 (グラデーションは、組版が画像にして名前を入れる) */
@@ -818,19 +818,19 @@ export interface BorderImage {
   gradient?: string;
   /** グラデーションの em の基準 (pt) */
   gradientFontSize?: number;
-  /** 画像本来の大きさ (pt)。組版が決める。決まらなければ描かない */
+  /** 画像本来の大きさ (pt)。組版が決める。決まらなければ描画しない */
   width?: number;
   height?: number;
-  /** 切り分け (§6.2 border-image-slice)。数は画像の画素 (CSS px。ベクトルの画像は座標)、'25%' は画像の幅・高さに対する割合 */
+  /** 切り分け (§6.2 border-image-slice)。数は画像のピクセル (CSS px。ベクトルの画像は座標)、'25%' は画像の幅・高さに対する割合 */
   slice: Array<number | `${number}%`>;
-  /** 中の部分も描く (border-image-slice の fill) */
+  /** 中の部分も描画する (border-image-slice の fill) */
   fill?: boolean;
   /**
    * 罫線の画像の幅 (§6.3 border-image-width): { mul } は罫線の太さの倍数、数は長さ (pt)、'25%' は罫線の画像の領域の幅 (左右)・高さ (上下) に対する割合、
    * 'auto' は切り分けた画像の大きさ
    */
   widths: Array<number | `${number}%` | 'auto' | { mul: number }>;
-  /** 罫線の画像の領域を border の箱の外へ広げる量 (§6.4 border-image-outset): 数は長さ (pt)、{ mul } は罫線の太さの倍数 */
+  /** 罫線の画像の領域を border のボックスの外へ広げる量 (§6.4 border-image-outset): 数は長さ (pt)、{ mul } は罫線の太さの倍数 */
   outset: Array<number | { mul: number }>;
   /** 辺と中の並べ方 (§6.5 border-image-repeat): 横・縦 */
   repeat: Array<'stretch' | 'repeat' | 'round' | 'space'>;
@@ -847,10 +847,10 @@ export interface BackgroundImage {
   src: string;
   /**
    * 画像本来の大きさを、画像に書かれた解像度 (PNG の pHYs・JPEG の JFIF・BMP。無ければ 96dpi) で決める (XSL-FO の背景の画像。
-   * fo:external-graphic の LImage.intrinsicFromImage と同じ)。無ければ 96dpi (CSS の画像の 1 画素 = 1px)
+   * fo:external-graphic の LImage.intrinsicFromImage と同じ)。無ければ 96dpi (CSS の画像の 1 ピクセル = 1px)
    */
   intrinsicFromImage?: boolean;
-  /** 拡大・縮小するときの描き方 (CSS の image-rendering。背景の画像にも効く。CSS Images 3 §5.2) */
+  /** 拡大・縮小するときの描画の方法 (CSS の image-rendering。背景の画像にも効く。CSS Images 3 §5.2) */
   rendering?: ImageRendering;
   /** 画像を置く向き (組版が、画像の EXIF の向きから付ける。背景の画像は、いつも from-image。CSS Images 3 §5.1) */
   imageOrientation?: import('./exifOrientation').ImageOrientation;
@@ -869,7 +869,7 @@ export interface BackgroundImage {
   width?: number;
   height?: number;
   /**
-   * background-size のパーセント値 (0〜1 の割合)。背景の配置の領域 (padding box) の幅・高さに対する割合で、組版で箱の大きさが決まってから
+   * background-size のパーセント値 (0〜1 の割合)。背景の配置の領域 (padding box) の幅・高さに対する割合で、組版でボックスの大きさが決まってから
    * width・height にする (CSS Backgrounds 3 §2.9)。片方だけのときは、もう片方を画像の縦横比 (aspect = 幅 / 高さ) で決める
    */
   widthPct?: number;
@@ -880,37 +880,37 @@ export interface BackgroundImage {
   /** パーセント値のとき、auto の (縦横比で決める) ほう */
   pctAuto?: 'width' | 'height';
   aspect?: number;
-  /** cover: 箱を覆う最小の大きさ / contain: 箱に収まる最大の大きさ (縦横比を保つ。width / height より優先。CSS の background-size) */
+  /** cover: ボックスを覆う最小の大きさ / contain: ボックスに収まる最大の大きさ (縦横比を保つ。width / height より優先。CSS の background-size) */
   size?: 'cover' | 'contain';
   /**
-   * CSS のグラデーション (linear-gradient() などの関数の文字列。CSS Images 3 §3)。組版で箱の大きさが決まったら、
+   * CSS のグラデーション (linear-gradient() などの関数の文字列。CSS Images 3 §3)。組版でボックスの大きさが決まったら、
    * その大きさの SVG の画像にして src に入れる (cssGradient.ts)。大きさの指定が無ければ背景の領域 (padding box) の大きさ
    */
   gradient?: string;
   /** グラデーションの em の基準 (pt) */
   gradientFontSize?: number;
   /**
-   * 位置の基準の領域 (CSS の background-origin。Backgrounds 3 §2.8)。無ければ padding の箱。位置・パーセント値の大きさ・繰り返しの始まりを、
+   * 位置の基準の領域 (CSS の background-origin。Backgrounds 3 §2.8)。無ければ padding のボックス。位置・パーセント値の大きさ・繰り返しの始まりを、
    * この領域で決める
    */
   origin?: 'border-box' | 'content-box';
   /**
-   * 描く範囲 (CSS の background-clip。Backgrounds 3 §2.7)。無ければ padding の箱 (罫線の下には描かない。XSL-FO の背景: XSL 1.1 §4.9.4)。HTML の読み込みは、初期値 border-box もそのまま渡す。border-box は border の箱 (罫線の下も)、
-   * content-box は内容の箱。角丸の箱では、その箱の角丸で切り抜く。text は、border の箱と、箱とその子孫の字の形の重なり
+   * 描画する範囲 (CSS の background-clip。Backgrounds 3 §2.7)。無ければ padding のボックス (罫線の下には描画しない。XSL-FO の背景: XSL 1.1 §4.9.4)。HTML の読み込みは、初期値 border-box もそのまま渡す。border-box は border のボックス (罫線の下も)、
+   * content-box は内容のボックス。角丸のボックスでは、そのボックスの角丸でクリッピングする。text は、border のボックスと、ボックスとその子孫の文字の形の重なり
    * (CSS Backgrounds 4 §2.1 の background-clip: text)
    */
   clip?: 'border-box' | 'content-box' | 'text';
   /**
    * ページに固定する背景 (CSS の background-attachment: fixed。Backgrounds 3 §2.5: ページの媒体では、ページボックスに固定する)。
-   * 位置・大きさの基準の領域を、その箱の置かれたページのページボックス (仕上がりの用紙の全体。@page の背景の fixed と同じ基準) にし、
-   * 描く範囲 (clip) は箱のまま。ページをまたぐ箱は、ページごとに、そのページのボックスに対して置く
+   * 位置・大きさの基準の領域を、そのボックスの置かれたページのページボックス (仕上がりの用紙の全体。@page の背景の fixed と同じ基準) にし、
+   * 描画する範囲 (clip) はボックスのまま。ページをまたぐボックスは、ページごとに、そのページのボックスに対して置く
    */
   attachment?: 'fixed';
   /** この画像の後ろに重ねる画像 (CSS の複数の背景。Backgrounds 3 §2.1)。手前のものから順。それぞれが位置・大きさ・繰り返し・origin・clip を持つ */
   under?: BackgroundImage[];
   /**
-   * SVG の画像を、大きさ (width・height) へ縦横の比を保たずに引き伸ばす (preserveAspectRatio を none として描く)。XSL-FO の
-   * axf:background-size で幅と高さの両方を書いた背景 (アンテナハウスの見本 axf-background-size-1 の「100% 100%」「50% 100%」などは、SVG を引き伸ばす)
+   * SVG の画像を、大きさ (width・height) へ縦横の比を保たずに引き伸ばす (preserveAspectRatio を none として描画する)。XSL-FO の
+   * axf:background-size で幅と高さの両方を書いた背景 (アンテナハウスのサンプル axf-background-size-1 の「100% 100%」「50% 100%」などは、SVG を引き伸ばす)
    */
   stretch?: boolean;
 }
@@ -935,7 +935,7 @@ export interface BorderRadius {
   ry: number;
   /**
    * 角ごとの半径 (左上・右上・右下・左下の順に [水平, 垂直])。あれば rx・ry より優先する (CSS の border-*-radius)。
-   * パーセント値は箱の幅 (水平)・高さ (垂直) に対して。{ pct, len } はパーセント値と長さの和 (CSS の calc(10% + 5pt))。
+   * パーセント値はボックスの幅 (水平)・高さ (垂直) に対して。{ pct, len } はパーセント値と長さの和 (CSS の calc(10% + 5pt))。
    * 隣り合う半径の和が辺より長ければ、すべてを同じ比で縮める
    */
   corners?: Array<[RadiusLength, RadiusLength]>;
@@ -955,7 +955,7 @@ export interface BoxShadow {
   spread?: number;
   /** 不透明度 (色の alpha。既定 1) */
   opacity?: number;
-  /** 内側の影 (CSS の inset)。padding の箱の内側に描く */
+  /** 内側の影 (CSS の inset)。padding のボックスの内側に描画する */
   inset?: boolean;
 }
 
@@ -1226,13 +1226,13 @@ export interface DocumentInfo {
   author?: string;
   subject?: string;
   keywords?: string;
-  /** 文書に書いた PDF の開き方の設定 (XSL-FO の axf:document-info の pagemode・pagelayout などと axf:printer-duplex)。PdfOptions.viewer の欄が優先する */
+  /** 文書に書いた PDF の開き方の設定 (XSL-FO の axf:document-info の pagemode・pagelayout などと axf:printer-duplex)。PdfOptions.viewer のフィールドが優先する */
   viewer?: PdfViewerSettings;
 }
 
 /**
  * PDF を開いたときの表示と印刷の設定 (ISO 32000-2 §7.7.2 の Catalog の PageLayout・PageMode・OpenAction と、§12.2 の ViewerPreferences)。
- * どれも省略でき、書いていない欄は PDF に書かない (ビューアーの既定)
+ * どれも省略でき、書いていないフィールドは PDF に書かない (ビューアーの既定)
  *
  * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
  * @experimental
@@ -1244,7 +1244,7 @@ export interface PdfViewerSettings {
   pageMode?: 'UseNone' | 'UseOutlines' | 'UseThumbs' | 'FullScreen' | 'UseOC' | 'UseAttachments';
   /** 開いたときのページ (1 から数える)、または決まった名前の動作 (ISO 32000-2 §12.6.4.11 の FirstPage・LastPage・NextPage・PrevPage) */
   openAction?: { page: number } | { named: 'FirstPage' | 'LastPage' | 'NextPage' | 'PrevPage' };
-  /** ViewerPreferences の欄 (ISO 32000-2 §12.2 の Table 147) */
+  /** ViewerPreferences のフィールド (ISO 32000-2 §12.2 の Table 147) */
   hideToolbar?: boolean;
   hideMenubar?: boolean;
   hideWindowUI?: boolean;
@@ -1775,7 +1775,7 @@ export interface RevisionBar {
   changeBar?: boolean;
 }
 
-/** リンクの飛び先 (fo:basic-link)。internal は文書内の id、external は URI */
+/** リンク先 (fo:basic-link)。internal は文書内の id、external は URI */
 export interface LinkTarget {
   internal?: string;
   external?: string;
@@ -2091,15 +2091,15 @@ export interface LImage extends BaseNode {
  * inline-progression-dimension (横書きは width、縦書きは height) 未指定なら、内容に合わせた幅 (行幅が上限) にする。
  * 横書きでは「最初の行の基線」を周囲の文字の基線に揃える。writing-mode が親と違っても組める。
  */
-/** PDF のフォームの欄 (アンテナハウスの axf:form-field)。行内の箱 (LInlineContainer.formField) の中に置く */
+/** PDF のフォームフィールド (アンテナハウスの axf:form-field)。行内のボックス (LInlineContainer.formField) の中に置く */
 export interface FormField {
-  /** 欄の種類。signature は、まだ署名していない署名の欄 (PDF の FT が Sig。ISO 32000-2 §12.7.5.5) */
+  /** フィールドの種類。signature は、まだ署名していない署名のフィールド (PDF の FT が Sig。ISO 32000-2 §12.7.5.5) */
   kind: 'text' | 'checkbox' | 'radio' | 'listbox' | 'combobox' | 'button' | 'signature';
-  /** 欄の名前。radio は同じ名前のものが 1 つの組になる */
+  /** フィールドの名前。radio は同じ名前のものが 1 つの組になる */
   name: string;
   /**
    * 名前の後ろに付けるページ番号の書式 (axf:field-name-suffix-page-number。fo:page-sequence の format と同じ書式。
-   * 置かれたページのページ番号をこの書式で書いて、名前の後ろに付ける。fo:static-content の欄を、ページごとに別の欄にする)
+   * 置かれたページのページ番号をこの書式で書いて、名前の後ろに付ける。fo:static-content のフィールドを、ページごとに別のフィールドにする)
    */
   nameSuffixPageNumber?: string;
   description?: string;
@@ -2108,14 +2108,14 @@ export interface FormField {
   checked?: boolean;
   password?: boolean;
   multiline?: boolean;
-  /** 文字の欄の文字の揃え (PDF の欄の Q。ISO 32000-2 §12.7.4.3: 0 は左、1 は中央、2 は右) */
+  /** テキストフィールドの文字の揃え (PDF のフィールドの Q。ISO 32000-2 §12.7.4.3: 0 は左、1 は中央、2 は右) */
   textAlign?: 'left' | 'center' | 'right';
-  /** 文字の欄を、欄に入りきらない文字を入れられるように送らない (PDF の欄の旗 DoNotScroll。§12.7.5.3 の表 231) */
+  /** テキストフィールドを、フィールドに入りきらない文字を入れられるように送らない (PDF のフィールドのフラグ DoNotScroll。§12.7.5.3 の表 231) */
   noScroll?: boolean;
   maxLength?: number;
   required?: boolean;
   readOnly?: boolean;
-  /** listbox・combobox の選択肢 */
+  /** listbox・combobox のオプション */
   options?: Array<{ value: string; label: string; selected?: boolean }>;
   /** checkbox・radio のチェックの形 (axf:field-checked-style。既定 checkmark) */
   checkStyle?: 'checkmark' | 'circle' | 'square' | 'cross' | 'star';
@@ -2127,7 +2127,7 @@ export interface FormField {
   icon?: string;
   iconDown?: string;
   /**
-   * button: キャプションとアイコンの並べ方 (axf:field-button-layout。PDF の欄の注釈の MK の TP。ISO 32000-2 §12.5.6.19 の表 192:
+   * button: キャプションとアイコンの並べ方 (axf:field-button-layout。PDF のフィールドの注釈の MK の TP。ISO 32000-2 §12.5.6.19 の表 192:
    * caption は 0、icon は 1、caption-below-icon は 2、caption-above-icon は 3、icon-caption (アイコンの右にキャプション) は 4、
    * caption-icon (左に) は 5、caption-over-icon (重ねる) は 6)
    */
@@ -2136,7 +2136,7 @@ export interface FormField {
   action?: 'submit' | 'reset';
   submitUrl?: string;
   submitMethod?: 'get' | 'post';
-  /** 欄の文字の大きさ。auto は PDF の自動の大きさ (DA の Tf の大きさ 0。ISO 32000-2 §12.7.4.3) */
+  /** フィールドの文字の大きさ。auto は PDF の自動の大きさ (DA の Tf の大きさ 0。ISO 32000-2 §12.7.4.3) */
   fontSize?: number | 'auto';
   color?: string;
 }
@@ -3343,126 +3343,126 @@ export interface AreaBase {
   backgroundColor?: string;
   /** 背景画像 (大きさは解決済み。後ろに重ねる画像 under も、それぞれ大きさは解決済み) */
   backgroundImage?: BackgroundImage & { width: number; height: number };
-  /** 罫線の画像 (CSS の border-image。画像本来の大きさは解決済み)。描けるときは、罫線の線種の代わりに描く */
+  /** 罫線の画像 (CSS の border-image。画像本来の大きさは解決済み)。描画できるときは、罫線の線種の代わりに描画する */
   borderImage?: BorderImage;
   /**
-   * 断片をつないだ仮の箱 (box-decoration-break: slice の、行で分かれた行内の要素の箱。CSS Fragmentation 3 §5.4)。背景の画像・グラデーションと
-   * 罫線の画像は、この箱 (位置 x・y はこの領域からの位置、大きさ width × height、罫線 border は切れ目の無い箱の罫線) に描いてから、
-   * この領域の断片で切り分ける (背景の色・罫線の線種は、断片の箱に描く)
+   * 断片をつないだ仮のボックス (box-decoration-break: slice の、行で分かれた行内の要素のボックス。CSS Fragmentation 3 §5.4)。背景の画像・グラデーションと
+   * 罫線の画像は、このボックス (位置 x・y はこの領域からの位置、大きさ width × height、罫線 border は切れ目の無いボックスの罫線) に描画してから、
+   * この領域の断片で切り分ける (背景の色・罫線の線種は、断片のボックスに描画する)
    */
   slice?: { x: number; y: number; width: number; height: number; border: BorderStyle };
   /**
-   * 背景の色を塗る範囲 (CSS の background-clip)。無ければ border の箱 (width × height)。text は、border の箱と、箱とその子孫の字の形の
-   * 重なり (CSS Backgrounds 4 §2.1。行内の要素の箱は、textClip の同じ番号の字の形)
+   * 背景の色を塗る範囲 (CSS の background-clip)。無ければ border のボックス (width × height)。text は、border のボックスと、ボックスとその子孫の文字の形の
+   * 重なり (CSS Backgrounds 4 §2.1。行内の要素のボックスは、textClip の同じ番号の文字の形)
    */
   backgroundClip?: 'padding-box' | 'content-box' | 'text';
   /**
-   * 背景を字の形で切り抜く行内の要素の箱 (background-clip: text) の番号。箱 (行の中の、行内の要素の枠の箱) と、その要素の中の字の並びの
-   * 箱 (行の中の inline) に同じ番号を付ける (行内の要素の枠の箱は、字の並びの親でなく兄弟なので、番号で結ぶ)
+   * 背景を文字の形でクリッピングする行内の要素のボックス (background-clip: text) の番号。ボックス (行の中の、行内の要素の枠のボックス) と、その要素の中の文字の並びの
+   * ボックス (行の中の inline) に同じ番号を付ける (行内の要素の枠のボックスは、文字の並びの親でなく兄弟なので、番号で結ぶ)
    */
   textClip?: number;
   writingMode: WritingMode;
   /**
-   * 箱の回転 (反時計回り。reference-orientation)。width / height は回転前の局所サイズ、x / y は回転後の外接矩形の左上。
+   * ボックスの回転 (反時計回り。reference-orientation)。width / height は回転前の局所サイズ、x / y は回転後の外接矩形の左上。
    * 子の座標は局所 (回転前) 座標系。90・270 のとき外接矩形の幅 = height、高さ = width。
    * (GlyphArea.rotation は「文字」の回転なので別物。名前を分けている)
    */
   orientation?: Rotation;
   /**
-   * 描くときの変換 (CSS の transform)。[a, b, c, d, e, f] は x' = a·x + c·y + e、y' = b·x + d·y + f (y は下向き、pt)。
+   * 描画するときの変換 (CSS の transform)。[a, b, c, d, e, f] は x' = a·x + c·y + e、y' = b·x + d·y + f (y は下向き、pt)。
    * 座標の原点は、この Area の x・y の点 (border-box の左上。orientation があれば回転後の外接矩形の左上)。
-   * この Area とその子孫を描くときだけに掛ける。x・y・width・height と子の座標は、変換の前のまま (組版は変換を知らない)
+   * この Area とその子孫を描画するときだけに掛ける。x・y・width・height と子の座標は、変換の前のまま (組版は変換を知らない)
    */
   transform?: [number, number, number, number, number, number];
   /**
-   * 描くときの射影 (CSS の透視の入る変換: perspective()・透視の成分を持つ matrix3d()・親の perspective。CSS Transforms 2 §6)。
+   * 描画するときの射影 (CSS の透視の入る変換: perspective()・透視の成分を持つ matrix3d()・親の perspective。CSS Transforms 2 §6)。
    * 3 × 3 の行列 (行ごとの順): x' = (h0·x + h1·y + h2) / (h6·x + h7·y + h8)、y' = (h3·x + h4·y + h5) / (h6·x + h7·y + h8)。座標の原点は transform と同じ。
-   * 描画先は、この Area とその子孫を画素にしてから、射影して画像として描く (2D の変換にできるものは transform にしてある)
+   * 描画先は、この Area とその子孫をラスタライズしてから、射影して画像として描画する (2D の変換にできるものは transform にしてある)
    */
   projective?: number[];
   /**
-   * 3D の文脈 (CSS の transform-style: preserve-3d。CSS Transforms 2 §6.2) の中の、平らな面の箱。h は、文脈の根の 3D の空間で合成した
-   * 行列を、この箱の左上を原点にした射影 (projective と同じ形)。z は箱の中央の奥行き (大きいほど手前)。hidden は、裏が見える向きの
-   * backface-visibility: hidden の箱 (描かない)。この箱は、文脈の根 (sceneRoot) が、奥行きの遠い順に描く
+   * 3D の文脈 (CSS の transform-style: preserve-3d。CSS Transforms 2 §6.2) の中の、平らな面のボックス。h は、文脈のルートの 3D の空間で合成した
+   * 行列を、このボックスの左上を原点にした射影 (projective と同じ形)。z はボックスの中央の奥行き (大きいほど手前)。hidden は、裏が見える向きの
+   * backface-visibility: hidden のボックス (描画しない)。このボックスは、文脈のルート (sceneRoot) が、奥行きの遠い順に描画する
    */
   scene3d?: {
     h: number[];
     z: number;
     hidden?: true;
     /**
-     * 交わりで切り分けた面の部分 (CSS Transforms 2 §6.2。design/preserve-3d-split.md): k は文脈の中の描く順、poly は箱の中の多角形
-     * (x, y の並び。無ければ箱の全体)。無ければ、z の順に箱の全体を描く
+     * 交わりで切り分けた面の部分 (CSS Transforms 2 §6.2。design/preserve-3d-split.md): k は文脈の中の描画する順、poly はボックスの中の多角形
+     * (x, y の並び。無ければボックスの全体)。無ければ、z の順にボックスの全体を描画する
      */
     parts?: Array<{ k: number; poly?: number[] }>;
   };
-  /** 3D の文脈の根の箱。中の scene3d の箱 (自分も) を、奥行きの遠い順に、1 つずつ描く (交わる面は切り分けない) */
+  /** 3D の文脈のルートのボックス。中の scene3d のボックス (自分も) を、奥行きの遠い順に、1 つずつ描画する (交わる面は切り分けない) */
   sceneRoot?: true;
   /**
-   * 不透明度 (CSS の opacity。0 以上 1 未満。1 のときは欄が無い)。この Area とその子孫をまとめて 1 枚の絵にしてから、この濃さで重ねる
+   * 不透明度 (CSS の opacity。0 以上 1 未満。1 のときはフィールドが無い)。この Area とその子孫をまとめて 1 枚の絵にしてから、この濃さで重ねる
    * (中の重なりは濃くならない)。transform と両方あれば、変換した絵を重ねる
    */
   opacity?: number;
-  /** 内容を padding の外端で切り抜く (overflow="hidden" 等) */
+  /** 内容を padding の外端でクリッピングする (overflow="hidden" 等) */
   clip?: boolean;
   /**
-   * 切り抜きの端 (CSS の overflow: clip と overflow-clip-margin。CSS Overflow 3 §3.1・Overflow 4 §3.2)。padding の箱の辺から外へ広げる量 (pt。
-   * 内容の箱を基準にした指定は、負の値になる)。axis があれば、その向きだけを切り抜く (overflow-x・overflow-y の片方だけが clip)
+   * クリッピングの端 (CSS の overflow: clip と overflow-clip-margin。CSS Overflow 3 §3.1・Overflow 4 §3.2)。padding のボックスの辺から外へ広げる量 (pt。
+   * 内容のボックスを基準にした指定は、負の値になる)。axis があれば、その向きだけをクリッピングする (overflow-x・overflow-y の片方だけが clip)
    */
   clipEdge?: { top: number; right: number; bottom: number; left: number; axis?: 'x' | 'y' };
   /**
-   * 輪郭線 (CSS の outline。CSS UI 4 §3)。罫線の箱 (width × height) の外側に、offset だけ離して描く。この Area の中身と罫線より後 (上) に描く。
-   * 角丸 (borderRadius) の箱では、輪郭線の角も丸くなる
+   * 輪郭線 (CSS の outline。CSS UI 4 §3)。罫線のボックス (width × height) の外側に、offset だけ離して描画する。この Area の中身と罫線より後 (上) に描画する。
+   * 角丸 (borderRadius) のボックスでは、輪郭線の角も丸くなる
    */
   outline?: Outline;
   /**
-   * 切り抜きの矩形 (CSS の clip。CSS 2.1 §11.1.2)。x・y は、この Area の border-box の左上からの位置 (pt)。この Area の影・背景・罫線・
-   * 輪郭線と子孫を、この矩形で切り抜いて描く (clip は padding の箱で子だけを切り抜く。こちらは箱そのものも切り抜く)。
-   * 幅か高さが 0 以下なら、何も描かない
+   * クリッピングの矩形 (CSS の clip。CSS 2.1 §11.1.2)。x・y は、この Area の border-box の左上からの位置 (pt)。この Area の影・背景・罫線・
+   * 輪郭線と子孫を、この矩形でクリッピングして描画する (clip は padding のボックスで子だけをクリッピングする。こちらはボックスそのものもクリッピングする)。
+   * 幅か高さが 0 以下なら、何も描画しない
    */
   clipRect?: Rect;
-  /** CSS の回り込み (float) の箱。親の流れの中のブロックの背景より手前、行内の中身より奥に描く (CSS 2.1 §9.5) */
+  /** CSS の回り込み (float) のボックス。親の流れの中のブロックの背景より手前、行内の中身より奥に描画する (CSS 2.1 §9.5) */
   float?: boolean;
   /** デバッグ・トレース用 */
   sourceId?: string;
   /**
    * タグ付き PDF で、この Area とその子孫を中身にせず、飾り (Artifact の Layout。ISO 32000-1 §14.8.2.2) にする。見開きのページの右のページに
-   * 置いた、左右をまたぐ物の写し (中身は左のページのもの。読む順に 2 度出さない)
+   * 置いた、左右をまたぐ物のコピー (中身は左のページのもの。読む順に 2 度出さない)
    */
   artifact?: true;
   /**
    * この Area を作った入力の節の通し番号 (documentNodes(doc) の位置。sourceRef.ts)。
-   * 字は、それを含む inline (無ければ block) の番号
+   * 文字は、それを含む inline (無ければ block) の番号
    */
   sourceRef?: number;
   borderRadius?: BorderRadius;
-  /** 影。複数なら、先のものが上に描かれる (CSS と同じ) */
+  /** 影。複数なら、先のものが上に描画される (CSS と同じ) */
   boxShadow?: BoxShadow | BoxShadow[];
   /** 斜めの罫線 (対角罫・逆対角罫)。tlbr は左上から右下、trbl は右上から左下 (border-box の角どうし) */
   diagonals?: Array<{ kind: 'tlbr' | 'trbl'; side: BorderSide }>;
   /** この領域がリンク / 注釈の範囲 (描画はせず、PDF の注釈になる) */
   link?: LinkTarget;
   annotation?: Annotation;
-  /** PDF のフォームの欄 (border の内側) */
+  /** PDF のフォームフィールド (border の内側) */
   formField?: FormField;
 }
 
-/** 絶対配置を含みうるコンテナ */
+/** 絶対配置を含みうるコンテナー */
 export interface BlockLikeArea extends AreaBase {
   children: Area[];
 }
 
-/** 字 (同じ書体・大きさ・色の字の並び)。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
+/** 文字 (同じフォント・大きさ・色の文字の並び)。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface GlyphArea extends AreaBase {
   type: 'glyph';
-  /** 字の並び */
+  /** 文字の並び */
   text: string;
-  /** 書体のファミリー名 */
+  /** フォントのファミリー名 */
   fontFamily: string;
-  /** 書体の太さ (100〜900) */
+  /** フォントの太さ (100〜900) */
   fontWeight: number;
-  /** 字の大きさ (pt) */
+  /** 文字の大きさ (pt) */
   fontSize: number;
-  /** 字の色 (CSS の色の書き方) */
+  /** 文字の色 (CSS の色の書き方) */
   color: string;
   /**
    * 描画原点 (ベースライン左端) の glyph area ローカル座標。
@@ -3470,101 +3470,101 @@ export interface GlyphArea extends AreaBase {
    */
   baselineX: number;
   baselineY: number;
-  /** 描画時に原点まわりに時計回りで回す角度 (deg)。縦書き横倒し字は 90。横書きの glyph-orientation-horizontal (XSL-FO) の字は 90・180・270 */
+  /** 描画時に原点まわりに時計回りで回す角度 (deg)。縦書き横倒し文字は 90。横書きの glyph-orientation-horizontal (XSL-FO) の文字は 90・180・270 */
   rotation: 0 | 90 | 180 | 270;
   /** 疑似斜体 (描画時に傾斜させる) */
   italic?: boolean;
-  /** 疑似太字 (太字を求めたが、書体に太字が無い。描画時に字の輪郭を太らせる) */
+  /** 疑似太字 (太字を求めたが、フォントに太字が無い。描画時に文字のアウトラインを太らせる) */
   fakeBold?: boolean;
-  /** 字の輪郭に引く線 (TextStyle.textStroke): 線の幅 (pt) と色。塗りの上に、輪郭の中心に沿って引く */
+  /** 文字のアウトラインに引く線 (TextStyle.textStroke): 線の幅 (pt) と色。塗りの上に、アウトラインの中心に沿って引く */
   textStroke?: { width: number; color: string };
   /**
    * 字形を差し替える OpenType の機能 (TextStyle.fontFeatures)。
-   * '-init' は機能の名前でなく、組版が足す印: ベンガル文字の語の途中の字の単位で、語頭の形 (init) を当てない (fontkitShaping.ts の NOT_WORD_INITIAL)
+   * '-init' は機能の名前でなく、組版が追加する印: ベンガル文字の語の途中の文字の単位で、語頭の形 (init) を当てない (fontkitShaping.ts の NOT_WORD_INITIAL)
    */
   features?: string[];
   /** 水平方向の拡縮 (縦中横の圧縮) */
   scaleX: number;
   /** 組版上の進行方向の送り幅 (pt。字間・詰めを含む) */
   advance: number;
-  /** 描く書体 (AreaTree.resources.fonts の id)。fontFamily・fontWeight で選んだ書体 */
+  /** 描画するフォント (AreaTree.resources.fonts の id)。fontFamily・fontWeight で選んだフォント */
   fontId?: string;
   /**
-   * 描く字形の番号 (書体の中の番号。text を書体の OpenType の機能 (features) で組んだ結果。左から右へ描く順)。
-   * 書体のファイル (resources.fonts の sha256 で特定できる) があれば、字を字形に直さずに描ける
+   * 描画する字形の番号 (フォントの中の番号。text をフォントの OpenType の機能 (features) で組んだ結果。左から右へ描画する順)。
+   * フォントのファイル (resources.fonts の sha256 で特定できる) があれば、文字を字形に直さずに描画できる
    */
   glyphIds?: number[];
   /**
-   * 字形ごとの位置 [送り, 横のずらし, 縦のずらし] (書体の単位。resources.fonts の unitsPerEm で 1 em)。書体の GPOS で調整したもの。
-   * 字形が 2 つ以上あり、送りが書体の送り幅と違うか、ずらしがあるときだけ付く (アラビア文字の記号の位置など)
+   * 字形ごとの位置 [送り, 横のずらし, 縦のずらし] (フォントの単位。resources.fonts の unitsPerEm で 1 em)。フォントの GPOS で調整したもの。
+   * 字形が 2 つ以上あり、送りがフォントの送り幅と違うか、ずらしがあるときだけ付く (アラビア文字の記号の位置など)
    */
   glyphPositions?: Array<[number, number, number]>;
   /**
    * 色つきの字形のパレットの選び方 (CSS の font-palette と `@font-palette-values` の結果。colorGlyph.ts の FontPalette)。
-   * 既定のパレット (font-palette: normal) のときは付かない。色つきの表 (COLR/CPAL) を持つ書体の字だけに効く
+   * 既定のパレット (font-palette: normal) のときは付かない。色つきの表 (COLR/CPAL) を持つフォントの文字だけに効く
    */
   fontPalette?: { base?: number | 'light' | 'dark'; colors?: Array<[number, string]> };
   /**
-   * ハイフネーションで行末に足した字 (CSS Text 4 §6.3.2 の hyphenate-character・XSL 1.1 §7.10.5 の hyphenation-character。入力の字ではない)。
-   * タグ付き PDF では、置き換えの文字列 (ActualText) をソフトハイフン (U+00AD) にして、読む字のハイフンにしない (ISO 32000-1 §14.8.2.5・§14.9.4)
+   * ハイフネーションで行末に追加した文字 (CSS Text 4 §6.3.2 の hyphenate-character・XSL 1.1 §7.10.5 の hyphenation-character。入力の文字ではない)。
+   * タグ付き PDF では、置き換えの文字列 (ActualText) をソフトハイフン (U+00AD) にして、読む文字のハイフンにしない (ISO 32000-1 §14.8.2.5・§14.9.4)
    */
   hyphen?: boolean;
   /**
-   * この字の後ろで行を分け、行末で捨てた空白の字 (行の最後の字にだけ付く。段落の終わりと強制改行の行には付かない)。
-   * タグ付き PDF では、この字の後ろに、その空白を見えない字として書き、構造の順に読む字で、前の行の終わりの語と次の行の初めの語が
-   * つながらないようにする (ISO 32000-1 §14.8.2.5: 語の区切りは空白の字で表す)
+   * この文字の後ろで行を分け、行末で捨てた空白の文字 (行の最後の文字にだけ付く。段落の終わりと強制改行の行には付かない)。
+   * タグ付き PDF では、この文字の後ろに、その空白を見えない文字として書き、構造の順に読む文字で、前の行の終わりの語と次の行の初めの語が
+   * つながらないようにする (ISO 32000-1 §14.8.2.5: 語の区切りは空白の文字で表す)
    */
   breakSpace?: string;
 }
 
-/** 行の中の箱 (枠・背景・変換の付いた行内の要素など)。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
+/** 行の中のボックス (枠・背景・変換の付いた行内の要素など)。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface InlineArea extends BlockLikeArea {
   type: 'inline';
   /**
-   * 字の影 (CSS の text-shadow。CSS Text Decoration 3 §4)。この行内の領域の字と飾りの線の下に、並びの先のものほど上に描く。
+   * 文字の影 (CSS の text-shadow。CSS Text Decoration 3 §4)。この行内の領域の文字と飾りの線の下に、並びの先のものほど上に描画する。
    * 値は box-shadow と同じ形 (広がり・inset は無い)
    */
   textShadow?: BoxShadow[];
 }
 
-/** 画像 (SVG・MathML の数式を含む)。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 /**
- * 画像を拡大・縮小するときの描き方 (CSS の image-rendering。CSS Images 3 §5.2)。smooth・high-quality: 滑らかに補間する (PDF は /Interpolate を
- * true にする)。pixelated・crisp-edges: 画素をぼかさずに、近い画素で拡大する
+ * 画像を拡大・縮小するときの描画の方法 (CSS の image-rendering。CSS Images 3 §5.2)。smooth・high-quality: 滑らかに補間する (PDF は /Interpolate を
+ * true にする)。pixelated・crisp-edges: ピクセルをぼかさずに、近いピクセルで拡大する
  */
 export type ImageRendering = 'smooth' | 'high-quality' | 'pixelated' | 'crisp-edges';
 
+/** 画像 (SVG・MathML の数式を含む)。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface ImageArea extends AreaBase {
   type: 'image';
   /**
-   * 画像を置く向き: 元の画素 (ファイルの画素の並び) を、時計回りに rot × 90 度回し、flip なら左右を裏返して、領域に置く
+   * 画像を置く向き: 元のピクセル (ファイルのピクセルの並び) を、時計回りに rot × 90 度回し、flip なら左右を裏返して、領域に置く
    * (CSS の image-orientation と、PNG・JPEG の EXIF の向き。CSS Images 3 §5.1)。無ければ、そのまま置く
    */
   imageOrientation?: import('./exifOrientation').ImageOrientation;
-  /** 拡大・縮小するときの描き方 (CSS の image-rendering)。無ければ auto (描画先の決まり) */
+  /** 拡大・縮小するときの描画の方法 (CSS の image-rendering)。無ければ auto (描画先の規則) */
   rendering?: ImageRendering;
   src: string;
-  /** 画像データが無い (プレースホルダを描く) */
+  /** 画像データが無い (プレースホルダーを描画する) */
   missing: boolean;
   alt?: string;
-  /** 画像を置いた所の言語 (xml:lang・language・lang。BCP 47 か ISO 639 の符号)。SVG の systemLanguage (SVG 2 §5.6.5) を、この言語で照らす */
+  /** 画像を置いた所の言語 (xml:lang・language・lang。BCP 47 か ISO 639 の符号)。SVG の systemLanguage (SVG 2 §5.6.5) を、この言語で照合する */
   language?: string;
   /**
-   * 枠への収め方 (LImage.fit の cover・contain・none・scale-down)。描く時に、画像本来の大きさ (naturalWidth × naturalHeight。pt) から
-   * 大きさを決め (none は本来の大きさ、scale-down は none と contain の小さいほう)、枠の中に置いて切り抜く
+   * 枠への収め方 (LImage.fit の cover・contain・none・scale-down)。描画する時に、画像本来の大きさ (naturalWidth × naturalHeight。pt) から
+   * 大きさを決め (none は本来の大きさ、scale-down は none と contain の小さいほう)、枠の中に置いてクリッピングする
    */
   fit?: 'cover' | 'contain' | 'none' | 'scale-down';
   naturalWidth?: number;
   naturalHeight?: number;
   /** 枠の中での画像の位置 (CSS の object-position)。無ければ中央 */
   fitPosition?: ObjectPosition;
-  /** 枠へ引き伸ばす (XSL の scaling="non-uniform")。SVG は preserveAspectRatio を none として描く */
+  /** 枠へ引き伸ばす (XSL の scaling="non-uniform")。SVG は preserveAspectRatio を none として描画する */
   stretch?: boolean;
-  /** 描かない (CSS の visibility: hidden。場所は残す) */
+  /** 描画しない (CSS の visibility: hidden。場所は残す) */
   hidden?: boolean;
 }
 
-/** ルビ (親文字とルビの字)。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
+/** ルビ (親文字とルビの文字)。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface RubyArea extends AreaBase {
   type: 'ruby';
   /** 親文字 glyph 群 (RubyArea ローカル座標) */
@@ -3575,7 +3575,7 @@ export interface RubyArea extends AreaBase {
   rubyExtent: number;
 }
 
-/** 縦中横 (縦書きの中に横に並べた字)。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
+/** 縦中横 (縦書きの中に横に並べた文字)。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface TateChuYokoArea extends AreaBase {
   type: 'tate-chu-yoko';
   /** 横組みで並べた各文字 (TateChuYokoArea ローカル座標) */
@@ -3586,7 +3586,7 @@ export interface TateChuYokoArea extends AreaBase {
   frames: number;
 }
 
-/** 行。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
+/** 行。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface LineArea extends BlockLikeArea {
   type: 'line';
   /** 行内の inline-progression 方向の使用長 */
@@ -3595,12 +3595,12 @@ export interface LineArea extends BlockLikeArea {
   hasRuby: boolean;
 }
 
-/** ブロック (段落・見出し・リストの項目・図の枠など)。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
+/** ブロック (段落・見出し・リストの項目・図の枠など)。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface BlockArea extends BlockLikeArea {
   type: 'block';
   /**
-   * 下線・上線の箱: 字の形と重なる所で線を切る (CSS の text-decoration-skip-ink。CSS Text Decoration 4 §2.10.4)。描く所で、同じ行内の領域の字の
-   * 輪郭から切る所を決める。auto は和字 (漢字・仮名・ハングルなど) の所では切らない。無ければ切らない
+   * 下線・上線のボックス: 文字の形と重なる所で線を切る (CSS の text-decoration-skip-ink。CSS Text Decoration 4 §2.10.4)。描画する所で、同じ行内の領域の文字の
+   * アウトラインから切る所を決める。auto は和字 (漢字・仮名・ハングルなど) の所では切らない。無ければ切らない
    */
   skipInk?: 'auto' | 'all';
   /** ページをまたいだ場合の継続断片か */
@@ -3609,17 +3609,17 @@ export interface BlockArea extends BlockLikeArea {
   continuesOnNext: boolean;
 }
 
-/** 表のセル。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
+/** 表のセル。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface TableCellArea extends BlockLikeArea {
   type: 'table-cell';
 }
-/** 表の行。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
+/** 表の行。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface TableRowArea extends BlockLikeArea {
   type: 'table-row';
-  /** ヘッダ繰り返しで複製された行か */
+  /** ヘッダー繰り返しで複製された行か */
   isRepeatedHeader: boolean;
 }
-/** 表。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
+/** 表。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface TableArea extends BlockLikeArea {
   type: 'table';
   /** 列の幅 (pt。左の列から) */
@@ -3628,19 +3628,19 @@ export interface TableArea extends BlockLikeArea {
   isContinuation: boolean;
 }
 
-/** ページの本文の領域。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
+/** ページの本文の領域。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface RegionBodyArea extends BlockLikeArea {
   type: 'region-body';
 }
 
-/** ページ (仕上がりの大きさ)。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
+/** ページ (仕上がりの大きさ)。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface PageArea extends AreaBase {
   type: 'page';
   /** ページ番号の数 (振り直し (XSL-FO の initial-page-number・CSS の counter-reset: page) を反映したもの。シートの順の番号ではない) */
   pageNumber: number;
   /**
-   * ページ番号の書式 (XSL-FO の page-sequence の format、CSS の余白の箱の counter(page, <型>) の型。"i"・"I"・"a"・"A"・"01"・"一"・"①" など。
-   * 前後の字も含む。pageNumber.ts の formatPageNumber の書式)。10 進 ("1") のページには無い。PDF のページラベル (/PageLabels) を書くのに使う
+   * ページ番号の書式 (XSL-FO の page-sequence の format、CSS の余白のボックスの counter(page, <型>) の型。"i"・"I"・"a"・"A"・"01"・"一"・"①" など。
+   * 前後の文字も含む。pageNumber.ts の formatPageNumber の書式)。10 進 ("1") のページには無い。PDF のページラベル (/PageLabels) を書くのに使う
    */
   pageNumberFormat?: string;
   /** 通常フローの本文領域 */
@@ -3654,7 +3654,7 @@ export interface PageArea extends AreaBase {
 
 export type BlockAreaLike = BlockArea;
 
-/** 用紙 (仕上がり・塗り足し・トンボの領域を含む。ページごとに 1 枚)。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
+/** 用紙 (仕上がり・塗り足し・トンボの領域を含む。ページごとに 1 枚)。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface SheetArea extends AreaBase {
   type: 'sheet';
   /** Sheet 全体 = 仕上がり + 塗り足し + トンボ領域 (pt) */
@@ -3665,7 +3665,7 @@ export interface SheetArea extends AreaBase {
   trimBox: Rect;
   /** 塗り足しを含む矩形 (Sheet ローカル) */
   bleedBox: Rect;
-  /** 背景色・背景画像を描く範囲 (PageMaster.backgroundArea が content のとき。無ければ bleedBox) */
+  /** 背景色・背景画像を描画する範囲 (PageMaster.backgroundArea が content のとき。無ければ bleedBox) */
   backgroundBox?: Rect;
   bleed: number;
   trimMarks: boolean;
@@ -3674,7 +3674,7 @@ export interface SheetArea extends AreaBase {
   trimMarkMargins?: { top: number; right: number; bottom: number; left: number };
   cornerMarks?: boolean;
   centerMarks?: boolean;
-  /** 角のトンボを仕上がりの線だけにする・センタートンボに円を重ねる (PageMaster の同じ名前の欄) */
+  /** 角のトンボを仕上がりの線だけにする・センタートンボに円を重ねる (PageMaster の同じ名前のフィールド) */
   cornerMarksTrimOnly?: boolean;
   centerMarkCircle?: boolean;
   /** 出力のページを時計回りに回す角度 (PageMaster.rotation) */
@@ -3682,10 +3682,10 @@ export interface SheetArea extends AreaBase {
   trimMarkLineWidth?: number;
   /** 辺ごとの塗り足しの幅 (pt。PageMaster.bleedSides)。無ければ bleed */
   bleedSides?: { top: number; right: number; bottom: number; left: number };
-  /** トンボの線の色・長さ (pt)・塗り足しの無い辺のマージン (pt)・仕上がりの外の表示 (PageMaster の同じ名前の欄) */
+  /** トンボの線の色・長さ (pt)・塗り足しの無い辺のマージン (pt)・仕上がりの外の表示 (PageMaster の同じ名前のフィールド) */
   trimMarkColor?: string;
   trimMarkLength?: number;
-  /** 仕上がりの線のトンボを塗り足しへはみ出させる長さ (pt)・背表紙の幅 (pt) (PageMaster の同じ名前の欄) */
+  /** 仕上がりの線のトンボを塗り足しへはみ出させる長さ (pt)・背表紙の幅 (pt) (PageMaster の同じ名前のフィールド) */
   trimMarkBleedExtend?: number;
   trimMarkSpineWidth?: number;
   trimMarkZeroMargin?: number;
@@ -3693,7 +3693,7 @@ export interface SheetArea extends AreaBase {
   backgroundColor?: string;
   /** 用紙全体の背景画像 (PageMaster.backgroundImage。width / height は画像本来の大きさで決めたもの) */
   backgroundImage?: BackgroundImage & { width: number; height: number };
-  /** 背景画像の位置の基準の領域 (PageMaster.backgroundOrigin。Sheet ローカル)。無ければ、描く範囲 (backgroundBox か bleedBox) */
+  /** 背景画像の位置の基準の領域 (PageMaster.backgroundOrigin。Sheet ローカル)。無ければ、描画する範囲 (backgroundBox か bleedBox) */
   backgroundOriginBox?: Rect;
   /** ページ領域 (box。Sheet ローカル) に、用紙の背景の上に重ねる背景 (PageMaster.rootBackground) */
   rootBackground?: { box: Rect; backgroundColor?: string; backgroundImage?: BackgroundImage & { width: number; height: number } };
@@ -3727,13 +3727,13 @@ export type Area =
   | TateChuYokoArea
   | ImageArea;
 
-/** 飛び先のシートを解決したしおり */
+/** リンク先のシートを解決したしおり */
 export interface BookmarkArea {
-  /** しおりの題 */
+  /** しおりのタイトル */
   title: string;
-  /** 飛び先のシート (0 始まり)。見つからなければ -1 */
+  /** リンク先のシート (0 始まり)。見つからなければ -1 */
   sheet: number;
-  /** 文書の外への飛び先 (URL か、相対のファイル)。文書の中の飛び先 (sheet) が無いしおりだけが持つ。扱いはリンクの external と同じ */
+  /** 文書の外へのリンク先 (URL か、相対のファイル)。文書の中のリンク先 (sheet) が無いしおりだけが持つ。扱いはリンクの external と同じ */
   external?: string;
   /** 初めから開いておくか (子を見せる) */
   open: boolean;
@@ -3742,33 +3742,33 @@ export interface BookmarkArea {
 }
 
 /**
- * 組んだ結果 (Area Tree)。TypesetResult.areaTree。ページごとの用紙 (sheets) の木と、文書の情報・しおり・リンクの飛び先・使った書体と画像。
- * walkAreaTree でたどり、serializeAreaTree・parseAreaTree で JSON にして読み書きできる。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある
+ * 組んだ結果 (Area Tree)。TypesetResult.areaTree。ページごとの用紙 (sheets) の木と、文書の情報・しおり・リンク先・使ったフォントと画像。
+ * walkAreaTree でたどり、serializeAreaTree・parseAreaTree で JSON にして読み書きできる。フィールドの意味・単位 (pt)・座標の規則は、リポジトリの docs/area-tree.md (組んだ結果の形) にある
  */
 export interface AreaTree {
-  /** 形の版 (areaTree.ts の AREA_TREE_SCHEMA_VERSION)。座標・単位の決まりも areaTree.ts の冒頭に書いてある */
+  /** 形のバージョン (areaTree.ts の AREA_TREE_SCHEMA_VERSION)。座標・単位の規則も areaTree.ts の冒頭に書いてある */
   schemaVersion: number;
-  /** 文書の題 (HTML の title・XSL-FO の文書情報) */
+  /** 文書のタイトル (HTML の title・XSL-FO の文書情報) */
   title?: string;
   /** 文書の情報 (著者・主題・キーワードなど) */
   info?: DocumentInfo;
   /** しおり (PDF のしおり) */
   bookmarks?: BookmarkArea[];
-  /** 文書内リンクの飛び先: id → シートの番号 (0 始まり) */
+  /** 文書内リンク先: id → シートの番号 (0 始まり) */
   destinations?: Record<string, number>;
   /** ページごとの用紙 (ページの順) */
   sheets: SheetArea[];
   /** レイアウト中の警告 (行溢れ等) */
   warnings: string[];
   /**
-   * レイアウト中の診断 (warnings と同じ出来事を、名前・重さ・args で持つ。diagnostics.ts)。同じものは 1 件にして数える。
+   * レイアウト中の診断 (warnings と同じイベントを、名前・重大度・args で持つ。diagnostics.ts)。同じものは 1 件にして数える。
    * 診断の無い木には無い
    */
   diagnostics?: import('./diagnostics').Diagnostic[];
-  /** 木が使う書体と画像の一覧 (識別に SHA-256) */
+  /** 木が使うフォントと画像の一覧 (識別に SHA-256) */
   resources?: AreaResources;
   /**
-   * タグ付き PDF の構造の木と、Area の sourceRef → 構造の節の番号の表 (structure.ts)。入力が構造の木を持つときだけある
+   * タグ付き PDF の構造ツリーと、Area の sourceRef → 構造の節の番号の表 (structure.ts)。入力が構造ツリーを持つときだけある
    *
    * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
    * @experimental
@@ -3788,14 +3788,14 @@ export interface AreaTree {
 /**
  * 改ページ (改段) の区切りを決めた規則 (PageBreakInfo.rule)。
  *  - forced: 強制の区切り (CSS の break-before・break-after。CSS Fragmentation 3 §3.1。XSL 1.1 §7.20.1・§7.20.2)
- *  - keep-with-next・keep-with-previous: 前後の箱と同じページ (段) に置く指定で、並びの前で区切った
+ *  - keep-with-next・keep-with-previous: 前後のボックスと同じページ (段) に置く指定で、並びの前で区切った
  *    (CSS の break-after・break-before: avoid。XSL 1.1 §7.20.4・§7.20.5)
- *  - keep-together: 箱を分けない指定で、箱の前で区切った (CSS の break-inside: avoid。XSL 1.1 §7.20.3。表の行の塊も)
+ *  - keep-together: ボックスを分けない指定で、ボックスの前で区切った (CSS の break-inside: avoid。XSL 1.1 §7.20.3。表の行の塊も)
  *  - orphans・widows: 段落の前のページ (段) に残す行・次へ送る行の数の下限で、行の区切りを前へずらした (CSS Fragmentation 3 §3.3。XSL 1.1 §7.20.6・§7.20.7)
  *  - footnote: 脚注を参照する行と、その脚注が同じページに入らず、参照の行の前で区切った (footnote-policy も。CSS GCPM 3 §2.8)
- *  - float: 回り込み・先頭の大きな文字の箱・送った浮動がページの残りに入らず、前で区切った
- *  - unbreakable: 分けられない箱 (画像・表の行・行内のブロックなど) がページ (段) の残りに入らず、次へ送った
- *  - fill: ふつうの区切り (ページ・段が埋まり、次の行・箱が入らない)
+ *  - float: 回り込み・先頭の大きな文字のボックス・送った浮動がページの残りに入らず、前で区切った
+ *  - unbreakable: 分けられないボックス (画像・表の行・行内のブロックなど) がページ (段) の残りに入らず、次へ送った
+ *  - fill: ふつうの区切り (ページ・段が埋まり、次の行・ボックスが入らない)
  *
  * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
  * @experimental
@@ -3825,39 +3825,39 @@ export interface PageBreakInfo {
   /** 強制の区切り (rule が forced) の種類 (page・column・odd-page・even-page。CSS の left・right は偶奇のページ) */
   kind?: 'page' | 'column' | 'odd-page' | 'even-page';
   /**
-   * keep-together・orphans・widows を守れずに分けた区切り (箱や段落の行が、新しいページ (段) にも入りきらないので、指定を緩めて分けた。
+   * keep-together・orphans・widows を守れずに分けた区切り (ボックスや段落の行が、新しいページ (段) にも入りきらないので、指定を緩めて分けた。
    * CSS Fragmentation 3 §4.4・XSL 1.1 §4.8)。rule はその規則
    */
   violated?: true;
-  /** 規則を持つ要素 (区切りの前後の、規則の指定のある箱。fill では次へ送った中身) の入力の場所 (診断の source と同じ形) */
+  /** 規則を持つ要素 (区切りの前後の、規則の指定のあるボックス。fill では次へ送った中身) の入力の場所 (診断の source と同じ形) */
   source?: import('./diagnostics').DiagnosticSource;
 }
 
-/** 木が使う書体と画像の一覧 (AreaTree.resources) */
+/** 木が使うフォントと画像の一覧 (AreaTree.resources) */
 export interface AreaResources {
-  /** 書体 */
+  /** フォント */
   fonts: FontResource[];
   /** 画像 */
   images: ImageResource[];
 }
 
-/** 木が使う書体 */
+/** 木が使うフォント */
 export interface FontResource {
   /** GlyphArea.fontId で指す名前 */
   id: string;
-  /** 書体のファミリー名 */
+  /** フォントのファミリー名 */
   family: string;
-  /** 書体の太さ (100〜900) */
+  /** フォントの太さ (100〜900) */
   weight: number;
   /** name 表の PostScript 名 (あれば) */
   postscriptName?: string;
-  /** 書体のファイルのバイト列の SHA-256 (16 進)。可変フォントの実体は、実体にした静的な書体のバイト列のもの (glyphIds・glyphPositions は、この書体での値) */
+  /** フォントのファイルのバイト列の SHA-256 (16 進)。可変フォントのインスタンスは、インスタンスにした静的なフォントのバイト列のもの (glyphIds・glyphPositions は、このフォントでの値) */
   sha256: string;
   /** 1 em の単位 (head の unitsPerEm) */
   unitsPerEm: number;
-  /** 可変フォントの実体のとき: 軸の値 (札 → 値。書体のすべての軸) */
+  /** 可変フォントのインスタンスのとき: 軸の値 (タグ → 値。フォントのすべての軸) */
   variation?: Record<string, number>;
-  /** 可変フォントの実体のとき: 元の書体のファイル (可変フォント) のバイト列の SHA-256 (16 進) */
+  /** 可変フォントのインスタンスのとき: 元のフォントのファイル (可変フォント) のバイト列の SHA-256 (16 進) */
   sourceSha256?: string;
 }
 
@@ -3877,27 +3877,27 @@ export interface ImageResource {
 
 // ───────────────────────── フォント ─────────────────────────
 
-/** 既定の書体の指定 (TypesetOptions.loadFont に渡すもの。DEFAULT_FONTS) */
+/** 既定のフォントの指定 (TypesetOptions.loadFont に渡すもの。DEFAULT_FONTS) */
 export interface FontSpec {
-  /** 書体のファミリー名 (Noto Serif JP など) */
+  /** フォントのファミリー名 (Noto Serif JP など) */
   family: string;
-  /** 書体の太さ (100〜900。省けば 400) */
+  /** フォントの太さ (100〜900。省けば 400) */
   weight?: number;
-  /** 斜体の書体 (italic)。省けば立体 */
+  /** 斜体のフォント (italic)。省けば立体 */
   style?: 'italic';
   /** TTF/OTF の URL (複数なら順にフォールバック) */
   urls: string[];
 }
 
 /**
- * OS の書体を探す部品 (TypesetOptions.systemFonts)。Node では kumiori/node の createSystemFonts() が作る。
- * 読み込んだどの書体にも字形の無い字を持つ書体を探す (CSS Fonts 4 §5.2 の処理系の後備の書体)
+ * OS のフォントを探すモジュール (TypesetOptions.systemFonts)。Node では kumiori/node の createSystemFonts() が作る。
+ * 読み込んだどのフォントにも字形の無い文字を持つフォントを探す (CSS Fonts 4 §5.2 の処理系のフォールバックのフォント)
  *
  * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
  * @experimental
  */
 export interface SystemFontSource {
-  /** 字形の無い字 (request.chars) を持つ書体を探す。見つからない字は、返す書体に入れない。探せなければ空の並び */
+  /** 字形の無い文字 (request.chars) を持つフォントを探す。見つからない文字は、返すフォントに入れない。探せなければ空の並び */
   find(request: SystemFontRequest): Promise<SystemFontMatch[]>;
 }
 
@@ -3916,52 +3916,52 @@ export type SystemFontKind = 'serif' | 'sans' | 'other' | 'unknown';
  * @experimental
  */
 export interface SystemFontRequest {
-  /** 読み込んだどの書体にも字形の無い字 (符号位置 1 つの字。重ならず、符号位置の順) */
+  /** 読み込んだどのフォントにも字形の無い文字 (符号位置 1 つの文字。重ならず、符号位置の順) */
   chars: string[];
-  /** 文書の言語 (BCP 47)。漢字の書体を選ぶ手がかりにする (無ければ日本語) */
+  /** 文書の言語 (BCP 47)。漢字のフォントを選ぶ手がかりにする (無ければ日本語) */
   lang?: string;
   /**
-   * 探す書体の種類 (既定 ['serif', 'sans'])。種類ごとに、chars を覆う書体を選ぶ: その種類の書体を先に、覆えなかった字は
-   * 種類の分からない書体、ほかの種類の書体の順で補う
+   * 探すフォントの種類 (既定 ['serif', 'sans'])。種類ごとに、chars を覆うフォントを選ぶ: その種類のフォントを先に、覆えなかった文字は
+   * 種類の分からないフォント、ほかの種類のフォントの順で補う
    */
   kinds?: readonly SystemFontKind[];
   /**
-   * 種類ごとに探す字 (chars のうち、その種類の書体を指定した所に出る字)。種類が無い項は chars の全部を探す。
-   * 組版は、明朝の文脈にしか無い字にゴシックの書体を要らないので、要らない書体を選ばない (読み込まない) ために渡す
+   * 種類ごとに探す文字 (chars のうち、その種類のフォントを指定した所に出る文字)。種類が無い項は chars の全部を探す。
+   * 組版は、明朝の文脈にしか無い文字にゴシックのフォントを要らないので、要らないフォントを選ばない (読み込まない) ために渡す
    */
   charsByKind?: Partial<Record<SystemFontKind, readonly string[]>>;
   /**
-   * 返す書体 (埋め込める書体) の数の上限。Kumiori は、上限 (limits.systemFontFaces) より 1 つ多く求め、上限を超えて返れば、
-   * 上限までを使って limit/reached を知らせる (上限を超えて返しても、読むのは上限まで)
+   * 返すフォント (埋め込めるフォント) の数の上限。Kumiori は、上限 (limits.systemFontFaces) より 1 つ多く求め、上限を超えて返れば、
+   * 上限までを使って limit/reached を通知する (上限を超えて返しても、読むのは上限まで)
    */
   maxFaces?: number;
-  /** 呼び出しの止める合図 */
+  /** 呼び出しの止めるシグナル */
   signal?: AbortSignal;
 }
 
 /**
- * SystemFontSource.find が返す書体
+ * SystemFontSource.find が返すフォント
  *
  * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
  * @experimental
  */
 export interface SystemFontMatch {
-  /** 同じ書体の印 (実体のパス・TTC の中の番号・大きさ・更新の時刻)。文書をまたいで、読み込んだ書体を使い回すのに使う */
+  /** 同じフォントの印 (実体のパス・TTC の中の番号・大きさ・更新の時刻)。文書をまたいで、読み込んだフォントを再利用するのに使う */
   key: string;
-  /** 知らせに出す名前 (書体のファミリー名とファイル名) */
+  /** 通知に出す名前 (フォントのファミリー名とファイル名) */
   name: string;
-  /** この書体で組む字 (request.chars のうち、この書体が持つもの) */
+  /** このフォントで組む文字 (request.chars のうち、このフォントが持つもの) */
   chars: string[];
-  /** この書体の種類 (OS/2 の panose・sFamilyClass と名前から決めたもの)。組版は、指定の書体と同じ種類の書体を先に使う */
+  /** このフォントの種類 (OS/2 の panose・sFamilyClass と名前から決めたもの)。組版は、指定のフォントと同じ種類のフォントを先に使う */
   kind: SystemFontKind;
-  /** どの種類の求め (request.kinds) に選ばれた書体か (いくつかの求めに選ばれたら、初めのもの。種類の合う書体が無くて補ったときは kind と違う) */
+  /** どの種類の求め (request.kinds) に選ばれたフォントか (いくつかの求めに選ばれたら、初めのもの。種類の合うフォントが無くて補ったときは kind と違う) */
   forKind: SystemFontKind;
   /**
-   * PDF に埋め込めるか (OpenType の OS/2 の fsType)。false の書体は、字を持つが使えないことを知らせるためだけに返す
-   * (data を呼ばない。chars は、埋め込める書体のどれも持たない字)
+   * PDF に埋め込めるか (OpenType の OS/2 の fsType)。false のフォントは、文字を持つが使えないことを通知するためだけに返す
+   * (data を呼ばない。chars は、埋め込めるフォントのどれも持たない文字)
    */
   embeddable: boolean;
-  /** 書体の中身 (TTC なら、取り出した 1 つの書体の sfnt)。初めて使うときに 1 度だけ呼ぶ */
+  /** フォントの中身 (TTC なら、取り出した 1 つのフォントの sfnt)。初めて使うときに 1 度だけ呼ぶ */
   data(): Promise<ArrayBuffer>;
 }
 
@@ -4002,7 +4002,7 @@ export interface TypesetIssue {
    * @deprecated pageIndex を使ってください (次の minor のバージョンで外す)
    */
   sheet: number;
-  /** 傷の行の箱 (シートの座標。pt)。続く行の傷は、最初の行から最後の行までを囲む */
+  /** 傷の行のボックス (シートの座標。pt)。続く行の傷は、最初の行から最後の行までを囲む */
   rect: Rect;
   /** 傷の行の文字 (続く行の傷は、行を改行でつないだもの) */
   text: string;

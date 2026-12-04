@@ -25,7 +25,7 @@ const fontCache = new Map<string, ArrayBuffer>();
 const fontCachePath = new Map<string, string>();
 
 /**
- * 書体のキャッシュの既定の場所: 環境変数 KUMIORI_FONT_CACHE があればそこ。無ければ OS のキャッシュ ディレクトリの kumiori/fonts
+ * フォントのキャッシュの既定の場所: 環境変数 KUMIORI_FONT_CACHE があればそこ。無ければ OS のキャッシュ ディレクトリの kumiori/fonts
  * (Windows: %LOCALAPPDATA%、macOS: ~/Library/Caches、ほか: $XDG_CACHE_HOME か ~/.cache)。home が分からなければ undefined (キャッシュしない)
  */
 export function defaultFontCacheDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home: string | undefined = os.homedir()): string | undefined {
@@ -40,7 +40,7 @@ export function defaultFontCacheDir(env: NodeJS.ProcessEnv = process.env, platfo
   return home ? path.join(home, '.cache', sub) : undefined;
 }
 
-/** 書体のファイルらしいか (TrueType・OpenType (CFF)・TrueType Collection の先頭 4 バイト)。途中で切れた取得や壊れたキャッシュを見分ける */
+/** フォントのファイルらしいか (TrueType・OpenType (CFF)・TrueType Collection の先頭 4 バイト)。途中で切れた取得や壊れたキャッシュを見分ける */
 export function looksLikeFont(buf: ArrayBuffer | Uint8Array): boolean {
   const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
   if (b.length < 12) return false;
@@ -144,19 +144,19 @@ export function localFont(fontDir: string | undefined, cacheDir: string | undefi
 
 /** createFontLoader の設定 */
 export interface FontLoaderOptions {
-  /** 既定の書体のファイル (NotoSerifJP-Regular.ttf など) を先に探すディレクトリ */
+  /** 既定のフォントのファイル (NotoSerifJP-Regular.ttf など) を先に探すディレクトリ */
   fontDir?: string;
-  /** ネットワークから取った書体を保存して使い回すディレクトリ。既定は defaultFontCacheDir() (KUMIORI_FONT_CACHE か OS のキャッシュ)。null ならキャッシュしない */
+  /** ネットワークから取得したフォントを保存して再利用するディレクトリ。既定は defaultFontCacheDir() (KUMIORI_FONT_CACHE か OS のキャッシュ)。null ならキャッシュしない */
   cacheDir?: string | null;
-  /** 保存したこと・保存できなかったことの知らせ。既定は console.error */
+  /** 保存したこと・保存できなかったことの通知。既定は console.error */
   log?: (message: string) => void;
   /** ネットワークからの取得の時限 (ミリ秒)。既定 30000 */
   timeoutMs?: number;
 }
 
 /**
- * TypesetOptions.loadFont に渡す、既定の書体の読み込み (Node のコマンドと同じ): fontDir → キャッシュ → ネットワークの順。
- * ネットワークから取った書体はキャッシュに保存し、次からはネットワークに行かない
+ * TypesetOptions.loadFont に渡す、既定のフォントの読み込み (Node のコマンドと同じ): fontDir → キャッシュ → ネットワークの順。
+ * ネットワークから取得したフォントはキャッシュに保存し、次からはネットワークに行かない
  *
  *   import { typeset } from 'kumiori';
  *   import { createFontLoader } from 'kumiori/node';
@@ -222,7 +222,7 @@ export function readRegularFileSync(p: string, max: number = limits().fileBytes)
  * 中にあるかは、シンボリックリンクをたどった実体のパス (realpath) どうしで見る: root の中のリンクが外のファイルを指していれば読まない。
  * root 自身がリンクのときは、その指す先が範囲になる。無い root は、何も含まない (その root では何も読めない)。
  * root を省くのは非推奨 (機械のどのファイルも読む。プロセスの中で 1 度だけ、Node の非推奨の警告 (DeprecationWarning・KUMIORI_FILE_RESOLVER_ROOT) を出す)。
- * 次の主なバージョンでは root を要るものにする (今と同じにするなら root: '/' と書く)
+ * 次のメジャーバージョンでは root を要るものにする (今と同じにするなら root: '/' と書く)
  */
 export function createFileResolver(o: { root?: string | readonly string[] } = {}): (url: string) => Uint8Array | undefined {
   if (o.root === undefined && !rootWarned) {

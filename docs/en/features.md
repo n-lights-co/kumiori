@@ -39,7 +39,7 @@ It is described in section 9.2 of the HTML and CSS volume and section 4.6 of the
 | Mongolian script | Horizontal and vertical |
 | Korean and Chinese | Hangul; Simplified and Traditional Chinese |
 | Vietnamese, Greek, Cyrillic | Can be set with the default Latin fonts |
-| Hyphenation | English, Latin, Russian, Ukrainian, Modern Greek, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Danish, Swedish, Norwegian, Finnish, Hungarian, Slovak, Slovenian, Croatian, Serbian, Bulgarian, Estonian, Lithuanian, Irish, Welsh, Catalan, Galician, Basque, Icelandic, Turkish (Czech and a few others are not hyphenated, because the licences of their rules do not fit) |
+| Hyphenation | English, Latin, Russian, Ukrainian, Greek (modern monotonic, polytonic and Ancient Greek), German, French, Spanish, Italian, Portuguese, Dutch, Polish, Danish, Swedish, Norwegian, Finnish, Hungarian, Slovak, Slovenian, Croatian, Serbian, Bulgarian, Estonian, Lithuanian, Irish, Welsh, Catalan, Galician, Basque, Icelandic, Turkish (Czech and a few others are not hyphenated, because the licences of their rules do not fit) |
 | Mixed Japanese and Latin text | Set with spacing between Japanese and Latin text |
 
 About fonts:

@@ -156,8 +156,8 @@ fieldset { border: 2px groove currentColor; padding: .35em .625em .75em; }
 `;
 
 /**
- * browser-margin はブラウザの既定のまま、body の余白 (8px) も残す (ブラウザの印刷・WeasyPrint と同じ)。vivliostyle はブラウザの既定に、見出しの後ろの改ページの抑止を足す。
- * weasyprint は browser-margin に、WeasyPrint のフォームの部品の既定を足す
+ * browser-margin はブラウザーの既定のまま、body の余白 (8px) も残す (ブラウザーの印刷・WeasyPrint と同じ)。vivliostyle はブラウザーの既定に、見出しの後ろの改ページの抑止を追加する。
+ * weasyprint は browser-margin に、WeasyPrint のフォームのコントロールの既定を追加する
  */
 export type HtmlDefaults = 'browser' | 'browser-margin' | 'kumiori' | 'ah' | 'vivliostyle' | 'weasyprint';
 

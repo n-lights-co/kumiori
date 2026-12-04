@@ -92,7 +92,7 @@ Not drawn, or possibly different:
 - Text widths are measured with the fonts Kumiori draws with, so lines may break at different places than in draw.io
 - When the last bend of an isometric edge falls on the centre of a shape, draw.io bends the line inside the shape (the direction of the perimeter point found from the centre is decided by rounding errors). Kumiori ends the line where the line from the previous bend towards the centre meets the perimeter
 - Shapes and style keys added to draw.io after v24.7.5 are not read (such shapes (`mxgraph.archimate4.*`, `mxgraph.bpmn.task2` and so on) get only their text, with a warning, even when shape libraries are given; see "Terms of the shape libraries" below)
-- To guard against crafted diagrams that exhaust time or memory from small files, there are limits on how much is read and drawn (the values and reasons are in `LIMITS` in `src/drawio/drawio.ts` and elsewhere). Parts beyond a limit are not drawn and a warning is given
+- To guard against crafted diagrams that exhaust time or memory from small files, there are limits on how much is read and drawn (the values and reasons are in `BASE_LIMITS` in `src/drawio/drawio.ts` and elsewhere; the main ones can be changed with `drawioChars`, `drawioCells`, `drawioLabelChars`, `drawioSvgChars` and `drawioImages` in `limits` of the call; see "Input limits (limits)" in [`docs/en/library.md`](library.md)). Parts beyond a limit are not drawn and a warning is given
 
 ## Checking fetched shape libraries and images
 

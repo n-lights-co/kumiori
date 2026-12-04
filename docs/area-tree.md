@@ -116,7 +116,7 @@
 ## 今の制約
 
 - `sourceId` は、元の要素に明示の id があるときだけ付きます。inline の id は、inline の Area ではなく、その中身の最初の文字 (またはボックス) の Area に付きます。
-- `artifact` (`true`) の付いた Area とその子孫は、タグ付き PDF で中身にせず、飾り (Artifact) として書きます。見開きのページ (XSL-FO の `axf:spread-page-master`) の右のページに置いた、左右をまたぐ物の写しに付きます (中身は左のページのものです)。
+- `artifact` (`true`) の付いた Area とその子孫は、タグ付き PDF で中身にせず、飾り (Artifact) として書きます。見開きのページ (XSL-FO の `axf:spread-page-master`) の右のページに置いた、左右をまたぐ物のコピーに付きます (中身は左のページのものです)。
 - PDF (`renderPdf`) は、字形の番号 (`glyphIds`) があればそれを書きます (組版で測った字形と同じ。`text` は ToUnicode に使います。合字の文字 (U+FB01 など。組版で fi などを置き換えたもの) は、元の文字の並び (fi など) にします)。無ければ、文字をフォントで再組版して書きます。画面 (Canvas) は文字 (`text`) から描画します。
 - フォントと画像のデータは木の中にありません。木には識別 (SHA-256) だけがあります。同じフォント・画像のファイルがあれば、字形の番号を使って木から描画できます。
 - 木を JSON にして読み直すと、同じ FontManager と AssetStore があれば同じに描画できます (`test/areaTree.test.ts`)。

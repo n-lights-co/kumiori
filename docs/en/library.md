@@ -67,7 +67,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // page 1 as PNG 
 | `typesetHtml`, `typesetFo` | `typeset` with the kind fixed |
 | `typesetToPdf(text, options, pdfOptions)` | Makes only the PDF ([below](#making-only-the-pdf-typesettopdf)) |
 | `typesetToPdfStream(text, output, options, pdfOptions)` | Writes the PDF to an output page by page, as a stream ([below](#writing-the-pdf-as-a-stream-typesettopdfstream)) |
-| `await createTypesetter(setup)` | Creates a container that loads the fonts only once. Typeset with `typesetter.typeset(...)`, `typesetter.typesetToPdf(...)` and `typesetter.typesetToPdfStream(...)`. `typesetter.measureText(...)` and `typesetter.breakLines(...)` measure text without making a document ([below](#measuring-text-without-a-document-measuretext-breaklines)). `typesetter.memoryUsage()` and `typesetter.releaseCaches()` estimate the Typesetter's memory and release its caches (images for drawing and the reuse caches) ([Memory estimate and releasing](#memory-estimate-and-releasing-memoryusage-dispose-releasecaches)) |
+| `await createTypesetter(setup)` | Creates a typesetter that loads the fonts only once. Typeset with `typesetter.typeset(...)`, `typesetter.typesetToPdf(...)` and `typesetter.typesetToPdfStream(...)`. `typesetter.measureText(...)` and `typesetter.breakLines(...)` measure text without making a document ([below](#measuring-text-without-a-document-measuretext-breaklines)). `typesetter.memoryUsage()` and `typesetter.releaseCaches()` estimate the Typesetter's memory and release its caches (images for drawing and the reuse caches) ([Memory estimate and releasing](#memory-estimate-and-releasing-memoryusage-dispose-releasecaches)) |
 | `decodeDocumentText(bytes)` | Turns the bytes of a file into a string according to the BOM, the XML declaration's `encoding` and `<meta charset>` |
 | `walkAreaTree(tree, fn)` | Walks the typeset result (Area Tree) ([`docs/en/area-tree.md`](area-tree.md)) |
 | `snapshotDocument(document, options)` | In the browser window, turns the document as JavaScript left it into a form that can be passed to `typeset` ([below](#typesetting-a-page-built-by-javascript-snapshotdocument)) |
@@ -86,8 +86,8 @@ Also exported:
 
 - `typeset` does not touch the file system. It uses the network only to fetch the default fonts (replaceable with `loadFont`) and the images and stylesheets the document references via `http(s):` (can be stopped with `fetchImages` and `fetchStyles`). So it runs both in the browser and in Node.
 - `text` is a string. When reading from a file, convert it with `decodeDocumentText(bytes)` (reading as fixed UTF-8 garbles Shift_JIS FO and the like).
-- When typesetting repeatedly (e.g. for an editor preview), create a container with `await createTypesetter(setup)`. It is faster because the fonts are not fetched and parsed every time (the math, monospace and symbol fonts are loaded the first time a document that uses them is typeset).
-- The options that stay the same however many times you typeset, mostly about fonts (`fonts`, `genericFonts`, `loadFont`, `systemFonts`, `fetchTimeoutMs`, `deflate`, `reuse`, `imageCache`; type `TypesetterOptions`) are passed in `setup` when the container is created. `fetchTimeoutMs` and `deflate` can also be given per document; they are used for that document's fetches (images, CSS and so on) and PDF compression (the time limit for fetching the container's default fonts is the `setup` value). `limits` can be given both to the container and per document (the container's `limits` apply to loading its fonts and become the default for each document; a document's `limits` are laid over them name by name). They are not part of the per-document options of `typesetter.typeset` and `typesetter.typesetToPdf` (type `DocumentOptions`); `fonts`, `genericFonts`, `loadFont`, `systemFonts` and `reuse` passed there are not used, and an `api/setup-option-ignored` warning is given. `signal` and `onProgress` in `setup` apply only while the container is created; the per-document `signal` and `onProgress` apply while that document is typeset ([Stopping and progress](#stopping-and-progress-signal-onprogress)).
+- When typesetting repeatedly (e.g. for an editor preview), create a typesetter with `await createTypesetter(setup)`. It is faster because the fonts are not fetched and parsed every time (the math, monospace and symbol fonts are loaded the first time a document that uses them is typeset).
+- The options that stay the same however many times you typeset, mostly about fonts (`fonts`, `genericFonts`, `loadFont`, `systemFonts`, `fetchTimeoutMs`, `deflate`, `reuse`, `imageCache`; type `TypesetterOptions`) are passed in `setup` when the typesetter is created. `fetchTimeoutMs` and `deflate` can also be given per document; they are used for that document's fetches (images, CSS and so on) and PDF compression (the time limit for fetching the typesetter's default fonts is the `setup` value). `limits` can be given both to the typesetter and per document (the typesetter's `limits` apply to loading its fonts and become the default for each document; a document's `limits` are laid over them name by name). They are not part of the per-document options of `typesetter.typeset` and `typesetter.typesetToPdf` (type `DocumentOptions`); `fonts`, `genericFonts`, `loadFont`, `systemFonts` and `reuse` passed there are not used, and an `api/setup-option-ignored` warning is given. `signal` and `onProgress` in `setup` apply only while the typesetter is created; the per-document `signal` and `onProgress` apply while that document is typeset ([Stopping and progress](#stopping-and-progress-signal-onprogress)).
 - Internal entities declared in the internal subset of the FO's DOCTYPE (such as `<!ENTITY nbsp "&#160;">`) are expanded before import (external entities are not read).
 
 ## Typesetting options
@@ -132,7 +132,7 @@ The tables below list all the options. Their types and the finer rules are in th
 | Option | Contents | Command |
 | --- | --- | --- |
 | `tagged` | Write tagged PDF. `true` by default; `false` omits the tags | `--tagged`, `--no-tagged` |
-| `pdfua` | Write PDF/UA-1 (implies tagged PDF). `true` or `{ warnings }` | `--pdfua` |
+| `pdfua` | Write PDF/UA-1 (implies tagged PDF). Write `true` (the `{ warnings }` form is deprecated and reports the warning `api/deprecated-option`; tell what is missing by the `pdfua/*` codes in `diagnostics`) | `--pdfua` |
 | `documentLang` | The document language used when the input has none (a BCP 47 language tag) | `--document-lang` |
 | `print` | Bleed and trim marks | `--print` |
 | `spotColors` | Alternate CMYK for spot colors | `--spot-colors` |
@@ -210,16 +210,17 @@ The PDF gets page labels (the page numbers a viewer shows) from the page number 
 
 ### PDF/X and PDF/A
 
-**PDF/X** is `pdfx: { version, condition, info, profile, warnings }` (the same as `--pdfx` and `--output-profile` on the command line).
+**PDF/X** is `pdfx: { version, condition, info, profile }` (the same as `--pdfx` and `--output-profile` on the command line).
 
 - `version` is `'X-1a'`, `'X-1a:2003'`, `'X-3'` or `'X-4'`. X-3 by default. Any other value (including a difference in case such as `'x4'`, and aliases such as `'X-1a:2001'` and `'X-3:2003'`) is an option error, `KumioriOptionError` (with `option` set to `'pdfx.version'`).
 - RGB colors and images are converted to CMYK. X-1a and X-3 flatten transparency.
 - X-4 needs a CMYK output device ICC profile in `profile`. X-1a and X-3 need `profile` when `condition` is not in the ICC registry. `profile` must have a header and tag table that follow the ICC.1 format (including the desc description tag), or it is an error (`pdfx/profile-invalid`).
 - When `condition` is not given and `profile` is, the profile's description (desc) is used as the printing condition name and no registry (RegistryName) is written in the output intent. Without `profile` either, it is `JC200103` (the registry name of Japan Color 2001 Coated).
 - Every version checks the written PDF against its rules.
-- Links, annotations and form fields on the pages, and actions (such as external bookmark destinations), are not written; their number is added to `warnings`. Bookmarks keep their titles and destinations within the document.
+- Links, annotations and form fields on the pages, and actions (such as external bookmark destinations), are not written; their number is reported in diagnostics (`pdfx/annotations-dropped`, `pdfx/actions-dropped`). Bookmarks keep their titles and destinations within the document.
+- PDF/X notices (`pdfx/*`) are added to `diagnostics` of the typeset result (not to `warnings`). PDF/A warnings (`pdfa/*`) are added to both `warnings` and `diagnostics`. Passing an array in `pdfx.warnings` or `pdfa.warnings` is deprecated (the messages are added to that array, and the warning `api/deprecated-option` is reported; it will be removed in the next major version).
 
-**PDF/A** is `pdfa: { version: 'A-2b' | 'A-3b', warnings }` (the same as `--pdfa` on the command line). Combining it with `pdfx` needs `pdfx.profile`.
+**PDF/A** is `pdfa: { version: 'A-2b' | 'A-3b' }` (the same as `--pdfa` on the command line). Combining it with `pdfx` needs `pdfx.profile`.
 
 **Relation to the texts of the standards**
 
@@ -412,7 +413,7 @@ if (used() > budget) typesetter.releaseCaches();
 - With `typesetToPdfStream`, when the output (a `WritableStream`, a function returning a Promise) makes the writer wait, it waits at every page-sequence and relayout pass boundary, and pauses drawing while typesetting when more than 4MB is waiting (typesetting cannot wait inside one page-sequence).
 - When making only a PDF, the contents of prepared images are released from the image store (contents passed through `files` and `resolveResource` are held without a copy, so the caller's copy remains).
 - `layoutMs` does not include the time to turn the pages into layout results (it is part of writing the PDF). When pages are drawn while typesetting, it includes the time to draw them.
-- The Node command also makes PDFs with it. The container from `createTypesetter()` also has `typesetter.typesetToPdf(text, options, pdfOptions)`.
+- The Node command also makes PDFs with it. The typesetter from `createTypesetter()` also has `typesetter.typesetToPdf(text, options, pdfOptions)`.
 
 ## Writing the PDF as a stream (typesetToPdfStream)
 
@@ -423,7 +424,7 @@ The argument order up to 0.8, `typesetToPdfStream(text, options, output, pdfOpti
 - The output (type `PdfOutput`) is a `WritableStream` or a function that takes chunks of bytes (`Uint8Array`). If the function returns a `Promise`, it is awaited before the next chunk is passed;
   if it returns nothing, it is not awaited. A chunk is not changed after it is passed.
 - The result is `{ bytes, pageCount, warnings, diagnostics, layoutMs, truncated }` (type `TypesetPdfStreamResult`; instead of `pdf` in the result of `typesetToPdf`, it has `bytes`, the number of bytes written).
-- From a typeset result, `result.toPdfStream(output, pdfOptions)` writes the same way, and from a container, `typesetter.typesetToPdfStream(text, output, options, pdfOptions)`.
+- From a typeset result, `result.toPdfStream(output, pdfOptions)` writes the same way, and from a typesetter, `typesetter.typesetToPdfStream(text, output, options, pdfOptions)`.
   `toPdfStream` keeps the typeset result, so only the memory on the PDF side goes down.
 - Streams that are finished (images, page contents, drawings such as SVG) are written to the output where they are embedded or where a page has been drawn. Fonts (a subset is made after seeing the characters of every page), annotations, form fields, bookmarks, the structure tree and so on are written at the end.
   Up to 64KB is gathered before it is passed to the output.
@@ -595,7 +596,7 @@ async function preview(html: string) {
   (as with `fetch`; with `AbortSignal.timeout(ms)` it is a `TimeoutError`). It is not wrapped in Kumiori's error types (`KumioriError`).
 - An already aborted signal fails before anything is read. The signal is checked each time a font or resource is read and each time a page is laid out, and fetches in flight (`fetch`) are stopped.
   `resolveResource` and `loadFont` receive `{ signal }` as a second argument (the call's signal combined with the `fetchTimeoutMs` timeout), so you can pass it to your own fetches.
-  The fonts that a container (`createTypesetter`) first loads when a document needs them (math, monospace, symbols and emoji) are awaited by the other calls typesetting with the same container at the same time, so `loadFont` gets a signal with the timeout only,
+  The fonts that a typesetter (`createTypesetter`) first loads when a document needs them (math, monospace, symbols and emoji) are awaited by the other calls typesetting with the same typesetter at the same time, so `loadFont` gets a signal with the timeout only,
   and a stopped call just stops waiting for the load (the load goes on, and the other calls typeset with the font).
 - Typesetting is long synchronous work, so when `signal` or `onProgress` is passed, Kumiori pauses (yields a task) at phase boundaries (reading resources, layout passes, page-sequences, PDF pages)
   so that other work (repainting, calling `abort()`) can run.
@@ -609,16 +610,16 @@ async function preview(html: string) {
   await typeset(html, { signal: ac.signal, onProgress: () => Date.now() > deadline && ac.abort() });
   ```
 
-- The container (`createTypesetter`) stays usable after a stop. A stopped document does not count as a generation for what the container remembers across documents (the line breaking of paragraphs and so on),
+- The typesetter (`createTypesetter`) stays usable after a stop. A stopped document does not count as a generation for what the typesetter caches across documents (the line breaking of paragraphs and so on),
   so what was remembered from the document finished before the stop is still used for the next document.
 - The result's `toPdf`, `renderPageToSvg` and `renderPageToPng` do not inherit the signal used for typesetting. Pass `signal` (and, for `toPdf`, `onProgress`) in their own options.
-  For `typesetToPdf`, the `signal` and `onProgress` of the typesetting options (`options`) apply through writing the PDF (they cannot be given in the PDF options, the third argument; doing so throws `KumioriOptionError` with `option` set to `pdf.signal` or `pdf.onProgress`). `setup.signal` and `setup.onProgress` of `createTypesetter` apply only while the container is created.
+  For `typesetToPdf`, the `signal` and `onProgress` of the typesetting options (`options`) apply through writing the PDF (they cannot be given in the PDF options, the third argument; doing so throws `KumioriOptionError` with `option` set to `pdf.signal` or `pdf.onProgress`). `setup.signal` and `setup.onProgress` of `createTypesetter` apply only while the typesetter is created.
 
 `onProgress` receives values of the following shape synchronously (type `TypesetProgress`). An error it throws stops typesetting and becomes the rejection of the returned Promise. Once stopped (by the stop signal or a thrown error), `onProgress` is not called again, even if resources that were being loaded in parallel finish later.
 
 | `phase` | When | Other fields |
 | --- | --- | --- |
-| `fonts` | Each time a font is read (when creating a container, and at the start of `typeset` and `typesetToPdf`) | `loaded` (fonts read), `total` |
+| `fonts` | Each time a font is read (when creating a typesetter, and at the start of `typeset` and `typesetToPdf`) | `loaded` (fonts read), `total` |
 | `resources` | Each time a document resource is read (an answer of `resolveResource`, an XSL-FO font file, an image file, etc.) | `loaded` |
 | `import` | Once, when reading the document and the cascade starts | |
 | `layout` | Each time a page is created | `pass` (layout pass, from 1), `pages` (pages created in that pass; it can go down when a page-sequence is laid out again for conditional page masters or column balancing; the last value of the last pass is the page count) |
@@ -637,7 +638,7 @@ r.truncated; // true if layout stopped early
 ```
 
 - When it stops, the result's `truncated` is `true`, the layout result (`areaTree`) gets `truncated: { maxPages: N }`, and the info diagnostic `layout/max-pages-reached` is reported.
-  If the document has N pages or fewer, it does not stop, and the result is the same as without `maxPages` (`truncated` is `false`). The same goes for `typesetToPdf` (with `lowMemory` too) and for `typeset` and `typesetToPdf` of a container.
+  If the document has N pages or fewer, it does not stop, and the result is the same as without `maxPages` (`truncated` is `false`). The same goes for `typesetToPdf` (with `lowMemory` too) and for `typeset` and `typesetToPdf` of a typesetter.
 - Nothing after page N is known, so the following cannot be resolved. One `layout/beyond-max-pages` warning is reported for each kind.
   - Page number references to places after page N (`page-number-citation` in XSL-FO, `target-counter()` in CSS and so on), and the last page number of elements that continue after page N
     (`page-number-citation-last`): they are set as `"?"` (empty with `--style weasyprint`; the same text as for a missing id).
@@ -652,7 +653,7 @@ r.truncated; // true if layout stopped early
     (a table of contents with the number after a leader rarely changes, since the leader absorbs the difference; "see page …" in running text or a table of contents without leaders can change).
 - What gets faster is laying out and writing the PDF. Reading the document and the cascade (turning HTML or XSL-FO into the layout tree) are done for the whole document.
   Every layout pass that resolves page number references stops at page N.
-- With a container (`createTypesetter`), a stopped document keeps what it remembered (such as paragraph line breaks) but does not advance the generation of the memory
+- With a typesetter (`createTypesetter`), a stopped document keeps what it remembered (such as paragraph line breaks) but does not advance the generation of the memory
   (the count that keeps what the previous document used). Previewing many times does not throw away what was remembered from the last full layout.
 - `maxPages` is not a limit (`limits`). Going over it is not an error; the result up to that page is returned. To refuse documents longer than a given page count, check `truncated`.
 
@@ -717,7 +718,7 @@ The function passed to `fetchImages` / `fetchStyles` is asked not only about the
 - On Node, redirects are followed one hop at a time (up to 20), and no request is sent to a target the function refuses.
 - Redirects from `https:` to `http:` and redirects to non-`http(s):` targets are refused without asking the function (also when the option is `true`).
 - In browsers, scripts cannot read a redirect target in advance, so the function is asked about the final URL after the browser has followed the redirects, and the response is discarded if it is refused (the request itself has already reached the redirect target).
-- Kumiori passes only the URL string to the function. To refuse a host name that resolves to an internal address, look up the name inside the function (returning a `Promise`). A name whose resolution changes after the check (DNS rebinding) cannot be stopped by the function. To protect an internal network when typesetting documents written by others on a server, also restrict the runtime itself (egress rules, an outbound proxy).
+- Kumiori passes only the URL string to the function. To reject a host name that resolves to an internal address, look up the name inside the function (returning a `Promise`). A name whose resolution changes after the check (DNS rebinding) cannot be stopped by the function. To protect an internal network when typesetting documents written by others on a server, also restrict the runtime itself (egress rules, an outbound proxy).
 
 Resources fetched from the network have size limits.
 
@@ -783,7 +784,7 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 - Calls running at the same time (`typeset` calls not awaited one by one) do not mix their limits (limits are kept in the per-call context).
 - ⚠️ Raising a limit lets one document use correspondingly more time and memory (doubling `imagePixels` makes the RGBA of one image 800MB and typesetting about twice as slow).
   The defaults were chosen so that documents written by others can be typeset within Node's default heap (about 4GB at most) without crashing. When you raise limits, set the heap (`node --max-old-space-size=…`), the container memory and a time limit from outside to match.
-  Using a lot of time or memory within raised limits is not treated as a vulnerability ([`SECURITY.en.md`](../SECURITY.en.md)).
+  Using a lot of time or memory within raised limits is not treated as a vulnerability ([`SECURITY.en.md`](../../SECURITY.en.md)).
 
 The limits (also printed by `kumiori --list-limits`). A default shown as "(see text)" is derived from other values.
 
@@ -868,8 +869,8 @@ The limits (also printed by `kumiori --list-limits`). A default shown as "(see t
 
 | Case | Result |
 | --- | --- |
-| The FO's XML cannot be parsed | `typeset` throws (`XML の解析に失敗しました: …`, "failed to parse XML: …") |
-| The default fonts cannot be read | `typeset` throws (`書体を読めません: …`, "cannot read font: …") |
+| The FO's XML cannot be parsed | `typeset` throws (`XML parse error: …`; in Japanese, `XML の解析に失敗しました: …`) |
+| The default fonts cannot be read | `typeset` throws (`cannot load font: …`; in Japanese, `フォントを読めません: …`) |
 | A font file passed in `fonts` is corrupt | Not thrown; goes into `warnings` |
 | A nonexistent page number for `renderPage` | `KumioriRangeError` (extends `RangeError`; code `api/page-out-of-range`; the same for `renderPageToSvg` and `renderPageToPng`) |
 | Typesetting warnings (unreadable images, overflow, etc.) | Not thrown; go into `result.warnings` |
@@ -923,7 +924,7 @@ The options are these.
 | Option | Contents |
 | --- | --- |
 | `stencils` | Shape library files (`js/stencils.min.js`, or library XML) and distributed image files (named `.svg`, `.png` or `.jpg`): an array of `{ name, data }`, where `data` is the content or a function that reads it only when used |
-| `fetchStencils` | Whether to fetch shape libraries and images missing from `stencils` from draw.io's distribution over the network. `false` by default (nothing is fetched; shapes that cannot be drawn get only their text, with a warning). `true` fetches from draw.io's public repository at a fixed version and checks the SHA-256 of the content against the list for that version. A string (URL) fetches that `stencils.min.js` and the images under the same place (`…/img/lib/…` for `…/js/stencils.min.js`), without the check. A function `(path, { url, fetch }) => content` is called with the path inside the distribution when something is needed (for keeping a local copy, for example; `url` is the default location, and `fetch` fetches with the same size limits, timeout and redirect rules as the core). What has been fetched is reused for the same URL within the process or page |
+| `fetchStencils` | Whether to fetch shape libraries and images missing from `stencils` from draw.io's distribution over the network. `false` by default (nothing is fetched; shapes that cannot be drawn get only their text, with a warning). `true` fetches from `stencilsUrl`, or otherwise from draw.io's public repository at a fixed version (the shape libraries from `stencils.min.js`, and the images from `…/img/lib/…` under the same place). What is fetched from the default location is checked: the SHA-256 of the content is compared with the list for that version (not when `stencilsUrl` sets the location). A function `(path, { url, fetch }) => content` is called with the path inside the distribution when something is needed (for keeping a local copy, for example; `url` is the URL to fetch from, and `fetch` fetches with the same size limits, timeout and redirect rules as the core). A string (the URL of the `stencils.min.js` to fetch from) is deprecated and reports the warning `api/deprecated-option` (the same as `fetchStencils: true, stencilsUrl: 'URL'`; it will be removed in the next minor version). What has been fetched is reused for the same URL within the process or page |
 | `stencilsUrl` | The URL of the `stencils.min.js` to fetch from (when `fetchStencils` is `true` or a function; otherwise draw.io's public repository at a fixed version) |
 | `provideStencils` | A function that receives the names of the missing shape libraries and images and returns a shape library registry (when given, `stencils` and `fetchStencils` are not used) |
 
@@ -1062,8 +1063,8 @@ async function showPreview(bodyHtml: string, container: HTMLElement) {
 }
 ```
 
-- When typesetting repeatedly, create a container with `await createTypesetter(setup)` that loads the fonts only once, and typeset with `typesetter.typeset(html, options)`; it is faster (pass the font-related options such as `loadFont` in `setup`).
-  - The container remembers the parts of the previous document's typesetting that come out the same when their input is the same (the preparation of `@font-face` font files, such as decompressing WOFF2, and the line breaking of paragraphs with the same content, style and width) and reuses them for the next document.
+- When typesetting repeatedly, create a typesetter with `await createTypesetter(setup)` that loads the fonts only once, and typeset with `typesetter.typeset(html, options)`; it is faster (pass the font-related options such as `loadFont` in `setup`).
+  - The typesetter caches the parts of the previous document's typesetting that come out the same when their input is the same (the preparation of `@font-face` font files, such as decompressing WOFF2, and the line breaking of paragraphs with the same content, style and width) and reuses them for the next document.
     When a document is edited a little at a time and typeset again, typesetting is faster from the second time on (about 13 s → about 9 s for a 151-page document). Reuse does not change the result (the area tree or the PDF).
     With `typeset`, the pages of page sequences whose content and starting conditions (first page number, left/right, footnote numbering carried over) do not change are also reused from the previous document.
     An edited page sequence also takes the pages before the edit from the previous document and lays out from that page break,

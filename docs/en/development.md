@@ -12,6 +12,7 @@ How Kumiori is developed, how to run it locally and how to test it. The release 
 - [Data fetched by the tests](#data-fetched-by-the-tests)
 - [Checking tagged PDF (veraPDF)](#checking-tagged-pdf-verapdf)
 - [Checking the output PDF (check-pdfs.mjs)](#checking-the-output-pdf-check-pdfsmjs)
+- [Checking the PDF/X output with a preflight tool (pdfx-preflight-set.mjs)](#checking-the-pdfx-output-with-a-preflight-tool-pdfx-preflight-setmjs)
 - [Time taken by the checks](#time-taken-by-the-checks)
 - [Comparison with sample PDFs](#comparison-with-sample-pdfs)
 
@@ -71,6 +72,11 @@ Environment variables for the integration tests:
 | `KUMIORI_E2E_FONT_DIR` | For supplying fonts by hand under fixed file names |
 | `KUMIORI_CHROMIUM` | Points at a Chromium executable to use instead of the Chromium Playwright downloaded (for environments where the Playwright version and the installed Chromium do not match; for example `KUMIORI_CHROMIUM=/opt/pw-browsers/chromium npm run e2e`). Without it, the Chromium Playwright downloaded is used. The comparison scripts (`scripts/compare-pdf.mjs`, `scripts/compare-css.mjs`) use it too |
 
+### Notes on writing tests
+
+- Do not compare font objects (fontkit font objects, the font faces held by `FontManager`, and so on) with `toBe` or `toEqual`. When they differ, vitest tries to build a diff of the large objects and the output never finishes (the test looks hung).
+  Compare values that identify the font (family name, PostScript name, file name) instead, or check only whether they are the same object with `expect(a === b).toBe(true)`.
+
 ## Running the CI steps locally (npm run ci:local)
 
 `npm run ci:local` (`scripts/ci-local.mjs`) runs, locally and in order, the same steps as the build, e2e, relayout, compare and pdf jobs of CI (`.github/workflows/ci.yml`) and the web app build of GitHub Pages (`.github/workflows/pages.yml`).
@@ -78,7 +84,7 @@ The steps are npm ci, the three builds, the web app build with the asset base ch
 
 | Option | Contents |
 | --- | --- |
-| `-- --job build\|pages\|node-min\|e2e\|relayout\|compare\|pdf` | Chooses the jobs (repeatable). All but node-min when none is given. For node-min, switch to Node 22.12.x, the lowest supported version, first |
+| `-- --job build\|pages\|node-min\|e2e\|relayout\|compare\|pdf\|properties\|layout-fuzz\|fuzz` | Chooses the jobs (repeatable). All but node-min and fuzz when none is given. For node-min, switch to Node 22.12.x, the lowest supported version, first |
 | `-- --worktree` | Checks out the current commit (HEAD) to a temporary place and tests it there (as in CI, uncommitted changes and earlier build outputs are not mixed in) |
 | `-- --no-install` | Skips the initial `npm ci` |
 
@@ -94,6 +100,11 @@ It typesets all the repository documents. It checks out the earlier commit, so i
 
 The pdf job typesets the repository documents (the groups `conformance`, `examples` and `samples`) as PDF/UA-1, PDF/A and PDF/X, and checks the output PDF with qpdf, Poppler and veraPDF (`scripts/check-pdfs.mjs`; "Checking the output PDF (check-pdfs.mjs)").
 It needs qpdf, poppler and Java. veraPDF is fetched when it is not in `.cache/verapdf` (this repository's, even with `--worktree`).
+
+The properties, layout-fuzz and fuzz jobs are checks on generated documents ("Checks on generated inputs"). properties runs the property tests of typesetting (`scripts/check-properties.mjs`), layout-fuzz compares box positions with Chromium (`scripts/layout-chromium-fuzz.mjs`),
+and fuzz runs fuzzing (`scripts/fuzz.mjs`; 1800 seconds by default, changed with the environment variable `KUMIORI_FUZZ_SECONDS`). fuzz takes long, so it is not in the default list; run it with `--job fuzz`.
+properties and layout-fuzz fail on a failure not in the baseline of known failures (`test/properties-known.json`, `test/layout-chromium-fuzz-known.json`) (each takes a few minutes).
+The output of the three (the shrunk inputs when they fail) goes to `.cache/ci-local/<job>` in this repository, also with `--worktree`.
 
 ## Checking Deno and Bun (check-runtimes.mjs)
 
@@ -170,6 +181,31 @@ Tagged PDF (`--tagged`, `--pdfua`) can be checked against PDF/UA-1 with [veraPDF
 - `test/pdfChecks.test.ts` in `npm test` typesets two small repository documents (`examples/drawio-pages/pages.html` and `samples/check/fo/indent-inheritance-1.fo`) with every setting and runs the same checks (with the same baseline file).
   When qpdf, Poppler, Java or veraPDF in `.cache/verapdf` (or the `KUMIORI_VERAPDF_DIR` environment variable) are missing, those checks are skipped (not failed; veraPDF is not fetched).
 - Installing the tools: on Debian and Ubuntu, `sudo apt-get install -y qpdf poppler-utils`. For veraPDF, `NODE_USE_ENV_PROXY=1 node scripts/verapdf.mjs --fetch-only` (`NODE_USE_ENV_PROXY=1` is not needed without a proxy).
+
+## Checking the PDF/X output with a preflight tool (pdfx-preflight-set.mjs)
+
+Kumiori reads back the PDF/X it has written and checks the requirements (`src/pdfxVerify.ts`), but as that is its own check, the output is also checked with external tools (the preflight and output preview of Acrobat Pro).
+The external tools run on your own machine, so `node scripts/pdfx-preflight-set.mjs` makes a set to check, which you then open locally.
+
+- The set is the check document `samples/check/pdfx/pdfx-check.html` (written for this purpose: RGB colors and an image, gray, small black text and thin lines, transparency, a spot color, links, page boxes and bleed)
+  typeset as PDF/X-1a:2001, PDF/X-1a:2003, PDF/X-3:2003 and PDF/X-4 with crop marks and bleed (`--print`): four PDF, the diagnostics of each run (`.log`) and the list of things to check (`CHECKLIST.md`).
+  The document is typeset with `--style ah` (to read the spot color `rgb-icc()`), and the spot color values are in `spot-colors.json` in the same directory (a made-up color for the check).
+- It is written to `.cache/pdfx-preflight` by default (change it with `--out`). When Poppler's `pdfinfo` is available, whether it reads each file as PDF/X (`PDF subtype`) is also written to the list.
+- Pass the output CMYK ICC profile your printer asks for (such as Japan Color 2001 Coated) with `--output-profile <ICC>`. It is embedded in X-3 and X-4, and RGB colors and images are converted to CMYK with its tables (X-1a is typeset with the registered print condition name `JC200103`).
+  Without it, a small profile used by the tests (`test/iccTestProfile.ts`; not the colors of a real print condition) is used. That still checks the structure, but pass a real profile to check the colors.
+  `--output-condition <name>` also passes the print condition name. `--no-build` does not rebuild the command (`dist-cli`).
+- The check document is also in the samples group of `scripts/check-pdfs.mjs` (typeset with the same `--style ah` and spot color values) and goes through the qpdf, Poppler and veraPDF checks.
+
+Steps on your machine (the same is written in `CHECKLIST.md`):
+
+1. **Preflight**: analyze each PDF with the profile that checks conformance to its standard, and save the errors and warnings as a report (PDF or XML). Do not apply fixups (to see Kumiori's output as it is).
+2. **Output preview**: look at the separations one by one and check what each section of the document says to look at (no RGB color remains, gray is on the K plate only, overprint on K-only black text under 12pt and lines under 2pt, flattened transparency in X-1a and X-3, the spot color plate, the color space and resolution of the image, no links in the page, TrimBox and BleedBox).
+3. **Checking the viewing tool**: first open the patches of the Ghent Workgroup's Ghent PDF Output Suite 5.0 (<https://gwg.org/resources/ghent-pdf-output-suite/>) in the same output preview (and in the printer's RIP, if used),
+   and check that they show as the patches describe (transparency, overprint, spot colors and ICC handling). Do not use items that do not show correctly there for the judgment in step 2.
+   The patches are someone else's work, so keep them on your machine only and do not add them to the repository.
+   Placing the patches in a Kumiori document as images does not help check Kumiori: in PDF/X output, pages with RGB or transparency become placeholders ("PDF images" in [`docs/en/library.md`](library.md)).
+
+PDF/X-3 (ISO 15930-6) and PDF/X-1a:2003 (ISO 15930-4) have not been checked against the text of the standards (X-3 applies the requirements of X-1a:2001 other than the color and compression ones, and X-1a:2003 applies the same requirements as :2001). For these two, the preflight results matter most.
 
 ## Time taken by the checks
 
@@ -318,7 +354,11 @@ A commit that changes typesetting adds the documents and pages it changes to `te
 - `doc` is the name of the document in the comparison report (`conformance/kumiori-xsl-fo.fo`, `examples/drawio-pages/pages.html`, `samples/check/fo/indent-inheritance-1.fo (--compat spec)` and so on). `*` matches any run of characters, including `/`.
 - `pages` lists the pages allowed to change (page numbers in the later version; `"88-90"` means pages 88 to 90). With it, only changes to the text and images of those pages, changes to warnings and errors, and byte changes that look the same are allowed; changes to other pages and to the page count fail.
   Without it, any change to the document is allowed (including the page count and a document that only one version has).
+- `kind` limits the allowed changes to ones that leave the text and images of the pages unchanged. `"bytes"` allows only byte changes that look the same (fixes to the PDF structure or metadata and so on), and `"diagnostics"` allows only changes to warnings and errors (both can be given, as in `["bytes", "diagnostics"]`).
+  Changes to the text and images of a page, to the page count, and a document that only one version has fail. It is not given together with `pages`.
+  When a fix that changes no page adds a document with many pages (such as the conformance documents), limit it with `kind` rather than allowing the whole document by leaving out `pages`.
 - A document that the later version cannot typeset fails even when it is listed.
+- A group that could not be typeset because a tool failed (the documents for the conformance documents could not be made, or a tool that makes the check documents failed) also fails. A group skipped because the samples are not at hand does not.
 - The list is emptied by a commit that does not change typesetting (a commit that only sets `"changes": []`, after a release or when the list has grown long). From then on, the list records the changes since that commit.
 - The list adds up the changes since then, so it cannot tell when a later commit changes the same page by accident. Checking each commit is still done by comparing with the commit before the fix as `--base`.
 
@@ -366,6 +406,7 @@ node scripts/measure-memory.mjs --doc text:11200 --json mem.json  # a text-only 
 
 - The documents are the HTML and XSL-FO conformance documents (`html-spec`, `fo-spec`), a text-only document (`text[:sections]`, generated), a document with many images (`images[:count]`, generated 600×600 PNGs that do not compress),
   a book with many images (`book[:pages:count]`; by default 197 pages and 333 8-bit RGBA PNGs of 1600×1000, made by `scripts/measure-png-embed.mjs`: run `node scripts/measure-png-embed.mjs --env node` once first),
+  a document with one SVG `text` of Japanese characters (`svg-text[:characters]`; 96,000 characters by default, generated), a document with a long number in a formula (`math[:digits]`; 40,000 digits by default, generated), a document with many boxes (cards) with perspective transforms (`perspective[:count]`; 400 by default, generated),
   and, when it is available locally, the 4th edition of 『CSSページ組版入門』 (`css-print`). The modes are `pdf`, `stream`, `pdf-low` and `stream-low`.
 - Each document and mode is typeset in a fresh Node process (`--expose-gc`), and `process.memoryUsage()` is read every 20ms and at every progress callback. The table gives the peaks of the heap, of external bytes (`arrayBuffers`) and of RSS,
   the live heap during typesetting (the peak read after garbage collection every 100 pages of a layout pass) and the live amounts (read after garbage collection) while the PDF is written.
@@ -570,3 +611,100 @@ Only the fingerprints of documents no longer typeset (not in the tests' list) ar
 
 In the commit message that rewrites fingerprints, write the documents whose fingerprints changed (from the test failures or `git diff`) and why they changed (what was fixed, and what changed on which pages: the result of the before-and-after comparison).
 If a document you did not mean to change has a new fingerprint, do not rewrite it; check whether the change is right first.
+
+## Checks on generated inputs (fuzzing, property tests, comparison with Chromium)
+
+To find inputs and combinations that the hand-written test inputs do not cover, three checks generate inputs automatically from a seeded random number generator and typeset them. All three make their documents with the same generator (`scripts/docgen.mjs`).
+The generator builds documents as element trees (HTML and CSS, XSL-FO, SVG, MathML, draw.io, CSS style sheets, and box trees to compare with Chromium), and shrinks a failing document by removing elements, attributes and styles as long as it still fails (table parts, list items, ruby and column declarations are not unwrapped).
+The same seed always makes the same documents, so a failing document can be made again from its seed and number. None of this is in the published package (it is in `scripts/` and `test/`).
+
+### Fuzzing (npm run fuzz)
+
+`npm run fuzz` (`scripts/fuzz.mjs`) generates many inputs, typesets each in a child process (`scripts/fuzz-worker.mjs`) and writes a PDF (about one in five also renders the first page to SVG and PNG),
+and collects the inputs that exceed the time limit (`--timeout`, 20 seconds by default) or the heap limit (`--heap`, 1536MB by default), throw an exception that is not a Kumiori error (or an `internal/…` error), or run out of stack.
+Rejecting an input with a Kumiori error (an input, limit, font or PDF error) counts as a normal result.
+
+Inputs are made in four ways.
+
+- Generated from grammars: the generator's HTML, XSL-FO, SVG, MathML, draw.io and CSS (the form that mixes in extreme values)
+- Generated and then broken: removing or repeating runs of characters (deepening nesting), inserting tokens, replacing numbers with boundary values, swapping runs
+- Local seeds, broken: the images of the conformance documents (PNG, JPEG, GIF, WebP, TIFF, BMP, WMF, EMF, CGM, EPS), SVG and draw.io files, fonts in `.cache/fonts` (TrueType, CFF, COLR versions 0 and 1, WOFF2, variable, MATH table), a typeset PDF, and the documents in `examples` and `samples`.
+  Bytes are broken by flipping bits, writing boundary values, removing, repeating and truncating runs; for PNG, copies with the chunk CRCs rewritten after breaking are also made (so that they get past the CRC check to the decoder)
+- Seeds in the shape of hostile inputs (`scripts/fuzz-seeds.mjs`: the shapes of `test/hostileInputs.test.ts`, made at small sizes), broken
+
+```bash
+npm run fuzz -- --time 600                       # run for 10 minutes (default seed 1)
+npm run fuzz -- --seed 7 --cases 500 --targets font,image
+npm run fuzz -- --replay .cache/fuzz/findings    # typeset the findings again and see whether they still give the same error
+node scripts/fuzz.mjs --shrink slow.html --timeout 3000   # shrink a local input while it gives the same error
+```
+
+- Findings are grouped by error (kind, input type, error name and message, first `src` location in the stack), and the first of each is shrunk (fewer breakages; text inputs then lose lines, tags and characters).
+  `findings/` under `--out` (`.cache/fuzz` by default) gets how each was made with the shrunk input (`.json`) and the shrunk input itself (`.html`, `.ttf` and so on), and `report.json` the counts and the list. The exit status is 1 when anything was found.
+- `--jobs` is the number of child processes (by default one less than the number of CPUs, as many as fit in memory at 1.5 times the heap limit each). `--no-minimize` skips shrinking and runs faster.
+- Inputs that exceed the time limit take long to shrink. Pass them to `--shrink` with a shorter `--timeout` to shrink them faster.
+- Fonts are read from `.cache/fonts` (or the environment variable `KUMIORI_FONT_CACHE`), never fetched from the network. Run `npm test` once first to fetch them.
+
+Fix what was found and turn the input into a test seed. Add it to `test/fuzz-seeds.json`, and `test/fuzzSeeds.test.ts` typesets it and checks that there is no exception that is not a Kumiori error, no stack exhaustion, and that it ends within the CPU time limit (`maxCpuMs`, 15 seconds by default).
+
+- A text input is written as `{ "name", "note", "target", "text" }` (`target` is `html`, `fo`, `css`, `svg`, `mathml` or `drawio`).
+- A byte input is written as `{ "name", "note", "target": "image"|"font", "ext", "base", "ops" }`. `base` is the original file (a path from the repository root for repository files, a name in `EXTRA_TEST_FONTS` of `test/helpers.ts` for fonts), and `ops` the shrunk breakages (`minimized.ops` in `findings/*.json`).
+  Fonts are other people's work, so they are not put in the repository; they are kept as the original font and the breakages.
+- With `render` set to `true`, the first page is also rendered to SVG and PNG.
+
+### Property tests of typesetting (check-properties.mjs)
+
+Properties that every input must keep are checked on generated HTML and XSL-FO documents, with no expected answers prepared (the contents are in `scripts/properties-lib.mjs`).
+
+| Property | Contents |
+| --- | --- |
+| text | The body text is neither lost nor reordered by breaking into pages. The text extracted from the PDF with Poppler's `pdftotext -raw` is compared with the text of the document, without white space. Characters added in the extracted text (list numbers, running heads, page numbers, generated content) are allowed, so the check is that the text of the document is a subsequence of the extracted text |
+| bytes | The same input gives the same PDF bytes, whether typeset side by side or one after the other (with the date fixed) |
+| relayout | Incremental relayout (reuse in `createTypesetter`) gives the same result as typesetting from scratch (`scripts/relayout-check-lib.mjs`, with two edits stacked) |
+| pdfua | A PDF typeset as PDF/UA-1 fails none of veraPDF's PDF/UA-1 rules (the generated documents write a title, a language and alternate text for figures and formulas) |
+| boxes | No box in the area tree has a negative width or height. The text of documents of the flow form (the word boxes from `pdftotext -bbox`) does not go outside the page |
+
+There are two forms of document. flow uses only layouts that should keep the text in document order (blocks, inlines, lists, multi-column, page breaks, vertical writing, justification, letter spacing);
+mixed adds floats, flex, grid, relative and absolute positioning, ruby, footnotes, generated content, SVG, MathML and images to flow, and in mixed the order of the text in elements that may be reordered (floats, flex, grid, absolute positioning, footnotes, ruby and tables;
+when a table row breaks across pages, the first parts of the cells in the row come first, and the rest of the cells come on the next page) is not checked.
+The text of elements that may overflow the page (blocks in another writing mode, XSL-FO block-containers with a set size, XSL-FO fo:float, CSS absolutely positioned boxes) is left out of the text checks.
+
+```bash
+node scripts/check-properties.mjs                       # default: seed 1, 40 documents for each of html and fo × flow and mixed (160 documents)
+node scripts/check-properties.mjs --seed 3 --count 10 --only text,boxes --kinds fo
+node scripts/check-properties.mjs --seed 1001 --size 5 --count 3   # the same documents as test/properties.test.ts
+node scripts/check-properties.mjs --update              # rewrite the baseline of known failures with the failures
+```
+
+- The baseline of known failures (`test/properties-known.json`) lists the pairs of a document and a kind of problem that fail because of Kumiori errors not fixed yet. Failures in the baseline are only counted, not shrunk.
+  When a failure in the baseline no longer occurs, a notice is shown; rewrite the baseline with `--update` (the same form as the baseline of the comparison with Chromium, `test/layout-chromium-fuzz-known.json`). The baseline is used only when the seed, count, size, input kinds, forms and properties are the same. With `--no-known`, the baseline is ignored and every failure is shrunk.
+  For a failure kept without a fix (a false positive of the generator: overflow that follows the specification, where the text also leaves the page in Chromium, and so on), write the reason for each pair by hand in `reasons` of the baseline. `--update` keeps the reasons of the pairs that still fail.
+- A failing document not in the baseline is shrunk as long as the same kind of problem (the property and the first phrase of the message) remains, and the shrunk document and the problems (before and after shrinking) are written to `--out` (`.cache/properties` by default). The exit status is 1 when a document fails with a problem not in the baseline.
+- pdftotext (Poppler) is needed. pdfua needs veraPDF in `.cache/verapdf` (or the environment variable `KUMIORI_VERAPDF_DIR`) and Java (skipped without them).
+- A fast set on a few documents is `test/properties.test.ts`, which is part of `npm test` (the same documents as the first few of `--seed 1001 --size 5`).
+
+### Extending the comparison with Chromium (layout-chromium-fuzz.mjs)
+
+`scripts/layout-chromium-fuzz.mjs` uses the generator to make box trees that nest flex, grid, floats, multi-column, tables, absolute positioning and inline-block, mixed with writing modes (vertical) and direction (rtl),
+typesets them in Chromium (the environment variable `KUMIORI_CHROMIUM`; `scripts/chromium.mjs`) and in Kumiori, and compares the box of each background color (position and size) (the comparison is in `scripts/chromium-boxes.mjs`, the same as `test/layoutChromium.test.ts`).
+It checks combinations outside the hand-made samples (`scripts/layout-chromium.mjs`). Kumiori typesets with the browser default style (`style: 'browser'`; Kumiori's own default style is for book typesetting, and its table rules and cell padding differ from Chromium's defaults). Boxes with zero width or height (no background painted) are not compared.
+The hand-made samples (`test/layoutChromium.test.ts` in `npm test`) are typeset with Kumiori's default style (for book typesetting). So the samples' tables set `border-spacing:0` and cell `padding:0`, and the properties being compared are written in the CSS (the sample page's CSS also has `td, th { padding: 0; border: none }`).
+
+```bash
+node scripts/layout-chromium-fuzz.mjs                   # default: seed 1, 300 documents, nesting depth 2, tolerance 1pt
+node scripts/layout-chromium-fuzz.mjs --case 17         # typeset only document 17 and show the boxes from both
+node scripts/layout-chromium-fuzz.mjs --update          # rewrite the baseline of known differences with the differing documents
+node scripts/layout-chromium-fuzz.mjs --update --classify  # shrink the differing documents and write the matching allow-list entries to the baseline's reasons
+node scripts/layout-chromium-fuzz.mjs --no-known        # ignore the baseline and shrink and group every difference
+```
+
+- The baseline of known differences (`test/layout-chromium-fuzz-known.json`) lists the numbers of the documents that differ from Chromium and are not fixed yet, with their first difference. Documents in the baseline are only counted, not shrunk.
+  When a document in the baseline comes to match, a notice is shown; rewrite the baseline with `--update` (the same form as the baseline of the PDF checks, `test/pdf-checks.json`). The baseline is used only when the seed, count, depth and tolerance are the same.
+  To fix differences, look at them one at a time with `--case <number>`, or list the shrunk kinds of difference with `--no-known`.
+  Only differences covered by an allow-list entry with a spec basis may stay in the baseline. `--update --classify` shrinks each differing document, matches it against the allow list,
+  and writes a reason per document (the spec section of the matching entry) to the baseline's `reasons`. Documents that match no entry are listed and the exit status is 1
+  (fix them, or add them to the allow list with a spec basis if Kumiori follows the spec). `--update` without `--classify` keeps the `reasons` of documents that still differ.
+- A differing document not in the baseline is shrunk by removing elements and styles as long as it still differs, and grouped by the layout names of the shrunk tree (`flex`, `grid>float`, `writing-mode:vertical-rl` and so on). The shrunk document of each kind of difference is written to `--out` (`.cache/layout-chromium-fuzz` by default).
+- Entries of the allow list (`test/layout-chromium-fuzz-allow.json`; a difference that has all the layout names in `match`) are counted as differences where Kumiori follows the specification and Chromium does not (or that do not matter for print). Each entry has a reason (`reason`) and the section of the specification it rests on (`spec`).
+- The exit status is 1 when there is a new difference that is neither in the baseline nor in the allow list. A person looks at each new difference and decides whether it follows the specification (add it to the allow list with the reason) or is a Kumiori error (fix it).
+

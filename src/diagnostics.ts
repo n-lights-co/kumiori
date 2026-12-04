@@ -14,10 +14,10 @@
 import { limits } from './limits';
 import { msg } from './messages';
 
-/** 診断の重さ */
+/** 診断の重大度 */
 export type DiagnosticSeverity = 'error' | 'warning' | 'info';
 
-/** 診断の名前 (組版の結果の diagnostics に出るもの。重さは DIAGNOSTIC_TABLE) */
+/** 診断の名前 (組版の結果の diagnostics に出るもの。重大度は DIAGNOSTIC_TABLE) */
 export type DiagnosticCode =
   | 'api/setup-option-ignored'
   | 'api/unknown-option'
@@ -308,7 +308,7 @@ const DIAGNOSTIC_TABLE: Record<DiagnosticCode, DiagnosticSeverity> = {
   'snapshot/font-face-source-unknown': 'warning',
 };
 
-/** 誤り (例外) の名前。診断と同じ名前の体系 (投げる型の分けは ERROR_TABLE) */
+/** エラー (例外) の名前。診断と同じ名前の体系 (投げる型の分けは ERROR_TABLE) */
 export type ErrorCode =
   | 'api/invalid-option'
   | 'api/result-disposed'
@@ -380,9 +380,9 @@ const ERROR_TABLE: Record<ErrorCode, ErrorKind> = {
   'internal/pdf-object-type': 'internal',
 };
 
-/** 診断の名前の一覧 (説明書との照らし合わせ用) */
+/** 診断の名前の一覧 (ドキュメントとの照合用) */
 export const DIAGNOSTIC_CODES: readonly DiagnosticCode[] = Object.keys(DIAGNOSTIC_TABLE) as DiagnosticCode[];
-/** 誤りの名前の一覧 (説明書との照らし合わせ用) */
+/** エラーの名前の一覧 (ドキュメントとの照合用) */
 export const ERROR_CODES: readonly ErrorCode[] = Object.keys(ERROR_TABLE) as ErrorCode[];
 
 /** 診断の名前の重さ */
@@ -394,7 +394,7 @@ export function errorKindOf(code: ErrorCode): ErrorKind {
   return ERROR_TABLE[code];
 }
 
-/** 診断・誤りの、文に埋めた値 (機械で読む用。名前ごとに決まった名前。説明書の一覧に書く) */
+/** 診断・エラーの、文に埋めた値 (機械で読む用。名前ごとに決まった名前。ドキュメントの一覧に書く) */
 export type DiagnosticArgs = Record<string, string | number>;
 
 /** 入力の場所 (分かるものだけ) */
@@ -417,11 +417,11 @@ export interface DiagnosticSource {
 
 /** 組版の診断の 1 件 (TypesetResult.diagnostics) */
 export interface Diagnostic {
-  /** 種類の名前 (版をまたいで変えない) */
+  /** 種類の名前 (バージョンをまたいで変えない) */
   code: DiagnosticCode;
-  /** 重さ */
+  /** 重大度 */
   severity: DiagnosticSeverity;
-  /** 利用者に見せる文 (lang の言語)。文言は版で変わることがある */
+  /** 利用者に見せる文 (lang の言語)。文言はバージョンで変わることがある */
   message: string;
   /** 文に埋めた値 */
   args?: DiagnosticArgs;

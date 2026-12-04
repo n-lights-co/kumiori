@@ -69,7 +69,7 @@ export const PDF_PERMISSION_NAMES = Object.keys(PERMISSION_BITS) as Array<keyof 
  * PDF の暗号化の設定 (PdfOptions.encrypt)。AES-256 (ISO 32000-2 の標準セキュリティハンドラーの R 6) で、文字列とストリームを暗号化する。
  *  - userPassword: 開くときのパスワード (利用者のパスワード)。無ければ空 (パスワード無しで開けて、permissions の制限だけが付く)
  *  - ownerPassword: 権限を外して開くパスワード (所有者のパスワード)。無ければ乱数 (権限を外して開ける人はいない)。
- *    userPassword と同じにすると、開いた人は誰でも権限を外せる。空 (SASLprep で何にも写さない文字だけのものも) はエラー (誰でもパスワード無しで開けるため)
+ *    userPassword と同じにすると、開いた人は誰でも権限を外せる。空 (SASLprep で何にも対応させない文字だけのものも) はエラー (誰でもパスワード無しで開けるため)
  *  - permissions: 許すこと (既定はどれも許す)
  * パスワードは、SASLprep (RFC 4013) で正規化した UTF-8 の、初めの 127 バイトを使う (ISO 32000-2 §7.6.4.3.2)。
  * PDF/A・PDF/X とは一緒に使えない (どちらも暗号化を許さない。KumioriPdfError の pdf/encrypt-incompatible)

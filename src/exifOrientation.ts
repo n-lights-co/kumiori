@@ -104,7 +104,7 @@ export function exifSwapsAxes(b: Uint8Array, kind: 'png' | 'jpeg'): boolean {
 }
 
 /**
- * 画像を置くときの向き: 画像の元の画素を、時計回りに rot × 90 度回してから、flip なら左右を裏返す (CSS Images 3 §5.1 の image-orientation:
+ * 画像を置くときの向き: 画像の元のピクセルを、時計回りに rot × 90 度回してから、flip なら左右を裏返す (CSS Images 3 §5.1 の image-orientation:
  * <angle> は時計回りに回し、flip は回した後で左右に裏返す)
  */
 export interface ImageOrientation {

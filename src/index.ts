@@ -61,7 +61,7 @@ const frozenSpecs = (specs: readonly FontSpec[]): readonly FontSpec[] => Object.
 /**
  * 既定で使うフォント (TypesetOptions.loadFont に渡される spec)。base は毎回使う本文のフォント、ほかは文書に必要なときだけ読む
  * (math: MathML、mono: 等幅の指定、italic: 斜体の文字 (mono の斜体は、等幅の指定もあるとき)、symbol: 本文のフォントに無い記号、emoji: 記号のフォントにも無い絵文字、
- * regional: フォントを指定していない (総称だけの) 中国語・韓国語の文字)。どれも凍結した写し (書き換えても、組版の既定のフォントは変わらない)
+ * regional: フォントを指定していない (総称だけの) 中国語・韓国語の文字)。どれも凍結したコピー (書き換えても、組版の既定のフォントは変わらない)
  */
 export const DEFAULT_FONTS: {
   /** 本文のフォント (和文と欧文。毎回使う) */
@@ -70,7 +70,7 @@ export const DEFAULT_FONTS: {
   math: FontSpec;
   /** 等幅のフォント */
   mono: readonly FontSpec[];
-  /** 欧文と等幅のフォントの斜体 (Italic・Bold Italic。斜体の文字があるときだけ読む。読めなければ立体を傾けて描く) */
+  /** 欧文と等幅のフォントの斜体 (Italic・Bold Italic。斜体の文字があるときだけ読む。読めなければ立体を傾けて描画する) */
   italic: readonly FontSpec[];
   /** 本文のフォントに無い記号のフォント */
   symbol: FontSpec;

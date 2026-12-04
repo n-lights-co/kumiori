@@ -1,8 +1,8 @@
 > English: [README.en.md](README.en.md)
 
-# 見本: draw.io の図のページの選び方
+# サンプル: draw.io の図のページの選び方
 
-1 つの draw.io の図のファイル (`diagrams.drawio`。3 ページ) から、画像の参照の `#` の後ろで描くページを選ぶ見本です。
+1 つの draw.io の図のファイル (`diagrams.drawio`。3 ページ) から、画像の参照の `#` の後ろで描画するページを選ぶサンプルです。
 書き方は [draw.io の図の説明の「ページの選び方」](../../docs/drawio.md#ページの選び方) にあります。
 
 | ファイル | 中身 |
@@ -28,13 +28,13 @@ kumiori pages.html -o pages.pdf
 kumiori pages.fo -o pages-fo.pdf
 ```
 
-どちらも A4 の 3 ページの PDF になります。それぞれの図の左下の字 (「2 ページ目「組版の流れ」」など) で、どのページを描いたかが分かります。
-最後の図 (`#page=9`) は無いページなので、最初のページを描いて、次の警告が出ます (`pages.html` の場合。`pages.fo` では、文の前に FO の中の場所 (`pages.fo:62:19 (fo:external-graphic):`) が付きます)。
+どちらも A4 の 3 ページの PDF になります。それぞれの図の左下の文字 (「2 ページ目「組版の流れ」」など) で、どのページを描画したかが分かります。
+最後の図 (`#page=9`) は無いページなので、最初のページを描画して、次の警告が出ます (`pages.html` の場合。`pages.fo` では、文の前に FO の中の場所 (`pages.fo:62:19 (fo:external-graphic):`) が付きます)。
 
 ```
-  警告 [image/partial] 画像 diagrams.drawio#page=9 の一部を描けません: draw.io の図に 9 ページ目がありません (3 ページ。最初のページを描きます)
+  警告 [image/partial] 画像 diagrams.drawio#page=9 の一部を描画できません: draw.io の図に 9 ページ目がありません (3 ページ。最初のページを描画します)
 ```
 
 画面 (デモの Web アプリ) では、`pages.html` か `pages.fo` を、`diagrams.drawio` と一緒に開きます。
 
-この見本の図と文書は、Kumiori のために作ったもので、Kumiori と同じ使用許諾です。
+このサンプルの図と文書は、Kumiori のために作ったもので、Kumiori と同じ使用許諾です。

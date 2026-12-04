@@ -12,7 +12,7 @@ import { documentNodes } from './sourceRef';
 import type { LDocument } from './types';
 
 /**
- * 構造の節 1 つ。role は PDF の標準の構造の型 (ISO 32000-1 §14.8.4) の名前か、'Artifact' (飾り。構造の木に入れず、中身を
+ * 構造の節 1 つ。role は PDF の標準の構造の型 (ISO 32000-1 §14.8.4) の名前か、'Artifact' (飾り。構造ツリーに入れず、中身を
  * Artifact として包む。§14.8.2.2)。
  *
  * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
@@ -23,10 +23,10 @@ export interface StructNode {
   role: string;
   /**
    * 独自の構造の型の名前 (XSL-FO の role・axf:pdftag に、標準の型でない名前を書いたもの)。PDF にはこの名前で書き、StructTreeRoot の
-   * RoleMap で role (標準の型) に写す (§14.7.3)
+   * RoleMap で role (標準の型) に対応させる (§14.7.3)
    */
   custom?: string;
-  /** 親の構造の節の番号 (根元の文書は -1。Artifact も -1) */
+  /** 親の構造の節の番号 (ルートの文書は -1。Artifact も -1) */
   parent: number;
   /** 子の構造の節の番号 (入力の順) */
   kids: number[];
@@ -43,7 +43,7 @@ export interface StructNode {
   artifact?: ArtifactKind;
   /**
    * 構造の節の ID (§14.7.2 の Table 323 の ID。StructTreeRoot の IDTree から引く)。注 (Note) には必ず付ける (ISO 14289-1 §7.9)。
-   * 表の見出しのセル (Headers で指すもの) にも付ける。同じ値が 2 つ以上あれば、書くときに後のものの後ろに番号を足す
+   * 表の見出しのセル (Headers で指すもの) にも付ける。同じ値が 2 つ以上あれば、書くときに後のものの後ろに番号を追加する
    */
   sid?: string;
   /** 表の見出しのセル (TH) の向き (§14.8.5.7 の Table 349 の Scope) */
@@ -56,7 +56,7 @@ export interface StructNode {
   headers?: number[];
   /**
    * 親の中身の項目 (MCID) の間で、この節を置く所の目印にする構造の節の番号: その節の最初の項目のすぐ後ろに置く。
-   * 脚注の本体 (Note) は、ページの下に描くが、読む順では本文の参照の印 (Reference) のすぐ後ろに置く (ISO 14289-1 §7.9)
+   * 脚注の本体 (Note) は、ページの下に描画するが、読む順では本文の参照の印 (Reference) のすぐ後ろに置く (ISO 14289-1 §7.9)
    */
   anchor?: number;
 }
@@ -81,7 +81,7 @@ export const STANDARD_STRUCT_TYPES = new Set([
 export type ArtifactKind = 'pagination' | 'header' | 'footer' | 'layout';
 
 /**
- * 領域の木の構造の情報: 構造の節の並び (0 番が文書) と、入力の節の通し番号 (sourceRef) → 構造の節の番号の表 (-1: 無し)
+ * エリアツリーの構造の情報: 構造の節の並び (0 番が文書) と、入力の節の通し番号 (sourceRef) → 構造の節の番号の表 (-1: 無し)
  *
  * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
  * @experimental

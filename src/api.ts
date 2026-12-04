@@ -101,13 +101,13 @@ export interface TypesetOptions {
   /**
    * PDF/UA-1 (ISO 14289-1) の PDF にする: タグ付き PDF (tagged を含む) に、XMP のバージョンの印 (pdfuaid:part)・dc:title と DisplayDocTitle を書き、
    * 字形の無い文字 (.notdef) を描画しない。文書のタイトル・言語・図と数式の代替テキスト・見出しの順の足りないものを警告に出す
-   * (true なら組版の警告に、{ warnings } ならその並びに。{ warnings } の形は非推奨で、次の主なバージョンでは true だけを受ける)。
+   * (true なら組版の警告に、{ warnings } ならその並びに。{ warnings } の形は非推奨で、次のメジャーバージョンでは true だけを受ける)。
    * PDF/X-1a・X-3 とは一緒に使えない。PDF/X-4・PDF/A とは合わせられる
    */
   pdfua?: boolean | {
     /**
      * PDF/UA-1 の足りないものの警告を追加する配列 (無ければ、組版の警告 (TypesetResult.warnings) に追加する)
-     * @deprecated 渡すと警告 api/deprecated-option。結果の diagnostics の pdfua/* で見分ける (pdfua は true と書く)。次の主なバージョンで外す
+     * @deprecated 渡すと警告 api/deprecated-option。結果の diagnostics の pdfua/* で見分ける (pdfua は true と書く)。次のメジャーバージョンで外す
      */
     warnings?: string[];
   };
@@ -162,7 +162,7 @@ export interface TypesetOptions {
   spotColors?: Record<string, [number, number, number, number]>;
   /**
    * 既定のフォント (Noto Serif JP など。FONT_SPECS) を読む。既定は spec.urls を順に fetch する。undefined を返せば次の手段 (既定の取得) へ。
-   * null を返せば、そのフォントは取得しない (ネットワークに出ない。読めなかったフォントと同じに扱う: 本文のフォントならエラー、ほかは知らせて無しで組む)
+   * null を返せば、そのフォントは取得しない (ネットワークに出ない。読めなかったフォントと同じに扱う: 本文のフォントならエラー、ほかは通知して無しで組む)
    */
   loadFont?: (spec: FontSpec, context?: ResourceContext) => Promise<ArrayBuffer | null | undefined>;
   /** ネットワークからの取得 (フォント・画像) の時限 (ミリ秒)。既定 30000 */
@@ -233,7 +233,7 @@ export interface TypesetOptions {
   /**
    * 透視の入る変換のボックス (perspective・perspective()・透視の成分を持つ matrix3d()。CSS Transforms 2 §6) を画像にする解像度 (dpi)。既定 300。
    * PDF・画面・SVG の書き出しはこの解像度で、PNG の書き出しは、PNG の解像度 (dpi) と大きい方で描画する。1 つのボックスは 1,600 万ピクセルまで
-   * (超えるときは解像度を下げる)。画像にしたボックスの文字は、PDF から取り出せず、検索で当たらない (タグ付き PDF では、図 (Figure) と代わりの文 (Alt))
+   * (超えるときは解像度を下げる)。画像にしたボックスの文字は、PDF から取り出せず、検索で当たらない (タグ付き PDF では、図 (Figure) と代替テキスト (Alt))
    *
    * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
    * @experimental
@@ -293,7 +293,7 @@ export interface TypesetOptions {
    */
   limits?: KumioriLimits;
   /**
-   * 改ページ (改段) の説明を集める: 区切りごとに、どの規則 (強制の区切り・keep・widows/orphans・脚注・浮動・入りきらない箱・ふつうの区切り) で
+   * 改ページ (改段) の説明を集める: 区切りごとに、どの規則 (強制の区切り・keep・widows/orphans・脚注・浮動・入りきらないボックス・ふつうの区切り) で
    * 区切ったかを、結果のエリアツリーの pageBreaks (PageBreakInfo) に入れる。既定 false (集めない。組版の時間とメモリは、集めないときと同じ)
    *
    * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
@@ -984,10 +984,10 @@ export interface PdfOptions {
    */
   imageMaxDpi?: number;
   /**
-   * 広げた字の間の空き (letter-spacing・両端揃え・ルビの均等割り・和欧の間の空き・フォントや行内の箱の変わる所の空き) に、元の字の並びを
-   * 置き換えの文字列 (ISO 32000-1 §14.9.4 の ActualText) として書き添えるか。既定 true (書き添える)。PDF から字を取り出す側 (コピー・検索・
-   * pdftotext など) は、字の間の広さから空白を推測するので、書き添えないと、空きに空白が入ることがある。書き添えた字の並びは、ビューアーによっては
-   * 1 字ずつ選べない (まとめて選ばれる)。false にしても、字形と字の対応のために要る ActualText (字形を並べ替える用字・右から左の文字・縦中横・
+   * 広げた文字の間の空き (letter-spacing・両端揃え・ルビの均等割り・和欧の間の空き・フォントや行内のボックスの変わる所の空き) に、元の文字の並びを
+   * 置き換えの文字列 (ISO 32000-1 §14.9.4 の ActualText) として書き添えるか。既定 true (書き添える)。PDF から文字を取り出す側 (コピー・検索・
+   * pdftotext など) は、文字の間の広さから空白を推測するので、書き添えないと、空きに空白が入ることがある。書き添えた文字の並びは、ビューアーによっては
+   * 1 字ずつ選べない (まとめて選ばれる)。false にしても、字形と文字の対応のために要る ActualText (字形を並べ替える用字・右から左の文字・縦中横・
    * ハイフネーションのハイフン) は書く。ページの見た目は変わらない
    *
    * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
@@ -1011,7 +1011,7 @@ export interface PdfOptions {
   encrypt?: PdfEncryptOptions;
   /**
    * PDF を開いたときの表示と印刷の設定 (ページの並べ方・パネル・開いたときのページ・ViewerPreferences・両面印刷の既定)。
-   * 文書に書いた設定 (XSL-FO の axf:document-info の pagelayout など) に、欄ごとに重ねる。PDF/X では、開いたときの動作 (openAction) を書かない
+   * 文書に書いた設定 (XSL-FO の axf:document-info の pagelayout など) に、フィールドごとに重ねる。PDF/X では、開いたときの動作 (openAction) を書かない
    * (動作を許さない。ISO 15930-7 §6.6)。PDF/UA では displayDocTitle を false にできない (ISO 14289-1 §7.1)
    *
    * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
@@ -1020,7 +1020,7 @@ export interface PdfOptions {
   viewer?: PdfViewerSettings;
   /**
    * PDF に書くページ (1 から数えるページの番号の並び。例: [1, 2, 3, 7])。無ければすべて。選ばないページは書かず、文書の中のリンク・しおりのうち、
-   * 書かないページを指すものは飛び先の無いものにする。ページラベル (PDF のページの番号の表示) は、元のページの番号のまま。
+   * 書かないページを指すものはリンク先の無いものにする。ページラベル (PDF のページの番号の表示) は、元のページの番号のまま。
    * タグ付き PDF・PDF/UA とは一緒に使えない (オプションのエラー。tagged を指定していなければ、タグを付けずに書く)。
    * 文書のページの数を超える番号は無視する
    *
@@ -1127,7 +1127,7 @@ async function streamTo<T>(output: PdfOutput, run: (port: PdfOutputPort) => Prom
  * PDF/X・PDF/A (pdf.pdfx・pdf.pdfa) はストリームで書き出せない (何も書く前に KumioriOptionError)
  */
 export async function typesetToPdfStream(text: string, output: PdfOutput, options?: TypesetOptions, pdf?: TypesetPdfOptions): Promise<TypesetPdfStreamResult>;
-/** @deprecated 引数の並びを (text, output, options?, pdf?) にしてください (この並びは警告 api/deprecated-call。次の主なバージョンで受けなくなる) */
+/** @deprecated 引数の並びを (text, output, options?, pdf?) にしてください (この並びは警告 api/deprecated-call。次のメジャーバージョンで受けなくなる) */
 export async function typesetToPdfStream(text: string, options: TypesetOptions | undefined, output: PdfOutput, pdf?: TypesetPdfOptions): Promise<TypesetPdfStreamResult>;
 export async function typesetToPdfStream(text: string, a: TypesetOptions | PdfOutput | undefined, b?: TypesetOptions | PdfOutput, c?: TypesetPdfOptions): Promise<TypesetPdfStreamResult> {
   const args = streamArgs<TypesetOptions>(a, b, c);
@@ -1189,7 +1189,7 @@ export type TypesetterOptions = Pick<TypesetOptions, 'fonts' | 'genericFonts' | 
    * 直した所から再組版して、組みの状態が揃ったら残りのページを使う)。再利用しても、組んだ結果 (エリアツリー・PDF) は再利用しないときと同じ。
    * 再利用するために、前の文書の段落の行分け (上限は約 400MB) と、ページを再利用するときは前の文書のページツリーとページの区切りの記録を、
    * 次の typeset まで持つ (ページツリーは文書 1 つ分を上限なしに持つ)。false にすると、文書ごとに初めから組み、前の文書の結果を持たない
-   * (再利用を疑うときに比べる。使うメモリも少ない)。再利用しない場面と詳しい条件は、ライブラリのドキュメントの「入口の関数」の節
+   * (再利用を疑うときに比べる。使うメモリも少ない)。再利用しない場面と詳しい条件は、ライブラリのドキュメントの「ブラウザーで印刷プレビューを出す」の節
    */
   reuse?: boolean;
   /**
@@ -1208,7 +1208,7 @@ export type TypesetterOptions = Pick<TypesetOptions, 'fonts' | 'genericFonts' | 
  */
 export type DocumentOptions = Omit<TypesetOptions, keyof TypesetterOptions> & Pick<TypesetOptions, 'limits' | 'signal' | 'onProgress' | 'fetchTimeoutMs' | 'deflate'>;
 
-/** フォントを読み込んだ組版のタイプセッター。同じフォントで、文書を何度でも組む (エディタの印刷プレビューなど) */
+/** フォントを読み込んだ組版のタイプセッター。同じフォントで、文書を何度でも組む (エディターの印刷プレビューなど) */
 export interface Typesetter {
   /** 文書を組む (typeset と同じ。フォントは読み込み済みのものを再利用する) */
   typeset(text: string, options?: DocumentOptions): Promise<TypesetResult>;
@@ -1216,7 +1216,7 @@ export interface Typesetter {
   typesetToPdf(text: string, options?: DocumentOptions, pdf?: TypesetPdfOptions): Promise<TypesetPdfResult>;
   /** 文書を組み、PDF を output へストリームで書き出す (typesetToPdfStream と同じ。フォントは読み込み済みのものを再利用する) */
   typesetToPdfStream(text: string, output: PdfOutput, options?: DocumentOptions, pdf?: TypesetPdfOptions): Promise<TypesetPdfStreamResult>;
-  /** @deprecated 引数の並びを (text, output, options?, pdf?) にしてください (この並びは警告 api/deprecated-call。次の主なバージョンで受けなくなる) */
+  /** @deprecated 引数の並びを (text, output, options?, pdf?) にしてください (この並びは警告 api/deprecated-call。次のメジャーバージョンで受けなくなる) */
   typesetToPdfStream(text: string, options: DocumentOptions | undefined, output: PdfOutput, pdf?: TypesetPdfOptions): Promise<TypesetPdfStreamResult>;
   /**
    * 文字列を、行を分けずに 1 行で組んだときの長さと高さを測る (pt。文書を作らずに、名前や見出しが枠に収まるかを先に知るときなど)。

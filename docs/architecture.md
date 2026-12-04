@@ -15,13 +15,13 @@ HTML+CSS ・ XSL-FO
         ▼
 物理ツリー (Area Tree)
         ├─▶ Canvas (プレビュー)
-        ├─▶ PDF (自前の PDF の書き手 + fontkit)
+        ├─▶ PDF (自前の PDF ライター + fontkit)
         └─▶ SVG ・ PNG
 ```
 
 1. HTML+CSS は自前の CSS カスケード (ブラウザー不要) で、XSL-FO は属性の読み込みで、どちらも **論理ツリー** にします。論理ツリーは、JSON で保存できます (画面)。
 2. XSL-FO の **Area Model** に従って、すべてのボックスを pt 単位で計算し、**物理ツリー (Area Tree)** を組み上げます。
-3. Area Tree を、Canvas と **PDF (自前の PDF の書き手 + fontkit)** に描画します (SVG・PNG も同じ Area Tree から作ります)。
+3. Area Tree を、Canvas と **PDF (自前の PDF ライター + fontkit)** に描画します (SVG・PNG も同じ Area Tree から作ります)。
 
 単位と座標の規則は [`docs/library.md`](library.md) の「単位と座標」、Area Tree の JSON は [`docs/area-tree.md`](area-tree.md) にあります。
 
@@ -72,8 +72,8 @@ page-sequence ごとにページマスターを選び、本文のフロー (`Flo
 
 Area Tree をたどって描画する順を決めるのは `src/paint.ts` の 1 か所だけです。描画する先ごとの違いは、`Painter` インターフェースの実装 (Canvas・SVG・PNG・PDF) に閉じています。
 `renderPage` (Canvas) は非同期で、描画の前にそのページの画像をデコードして `ImageCache` に入れ、そろってから 1 度に描画します (図 9)。PNG は Canvas を使わずに自前でラスタライズするので、Node でも作れます。文書の中の SVG の画像は、どの書き出しでも `src/svg.ts` で図形にしてから描画します。
-PDF だけが使うモジュールには、フォントの埋め込み (`src/pdfFont.ts`。Type 0 のフォント・部分フォント・ToUnicode を直に書く。pdf-lib のフォントの埋め込みは使わない)、PNG・JPEG の画像の埋め込み (`src/imageEmbed.ts`。pdf-lib の画像の埋め込みは使わない)、フォームの欄 (`src/pdfForm.ts`。AcroForm・欄の辞書・見た目のストリームと、Helvetica・ZapfDingbats の字の幅の表を直に書く。pdf-lib のフォームは使わない) と、暗号化 (`src/pdfEncrypt.ts`。`PdfOptions.encrypt`) もあります。
-PDF のオブジェクトの形と描画の命令 (`src/pdfObjects.ts`・`src/pdfOperators.ts`)・文書とページ (`src/pdfDocument.ts`)・書き手 (`src/pdfWriter.ts`・`src/pdfFileParts.ts`) も自前で、書き出す PDF は pdf-lib を使いません。pdf-lib は、PDF を読む所 (PDF の画像を貼るとき (`src/pdfImage.ts`・`src/pdfStreamGuard.ts`) と、PDF/X・PDF/A の確かめ (`src/pdfxVerify.ts`・`src/pdfaVerify.ts`)) だけに使い、読んだオブジェクトは `src/pdfImport.ts` が自前の型に写します。
+PDF だけが使うモジュールには、フォントの埋め込み (`src/pdfFont.ts`。Type 0 のフォント・サブセットフォント・ToUnicode を直に書く。pdf-lib のフォントの埋め込みは使わない)、PNG・JPEG の画像の埋め込み (`src/imageEmbed.ts`。pdf-lib の画像の埋め込みは使わない)、フォームフィールド (`src/pdfForm.ts`。AcroForm・フィールドの辞書・見た目のストリームと、Helvetica・ZapfDingbats の字の幅の表を直に書く。pdf-lib のフォームは使わない) と、暗号化 (`src/pdfEncrypt.ts`。`PdfOptions.encrypt`) もあります。
+PDF のオブジェクトの形と描画の命令 (`src/pdfObjects.ts`・`src/pdfOperators.ts`)・文書とページ (`src/pdfDocument.ts`)・ライター (`src/pdfWriter.ts`・`src/pdfFileParts.ts`) も自前で、書き出す PDF は pdf-lib を使いません。pdf-lib は、PDF を読む所 (PDF の画像を貼るとき (`src/pdfImage.ts`・`src/pdfStreamGuard.ts`) と、PDF/X・PDF/A の検証 (`src/pdfxVerify.ts`・`src/pdfaVerify.ts`)) だけに使い、読んだオブジェクトは `src/pdfImport.ts` が自前の型に変換します。
 
 ### 7. PDF の 3 つの作り方
 
@@ -128,13 +128,13 @@ PDF のオブジェクトの形と描画の命令 (`src/pdfObjects.ts`・`src/pd
 | `src/geometry.ts`, `src/lnode.ts` | 論理座標(inline/block) ↔ 物理座標の変換、レイアウト中間ツリー |
 | `src/inlineLayout.ts`, `src/inlineFlatten.ts`, `src/lineMetrics.ts` | 行分割 (禁則・ぶら下げ・追い出し)、行内配置、ルビ/縦中横の行ノード生成、inline の木 → 文字の並び (Atom)、行の高さ (CSS・XSL・互換の 3 モデル) |
 | `src/warichu.ts` | 割注 (JLREQ §3.4): 行を分ける前の送りの見積もり、行ごとの部分の 2 行への割り振りと括弧 |
-| `src/shapeOutside.ts` | 回り込みの形 (`shape-outside`・`shape-margin`・`shape-image-threshold`): 値の読み取りと、行の高さの帯ごとの形の範囲の表 (基本図形・参照の箱・画像の不透明度) |
+| `src/shapeOutside.ts` | 回り込みの形 (`shape-outside`・`shape-margin`・`shape-image-threshold`): 値の読み取りと、行の高さの帯ごとの形の範囲の表 (基本図形・参照のボックス・画像の不透明度) |
 | `src/layoutEngine.ts` | ブロック/ページネーション/表/絶対配置、論理→物理 (Area Tree) 変換 |
 | `src/footnotes.ts`, `src/tableBorders.ts`, `src/lineBreak.ts`, `src/bidi.ts`, `src/hyphenation.ts`, `src/counterStyle.ts` | 脚注、表の罫線の結合、改行の機会 (UAX #14)、双方向 (UAX #9)、ハイフネーション、CSS の counter-style |
 | `src/paint.ts` | Area Tree 走査 + トンボ幾何 (Canvas / PDF 共通) |
-| `src/glyphOutline.ts` | 字の領域の字形の輪郭を、ページの座標の図形にする。背景を字の形で切り抜く (`background-clip: text`) とき、字を描く命令で切り抜けない描画先 (Canvas・SVG・PNG と、字の描画モード 7 を使えない PDF) が使う。字の影 (`text-shadow`) と、下線を字の所で抜く (`text-decoration-skip-ink`) ときにも使う |
-| `src/inkSkip.ts` | 下線・上線を字の所で抜く (`text-decoration-skip-ink`) ための、字の輪郭が線の帯にかかる区間と、線を切り抜く図形 |
-| `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfFont.ts`, `src/pdfForm.ts`, `src/pdfObjects.ts`, `src/pdfDocument.ts`, `src/pdfOperators.ts`, `src/pdfWriter.ts`, `src/matrix.ts` | Canvas / PDF レンダラー、PDF へのフォントの埋め込み、PDF のフォームの欄、PDF のオブジェクトの形・文書とページ・描画の命令・書き手、行列と Seg |
+| `src/glyphOutline.ts` | 字の領域の字形のアウトラインを、ページの座標の図形にする。背景を字の形で切り抜く (`background-clip: text`) とき、字を描画する命令で切り抜けない描画先 (Canvas・SVG・PNG と、字の描画モード 7 を使えない PDF) が使う。字の影 (`text-shadow`) と、下線を字の所で抜く (`text-decoration-skip-ink`) ときにも使う |
+| `src/inkSkip.ts` | 下線・上線を字の所で抜く (`text-decoration-skip-ink`) ための、字のアウトラインが線の帯にかかる区間と、線を切り抜く図形 |
+| `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfFont.ts`, `src/pdfForm.ts`, `src/pdfObjects.ts`, `src/pdfDocument.ts`, `src/pdfOperators.ts`, `src/pdfWriter.ts`, `src/matrix.ts` | Canvas / PDF レンダラー、PDF へのフォントの埋め込み、PDF のフォームフィールド、PDF のオブジェクトの形・文書とページ・描画の命令・ライター、行列と Seg |
 | `src/sampleData.ts`, `src/main.ts`, `index.html` | 究極のサンプルとプレビュー UI |
 | `src/htmlImport.ts`, `src/htmlPaged.ts`, `src/htmlPrepare.ts`, `src/htmlFrame.ts` | HTML+CSS の読み込み (計算値 → 論理ツリー、ページの組版の CSS、CSS の集め方、画面での読み込み (既定は自前のカスケード、比較用にブラウザーの iframe)) |
 | `src/cssCascade.ts`, `src/cssSelector.ts`, `src/cssText.ts`, `src/cascadeReuse.ts` | ブラウザーを使わない CSS の解釈 (カスケード・計算値・セレクター)、CSS の字句の補助 (区切り・長さ・色)、再組版で前の文書の計算値を再利用するための DOM の対応とセレクターの依存 |
