@@ -32,7 +32,8 @@ const redPixels = async (r: Awaited<ReturnType<typeof typeset>>) => {
   let minX = Infinity;
   for (let i = 0; i < png.width * png.height; i++) {
     const [R, G, B] = [png.data[i * 4], png.data[i * 4 + 1], png.data[i * 4 + 2]];
-    if (R > 150 && G < 120 && B < 120) {
+    // 赤みのある画素 (ぼかした影は、白に混ざった淡い赤になる)
+    if (R - Math.max(G, B) > 30) {
       n++;
       minX = Math.min(minX, i % png.width);
     }

@@ -165,12 +165,22 @@ export interface TextStyle {
      * side: 縦書きの下線を引く側 (left・right。横書きでは効かない)
      */
     underlinePosition?: { under?: true; fromFont?: true; side?: 'left' | 'right' };
+    /**
+     * 下線・上線を、字の形と重なる所で切るか (CSS の text-decoration-skip-ink。CSS Text Decoration 4 §2.10.4)。線を指定した要素の値。
+     * auto は、CJK の表意文字・仮名・ハングルのほかの字の所で切る。無ければ切らない (XSL-FO の text-decoration。XSL 1.1 §7.17.4 に切る指定は無い)
+     */
+    skipInk?: 'none' | 'auto' | 'all';
   };
   /**
    * 字形を選ぶ書体の言語系 (OpenType の language system の札。CSS の font-language-override。CSS Fonts 4 §6.13)。継承する。
    * 空の文字列は normal (字の言語 language から決める)。書体の選び分け (言語ごとの既定の書体) には使わない
    */
   fontLanguageOverride?: string;
+  /**
+   * font-size-adjust (CSS Fonts 5 §3.4)。継承する。null は none (祖先の指定を打ち消す)。字を組む書体ごとに、指定の比の値 (value。from-font は最初に使える
+   * 書体の値) と書体の値の比で、描く字の大きさを変える。行の高さ・em の長さは、変える前の大きさのまま
+   */
+  fontSizeAdjust?: FontSizeAdjust | null;
   /** 字の影 (CSS の text-shadow。CSS Text Decoration 3 §4)。継承する。空の並びは影なし (祖先の影を打ち消す) */
   textShadow?: BoxShadow[];
   /** 和文と欧文・数字の間にアキを入れる (アンテナハウスの axf:text-autospace・CSS の text-autospace 相当)。既定 false */
@@ -702,6 +712,12 @@ export interface BorderImage {
 }
 
 /** 背景画像 (fo の background-image / background-repeat / background-position) */
+/** font-size-adjust の値 (CSS Fonts 5 §3.4): 比の種類と、その値 (from-font は最初に使える書体の値) */
+export interface FontSizeAdjust {
+  metric: 'ex-height' | 'cap-height' | 'ch-width' | 'ic-width' | 'ic-height';
+  value: number | 'from-font';
+}
+
 export interface BackgroundImage {
   src: string;
   /** 拡大・縮小するときの描き方 (CSS の image-rendering。背景の画像にも効く。CSS Images 3 §5.2) */
@@ -2863,6 +2879,11 @@ export interface LineArea extends BlockLikeArea {
 /** ブロック (段落・見出し・リストの項目・図の枠など)。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface BlockArea extends BlockLikeArea {
   type: 'block';
+  /**
+   * 下線・上線の箱: 字の形と重なる所で線を切る (CSS の text-decoration-skip-ink。CSS Text Decoration 4 §2.10.4)。描く所で、同じ行内の領域の字の
+   * 輪郭から切る所を決める。auto は和字 (漢字・仮名・ハングルなど) の所では切らない。無ければ切らない
+   */
+  skipInk?: 'auto' | 'all';
   /** ページをまたいだ場合の継続断片か */
   isContinuation: boolean;
   /** 後続ページに続くか */

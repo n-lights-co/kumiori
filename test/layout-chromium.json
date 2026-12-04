@@ -1268,6 +1268,136 @@
      [250, 120, 109.99, 15]
     ]
    }
+  },
+  {
+   "name": "text-justify: inter-word (語の間だけを広げる)",
+   "body": "<div style=\"width:300px;text-align:justify;text-justify:inter-word\"><span style=\"background:#104080\">Lorem</span> <span style=\"background:#114080\">ipsum</span> <span style=\"background:#124080\">dolor</span> <span style=\"background:#134080\">sit</span> <span style=\"background:#144080\">amet</span> <span style=\"background:#154080\">consectetur</span> <span style=\"background:#164080\">adipiscing</span> <span style=\"background:#174080\">elit</span> <span style=\"background:#184080\">sed</span> <span style=\"background:#194080\">do</span></div>",
+   "inline": true,
+   "boxes": {
+    "#104080": [
+     [0, 0.75, 34.02, 12.75]
+    ],
+    "#114080": [
+     [40.34, 0.75, 32.02, 12.75]
+    ],
+    "#124080": [
+     [78.67, 0.75, 26.68, 12.75]
+    ],
+    "#134080": [
+     [111.67, 0.75, 12, 12.75]
+    ],
+    "#144080": [
+     [129.98, 0.75, 26.68, 12.75]
+    ],
+    "#154080": [
+     [162.98, 0.75, 62.04, 12.75]
+    ],
+    "#164080": [
+     [0, 15.75, 53.37, 12.75]
+    ],
+    "#174080": [
+     [56.71, 15.75, 15.34, 12.75]
+    ],
+    "#184080": [
+     [75.39, 15.75, 19.35, 12.75]
+    ],
+    "#194080": [
+     [98.07, 15.75, 13.35, 12.75]
+    ]
+   }
+  },
+  {
+   "name": "text-justify: inter-character (字の間も広げる)",
+   "body": "<div style=\"width:300px;text-align:justify;text-justify:inter-character\"><span style=\"background:#304080\">Lorem</span> <span style=\"background:#314080\">ipsum</span> <span style=\"background:#324080\">dolor</span> <span style=\"background:#334080\">sit</span> <span style=\"background:#344080\">amet</span> <span style=\"background:#354080\">consectetur</span> <span style=\"background:#364080\">adipiscing</span> <span style=\"background:#374080\">elit</span> <span style=\"background:#384080\">sed</span> <span style=\"background:#394080\">do</span></div>",
+   "inline": true,
+   "boxes": {
+    "#304080": [
+     [0, 0.75, 36.02, 12.75]
+    ],
+    "#314080": [
+     [39.76, 0.75, 34.02, 12.75]
+    ],
+    "#324080": [
+     [77.52, 0.75, 28.7, 12.75]
+    ],
+    "#334080": [
+     [109.96, 0.75, 13.21, 12.75]
+    ],
+    "#344080": [
+     [126.9, 0.75, 28.29, 12.75]
+    ],
+    "#354080": [
+     [158.93, 0.75, 66.06, 12.75]
+    ],
+    "#364080": [
+     [0, 15.75, 53.37, 12.75]
+    ],
+    "#374080": [
+     [56.71, 15.75, 15.34, 12.75]
+    ],
+    "#384080": [
+     [75.39, 15.75, 19.35, 12.75]
+    ],
+    "#394080": [
+     [98.07, 15.75, 13.35, 12.75]
+    ]
+   }
+  },
+  {
+   "name": "text-justify: none (両端をそろえない)",
+   "body": "<div style=\"width:300px;text-align:justify;text-justify:none\"><span style=\"background:#504080\">Lorem</span> <span style=\"background:#514080\">ipsum</span> <span style=\"background:#524080\">dolor</span> <span style=\"background:#534080\">sit</span> <span style=\"background:#544080\">amet</span> <span style=\"background:#554080\">consectetur</span> <span style=\"background:#564080\">adipiscing</span> <span style=\"background:#574080\">elit</span> <span style=\"background:#584080\">sed</span> <span style=\"background:#594080\">do</span></div>",
+   "inline": true,
+   "boxes": {
+    "#504080": [
+     [0, 0.75, 34.02, 12.75]
+    ],
+    "#514080": [
+     [37.36, 0.75, 32.02, 12.75]
+    ],
+    "#524080": [
+     [72.71, 0.75, 26.68, 12.75]
+    ],
+    "#534080": [
+     [102.74, 0.75, 12, 12.75]
+    ],
+    "#544080": [
+     [118.08, 0.75, 26.68, 12.75]
+    ],
+    "#554080": [
+     [148.1, 0.75, 62.04, 12.75]
+    ],
+    "#564080": [
+     [0, 15.75, 53.37, 12.75]
+    ],
+    "#574080": [
+     [56.71, 15.75, 15.34, 12.75]
+    ],
+    "#584080": [
+     [75.39, 15.75, 19.35, 12.75]
+    ],
+    "#594080": [
+     [98.07, 15.75, 13.35, 12.75]
+    ]
+   }
+  },
+  {
+   "name": "font-size-adjust (x の高さの比で字の大きさを変える)",
+   "body": "<div style=\"width:400px\"><span style=\"background:#704080\">plain</span> <span style=\"font-size-adjust:0.7\"><span style=\"background:#784080\">adjusted</span> <span style=\"background:#794080\">text</span></span> <span style=\"font-size-adjust:ex-height 0.4\"><span style=\"background:#7c4080\">small</span></span></div>",
+   "inline": true,
+   "boxes": {
+    "#704080": [
+     [0, 2.25, 25.36, 12.75]
+    ],
+    "#784080": [
+     [28.7, -1.5, 60.08, 17.25]
+    ],
+    "#794080": [
+     [93.2, -1.5, 25.62, 17.25]
+    ],
+    "#7c4080": [
+     [122.16, 4.5, 21.2, 10.5]
+    ]
+   }
   }
  ]
 }

@@ -260,6 +260,54 @@ describe('直した悪い入力', () => {
   }, 300_000);
 });
 
+describe('字の影・下線の抜き・フォントの機能・名前空間の悪い入力 (0.9.0 の束 S1)', () => {
+  const words = '<p>' + 'word '.repeat(400) + '</p>';
+  // 直す前 (Form XObject を使わずに、ずらした字の輪郭を 24 回書いた) は、ぼかしの影の 400 語の段落の PDF が 3.7 秒・12.7MB
+  // (影の無い段落は 0.06 秒)。図形を 1 つの Form XObject に書いて置き直す直しで 0.2 秒ほど・0.54MB
+  it('ぼかしの影の段落も、ぼかしの無い影の段落の数倍で PDF にする (影の形を 1 度だけ書く)', async () => {
+    const [blur, flat] = await Promise.all([html(H(words, 'p { text-shadow: 1px 1px 3px red }')), html(H(words, 'p { text-shadow: 1px 1px red }'))]);
+    await expectRatio(4, () => blur.toPdf(), () => flat.toPdf(), { label: 'ぼかしの影の PDF' });
+  }, 300_000);
+  // 直す前は、ぼかしの幅 10 万 px の影の PNG で、広げた板 (数十億画素) を確保して記憶を使い切り、幅 200px の影も、行ごとにページの大きさの板を
+  // 細かい画素のままぼかして 3.4 秒 (影の無い段落は 0.2 秒)。板の大きさの上限と、粗い板でぼかす直しで、0.4 秒ほど
+  it('ぼかしの幅の大きな影・ずらしの大きな影も、ぼかしの無い影の数倍で PNG にする (記憶を使い切らない)', async () => {
+    const flat = await html(H(words, 'p { text-shadow: 1px 1px red }'));
+    for (const sh of ['100000px 100000px 100000px red, -5px -5px 99999px blue', '2px 2px 200px red']) {
+      const r = await html(H(words, `p { text-shadow: ${sh} }`));
+      await expectRatio(4, () => r.renderPageToPng(0, { dpi: 96 }), () => flat.renderPageToPng(0, { dpi: 96 }), { label: `影 ${sh} の PNG` });
+    }
+  }, 300_000);
+  // 直す前は、下線を抜く切り抜きの外の矩形を線の長さほど上下に広げていて、PNG の切り抜きの板が行ごとにページの大きさになった
+  // (3,000 語の下線の PNG が 1.9 秒、抜かないものは 0.2 秒)。字の輪郭も字ごとに作り直した (PDF は 0.45 秒と 0.06 秒)
+  it('下線を抜く (text-decoration-skip-ink: all) 長い文も、抜かない文の数倍で PNG・PDF にする', async () => {
+    const doc = (si: string) => html(H(`<p style="text-decoration:underline;text-decoration-skip-ink:${si}">` + 'gypq '.repeat(3000) + '</p>'));
+    const [all, none] = await Promise.all([doc('all'), doc('none')]);
+    await expectRatio(4, () => all.renderPageToPng(0, { dpi: 96 }), () => none.renderPageToPng(0, { dpi: 96 }), { label: '下線を抜く PNG' });
+    // PDF は、抜いた区間ごとに切り抜きの矩形を書くので、抜かない文の 4〜5 倍ほど
+    await expectRatio(6, () => all.toPdf(), () => none.toPdf(), { label: '下線を抜く PDF' });
+  }, 300_000);
+  it('@font-feature-values の多い規則・深い入れ子も、同じ数のふつうの規則の数倍で組む', async () => {
+    const n = 5000;
+    const ffv = '@font-feature-values Foo { ' + Array.from({ length: n }, (_, k) => `@styleset { s${k}: ${(k % 20) + 1} 2 3 }`).join(' ') + ' }';
+    const plain = Array.from({ length: n }, (_, k) => `.c${k} { color: red }`).join(' ');
+    await expectRatio(4, () => html(H('<p style="font-family:Foo;font-variant-alternates:styleset(s1,s2)">x</p>', ffv)), () => html(H('<p>x</p>', plain)), { label: '多い @font-feature-values' });
+    await expectRatio(4, () => html(H('<p>x</p>', '@font-feature-values A { '.repeat(3000) + '}'.repeat(3000))), () => html(H('<p>x</p>', plain)), { label: '深い @font-feature-values' });
+  }, 300_000);
+  it('極端な font-size-adjust も、指定の無い文書の数倍で組む', async () => {
+    for (const v of ['1000000', '0.000001']) await expectRatio(4, () => html(H(words, `p { font-size-adjust: ${v} }`)), () => html(H(words)), { label: `font-size-adjust: ${v}` });
+  }, 300_000);
+  // 直す前は、@namespace ごとに接頭辞の表を写していたので、宣言の数の 2 乗の手間 (2 万個で 21 秒)。1 つの表に足していく直しで 0.2 秒ほど
+  it('@namespace の多いシートも、同じ数のふつうの規則の数倍で組む', async () => {
+    const n = 20000;
+    await expectRatio(
+      4,
+      () => html(H('<p>x</p>', Array.from({ length: n }, (_, k) => `@namespace p${k} url(u${k});`).join(' ') + ' p|a { color: red }')),
+      () => html(H('<p>x</p>', Array.from({ length: n }, (_, k) => `.c${k} { color: red }`).join(' '))),
+      { label: '多い @namespace' },
+    );
+  }, 300_000);
+});
+
 /** 白紙の CCITT G4 の TIFF (行ごとに V0 の 1 ビット。side は 8 の倍数) */
 function blankG4(w: number, h: number): Uint8Array {
   const data = new Uint8Array(h / 8 + 3).fill(0xff);

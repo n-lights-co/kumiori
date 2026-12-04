@@ -574,6 +574,7 @@ h2 { <b>bookmark-level: 2;</b> }</code></pre>
 
 <h2 id="s-font-size"><span class="num">5.2</span>フォントサイズ : <code>font-size</code><span class="nw">&nbsp;<span class="badge ok">対応</span></span></h2>
 <p class="props" data-p="font-size"><span class="k">初期値</span> : <span class="v">medium</span> <span class="k">適用対象</span> : <span class="v">all elements and text</span> <span class="k">継承</span> : <span class="v">yes</span> <span class="src">(font-size — CSS Fonts 4)</span></p>
+<p>font-size-adjust <span class="spec">(CSS Fonts 5 §3.4)</span> を読みます。文字を組むフォントごとに、指定の比 (ex-height・cap-height・ch-width・ic-width・ic-height。省くと ex-height) の値と、そのフォントの値の比で、文字の大きさを変えて描画します (代わりのフォントに切り替わっても、小文字の高さなどがそろいます)。from-font は、要素の最初に使えるフォントの値を使います。行の高さと em の長さは、変える前の文字サイズのままです。</p>
 <p>長さ・パーセント・em、xx-small から xx-large の名前、larger・smaller に対応します。</p>
 <!--gen:vals-s-font-size--><p class="vals-h"><code>font-size</code> の値の意味 <span class="spec">(CSS Fonts 4 §2.5)</span></p><table class="list vals"><thead><tr><th style="width: 34mm">値</th><th>意味</th><th style="width: 34mm">Kumiori</th></tr></thead><tbody><tr><td><code>&lt;absolute-size&gt; (xx-small〜xxx-large・medium など)</code></td><td>処理系が持つフォントサイズの表の項目を指します。</td><td>対応</td></tr><tr><td><code>&lt;relative-size&gt; (larger・smaller)</code></td><td>親の要素のフォントサイズ (計算値) をもとに、大きく・小さくします。</td><td>対応</td></tr><tr><td><code>&lt;length-percentage [0,∞]&gt;</code></td><td>長さは文字サイズをそのまま決めます。パーセントは親の要素のフォントサイズに対する割合です。</td><td>対応</td></tr><tr><td><code>math</code></td><td>数式のための縮小の規則で、フォントサイズの計算値を決めます。</td><td>未対応</td></tr></tbody></table><!--/gen:vals-s-font-size-->
 <!--kumiori-sample id="font-size" mark="font-size: 7pt|font-size: 150%|font-size: x-large"-->
@@ -1069,6 +1070,7 @@ coffee&#9;10&#9;1200</pre>
 <h2 id="s-decoration"><span class="num">7.1</span>線 : <code>text-decoration-line</code><span class="nw">&nbsp;<span class="badge part">一部</span></span></h2>
 <p class="props" data-p="text-decoration-line"><span class="k">初期値</span> : <span class="v">none</span> <span class="k">適用対象</span> : <span class="v">all elements</span> <span class="k">継承</span> : <span class="v">no (but see prose)</span> <span class="src">(text-decoration-line — CSS Text Decoration 3)</span></p>
 <p>下線の位置 text-underline-position <span class="spec">(CSS Text Decoration 4 §2.7)</span> を読みます。auto は横書きで基線の少し下、縦書きで行の左です。under は字面の下端 (フォントのディセンダー) の下に、from-font はフォントの下線の位置 (post の表) に引きます。left・right は、縦書きの下線を行の左・右のどちらに引くかを決めます (横書きでは効きません)。下線を指定した要素の値が、その要素から出る下線に効きます (祖先から出た下線には効きません)。text-underline-offset のずらしは、この位置から測ります。</p>
+<p>下線・上線を字の形の所で切る text-decoration-skip-ink <span class="spec">(CSS Text Decoration 4 §2.10.4)</span> を読みます。all は、線が字の形と重なる所の前後を、線の太さだけ空けて切ります。none は切りません。auto (初期値) は、Chromium と同じく字の形の所で切り、CJK の表意文字・仮名・ハングルの所は切りません (仕様は、auto の切り方を処理系に任せています)。取り消し線は、どの値でも切りません。下線を指定した要素の値が、その要素から出る線に効きます。</p>
 <p>underline・overline・line-through の線を、線を指定した要素の text-decoration-color (既定はその要素の color) で引きます。子孫の文字の色が違っても、線の色は変えません。一括指定の text-decoration には、線・線の種類・色・太さを書けます (書いていないものは初期値に戻ります)。</p>
 <p>線の種類 (text-decoration-style)、太さ (text-decoration-thickness)、下線をずらす量 (text-underline-offset) は、線を指定した要素の値を、その要素から出る線に使います。子孫の要素で別の値を指定しても、祖先の線は変わりません。太さを指定すると、下線と上線は、文字に近い側の端を動かさずに、文字から離れる向きへ太くなります (取り消し線は中心を保ちます)。text-underline-offset の長さ・百分率は、欧文の基線から下線の文字に近い側の端までの距離です (縦書きでは、字面の中央から下線の側へ寄った欧文の基線が基準です)。点線・破線は、フォントや文字の大きさの変わり目 (行の中の文字の並びの区切り) ごとにパターンを始め直します。下線の位置 (text-underline-position) と、文字の形と重なる所で線を切る指定 (text-decoration-skip-ink) は解釈しません。</p>
 <p>行の中の、分けられないボックス (画像・inline-block・inline-table) そのものには線を引かず、その中身にも祖先の線は伝わりません (前後の文字には引きます)。inline-block に自分の線の指定があれば、その線だけを中身に引きます <span class="spec">(CSS Text Decoration 3 §2)</span>。</p>
@@ -1600,9 +1602,8 @@ coffee&#9;10&#9;1200</pre>
 <section class="chapter c16">
 <h1 class="chapter" id="ch-unsupported" data-no="16">対応していないプロパティ</h1>
 <p>第 1 章の確認の仕方で、指定しても組版に何も渡らなかったプロパティを、仕様ごとに並べます。印刷に関わらないプロパティ (画面の操作・音声など) は、最後の表にまとめます。対応しているプロパティの中で対応していない値は、各節の値の表に書いています。そのうち、仕様の要件が長く、表の 1 行では説明しきれないものを、2 つ目の表に取り出して説明しています。各項目には、どういうものか、どういう場面で使うかを書いています。説明は、取得した仕様書 (いずれも 2026-11-06 取得) の定義と、Kumiori のソースで確認したことに基づきます。</p>
-<!--gen:unsupported--><h3>対応していないプロパティ (10 項目)</h3>
+<!--gen:unsupported--><h3>対応していないプロパティ (8 項目)</h3>
 <table class="list expl"><thead><tr><th style="width: 36mm">名前</th><th>説明</th></tr></thead><tbody>
-<tr><td><code>font-size-adjust</code><br><span class="spec">CSS Fonts 4 §2.6</span></td><td>フォントの小文字の高さ (x-height) と文字サイズの比 (aspect value) をもとに、文字サイズを調整します。代わりのフォントに切り替わったときに、見た目の文字サイズや読みやすさがそろうようにしたいときに使います。</td></tr>
 <tr><td><code>marker-side</code><br><span class="spec">CSS Lists 3 §3.7</span></td><td>外側に置くマーカーボックスを、項目自身の文字の向きで置くか (match-self)、親 (リスト) の文字の向きで置くか (match-parent) を指定します。項目ごとに文字の向きが違うリストで、印を同じ側にそろえたいときに使います。</td></tr>
 <tr><td><code>text-overflow</code><br><span class="spec">CSS Overflow 3 §5.1</span></td><td>overflow が visible でないブロックで、行の中身が行の終わりからはみ出したときの描画の仕方を指定します (切る clip、省略記号 U+2026 を出す ellipsis)。折り返さない 1 行の文がはみ出すとき、末尾を「…」にしたいときに使います。</td></tr>
 <tr><td><code>overflow-block</code><br><span class="spec">CSS Overflow 3 §3.1</span></td><td>ブロックの向き (block 軸) のはみ出しの扱いを指定します。overflow-x・overflow-y・overflow-inline と、overflow の一括指定と組になる、論理のプロパティです。縦書きと横書きのどちらでも、行を重ねる向きのはみ出しを同じ指定で扱いたいときに使います。</td></tr>
@@ -1611,7 +1612,6 @@ coffee&#9;10&#9;1200</pre>
 <tr><td><code>shape-outside</code><br><span class="spec">CSS Shapes 1 §6.1</span></td><td>回り込み (float) のボックスの周りに文を流す形 (float area) を、基本の図形 (circle()・polygon() など)・ボックスの端 (margin-box など)・画像の透明でない所で指定します。丸い写真や斜めの縁に沿って、文を回り込ませたいときに使います。Kumiori の回り込みは、いつもボックスの形 (margin box) です。</td></tr>
 <tr><td><code>shape-image-threshold</code><br><span class="spec">CSS Shapes 1 §6.2</span></td><td>shape-outside に画像を指定したとき、形に含めるピクセルの透明度の境界 (0〜1) を指定します。画像の半透明の縁を、形に入れるかどうかを決めたいときに使います。</td></tr>
 <tr><td><code>shape-margin</code><br><span class="spec">CSS Shapes 1 §6.3</span></td><td>shape-outside の形を、外へ広げる幅を指定します。図形に沿って回り込む文と図形の間を空けたいときに使います。</td></tr>
-<tr><td><code>text-decoration-skip-ink</code><br><span class="spec">CSS Text Decoration 4 §2.10.5</span></td><td>下線・上線が文字の形と重なる所で、線を切るかどうかを指定します (auto・none・all)。Kumiori は線を切らずに引きます。</td></tr>
 </tbody></table>
 <h3>対応しているプロパティの中で対応していない値 (6 項目)</h3>
 <table class="list expl"><thead><tr><th style="width: 36mm">名前</th><th>説明</th></tr></thead><tbody>

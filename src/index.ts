@@ -120,6 +120,7 @@ export type {
   Outline,
   Edges,
   ObjectPosition,
+  ImageRendering,
   WritingMode,
   Rotation,
   AreaResources,
@@ -128,3 +129,4 @@ export type {
   Rect,
 } from './types';
 export type { AreaStructure, StructNode, ArtifactKind } from './structure';
+export type { ImageOrientation } from './exifOrientation';

@@ -120,3 +120,22 @@ describe('font-language-override (CSS Fonts 4 §6.13)', () => {
     expect(await ids('ja', 'p { font-language-override: "ZHSXX" }')).toEqual(ja);
   });
 });
+
+describe('言語の無い文の共通の字に、前後の字の用字を当てる (CSS-27 の残り。UAX #24・HarfBuzz と同じ)', () => {
+  it('欧文の後の … は欧文の用字 (latn) の字形、漢字の後の … は漢字の用字の字形で組む', async () => {
+    const fk = (await import('fontkit')).create(cjk) as unknown as { layout(t: string, f?: unknown, s?: string): { glyphs: Array<{ id: number }> } };
+    const latn = fk.layout('…', [], 'latn').glyphs[0].id;
+    const hani = fk.layout('…', [], 'hani').glyphs[0].id;
+    expect(latn).not.toBe(hani);
+    const gs = await html('<p>abc…</p><p>漢字…</p>', '', 'p { font-family: CJK }');
+    const dots = gs.filter((g) => g.text === '…').map((g) => g.glyphIds![0]);
+    expect(dots).toEqual([latn, hani]);
+  });
+  it('書体に字の言語の言語系が無いときも、用字は当てる', async () => {
+    const fk = (await import('fontkit')).create(cjk) as unknown as { layout(t: string, f?: unknown, s?: string): { glyphs: Array<{ id: number }> } };
+    const latn = fk.layout('…', [], 'latn').glyphs[0].id;
+    // 汎 CJK の書体に、ドイツ語の言語系 (DEU) は無い
+    const gs = await html('<p>abc…</p>', 'de', 'p { font-family: CJK }');
+    expect(gs.find((g) => g.text === '…')!.glyphIds![0]).toBe(latn);
+  });
+});

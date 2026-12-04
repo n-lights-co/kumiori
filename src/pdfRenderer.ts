@@ -1239,6 +1239,28 @@ class PdfPainter implements Painter {
     // 色の透明度 (#rrggbbaa など) も不透明度に掛ける
     this.page.pushOperators(pushGraphicsState(), ...this.alphaOps(opacity * alphaOf(color), 1), ...colorOps(color, true, this.spots), ...this.pathOps(path), PDFOperator.of(evenOdd ? Ops.FillEvenOdd : Ops.FillNonZero), popGraphicsState());
   }
+  /**
+   * 同じ図形を、ずらしと不透明度を変えて何度も塗る (Painter.fillPathRepeated。字の影のぼかしの近似): 図形を色ごと 1 つの Form XObject に書き
+   * (ISO 32000-1 §8.10)、置くたびに、不透明度の ExtGState (§11.6.4.4 の ca) とずらしの行列 (cm) を付けて Do で置く。
+   * 透明を平らにする出力 (PDF/X-1a・X-3) は、Form を作らずに fillPath で塗る (false)
+   */
+  fillPathRepeated(path: PathSeg[], color: string, places: ReadonlyArray<readonly [dx: number, dy: number, opacity: number]>): boolean {
+    if (this.fl || !path.length) return false;
+    this.syncTag();
+    this.flushText();
+    const body = [...colorOps(color, true, this.spots), ...this.pathOps(path), PDFOperator.of(Ops.FillNonZero)];
+    // Form の範囲 (BBox): 図形の外接矩形 (PDF の座標)。曲線の制御点を含めるので、図形を必ず囲む
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const at = (x: number, y: number) => ((x0 = Math.min(x0, x)), (x1 = Math.max(x1, x)), (y0 = Math.min(y0, this.H - y)), (y1 = Math.max(y1, this.H - y)));
+    for (const g of path) if (g.op !== 'Z') (at(g.x, g.y), g.op === 'C' && (at(g.x1, g.y1), at(g.x2, g.y2)));
+    if (!(x1 >= x0 && y1 >= y0)) return false;
+    const form = this.ctx.context.register(this.ctx.context.contentStream(body, { Type: 'XObject', Subtype: 'Form', BBox: [x0 - 1, y0 - 1, x1 + 1, y1 + 1], Resources: this.sharedResources() }));
+    const name = this.page.node.newXObject('KmS', form);
+    const ca = alphaOf(color);
+    for (const [dx, dy, op] of places)
+      this.page.pushOperators(pushGraphicsState(), ...this.alphaOps(op * ca, 1), PDFOperator.of(Ops.ConcatTransformationMatrix, [1, 0, 0, 1, dx, -dy].map((v) => PDFNumber.of(v))), PDFOperator.of(Ops.DrawObject, [name]), popGraphicsState());
+    return true;
+  }
   strokePath(path: PathSeg[], width: number, color: string, dash?: [number, number]) {
     this.syncTag();
     if (this.fl && this.flatPaint((css, k) => this.scaledItem(this.flatItem((p) => p.strokePath(path, width, css, dash)), k), color, 1, (css) => this.strokePath(path, width, css, dash))) return;

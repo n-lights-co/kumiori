@@ -1017,6 +1017,21 @@ class CanvasPainter implements Painter {
       else ctx.closePath();
     }
   }
+  /** 字の影のぼかし: Canvas の filter の blur (標準偏差は、画面の画素の長さ。いまの変換の倍率を掛ける) */
+  fillPathBlurred(path: PathSeg[], color: string, opacity: number, std: number): boolean {
+    const ctx = this.ctx;
+    if (!('filter' in ctx)) return false;
+    const t = ctx.getTransform();
+    const k = Math.sqrt(Math.abs(t.a * t.d - t.b * t.c));
+    this.tracePath(path);
+    ctx.save();
+    ctx.filter = `blur(${std * k}px)`;
+    ctx.globalAlpha = opacity;
+    ctx.fillStyle = toCss(color);
+    ctx.fill('nonzero');
+    ctx.restore();
+    return true;
+  }
   fillPath(path: PathSeg[], color: string, evenOdd?: boolean, opacity = 1) {
     this.tracePath(path);
     this.ctx.save();
