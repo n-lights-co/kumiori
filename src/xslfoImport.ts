@@ -104,7 +104,7 @@ import { KumioriInputError, KumioriLimitError } from './errors';
 import { diag, type Diagnostic, type DiagnosticSource } from './diagnostics';
 import { elementSource, tagNodeSource } from './sourceLocation';
 import { sameNode, sameSubtree } from './foImportReuse';
-import { shiftNodeSources, shiftSource } from './sourceRef';
+import { nodeSource, shiftNodeSources, shiftSource } from './sourceRef';
 import { countryToRegion } from './languageTag';
 
 /** 表の列の番号・数の上限の既定 (呼び出しの上限 limits.tableColumns で動く) */
@@ -2778,11 +2778,12 @@ class Importer {
 
   /**
    * 構造の木の節と状態を再生する (reuseSeq)。構造の節の番号は、前の page-sequence の節の数の差だけずらし、文書の順は、page-sequence の要素の
-   * 文書の順の差だけずらす。ずらしたときは、再利用した入力の節の番号 (tag) もずらす。次の読み込みのための記録 (今の番号) を返す
+   * 文書の順の差だけずらす。ずらしたときは、再利用した入力の木 (seq) を写して、写しの節の番号 (tag) をずらす (前の木は、前の文書の組版も持っているので、
+   * その場で書き換えない)。次の読み込みのための記録 (今の番号) と、写した木 (ずらさないときは前の木)、写しの対応 (前の物 → 写し) を返す
    */
-  /** 構造の節の番号をずらした物 (replayStruct) */
-  private tagShifted?: Set<object>;
-  private replayStruct(rec: SeqRecord, ps: XEl, elMap: Map<XNode, XNode>): SeqStruct {
+  /** 番号をずらして写した物 (前の物 → 写し。page-sequence の間で分け合う物 (ページマスターの領域の背景など) は 1 度だけ写す) */
+  private tagCopies?: Map<object, object>;
+  private replayStruct(rec: SeqRecord, ps: XEl, elMap: Map<XNode, XNode>): { struct: SeqStruct; seq: LPageSequence | undefined; copies?: Map<object, object> } {
     const sb = this.sb!;
     const st = rec.struct!;
     const n0 = sb.nodes.length;
@@ -2829,25 +2830,36 @@ class Importer {
     for (const [k, v] of cellHeaders) sb.cellHeaders.set(k, v);
     const regrouped = st.regrouped.map(id);
     for (const k of regrouped) sb.regrouped.add(k);
-    // 再利用した入力の節の番号 (tag)。柱・marker の中などの、仕上げ (finish) が付け直す番号もずらすが、仕上げが上書きする
-    if (!same && rec.seq) {
-      // page-sequence の間で分け合う物 (ページマスターの領域の背景など。番号は前からある飾りの節) は、1 度だけずらす
-      const seen = (this.tagShifted ??= new Set<object>());
-      const todo: unknown[] = [rec.seq];
-      while (todo.length) {
-        const v = todo.pop();
-        if (!v || typeof v !== 'object' || seen.has(v)) continue;
-        seen.add(v);
+    // 再利用した入力の節の番号 (tag)。柱・marker の中などの、仕上げ (finish) が付け直す番号もずらすが、仕上げが上書きする。
+    // 入力の木は前の文書の組版も持っているので、その場で書き換えずに、ふつうのオブジェクトと配列を写して、写しの番号をずらす
+    // (クラスの物 (画像の資源など) と型付きの配列は写さずに分け合う)。入力の場所 (nodeSource) は写しにも付ける
+    let seq = rec.seq;
+    const copies = !same && seq ? (this.tagCopies ??= new Map<object, object>()) : undefined;
+    if (copies && seq) {
+      const copy = (v: unknown): unknown => {
+        if (!v || typeof v !== 'object') return v;
+        const hit = copies.get(v);
+        if (hit) return hit;
         if (Array.isArray(v)) {
-          for (const x of v) todo.push(x);
-          continue;
+          const out: unknown[] = [];
+          copies.set(v, out);
+          for (const x of v) out.push(copy(x));
+          return out;
         }
-        const o = v as { tag?: unknown };
-        if (typeof o.tag === 'number') o.tag = id(o.tag);
-        for (const k in v) todo.push((v as Record<string, unknown>)[k]);
-      }
+        const proto = Object.getPrototypeOf(v);
+        if (proto !== Object.prototype && proto !== null) return v;
+        const out: Record<string, unknown> = Object.create(proto);
+        copies.set(v, out);
+        for (const k of Object.keys(v)) out[k] = copy((v as Record<string, unknown>)[k]);
+        if (typeof out.tag === 'number') out.tag = id(out.tag);
+        const src = nodeSource(v);
+        if (src) tagNodeSource(out, src);
+        return out;
+      };
+      seq = copy(seq) as LPageSequence;
     }
-    return { n0, fo0, nodes, order, kidsOut: st.kidsOut.map(([p, c]) => [id(p), id(c)]), of, liParts, artifacts0, outsideOf0, artifacts, outsideOf: st.outsideOf.map((k) => (k === undefined ? k : id(k))), cellById, cellHeaders, regrouped };
+    const struct: SeqStruct = { n0, fo0, nodes, order, kidsOut: st.kidsOut.map(([p, c]) => [id(p), id(c)]), of, liParts, artifacts0, outsideOf0, artifacts, outsideOf: st.outsideOf.map((k) => (k === undefined ? k : id(k))), cellById, cellHeaders, regrouped };
+    return { struct, seq, ...(copies ? { copies } : {}) };
   }
 
   /**
@@ -2901,10 +2913,20 @@ class Importer {
       if (prev.skipped.has(o)) this.skipped.add(n);
       if (prev.reported.has(o)) this.reported.add(n);
     }
-    const indexEls: SeqRecord['indexEls'] = rec.indexEls.map(([o, e, st]) => {
+    // 構造の木を再生する (番号がずれたら、入力の木を写して、写しの番号をずらす)。後ろの記録が指す入力の節は、写しに付け替える
+    if (rec.seq && dLine) shiftNodeSources(rec.seq, dLine);
+    const replay = rec.struct && this.sb ? this.replayStruct(rec, ps, map) : undefined;
+    const struct = replay?.struct;
+    const seq = replay ? replay.seq : rec.seq;
+    const copies = replay?.copies;
+    const cp = <T>(v: T): T => ((copies && v && typeof v === 'object' ? copies.get(v) : undefined) as T | undefined) ?? v;
+    const indexEls: SeqRecord['indexEls'] = rec.indexEls.map(([o, e0, st]) => {
+      const e = cp(e0);
       // 範囲の終わり (endId) は、後ろの page-sequence が付ける。前の回に後ろで付けたものを、読み終えたときの状態に戻す
-      if (st.endId === undefined) delete e.endId;
-      else e.endId = st.endId;
+      // (同じ値なら書かない。写さなかった項目は前の読み込みの木の物で、前の文書の組版も持っている)
+      if (st.endId === undefined) {
+        if (e.endId !== undefined) delete e.endId;
+      } else if (e.endId !== st.endId) e.endId = st.endId;
       const n = map.get(o)!;
       this.indexEls.set(n, e);
       return [n, e, st];
@@ -2914,24 +2936,28 @@ class Importer {
       this.indexEnds.set(n, id);
       return [n, id];
     });
-    for (const op of rec.rangeOps) {
+    const rangeOps: SeqRecord['rangeOps'] = copies ? rec.rangeOps.map((op) => (op[0] === 'open' ? ['open', op[1], cp(op[2])] : op)) : rec.rangeOps;
+    for (const op of rangeOps) {
       if (op[0] === 'open') this.indexRanges.set(op[1], op[2]);
       else {
         const b = this.indexRanges.get(op[1]);
-        if (b) b.endId = `${b.id}-kumiori-index-end`;
+        const end = b && `${b.id}-kumiori-index-end`;
+        if (b && b.endId !== end) b.endId = end;
       }
     }
     if (rec.indexListSeen) this.indexListSeen = true;
-    this.retrieves.push(...rec.retrieves);
-    const markers = rec.markers.map(({ el, mk }) => ({ el: map.get(el)!, mk }));
+    const retrieves = copies ? rec.retrieves.map((x) => ({ ...x, r: cp(x.r) })) : rec.retrieves;
+    this.retrieves.push(...retrieves);
+    const markers = rec.markers.map(({ el, mk }) => ({ el: map.get(el)!, mk: cp(mk) }));
     this.markerEls.push(...markers);
     [this.boundedNoted, this.chainOrientNoted, this.chainFootNoted, this.chainRotNoted] = rec.flags;
     this.fieldSeq = rec.fieldSeq;
-    if (rec.seq && dLine) shiftNodeSources(rec.seq, dLine);
-    const struct = rec.struct && this.sb ? this.replayStruct(rec, ps, map) : undefined;
     this.records[ord - 1] = {
       ...rec,
       el: ps,
+      seq,
+      rangeOps,
+      retrieves,
       unsupportedAt: rec.unsupportedAt.map(([k, src]) => [k, shiftSource(src, dLine)]),
       diagnostics: dLine ? rec.diagnostics.map((d) => (d.source ? { ...d, source: shiftSource(d.source, dLine) } : d)) : rec.diagnostics,
       indexEls,
@@ -2940,7 +2966,7 @@ class Importer {
       ...(struct ? { struct } : {}),
     };
     if (this.opts.reuse?.stats) this.opts.reuse.stats.reused++;
-    return { seq: rec.seq };
+    return { seq };
   }
   private pageSequence0(ps: XEl, masters: Map<string, MasterInfo>, seqMasters: Map<string, XEl>, root: XEl): LPageSequence | undefined {
     const ref = this.attr(ps, 'master-reference') ?? '';

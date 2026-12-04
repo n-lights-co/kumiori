@@ -774,4 +774,16 @@ SAMPLES.push(
     name: 'flex: 折り返す行で伸ばした項目は、中身による最小の大きさを下回らず、残りをほかの項目で分け直す (Flexbox 1 §9.7 の 4)',
     body: '<div style="width:212px"><div style="display:flex;flex-wrap:wrap"><div style="flex:1;background:#c00000"><div style="width:54px;padding:5px"></div></div><div style="background:#00c000;flex:2 1 40px;height:5px"></div></div></div>',
   },
+  {
+    name: '表: 表の高さ (縦書きは幅) は下限で、中身が多ければ伸びる。flex の項目の幅を書いた表の列は中身の比で広げる (CSS 2.1 §17.5.3・§17.5.2.2)',
+    body: '<table style="height:20px;background:#c00000;border-spacing:0"><tr><td style="padding:0"><div style="height:50px;width:5px"></div></td></tr></table><div style="writing-mode:vertical-rl"><table style="width:65px;border-spacing:0"><tr><td style="padding:0"><div style="background:#00c000;width:90px;height:27px"></div></td></tr></table></div><div style="display:flex"><table style="width:343px;border-spacing:0"><tr><td style="padding:0"></td><td style="padding:0"><div style="background:#0000c0;padding:8px"></div></td></tr></table></div>',
+  },
+  {
+    name: '書字方向: 横書きの中の、幅を書いた縦書きの縦並びの flex の justify-content (Flexbox 1 §9.5)',
+    body: '<div style="writing-mode:vertical-lr;width:76px;display:flex;flex-direction:column;justify-content:flex-end"><div style="background:#c00000;border:3px solid #888"></div></div>',
+  },
+  {
+    name: '書字方向: 横書きの中の縦書きの箱の中身が親の幅を超えても、箱を分けずに横へはみ出す (CSS Fragmentation 3 §2・CSS Writing Modes 3 §7.3)',
+    body: '<div style="width:100px"><div style="writing-mode:vertical-lr"><div style="width:80px;height:10px;background:#0000c0"></div><div style="background:#c00000;width:60px;height:10px"></div></div></div>',
+  },
 );

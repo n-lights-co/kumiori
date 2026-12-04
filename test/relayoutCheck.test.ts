@@ -14,6 +14,8 @@ import { ensureFonts, loadCachedFont } from './helpers';
 import { checkRelayout, editOnce, editSequence, seededRandom, textRanges, type RelayoutRow } from '../scripts/relayout-check-lib.mjs';
 import { SHAPES } from '../scripts/gen-stress-docs.mjs';
 import { SharedLineMemo } from '../src/layoutEngine';
+// @ts-expect-error JavaScript のモジュール
+import { expand } from '../scripts/conformance-lib.mjs';
 
 // 使い回した段落の数 (SharedLineMemo.get が覚えを返した回数)。使い回しが当たらなくなる後退 (鍵が毎回違うなど) では、結果はいつも同じなので、
 // 当たったことも確かめる
@@ -129,6 +131,27 @@ describe('使い回しの有無で、決めた所を直しながら組んだ結�
     // 2 つ目の文書の覚えから、ほかの段落を 1 つ目の文書の覚えから使うと、前は、そこでバーが切れていた
     const versions = [[], [3, 9], [3, 9, 5, 11], []].map((e, k) => ({ text: barsFo(e), label: `${k}` }));
     const r = await checkRelayout({ lib, setup: { loadFont: loadCachedFont }, options: { kind: 'fo', compat: 'antenna' }, versions });
+    expect(failures(r.versions)).toEqual([]);
+  }, 300_000);
+});
+
+describe('使い回しの有無で、前の page-sequence の構造の節の数を変えながら組んだ結果が同じ (XSL-FO の読み込みの再利用)', () => {
+  it('前の page-sequence にブロックを足して、後ろの page-sequence の読み込みを番号をずらして再利用する・さらに次の page-sequence にも足す', async () => {
+    // 前の page-sequence で構造の節の数が変わると、後ろの page-sequence は入力の節の番号 (tag) をずらして再利用する。
+    // 前は、前の読み込みの木の中でその場でずらしていて、その木を持つ前の組版を次の版が使い回すと、領域の木が違った
+    // 見本 (アンテナハウスのサンプル FO 集の表の罫線の見本) で見つけた並び: 前の page-sequence のブロックを消す → 足す。
+    // 対応仕様説明書 (XSL-FO 編) の、i 番目の page-sequence の最初の fo:block の前に、ブロックを足す
+    const spec = expand(fs.readFileSync(path.join(root, 'docs/conformance/fo/kumiori-xsl-fo.fo'), 'utf8'), 'fo') as string;
+    const addBlock = (t: string, i: number) => {
+      const at = [...t.matchAll(/<fo:page-sequence[\s>]/g)][i]!.index!;
+      const m = /<fo:block(\s[^>]*)?>/g;
+      m.lastIndex = at;
+      const hit = m.exec(t)!;
+      return t.slice(0, hit.index) + '<fo:block>足した</fo:block>' + t.slice(hit.index);
+    };
+    const one = addBlock(spec, 0);
+    const versions = [spec, one, addBlock(one, 1), spec].map((text, k) => ({ text, label: `${k}` }));
+    const r = await checkRelayout({ lib, setup: { loadFont: loadCachedFont }, options: { kind: 'fo' }, versions });
     expect(failures(r.versions)).toEqual([]);
   }, 300_000);
 });

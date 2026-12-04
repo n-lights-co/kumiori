@@ -62,6 +62,22 @@ describe('XSL-FO の読み込みの、page-sequence の単位の再利用', () =
     }
   }, 120_000);
 
+  it('構造の木の番号をずらして再利用しても、前の読み込みの木を書き換えない (写しの番号をずらす。前の木は、前の文書の組版が持っている)', () => {
+    const deepFreeze = (v: unknown, seen = new Set<object>()): void => {
+      if (!v || typeof v !== 'object' || seen.has(v) || ArrayBuffer.isView(v)) return;
+      seen.add(v);
+      Object.freeze(v);
+      for (const k of Object.keys(v)) deepFreeze((v as Record<string, unknown>)[k], seen);
+    };
+    const first = importXslFo(foSpec, parse, { ...base, tagged: true, reuse: {} });
+    deepFreeze(first.document);
+    const b = editSeq(foSpec, 0, '<fo:block>足した</fo:block>');
+    const stats: FoImportReuseStats = { reused: 0, read: 0 };
+    const again = importXslFo(b, parse, { ...base, tagged: true, reuse: { prev: first.reuseState, stats } });
+    expect(stats.reused).toBe(seqStarts(foSpec).length - 1);
+    expect(firstImportDifference(again, importXslFo(b, parse, { ...base, tagged: true }))).toBeUndefined();
+  }, 60_000);
+
   it('前の page-sequence で行の数が変わっても、後ろの page-sequence を再利用し、入力の場所 (行) を付け直す', () => {
     const n = seqStarts(foSpec).length;
     const s = check(foSpec, editSeq(foSpec, 1, '\n\n直\n'));

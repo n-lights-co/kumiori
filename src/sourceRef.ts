@@ -48,24 +48,35 @@ export function sourceRefEnd(node: unknown): number | undefined {
   return node && typeof node === 'object' ? ENDS.get(node) : undefined;
 }
 
-/** 入力の節の通し番号 (付いていなければ undefined) */
+/**
+ * 写した節 → 元の節 (copySourceRef)。写しの番号と入力の場所は、写したときの値でなく、元の節の今の値を引く。
+ * 写しを文書をまたいで持つキャッシュ (layoutEngine.ts の collapsedTables など。元の節で引く) があり、元の節は、組み直しで読み込みを再利用すると
+ * 次の文書でも使われて、番号 (indexDocument) と場所 (shiftNodeSources) が変わるので
+ */
+const ALIAS = new WeakMap<object, object>();
+
+/** 入力の節の通し番号 (付いていなければ undefined。写した節は、元の節の今の番号) */
 export function sourceRef(node: unknown): number | undefined {
-  return node && typeof node === 'object' ? REFS.get(node) : undefined;
+  if (!node || typeof node !== 'object') return undefined;
+  const r = REFS.get(node);
+  if (r !== undefined) return r;
+  for (let a = ALIAS.get(node), k = 0; a && k < 64; a = ALIAS.get(a), k++) {
+    const q = REFS.get(a);
+    if (q !== undefined) return q;
+  }
+  return undefined;
 }
 
-/** 写した節 (静的な内容の複製など) に、元の節の番号と入力の場所 (診断の source) を引き継ぐ */
+/** 写した節 (静的な内容の複製など) に、元の節の番号と入力の場所 (診断の source) を引き継ぐ (元の節を指す。元の節の今の値を引く) */
 export function copySourceRef(from: unknown, to: object) {
-  const r = sourceRef(from);
-  if (r !== undefined) REFS.set(to, r);
-  const s = nodeSource(from);
-  if (s) NODE_SOURCES.set(to, s);
+  if (from && typeof from === 'object' && from !== to) ALIAS.set(to, from);
 }
 
 /** 組版の節 → 入力の場所 (読み込みが、要素から作った節に結び付ける。sourceLocation.ts) */
 const NODE_SOURCES = new WeakMap<object, DiagnosticSource>();
 /** 組版の節に、入力の場所を結び付ける (もう結び付いていれば変えない: 内の要素の節は、その要素の場所のまま) */
 export function tagNodeSource(node: unknown, src: DiagnosticSource): void {
-  if (node && typeof node === 'object' && !NODE_SOURCES.has(node)) NODE_SOURCES.set(node, src);
+  if (node && typeof node === 'object' && nodeSource(node) === undefined) NODE_SOURCES.set(node, src);
 }
 /**
  * 部分木の節の入力の場所の行を dLine だけずらす (組み直しで再利用した部分木の前で、文書の行の数が変わったとき。xslfoImport.ts の
@@ -94,9 +105,16 @@ export function shiftNodeSources(root: unknown, dLine: number): void {
 export function shiftSource(s: DiagnosticSource, dLine: number): DiagnosticSource {
   return dLine && typeof s.line === 'number' ? { ...s, line: s.line + dLine } : s;
 }
-/** 組版の節の入力の場所 */
+/** 組版の節の入力の場所 (写した節は、元の節の今の場所) */
 export function nodeSource(node: unknown): DiagnosticSource | undefined {
-  return node && typeof node === 'object' ? NODE_SOURCES.get(node) : undefined;
+  if (!node || typeof node !== 'object') return undefined;
+  const s = NODE_SOURCES.get(node);
+  if (s) return s;
+  for (let a = ALIAS.get(node), k = 0; a && k < 64; a = ALIAS.get(a), k++) {
+    const t = NODE_SOURCES.get(a);
+    if (t) return t;
+  }
+  return undefined;
 }
 
 type GridTemplate = NonNullable<LTable['gridTemplate']>;
