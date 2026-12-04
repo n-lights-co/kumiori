@@ -117,7 +117,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `compat` | XSL-FO の既定値の流儀 | `--compat` |
 | `fonts` | 追加するフォント | `--font` |
 | `genericFonts` | 総称ファミリーに使うフォント。名前は `serif`・`sans-serif`・`monospace`・`serif-cjk`・`sans-serif-cjk` | `--generic-font` |
-| `systemFonts` | 読み込んだどのフォントにも字形の無い文字を、OS のフォントで組むコンポーネント。既定は使わない。Node では `kumiori/node` の `createSystemFonts()` を渡す ([Node のモジュール](#node-のモジュール-kumiorinode))。既定のフォント・記号と絵文字のフォントのどれにも無い文字だけを、その文字に限って OS のフォントで組み (ほかの文字のフォントは変わらない)、組むのに使ったフォントを、そのフォントで組んだ文字と一緒に `font/system-fallback` で通知する (組んだ後に、使ったフォントごとに 1 件)。明朝の文脈 (指定の書体が明朝・セリフ体) の文字は明朝の OS のフォント、ゴシックの文脈の文字はゴシックの OS のフォントを先に使い (書体の種類は OS/2 の PANOSE・sFamilyClass と名前で決める。種類の分からない指定の書体は明朝の側)、種類の合うフォントが無い文字は、種類の分からないフォント・ほかの種類のフォントで補う。読み込むのは、文書で要る種類のフォントだけ (明朝の文脈にしか無い文字に、ゴシックのフォントを読まない)。文書の `font-family` からは OS のフォントを名前で指定できない。組んだ結果が組む機械のフォントで変わり、組んだ PDF から機械に入っているフォントが分かるので、他人の書いた文書を組むときは渡さない。`createTypesetter` の設定 | `--system-fonts` |
+| `systemFonts` | 読み込んだどのフォントにも字形の無い文字を、OS のフォントで組むコンポーネント。既定は使わない。Node では `kumiori/node` の `createSystemFonts()` を渡す ([Node のモジュール](#node-のモジュール-kumiorinode))。既定のフォント・記号と絵文字のフォントのどれにも無い文字だけを、その文字に限って OS のフォントで組み (ほかの文字のフォントは変わらない)、組むのに使ったフォントを、そのフォントで組んだ文字と一緒に `font/system-fallback` で通知する (組んだ後に、使ったフォントごとに 1 件)。明朝の文脈 (指定の書体が明朝・セリフ体) の文字は明朝の OS のフォント、ゴシックの文脈の文字はゴシックの OS のフォントを先に使い (書体の種類は OS/2 の PANOSE・sFamilyClass と名前で決める。種類の分からない指定の書体は明朝の側)、種類の合うフォントが無い文字は、種類の分からないフォント・ほかの種類のフォントで補う。読み込むのは、文書で要る種類のフォントだけ (明朝の文脈にしか無い文字に、ゴシックのフォントを読まない)。文書の `font-family` からは OS のフォントを名前で指定できない。組んだ結果が組む機械のフォントで変わり、組んだ PDF から機械に入っているフォントが分かるので、他人の書いた文書を組むときは渡さない。`createTypesetter` の設定 (`SystemFontSource` を自分で作る受け口は実験的) | `--system-fonts` |
 | `loadFont` | 既定のフォントの読み方。省略すれば Google Fonts から取得する (`https:` の URL だけを試す) | |
 | `svgLanguages` | SVG の `systemLanguage` を照合する言語タグの配列 | `--svg-lang` |
 
@@ -150,8 +150,8 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `limits` | 入力の上限 (画像のピクセルの数・ファイルの大きさ・入れ子の深さなど) を変える ([入力の上限](#入力の上限-limits)) | `--limit` |
 | `signal` | 組版を止めるシグナル (`AbortSignal`)。読みかけの取得も止める ([組版を止める・進捗](#組版を止める進捗-signalonprogress)) | |
 | `onProgress` | 進捗のコールバック ([組版を止める・進捗](#組版を止める進捗-signalonprogress)) | |
-| `drawio` | draw.io の図のオプション ([draw.io の図](#drawio-の図)) | `--no-drawio`・`--drawio-stencils` など |
-| `plugins` | プラグインの配列 ([プラグイン](#プラグイン)) | `--plugin` |
+| `drawio` | (実験的) draw.io の図のオプション ([draw.io の図](#drawio-の図)) | `--no-drawio`・`--drawio-stencils` など |
+| `plugins` | (実験的) プラグインの配列 ([プラグイン](#プラグイン)) | `--plugin` |
 
 他人の書いた文書をサーバーで組むときは、`fetchImages`・`fetchStyles` を止めるか、許す URL だけにしてください ([ファイルと外部のリソース](#ファイルと外部のリソース))。
 表のコマンドの列のオプションの正しい名前と書き方は、[`docs/cli.md`](cli.md) の一覧で確認してください。
@@ -255,7 +255,7 @@ PDF には、ページ番号の書式 (XSL-FO の `format`・`initial-page-numbe
 | --- | --- |
 | `guides` | 仕上がり・塗り足しのガイド線 |
 | `idPrefix` | SVG の中の id の接頭辞。既定 `k` |
-| `pageHref` | 別のページへのリンクの書き先。ページの番号 (0 から) を受けて、そのページの SVG の URL を返す関数 (上。リンクのポリシーには通さずに書く)。無ければ、別のページへのリンクは書かない |
+| `pageHref` | (実験的) 別のページへのリンクの書き先。ページの番号 (0 から) を受けて、そのページの SVG の URL を返す関数 (上。リンクのポリシーには通さずに書く)。無ければ、別のページへのリンクは書かない |
 | `signal` | 止めるシグナル (組んだときのシグナルは引き継がない。[組版を止める・進捗](#組版を止める進捗-signalonprogress)) |
 
 id は、接頭辞に番号を続けたもので、クリッピング・グラデーション・画像などを指します。
@@ -294,7 +294,7 @@ if (used() > budget) typesetter.releaseCaches({ images: true });
 if (used() > budget) typesetter.releaseCaches();
 ```
 
-- どれも、おおよその見積もり (バイト) です。エリアツリー・フォントの表・再利用のキャッシュの分は、数 (領域・グリフ・行分けのキャッシュの大きさなど) に 1 つあたりの大きさを掛けたもので、処理系によって違います。1.0 までに、数え方と係数を変えることがあります。
+- どれも、おおよその見積もり (バイト) です。エリアツリー・フォントの表・再利用のキャッシュの分は、数 (領域・グリフ・行分けのキャッシュの大きさなど) に 1 つあたりの大きさを掛けたもので、処理系によって違います。数え方と係数は、互換の約束の外で、バージョンで変わることがあります (呼び方と結果の形は保ちます)。
   JS の物の大きさは処理系で違う (V8 のポインタの圧縮: Node は使わず、Chromium は使う) ので、係数は、Node (`process.versions.node` のある処理系) では Node 22 で、それ以外 (ブラウザー・Web Worker) では Chromium 158 の Web Worker で測った値を使います。Firefox・Safari は測っていませんが、Chromium の係数を使います。
 - `result.memoryUsage()` (`{ total, images, fonts, layout }`) は、その結果を `dispose()` すると減る分です。
   Typesetter と共有するもの (Typesetter のフォント・OS のフォント (`systemFonts`)・再利用のキャッシュ) と、呼ぶ側が渡した中身をそのまま持つもの (`files`・`resolveResource` のフォントのファイル・添付のファイル) は数えません。
@@ -458,7 +458,7 @@ return new Response(readable);
 PDF の設定 (`toPdf`・`toPdfStream`・`typesetToPdf`・`typesetToPdfStream` の `PdfOptions`) の `encrypt` に渡すと、PDF を AES-256 で暗号化します
 (ISO 32000-2 §7.6 の標準セキュリティハンドラーの R 6。PDF 1.7 の見出しで、カタログに Adobe の拡張の印 (ExtensionLevel 8) を書きます)。
 Node では `crypto`、ブラウザー・Worker では WebCrypto (キーを作るハッシュ) と、組み込みの AES の計算で暗号化します (どちらも結果は同じ)。ストリームで書き出す出力でも使えます。
-1.0 までに形を変えることがあります。
+暗号の方式 (いまは AES-256・R 6) は、互換の約束の外です (オプションの名前と権限の意味は保ちます)。
 
 ```ts
 const { pdf } = await typesetToPdf(html, { loadFont }, {
@@ -498,7 +498,7 @@ const { pdf } = await typesetToPdf(html, { loadFont }, {
 
 `createTypesetter` の `Typesetter` の `measureText(text, style)` と `breakLines(text, style, width)` で、文書を作らずに、文字列の長さ・行分け・行数を測れます
 (テンプレート・エディタで、名前や見出しが枠に収まるかを先に知るときなど)。フォントは Typesetter が読み込んだもの (既定のフォント・`fonts`・`systemFonts`) を使います。
-1.0 までに形を変えることがあります。
+(実験的) 1.0 の後も minor のバージョンで変わることがあります。
 
 ```ts
 const t = await createTypesetter({ loadFont });
@@ -817,6 +817,8 @@ Kumiori の投げるエラーは、種類の名前 `code` を持つ `KumioriErro
 
 ## draw.io の図
 
+(実験的) 1.0 の後も minor のバージョンで変わることがあります。
+
 `drawio` は、draw.io (diagrams.net) の図のファイル (`.drawio`・`.dio`) のオプションです (型は `DrawioOptions`)。
 
 既定で、draw.io の図を画像として読み、ページを SVG にして PDF に図形と文字のまま入れます (図を描画する処理は、図が出てきたときだけ読み込みます)。`false` なら、draw.io の図を画像として読みません。
@@ -832,6 +834,8 @@ Kumiori の投げるエラーは、種類の名前 `code` を持つ `KumioriErro
 書き方・ページの選び方・描画するものは [`docs/drawio.md`](drawio.md) にあります。
 
 ## プラグイン
+
+(実験的) 1.0 の後も minor のバージョンで変わることがあります。 プラグインの受け口の互換は、`PLUGIN_API_VERSION` でも示します。
 
 `plugins` は、プラグインの配列です。いまは画像の形式を追加するものだけです。
 
@@ -994,6 +998,8 @@ async function showPreview(bodyHtml: string, container: HTMLElement) {
 
 ## JS が組み上げたページを組む (snapshotDocument)
 
+(実験的) 1.0 の後も minor のバージョンで変わることがあります。
+
 Kumiori は JS を動かしません。JS で中身を作るページ (グラフ・コンポーネントで組み立てる画面など) は、ブラウザーの画面で、JS が組み上げた後の文書を `snapshotDocument(document, options)` でシリアライズして、`typeset` に渡します。
 `'<!doctype html>' + document.documentElement.outerHTML` だけでは落ちるもの (フォームのいまの値・相対の URL の基準など) を拾い、シリアライズする時を待ちます。この関数は 0.6.0 からです。
 
@@ -1148,51 +1154,71 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 
 ## API の安定性 (バージョンをまたいだ約束)
 
-公開の API (`kumiori`・`kumiori/node`・`kumiori/browser` から出すもの) を、バージョンをまたいで保つもの (安定) と、変わりうるものに分けます。
-0.x の間は、互換の無い変更も minor のバージョン (0.6.0 から 0.7.0 など) で出すことがあります。patch のバージョン (0.6.0 から 0.6.1 など) では、どちらも互換を崩しません。
+公開の API (`kumiori`・`kumiori/node`・`kumiori/browser` から出すものと、コマンド) を、安定のもの・実験的なもの・別の番号で互換を示すもの・約束の外のものに分けます。
+0.x の間は、互換の無い変更も minor のバージョン (0.8.0 から 0.9.0 など) で出すことがあります。patch のバージョン (0.8.0 から 0.8.1 など) では、どれも互換を崩しません。
 1.0.0 からは、安定のものを [セマンティック バージョニング](https://semver.org/lang/ja/) のとおりに扱います (互換を崩すのは major のバージョンだけ)。
+実験的なものは、1.0 の後も minor のバージョンで互換の無い形に変えることがあります (patch では変えません)。型の宣言に `@experimental`、この説明書に「(実験的)」、コマンドの `--help` に `[実験的]` の印を付けます。
 
 ### 安定のもの
 
-名前・引数・返す値の形・意味を保ちます。互換の無い変更は minor のバージョンで出し、変更履歴 (CHANGELOG) に「**互換が変わる**」と書きます。
-できるときは、1 つのバージョンの間、古い形も読み、非推奨の警告を出します。オプション・フィールド・診断の名前を追加するのは、互換の内です。
+名前・引数・返す値の形・意味・既定の値を保ちます。0.x の間に互換の無い変更をするときは minor のバージョンで出し、変更履歴 (CHANGELOG) に「**互換が変わる**」と書きます。
+できるときは、1 つのバージョンの間、古い形も読み、非推奨の警告を出します。
+
+- 互換が変わるとするもの: 名前を消す・変える、受ける値の型を狭める・返す値の型を広げる、意味を変える、既定の値を変える (`limits` の既定の値は除く)、診断とエラーの名前を消す・別の意味に使う
+- 互換の内とするもの: オプション・フィールド・関数・診断の名前を足す、受ける値を広げる、`TypesetProgress` の `phase` の値を足す、エラーの型をより細かい下の型にする (`instanceof` の親は保つ)
+- 「効き目は約束しない」と書いたものは、名前と「何をするか」を保ち、速さ・メモリ・中で何を再利用するかは約束しません (使わない設定にしても、組版の結果は同じです)
 
 | もの | 安定とする範囲 |
 | --- | --- |
-| `typeset`・`typesetHtml`・`typesetFo`・`typesetToPdf` | 入口の関数 |
-| `createTypesetter` | タイプセッターを作る関数と、タイプセッターの `typeset`・`typesetToPdf` |
-| `decodeDocumentText`・`isKumioriError` | バイト列を文字列にする関数・エラーを見分ける関数 |
-| `TypesetResult` | `areaTree`・`pageCount`・`warnings`・`diagnostics`・`layoutMs`・`truncated` (0.6.0 で追加した) と、`toPdf`・`renderPage`・`renderPageToSvg`・`renderPageToPng` の呼び方とオプション (変わりうるものに挙げた `RenderPageOptions.guides`・`RenderPageSvgOptions.pageHref` は除く。下) |
-| `TypesetPdfResult` | `typesetToPdf` の結果の `pdf`・`pageCount`・`warnings`・`diagnostics`・`layoutMs`・`truncated` |
-| `TypesetOptions` | `name`・`kind`・`files`・`fonts`・`genericFonts`・`loadFont`・`style`・`pageSize`・`compat`・`print`・`lang`・`fetchImages`・`fetchStyles`・`fetchTimeoutMs`・`resolveResource`・`links`・`tagged`・`pdfua`・`documentLang`、0.6.0 で追加した `signal`・`onProgress`・`maxPages`・`limits` (`limits` はフィールドの名前。既定の値は変わりうる) |
-| `PdfOptions` | `title`・`pdfx`・`pdfa`・`imageMaxDpi`、0.6.0 で追加した `date`・`signal`・`onProgress` |
-| `KumioriError` | エラーの型 (`KumioriInputError` など) と、`ERROR_CODES`・`DIAGNOSTIC_CODES` の名前 (名前を消す・意味を変えるのは、互換が変わる) |
-| `kumiori/node` | `createFontLoader`・`createFileResolver`・`createSystemFonts`・`defaultFontCacheDir`・`systemFontDirs`・`looksLikeFont` |
-| `walkAreaTree` | Area Tree をたどる・読み書きする関数 (`walkAreas`・`childrenOf`・`documentNodes`・`serializeAreaTree`・`parseAreaTree`) と、`parseAreaTree` の投げるエラー `AreaTreeFormatError` |
+| 入口の関数 | `typeset`・`typesetHtml`・`typesetFo`・`typesetToPdf`・`typesetToPdfStream`・`decodeDocumentText`・`isKumioriError` |
+| `createTypesetter` | タイプセッターの `typeset`・`typesetToPdf`・`typesetToPdfStream`・`memoryUsage`・`releaseCaches` |
+| `TypesetResult` | `areaTree`・`pageCount`・`warnings` (文の配列であること。文は約束の外)・`diagnostics`・`layoutMs`・`truncated`・`toPdf`・`toPdfStream`・`renderPage`・`renderPageToSvg`・`renderPageToPng`・`memoryUsage`・`dispose`・`disposed` と、描画のオプション (`scale`・`devicePixelRatio`・`dpi`・`guides`・`idPrefix`・`signal`。`guides` の線の色と太さは約束の外) |
+| `TypesetPdfResult`・`TypesetPdfStreamResult` | `pdf` (ストリームでは `bytes`)・`pageCount`・`warnings`・`diagnostics`・`layoutMs`・`truncated` |
+| `PdfOutput` | 書き出し先の形 (`WritableStream<Uint8Array>` か、塊を受ける関数。返した Promise を待つ)。塊の大きさと書く順は約束の外 |
+| `TypesetOptions` | `name`・`kind`・`files`・`unreferencedCss`・`fonts`・`genericFonts`・`systemFonts` (`createSystemFonts()` を渡す使い方)・`style`・`pageSize`・`compat`・`print`・`spotColors`・`loadFont`・`fetchTimeoutMs`・`lang`・`signal`・`onProgress`・`maxPages`・`diagnostics`・`fetchImages`・`resolveResource`・`svgLanguages`・`fetchStyles`・`deflate` (効き目は約束しない)・`links`・`limits` (名前。既定の値は変わりうる)・`tagged`・`pdfua`・`documentLang`。`style`・`compat` は値の名前を保ち、ほかの組版ソフトに合わせた組み方は約束の外 |
+| `TypesetterOptions` | `TypesetOptions` から受けるものと、`reuse` (効き目は約束しない)・`imageCache` (`maxBytes`)・`signal`・`onProgress` |
+| `PdfOptions` | `title`・`pdfx`・`pdfa`・`imageMaxDpi`・`date`・`signal`・`onProgress`・`encrypt` (`PdfEncryptOptions`・`PdfPermissions`。暗号の方式は約束の外)、`TypesetPdfOptions.lowMemory` (効き目は約束しない) |
+| メモリの見積もり | `MemoryUsage`・`TypesetterMemoryUsage`・`TypesetterCacheDetail`・`ReleaseCacheKinds` の形と、種類の名前。見積もりの数え方と係数は約束の外 |
+| エラーと診断 | エラーの型 (`KumioriError` とその下の型)・`ERROR_CODES`・`DIAGNOSTIC_CODES` の名前・診断の形 (`code`・`severity`・`message`・`args`・`source`・`count`) と `args` の名前 ([`docs/diagnostics.md`](diagnostics.md) の「約束」)。診断の重大度は minor のバージョンで変えることがあります (変えたら、変更履歴に名前を書きます) |
+| Area Tree | たどる・読み書きする関数 (`walkAreaTree`・`walkAreas`・`childrenOf`・`documentNodes`・`serializeAreaTree`・`parseAreaTree`)・`AreaTreeFormatError` と、木の主な形: `AreaTree.sheets` のシートとページの並び、領域の種類 (`type`)・位置と大きさ (`x`・`y`・`width`・`height`)・子の持ち方 (`childrenOf` でたどれる子)、`GlyphArea` の文字 (`text`)。ほかのフィールドは `AREA_TREE_SCHEMA_VERSION` で示します (下) |
+| `kumiori/node` | `createFontLoader`・`createFileResolver`・`createSystemFonts`・`defaultFontCacheDir`・`systemFontDirs`・`looksLikeFont`・`FontLoaderOptions`・`SystemFontOptions` |
 | `DEFAULT_FONTS` | 形 (`base`・`math`・`mono`・`symbol`・`emoji` と、`FontSpec` のフィールド)。どのフォントを使うかは変わりうる |
+| パッケージ | `exports` の 3 つの入口 (`kumiori`・`kumiori/node`・`kumiori/browser`)、ES モジュールであること、コマンドの名前 `kumiori` |
+| コマンド | 「(実験的)」の付かないオプション、終了ステータス、環境変数 (`KUMIORI_LANG`・`KUMIORI_FONT_CACHE`・`SOURCE_DATE_EPOCH`)、`--diagnostics json` の 1 行の JSON のキー、出力のファイルの名前の決め方 ([`docs/cli.md`](cli.md)) |
+| 動く Node | 下限を上げるのは、Node の保守が終わった版を外すときだけです。そのときは minor のバージョンでも出し、変更履歴に「**互換が変わる**」と書きます |
 
-### 変わりうるもの
+### 実験的なもの
 
-次のものは、互換の無い形でも minor のバージョンで変えることがあります。変えたときは、変更履歴に書きます。
+次のものは、1.0 の後も、minor のバージョンで互換の無い形に変えることがあります。変えたら、変更履歴に「**互換が変わる (実験的)**」と書きます。安定にしたときも、変更履歴に書いて印を外します。
+
+| 名前 | 中身 |
+| --- | --- |
+| `snapshotDocument`・`SnapshotOptions`・`DocumentSnapshot` | JS が組み上げたページのスナップショット ([JS が組み上げたページを組む](#js-が組み上げたページを組む-snapshotdocument)) |
+| `TypesetOptions.drawio`・`DrawioOptions`・`DrawioFile`・`DrawioFileData`・`DrawioStencilFetcher`・`DrawioStencilRegistry`・`createDrawioStencilRegistry`・`DRAWIO_MIME`・`isDrawio` | draw.io の図 ([draw.io の図](#drawio-の図)) |
+| `TypesetOptions.plugins`・`KumioriPlugin`・`ImageFormat`・`ImageFormatContext`・`ImageFormatResult`・`MeasureFont`・`PLUGIN_API_VERSION` | プラグイン ([プラグイン](#プラグイン))。受け口の互換は `PLUGIN_API_VERSION` でも示します (下) |
+| `Typesetter.measureText`・`Typesetter.breakLines`・`TextStyle`・`MeasuredText`・`MeasuredLine` | 文書を作らずに文字列を測る ([文書を作らずに文字列を測る](#文書を作らずに文字列を測る-measuretextbreaklines)) |
+| `SystemFontSource`・`SystemFontRequest`・`SystemFontMatch`・`SystemFontKind` | OS のフォントを探す受け口を自分で作るとき (`createSystemFonts()` を渡す使い方は安定) |
+| `RenderPageSvgOptions.pageHref` | ページの SVG の、別のページへのリンクの書き先 (リンクの書き方も) |
+| `AreaTree.structure`・`AreaStructure`・`StructNode`・`ArtifactKind` | タグ付き PDF の構造の木 |
+
+コマンドでは、`--no-drawio`・`--drawio-stencils`・`--drawio-stencils-url`・`--fetch-drawio-stencils`・`--plugin`・`--plugin-option` が実験的です。
+
+### 約束の外のもの
+
+次のものは、どのバージョンでも変えることがあります。変えたときは、変更履歴に書きます。
 
 - 組版の結果そのもの (文字・線・画像の位置や形)。直すたびに変わります。変わるバージョンでは、変更履歴に「**組版の結果が変わる**」と書きます
-- Area Tree のフィールドの細部 (`AreaTree` の下の型)。フィールドの意味や子の持ち方を変えたら、`AREA_TREE_SCHEMA_VERSION` を上げます (下)
-- 警告 (`warnings`) と診断の文の言い回し。プログラムで見分けるときは、診断の名前 (`code`) を使ってください
-- 書き出した PDF・SVG・PNG の中の作り (PDF のオブジェクトの並び・SVG の要素の組み方など)
-- 新しいオプションと、実験的なオプション:
-  `systemFonts`・`spotColors`・`svgLanguages`・`deflate`・`unreferencedCss`・`diagnostics`・`plugins`・`drawio` (と `createDrawioStencilRegistry`・`DRAWIO_MIME`・`isDrawio`)・`reuse`・`TypesetPdfOptions.lowMemory`・`RenderPageOptions.guides`、
-  0.6.0 で追加した `RenderPageSvgOptions.pageHref` と、ページの SVG のリンクの書き方、0.6.0 で追加した `snapshotDocument`、
-  0.7.0 で追加した PDF のストリームでの書き出し (`typesetToPdfStream`・タイプセッターの `typesetToPdfStream`・`TypesetResult.toPdfStream`・`PdfOutput`・`TypesetPdfStreamResult`。書き出し先の扱い・塊の大きさ・書く順を含む)、
-  0.8.0 で追加した PDF の暗号化 (`PdfOptions.encrypt`・`PdfEncryptOptions`・`PdfPermissions`) と、文字列を測る API (Typesetter の `measureText`・`breakLines`・`TextStyle`・`MeasuredText`・`MeasuredLine`)、
-  0.8.0 で追加したメモリの見積もりと手放す API (`TypesetResult.memoryUsage`・`TypesetResult.dispose`・`Typesetter.memoryUsage`・`Typesetter.releaseCaches`・`MemoryUsage`・`TypesetterMemoryUsage`。見積もりの数え方と係数を含む)
+- 書き出した PDF・SVG・PNG の中の作り (PDF のオブジェクトの並び・SVG の要素の組み方・圧縮など)。同じバージョン・同じ入力での再現 (`PdfOptions.date`・`SOURCE_DATE_EPOCH`) は保ちます
+- 警告 (`warnings`) と診断の文・エラーの `message`・コマンドの変換の報告と `--help`・`--list-limits` の文の言い回し。プログラムで見分けるときは、診断とエラーの名前 (`code`) を使ってください
+- 上限 (`limits`) の既定の値、メモリの見積もりの数え方と係数、`kumiori/browser` の中の別ファイル (`chunks/`) の名前と分け方・大きさ
 - `src/index.ts`・`src/node.ts` から出していないもの (公開の API ではありません)
 
 ### 2 つのバージョンの番号
 
 パッケージのバージョンとは別に、互換を示す番号が 2 つあります。どちらも、上げたら変更履歴に書きます。
 
-- `PLUGIN_API_VERSION`: プラグインの受け口 (`KumioriPlugin`・`ImageFormat` など) のバージョンです。受け口を互換の無い形に変えたら上げ、`apiVersion` の違うプラグインは、読めないものとして拒否します ([プラグイン](#プラグイン))。受け口は、この番号で互換を約束するので、上の 2 つの分けには入れません
-- `AREA_TREE_SCHEMA_VERSION`: Area Tree の形 (`serializeAreaTree` の書く `schemaVersion`) のバージョンです。フィールドの意味や子の持ち方を変えたら上げます。`parseAreaTree` は、いまのバージョンと、それより前のどのバージョン (バージョン 1 から) の木も読み、知らないバージョンの木はエラーにします ([`docs/area-tree.md`](area-tree.md))
+- `PLUGIN_API_VERSION`: プラグインの受け口 (`KumioriPlugin`・`ImageFormat` など) のバージョンです。受け口を互換の無い形に変えたら上げ、`apiVersion` の違うプラグインは、読めないものとして拒否します ([プラグイン](#プラグイン))。プラグインは実験的ですが、受け口を変えたときに、合わないプラグインが黙って動くことはありません
+- `AREA_TREE_SCHEMA_VERSION`: Area Tree の形 (`serializeAreaTree` の書く `schemaVersion`) のバージョンです。上の主な形のほかのフィールドの意味や持ち方を変えたら上げます。`parseAreaTree` は、いまのバージョンと、それより前のどのバージョン (バージョン 1 から) の木も読み、知らないバージョンの木はエラーにします ([`docs/area-tree.md`](area-tree.md))
 
 ## API リファレンス
 

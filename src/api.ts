@@ -247,6 +247,9 @@ export interface TypesetOptions {
    * プラグイン (いまは画像の形式を追加するものだけ。KumioriPlugin)。画像のファイルが、プラグインの形式の判定 (sniff) に当たれば、
    * その形式が読み込んで SVG にする (PDF には図形のまま入る)。拡張子 (extensions) の名前のファイルも、文書に名前が出てくれば画像として読む。
    * プラグインはプログラムそのもので、Kumiori と同じ権限で動く。自分で選んだ、信頼できるものだけを渡すこと
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
    */
   plugins?: KumioriPlugin[];
   /**
@@ -256,6 +259,9 @@ export interface TypesetOptions {
    * fetchStencils: 図に要る図形ライブラリ・画像が stencils に無いとき、draw.io の配布物から取得するか (既定 false。true なら draw.io v24.7.5 の公開のリポジトリから。取得した中身は、そのバージョンの SHA-256 の一覧と比較する)。
    * Kumiori は図形ライブラリを持たない (docs/drawio.md の「図形ライブラリの利用の条件」)。false なら、draw.io の図を画像として読まない。
    * 同じオブジェクトを渡せば、取得した図形ライブラリを、組むたびに取得し直さずに再利用する
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
    */
   drawio?: DrawioOptions | false;
   /**
@@ -320,7 +326,7 @@ export interface TypesetResult {
    * この結果を手放す (dispose) と減るメモリの、おおよその見積もり (バイト)。いくつかの結果を持っておくとき (プレビューで前に組んだ結果を
    * 再利用するときなど) に、どれを手放すかを決める目安。Typesetter (createTypesetter) と共有するもの (Typesetter のフォント・OS のフォント・
    * 再利用のキャッシュ) は数えない (Typesetter.memoryUsage が数える)。呼ぶ側が渡した中身をそのまま持つもの (フォントのファイル・添付のファイル) も数えない。
-   * エリアツリーとフォントの表の分は、数からの見積もりで、処理系によって違う (1.0 までに数え方を変えることがある)。
+   * エリアツリーとフォントの表の分は、数からの見積もりで、処理系によって違う (数え方と係数は、互換の約束の外で、バージョンで変わることがある)。
    * 実際に手放した後 (dispose の返す Promise が解決した後) は、どれも 0。dispose を呼んでも、走っている toPdf などが終わるまで手放すのを遅らせている間は、
    * 今の見積もりを返す (その間もメモリを使っているため)。何度呼んでもよい: 結果ごとの初めの 1 回はエリアツリーを数えてキャッシュし (200 ページの文書で数十 ms)、2 回目からは画像とフォントだけを数え直す (1 ms 未満)
    */
@@ -343,7 +349,7 @@ export interface TypesetResult {
 
 /**
  * 組んだ結果のメモリの見積もり (TypesetResult.memoryUsage)。どれもバイトで、その結果を手放すと減る分の、おおよその値
- * (1.0 までに数え方を変えることがある)
+ * (数え方と係数は、互換の約束の外で、バージョンで変わることがある)
  */
 export interface MemoryUsage {
   /** 合計 (images・fonts・layout の和) */
@@ -366,7 +372,7 @@ export interface MemoryUsage {
 }
 
 /**
- * Typesetter が持つメモリの見積もり (Typesetter.memoryUsage)。どれもバイトで、おおよその値 (1.0 までに数え方を変えることがある)。
+ * Typesetter が持つメモリの見積もり (Typesetter.memoryUsage)。どれもバイトで、おおよその値 (数え方と係数は、互換の約束の外で、バージョンで変わることがある)。
  * 使う側は、この total と、持っている結果の TypesetResult.memoryUsage の total の和で、メモリの上限を決められる
  */
 export interface TypesetterMemoryUsage {
@@ -427,6 +433,9 @@ export interface RenderPageSvgOptions {
    * 文書の中の、別のページへのリンクの書き先。ページの番号 (0 から) を受け、そのページを書き出した SVG の URL (この SVG からの相対参照など) を返す。
    * リンクは、返した URL にリンク先の id を付けたもの (`a-3.svg#id`) になる。渡さなければ (undefined を返せば)、別のページへのリンクは書かない
    * (同じページの中のリンクは、渡さなくても `#id` に書く)。返した URL は、リンクのポリシー (links) に通さずに書く
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
    */
   pageHref?: (pageIndex: number) => string | undefined;
 }
@@ -825,7 +834,7 @@ export interface PdfOptions {
    * PDF/X・PDF/A とは一緒に使えない (どちらも暗号化を許さない。KumioriPdfError の pdf/encrypt-incompatible)。
    * PDF/UA (TypesetOptions.pdfua) では、支援技術のための抽出の権限 (permissions.accessibility) を外せない (外そうとしたら、警告 pdfua/encrypt-accessibility-kept を出して残す)。
    * 暗号化した PDF は、初期ベクトルなどが乱数なので、同じ入力・同じ日時からも毎回違うバイト列になる (文書の ID も乱数)。ストリームで書き出す出力 (toPdfStream・typesetToPdfStream) でも使える。
-   * 権限に従うかどうかは PDF を読むソフトによる (守らないソフトもある)。1.0 までに形を変えることがある
+   * 権限に従うかどうかは PDF を読むソフトによる (守らないソフトもある)。暗号の方式 (いまは AES-256) は、互換の約束の外
    */
   encrypt?: PdfEncryptOptions;
 }
@@ -983,18 +992,24 @@ export interface Typesetter {
    * style は CSS のプロパティの一部 (TextStyle)。white-space の改行を残す指定 (pre など) なら、改行で行を分ける。
    * 中では、文字列を 1 つのブロックの文書にして、この Typesetter のフォント・組版の処理で組むので、文書の中で同じ文字列・同じスタイルを組んだ行と同じ長さになる
    * (1 回あたり、小さな文書を組むのと同じコストがかかる)。測っても、文書をまたぐ再利用 (reuse) のキャッシュのうち、前の文書のページと行分けは変えない
-   * (初めて使うフォントで測ると、そのフォントの下ごしらえ (cacheDetail.fontPrep) はキャッシュに入る)。1.0 までに形を変えることがある
+   * (初めて使うフォントで測ると、そのフォントの下ごしらえ (cacheDetail.fontPrep) はキャッシュに入る)
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
    */
   measureText(text: string, style?: TextStyle): Promise<MeasuredText>;
   /**
    * 文字列を、行の長さ width (pt) で行に分けたときの、行と行数・全体の高さを測る (measureText と同じ組み方。文書の中で、同じ文字列・同じスタイルを、
-   * 内容の幅が width のブロックに組んだときと同じ行分けになる)。1.0 までに形を変えることがある
+   * 内容の幅が width のブロックに組んだときと同じ行分けになる)
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
    */
   breakLines(text: string, style: TextStyle | undefined, width: number): Promise<MeasuredText>;
   /**
    * この Typesetter が持つメモリの、おおよその見積もり (バイト)。読み込んだフォントと、描画のための画像のキャッシュ・再利用のキャッシュ (reuse) の分。組んだ結果の分は入れない
    * (TypesetResult.memoryUsage)。この total と、持っている結果の total の和で、メモリの上限を決められる。
-   * 行分けとページのキャッシュの分は、数からの見積もりで、処理系によって違う (1.0 までに数え方を変えることがある)
+   * 行分けとページのキャッシュの分は、数からの見積もりで、処理系によって違う (数え方と係数は、互換の約束の外で、バージョンで変わることがある)
    */
   memoryUsage(): TypesetterMemoryUsage;
   /**

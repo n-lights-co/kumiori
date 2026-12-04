@@ -753,7 +753,7 @@ const patternFillRect: ShapePainter = (c, w, h, e) => {
       if (i <= h) {
         c.moveTo(w, i);
         if (i <= w) c.lineTo(w - i, 0);
-        else c.lineTo(w - w, i - w);
+        else c.lineTo(0, i - w);
       } else {
         c.moveTo(w - i + h, h);
         if (i <= w) c.lineTo(w - i, 0);

@@ -72,7 +72,7 @@ Paint-only `transform` and `opacity` are attached to areas; layout does not see 
 
 The paint order of the Area Tree is decided in one place, `src/paint.ts`. Differences between outputs stay inside the implementations of the `Painter` interface (Canvas, SVG, PNG, PDF).
 `renderPage` (Canvas) is asynchronous: before drawing, it decodes the page's images into `ImageCache`, then draws the page in one go (figure 9). PNG is rasterized by Kumiori itself without Canvas, so it also works in Node. SVG images inside documents are turned into shapes by `src/svg.ts` for every output.
-Modules used only for PDF also include PNG and JPEG embedding (`src/imageEmbed.ts`; pdf-lib's image embedding is not used) and encryption (`src/pdfEncrypt.ts`, `PdfOptions.encrypt`).
+Modules used only for PDF also include font embedding (`src/pdfFont.ts`; it writes Type 0 fonts, font subsets and ToUnicode directly; pdf-lib's font embedding is not used), PNG and JPEG embedding (`src/imageEmbed.ts`; pdf-lib's image embedding is not used) and encryption (`src/pdfEncrypt.ts`, `PdfOptions.encrypt`).
 
 ### 7. Three ways to make a PDF
 
@@ -129,7 +129,7 @@ How to use the comparison tools is in [`docs/en/development.md`](development.md)
 | `src/layoutEngine.ts` | Blocks, pagination, tables, absolute positioning; logical → physical (Area Tree) conversion |
 | `src/footnotes.ts`, `src/tableBorders.ts`, `src/lineBreak.ts`, `src/bidi.ts`, `src/hyphenation.ts`, `src/counterStyle.ts` | Footnotes, collapsing of table borders, line break opportunities (UAX #14), bidirectional text (UAX #9), hyphenation, CSS counter-style |
 | `src/paint.ts` | Area Tree traversal + trim mark geometry (shared by Canvas and PDF) |
-| `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfLibPatches.ts`, `src/matrix.ts` | Canvas / PDF renderers, replacements of pdf-lib internals (gathered in one place), matrices and Seg |
+| `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfFont.ts`, `src/pdfLibPatches.ts`, `src/matrix.ts` | Canvas / PDF renderers, font embedding in PDF, replacements of pdf-lib internals (gathered in one place), matrices and Seg |
 | `src/sampleData.ts`, `src/main.ts`, `index.html` | The ultimate sample and the preview UI |
 | `src/htmlImport.ts`, `src/htmlPaged.ts`, `src/htmlPrepare.ts`, `src/htmlFrame.ts` | HTML+CSS import (computed values → logical tree, CSS for paged typesetting, collecting the CSS, import in the web app (the own cascade by default, a browser iframe for comparison)) |
 | `src/cssCascade.ts`, `src/cssSelector.ts`, `src/cssText.ts` | CSS interpretation without a browser (cascade, computed values, selectors), CSS lexical helpers (separators, lengths, colors) |

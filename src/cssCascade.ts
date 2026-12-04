@@ -2818,7 +2818,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
       }
       const raw = valueOf(p);
       const lv = raw.toLowerCase();
-      let val = raw;
+      let val: string;
       switch (kind) {
         case 'color': {
           const c = parseColorWith(raw, colorVal);

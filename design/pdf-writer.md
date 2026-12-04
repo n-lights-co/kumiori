@@ -767,3 +767,51 @@ OS のフォント (`systemFonts`) を使わない文書で、組みながら描
 - 置く大きさで中身が変わる画像・PDF の画像のある文書 (13.3 の `ok` が false の文書)。PDF の画像は、ページを写す所 (`pdfImageEmbed.ts`) を、用意と埋め込みに分ければ入れられる。
 - ビットマップの色つきの字形のある字のページから後ろ (組み終えるまで、使う字形が分からない)。
 - 前向きの参照のある文書の、参照のあるページから後ろ (12.6 のまま)。
+
+## 14. フォントの埋め込みを自前にした (2026-11-26。0.9.0 の束 B。BACKLOG の P-04・台帳の PKG-72。決め D-099・D-115)
+
+1.2 の (d) と、1.3 の差し替え 1・2・4 を、新しいモジュール `src/pdfFont.ts` にした。pdf-lib の `embedFont`・`PDFFont`・`CustomFontEmbedder`・
+`CustomFontSubsetEmbedder`・`StandardFontEmbedder` (draw.io の字の幅の見積もり) を、本文の字には使わない。fontkit は @pdf-lib/fontkit 1.1.1 のまま (上流の fontkit 3 は次の束 C)。
+
+- **`PdfFont`** (ドキュメントごとに作る): 作ったときに Type 0 のフォントの番号を 1 つ取り (`nextRef`。前の `embedFont` と同じ時)、fontkit でフォントを読む (前と同じく、
+  組版のフォントとは別に、このフォントのためだけに読む)。字を符号にする `encodeText(text, features)`・`encodeGlyphs(ids, text)` (前の `memoEncode` の 2 つ。結果を覚える)、
+  `glyphText`・`widthOfTextAtSize`・`heightAtSize`・`sizeAtHeight`、送りの表 `widthOfHex` (前の `pdfLibPatches.ts` のもの) を持つ。描画の側 (`pdfRenderer.ts`) は、
+  前の `PDFFont`・`FeatureFont` と、pdf-lib の中の `embedder.font` を読む所 (3 か所) の代わりに、これを持つ。
+- **埋め込む時**: 書き出しの前の `flushPdf(pdf)` (`embedPdfFonts` → `pdf.flush`)。前の pdf-lib の `flush` が `pdf.fonts` の順に埋め込んでいた所と同じ時・同じ順
+  (フォームの欄の標準のフォント (Helvetica・ZapfDingbats) は、作るときに番号を取り、`flush` では番号を取らないので、前に埋めても番号は変わらない)。
+  `pdfWriter.ts` の前の手順の 2 つの `flush` と、`pdfRenderer.ts` の縦書き・PDF/A の前の `flush` を、どれも `flushPdf` にした。
+  埋め込んだ後に新しい字を符号にしたら、次の `flushPdf` で辞書を作り直す (pdf-lib の `modified` と同じ。前の `flush` で書いた辞書は、番号を残して書かれる)。
+- **書くもの・番号の順・鍵の並び**: pdf-lib 1.17.1 の `CustomFontEmbedder` と同じ。フォントのファイル (`FontFile2`、CFF は `FontFile3` の `CIDFontType0C`) →
+  フォントの記述子 → CIDFont (`CIDToGIDMap Identity`・`CIDSystemInfo (Adobe Identity 0)`・`W`) → ToUnicode の CMap の順に番号を取り、最後に Type 0 の辞書を
+  作ったときの番号に入れる。部分フォントにしないフォントの名前は、前と同じく pdf-lib の文脈の乱数 (`addRandomSuffix`) で付ける。
+  数は pdf-lib の `context.obj` で書く (`PDFNumber` の書き方と、小さい数の差し替え (差し替え 8) は前のまま)。圧縮は前と同じく pdf-lib の `flateStream` (pako) で、
+  フォントのファイルと ToUnicode には `deflate` を当てない (前も当たっていなかった)。
+- **3 つの埋め込み方** (前の分け方のまま): TrueType の部分フォント (fontkit の `createSubset`。符号は部分フォントの番号)、CFF の OpenType (CFF の表だけ。部分フォントは
+  `cff.ts` の `subsetCff`。CID 方式の CFF は符号・W・ToUnicode を CID で書く)、部分フォントにしないもの (`subset: false`。W と ToUnicode は cmap の全部の字の字形)。
+- **前と同じバイト列にするために写したもの**: 符号の 16 進は、TrueType は大文字 (pdf-lib の `toHexStringOfMinLength`)、CFF は小文字 (前の差し替え 2 の書き方)。
+  ToUnicode は大文字。部分フォントの字形 0 (.notdef) は W・ToUnicode に入れない (pdf-lib は配列の −1 の位置に置いていた)。
+  先頭が OTTO で CFF の表の無いフォント (CFF2) は、前と同じく CIDFontType2 とフォントのファイルの全体で入れる。
+- **残した fontkit の差し替え**: TrueType の部分フォントの字形を 4 バイト境界にそろえる・読めない字形を空にする (`patchFontkitSubset`) と、部分フォントの書き出しの例外を
+  Promise の拒否にする所 (`serializeSubset`。前は `CustomFontSubsetEmbedder.serializeFont` の差し替え) は、`pdfFont.ts` に移した。`pdfLibPatches.ts` には、ページの命令・
+  ページの中身の流れの置き換え・小さい数の差し替え (6・7・8) が残る。
+- **フォームの欄** (後の束 M): pdf-lib のフォームは `PDFFont` を受けるので、`PdfFont.forPdfLib()` が、`PDFFont` の原型の上に、符号・幅・高さをこのフォントで測る形を作って渡す
+  (pdf-lib の `fonts` には入れないので、pdf-lib はこれを埋め込まない)。標準のフォント (Helvetica・ZapfDingbats) の欄の見た目は、まだ pdf-lib の `embedFont`。
+- **標準のフォントの字の幅**: draw.io の図の字の幅の見積もり (`drawio/drawioText.ts`) が使っていた `StandardFontEmbedder` の代わりに、`src/standardFontWidths.ts` に
+  Helvetica・Helvetica-Bold の WinAnsiEncoding の字の送りの表を持つ (pdf-lib の値と同じことを `test/standardFontWidths.test.ts` が確かめる。AFM の配布条件による変更の記載は、
+  ファイルの先頭と `THIRD_PARTY_NOTICES.md` の 1.3)。
+- **確かめ**: `test/pdfWriter.test.ts` (前の書き方の `save` と比べる。pdf-lib の `flush` の前にフォントを埋め込むようにした) と `npm test` が通る。
+  `npm run compare:base -- --base e0ec856 --head .` の 270 文書の結果は、下の 14.1。
+
+### 14.1 確かめた結果
+
+- `npm run compare:base -- --base e0ec856 --head .` (リポジトリの文書と、手元の見本 (アンテナハウスのサンプル FO 集・『CSSページ組版入門』第 4 版・WeasyPrint の見本)。MS のフォントと特色の値で組む):
+  **270 文書のどれも、前と同じバイト列** (変わった文書 0・見た目は同じでバイトの違う文書 0)。CFF の OpenType の部分フォントは『CSSページ組版入門』(源ノ角ゴシック・源ノ明朝の日本語版)、
+  TrueType の部分フォントと縦書きの書体は、ほかの文書が通る。
+- 部分フォントにしない埋め込み (`subset: false`) は、270 文書が使わないので、`test/pdfFont.test.ts` で pdf-lib の `CustomFontEmbedder` (前と同じく合字の字を元の字にする差し替えを当てたもの) と
+  バイト列を比べた (TrueType の部分フォントも)。
+- `npm test`: 6,599 件が通る (この時の 1 件の失敗は、同じ時に書いていた別の直し (OUT-17) の試験)。
+- `npm run perf:compare -- --base e0ec856 --head eb59a42` (組版の CPU の時間。5 組): 遅い文書なし (比 html-spec 0.983・fo-spec 0.975・gen:table 0.955・gen:rules 1.053・gen:para 1.046・gen:fonest 1.043)。
+- PDF を書く時間とメモリ (`scripts/measure-memory.mjs` を、前 (e0ec856) と後 (eb59a42) の作業の場所で。このコンテナ、Node 22): 時間 (組み始めから PDF を書き終えるまで) は
+  html-spec 22.7→22.9 秒・fo-spec 9.8→10.5 秒・css-print 19.7→19.5 秒・text 12.9→12.4 秒 (typesetToPdf。流す形も同じほど)。PDF を書く間の生きているヒープの山は
+  どの文書も同じ (html-spec 210.5→210.4MB・fo-spec 167.5→167.5MB・css-print 231.8→232.8MB・text 92.1→92.1MB)。ヒープの山は片付けの時機で揺れ、
+  text は前 213〜265MB・後 215〜260MB (3 回ずつ) で、違いは揺れの中。

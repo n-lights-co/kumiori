@@ -19,7 +19,12 @@
 import { limits, type Limits } from './limits';
 import { DRAWIO_FORMAT, drawioFormat, type DrawioOptions } from './drawio/index';
 
-/** 文字の書体 (文字の幅を測るとき) */
+/**
+ * 文字の書体 (文字の幅を測るとき)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface MeasureFont {
   /** 書体の名前 (font-family の最初の名前) */
   family: string;
@@ -31,7 +36,12 @@ export interface MeasureFont {
   italic: boolean;
 }
 
-/** 形式が読み込むときに使える、本体の道具 */
+/**
+ * 形式が読み込むときに使える、本体の道具
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface ImageFormatContext {
   /** 文字の幅 (px) を、描く書体で測る (Node は PDF に SVG の文字を描く書体、画面はブラウザの canvas)。測れなければ undefined */
   measureText?: (text: string, font: MeasureFont) => number | undefined;
@@ -64,7 +74,12 @@ export interface ImageFormatContext {
   limits?: Limits;
 }
 
-/** 読み込んだ結果 */
+/**
+ * 読み込んだ結果
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface ImageFormatResult {
   /** SVG の文書 */
   svg: string;
@@ -76,7 +91,12 @@ export interface ImageFormatResult {
   warnings: string[];
 }
 
-/** プラグインが足す画像の形式 (KumioriPlugin.imageFormats)。中身で見分け (sniff)、SVG にして読み込む (load) */
+/**
+ * プラグインが足す画像の形式 (KumioriPlugin.imageFormats)。中身で見分け (sniff)、SVG にして読み込む (load)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface ImageFormat {
   /** 形式の名前 (警告に出す) */
   name: string;
@@ -129,10 +149,20 @@ export const MAX_FORMAT_FRAGMENTS = 64;
 /** 本体と一緒に配る形式 (要るときだけ読み込む。登録の順に判定する)。draw.io の図は既定の選択肢 (図形ライブラリ無し・取らない) のもの */
 export const IMAGE_FORMATS: readonly ImageFormat[] = [DRAWIO_FORMAT];
 
-/** プラグインの受け口の版。受け口を互換の無い形に変えたら上げる (古い版のプラグインは、読めないものとして断る) */
+/**
+ * プラグインの受け口の版。受け口を互換の無い形に変えたら上げる (古い版のプラグインは、読めないものとして断る)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export const PLUGIN_API_VERSION = 1;
 
-/** プラグイン (TypesetOptions.plugins)。いまの受け口は、画像の形式だけ */
+/**
+ * プラグイン (TypesetOptions.plugins)。いまの受け口は、画像の形式だけ
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface KumioriPlugin {
   /** 受け口の版 (PLUGIN_API_VERSION と同じ 1) */
   apiVersion: 1;

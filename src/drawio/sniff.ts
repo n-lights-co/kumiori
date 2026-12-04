@@ -3,6 +3,12 @@
  * 形式を作るとき (index.ts) に読むのは、このファイルだけ (図を描く処理は、draw.io の図が出てきたときに import() する)
  */
 
+/**
+ * draw.io の図のファイルの MIME タイプ
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export const DRAWIO_MIME = 'application/vnd.jgraph.mxfile';
 
 /**
@@ -18,7 +24,12 @@ export const XML_COMMENT = String.raw`<!--(?:(?!-->)[\s\S])*-->`;
 /** draw.io の図の頭: XML 宣言・注釈・空白 (XML 1.0 §2.8 の prolog の XMLDecl・Misc) の後ろに <mxfile か <mxGraphModel */
 const DRAWIO_HEAD = new RegExp(String.raw`^\s*(?:<\?xml[^>]*\?>\s*)?(?:${XML_COMMENT}\s*)*<(?:mxfile|mxGraphModel)[\s>/]`);
 
-/** 先頭が <mxfile か <mxGraphModel の XML (前の XML 宣言・コメント・空白は飛ばす) */
+/**
+ * 先頭が <mxfile か <mxGraphModel の XML (前の XML 宣言・コメント・空白は飛ばす)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export function isDrawio(b: Uint8Array): boolean {
   let head = new TextDecoder().decode(b.subarray(0, 2048));
   if (head.charCodeAt(0) === 0xfeff) head = head.slice(1);

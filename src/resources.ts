@@ -12,6 +12,8 @@
  * CSS の中の相対参照は、その CSS の URL を基準に解決する (CSS Values 4 §4.5.1: url() の相対 URL は、スタイルシートの URL が基準)
  */
 import { limits, noteLimitReached } from './limits';
+import { COMPLEX_COUNTER, complexCounterSuffix, complexCounterText, predefinedCounterStyles } from './counterStylePredefined';
+import { applyTextTransform } from './textTransform';
 import { fetchLimits } from './imageLimits';
 import { fetchSignal, rejoin, thisCall } from './callContext';
 
@@ -68,6 +70,74 @@ export function cssStringChars(css: string, into: Set<number>): void {
         })
       : body;
     for (const ch of text) into.add(ch.codePointAt(0)!);
+  }
+}
+
+/** 定義済みの数え方の名前の並び (長い名前から。cjk-decimal を decimal より先に見つける) */
+let counterNames: string[] | undefined;
+/** HTML の ol の type 属性の値 → 数え方 (HTML Living Standard §4.4.5 の ol の type) */
+const OL_TYPES: Record<string, string> = { '1': 'decimal', a: 'lower-alpha', A: 'upper-alpha', i: 'lower-roman', I: 'upper-roman' };
+
+/**
+ * 文書と CSS の字に出てこないが、組版で生まれる字を chars に足す (多めの見積もり。@font-face の unicode-range の絞り込みに使う。CSS Fonts 4 §4.5)。
+ *  - リストの印と counter()・counters() の字 (CSS Lists 3 §3.1・§4、CSS Counter Styles 3 §6・§7): texts に名前の出てくる定義済みの数え方の
+ *    記号・前置き・後置き・負の符号・詰め物の字 (extends で継ぐ数え方の字も)。リストがあれば、既定の decimal・disc・circle・square・
+ *    disclosure-open・disclosure-closed の字も (counter()・counters() だけなら decimal)。HTML の ol の type 属性 (1・a・A・i・I) の数え方も。@counter-style の規則の中の字は全部
+ *    (引用符の無い記号も。CSS のファイルの中の規則は、文書の字に入らない)
+ *  - text-transform で変わった字 (CSS Text 3 §2.1): texts に text-transform の値 (uppercase・capitalize・lowercase・full-width・full-size-kana) が
+ *    あれば、その時までに集めた字 (上の数え方の字も) を、その値で変えた字。capitalize は uppercase と同じに見積もる
+ * texts は、文書の文字と、CSS (渡された CSS・取った CSS) の文字
+ */
+export function addGeneratedChars(texts: readonly string[], chars: Set<number>): void {
+  const all = texts.join('\n');
+  const addText = (t: string | undefined) => {
+    if (t) for (const ch of t) chars.add(ch.codePointAt(0)!);
+  };
+  // @counter-style の規則の中の字
+  for (const m of all.matchAll(/@counter-style\b[^{]*\{([^}]*)\}/gi)) addText(m[1]);
+  // 使われうる定義済みの数え方
+  const used = new Set<string>();
+  const predefined = predefinedCounterStyles();
+  counterNames ??= [...predefined.keys(), ...COMPLEX_COUNTER].sort((a, b) => b.length - a.length);
+  const lower = all.toLowerCase();
+  for (const name of counterNames) if (new RegExp(`(?:^|[^a-z0-9-])${name}(?![a-z0-9-])`).test(lower)) used.add(name);
+  for (const m of all.matchAll(/<ol\b[^>]*\btype\s*=\s*["']?([1aAiI])\b/g)) used.add(OL_TYPES[m[1]]);
+  // リストの印の既定 (ol は decimal、ul と入れ子の ul は disc・circle・square、details の summary は disclosure-open・disclosure-closed)。
+  // counter()・counters() の既定は decimal (CSS Lists 3 §4.1)
+  if (/<(?:ol|ul|li|menu|summary)\b|list-item|list-style/i.test(all)) for (const n of ['decimal', 'disc', 'circle', 'square', 'disclosure-open', 'disclosure-closed']) used.add(n);
+  else if (/counters?\s*\(/i.test(all)) used.add('decimal');
+  const seen = new Set<string>();
+  const addStyle = (name: string) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    if (COMPLEX_COUNTER.has(name)) {
+      // 手順で作る数え方 (§7.1.3 の中国語・§7.2 の ethiopic-numeric): 0〜99 と桁の数と負の数で、使う字が全部出る
+      for (const n of [-1, ...Array.from({ length: 100 }, (_, k) => k), 100, 1000, 10000, 1000000]) addText(complexCounterText(name, n));
+      addText(complexCounterSuffix(name));
+      return;
+    }
+    const r = predefined.get(name);
+    if (!r) return;
+    for (const sym of r.symbols ?? []) addText(sym);
+    for (const [, sym] of r.additiveSymbols ?? []) addText(sym);
+    addText(r.prefix);
+    // 後置きの既定は「. 」、負の符号の既定は「-」(§3.1.5・§3.1.3)
+    addText(r.suffix ?? '. ');
+    addText(r.negative ? r.negative.join('') : '-');
+    addText(r.pad?.[1]);
+    if (r.extends) addStyle(r.extends);
+    if (r.fallback) addStyle(r.fallback);
+  };
+  for (const n of used) addStyle(n);
+  // text-transform の値で変わる字
+  const transforms = new Set<string>();
+  for (const m of all.matchAll(/text-transform\s*:\s*([^;}"'<>]+)/gi)) {
+    const v = m[1].toLowerCase().replace(/capitalize/g, 'uppercase');
+    if (/uppercase|lowercase|full-width|full-size-kana/.test(v)) transforms.add(v.trim());
+  }
+  if (transforms.size) {
+    const base = String.fromCodePoint(...chars);
+    for (const v of transforms) addText(applyTextTransform(base, v));
   }
 }
 
@@ -348,7 +418,10 @@ export async function collectResources(text: string, o: CollectOptions): Promise
   const queue: Item[] = documentRefs(text).map((r) => ({ ...r, depth: 0 }));
   // 使う字: 文書の字に、CSS の文字列 (content の値など) の字を足す
   const chars = o.chars ? new Set(o.chars) : undefined;
+  /** 字を見る文字 (文書と CSS。組版で生まれる字を見積もる。addGeneratedChars) */
+  const texts = [text];
   for (const f of o.cssTexts) {
+    texts.push(f.text);
     for (const r of cssRefs(f.text)) queue.push({ ...r, url: resolveRef(r.url, f.name), depth: 1 });
     if (chars) cssStringChars(f.text, chars);
   }
@@ -373,6 +446,7 @@ export async function collectResources(text: string, o: CollectOptions): Promise
     files.push({ name: url.split(/[?#]/)[0], url, data, css: it.kind === 'css' });
     if (it.kind === 'css') {
       const css = new TextDecoder().decode(data);
+      texts.push(css);
       if (chars) cssStringChars(css, chars);
       if (it.depth < maxDepth) for (const r of cssRefs(css)) queue.push({ ...r, url: resolveRef(r.url, url), depth: it.depth + 1 });
       // 段の上限より深い参照は取らない (上限に当たったことを知らせる)
@@ -404,6 +478,8 @@ export async function collectResources(text: string, o: CollectOptions): Promise
     // 参照の数の上限で、取らずに残した参照があれば、上限に当たったことを知らせる
     if (seen.size >= maxRefs && queue.some((it) => !skip(it.url) && !(it.kind === 'font' ? seenFonts.has(it.url) || have.has(it.url) : seen.has(it.url)))) noteLimitReached('styleRefs');
     if (fontPass || !fonts.length) break;
+    // 書体を取る前に、リストの印・数え方・text-transform で生まれる字を足す (CSS をすべて集めた後で)
+    if (chars) addGeneratedChars(texts, chars);
     queue.push(...fonts);
   }
   return { files, warnings };

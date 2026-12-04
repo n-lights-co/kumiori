@@ -8189,19 +8189,35 @@ class HtmlImporter {
       n += reversed ? -1 : 1;
       const fs = cssLen(lc('font-size')) ?? 12;
       this.liRows.add(li);
-      const body: LTableCell = { type: 'table-cell', ...this.textStyle(li, container), ...this.paragraphStyle(li, container), children: this.flowChildren(li) };
+      // li の箱 (padding・罫線・背景): 本文のセルの中の箱にする (外側の記号は li の箱の外: CSS Lists 3 §3.5 なので、記号のセルには付けない)。
+      // li の margin は、セルの padding にする (下の body.padding) ので、箱は margin の内側にあり、背景は margin の所を塗らない
+      // (CSS Backgrounds 3 §3.7 の background-clip の既定 border-box)。上の padding・罫線のある箱の中では、最初の子の上の余白は箱の外へ抜けず、
+      // 箱の中に残る (CSS 2.1 §8.3.1)。前は、li の padding・罫線・背景を捨て、最初の子の上の余白もセルの先頭で捨てていた
+      const liBox = this.boxStyle(li);
+      const liDeco: Partial<LBlock> = {};
+      if (liBox.padding) liDeco.padding = liBox.padding;
+      if (liBox.border) liDeco.border = liBox.border;
+      if (liBox.backgroundColor) liDeco.backgroundColor = liBox.backgroundColor;
+      if (liBox.backgroundImage) liDeco.backgroundImage = liBox.backgroundImage;
+      if (liBox.backgroundClip) liDeco.backgroundClip = liBox.backgroundClip;
+      const decorated = Object.keys(liDeco).length > 0;
+      const liKids = this.flowChildren(li);
+      const content: Array<LBlockLevel | LInlineLevel> = decorated ? [{ type: 'block', ...liDeco, children: liKids } as LBlock] : liKids;
+      const body: LTableCell = { type: 'table-cell', ...this.textStyle(li, container), ...this.paragraphStyle(li, container), children: content };
+      /** 記号・印を足す先 (li の箱があれば、その中の先頭) */
+      const bodyKids = (decorated ? (content[0] as LBlock).children : body.children) as Array<LBlockLevel | LInlineLevel>;
       // position が static でない項目は、中の絶対配置の箱の基準 (項目の箱 = 本文のセル)
       if (this.makesCb(li)) body.containingBlock = true;
       // position: relative の項目のずらし (CSS 2.1 §9.4.3): 項目の箱 (記号のセルと本文のセル) を、組んだ後で動かす
       const liRel = this.relativeOffsetOf(li);
       if (liRel) body.relativeOffset = liRel;
       // 記号は li の内容の先頭の行内の字 (最初の子がブロックなら、その前の行になる。Lists 3 §3.5)
-      if (insideMarker) (body.children as Array<LBlockLevel | LInlineLevel>).unshift(insideMarker);
-      if (marks.length) (body.children as Array<LBlockLevel | LInlineLevel>).unshift(...marks);
+      if (insideMarker) bodyKids.unshift(insideMarker);
+      if (marks.length) bodyKids.unshift(...marks);
       // li の id (目次・索引の参照先) は、本文の列のセルに付ける
       const liId = li.getAttribute('id');
       if (liId) body.id = liId;
-      const box = this.boxStyle(li);
+      const box = liBox;
       const liMb = (box.margin as Record<string, number> | undefined)?.bottom ?? 0;
       // 最後の項目: 最後の子の下の余白と li の下の余白は、リストの外へ抜けて、リストの後ろの余白・次のブロックの上の余白と重なる
       // (CSS 2.1 §8.3.1。li とリストに下の枠・padding が無いとき)。セルの高さに含めず、表の後ろの余白にする (trailingSpaceOut)

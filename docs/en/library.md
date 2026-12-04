@@ -117,7 +117,7 @@ The tables below list all the options. Their types and the finer rules are in th
 | `compat` | The XSL-FO default-value convention | `--compat` |
 | `fonts` | Fonts to add | `--font` |
 | `genericFonts` | Fonts for the generic font families. The names are `serif`, `sans-serif`, `monospace`, `serif-cjk`, `sans-serif-cjk` | `--generic-font` |
-| `systemFonts` | A finder that sets characters no loaded font has a glyph for in OS fonts. Not used by default. In Node, pass `createSystemFonts()` from `kumiori/node` ([Node helpers](#node-helpers-kumiorinode)). Only characters that neither the default fonts nor the symbol and emoji fonts have are set in an OS font, limited to those characters (the fonts of other characters do not change), and each OS font used for typesetting is reported with `font/system-fallback`, with the characters set in it (after typesetting, one per font used). Characters in a serif (Mincho) context prefer a serif OS font, and characters in a sans-serif (Gothic) context prefer a sans-serif one (the kind comes from the OS/2 PANOSE and sFamilyClass and from the name; a specified font of unknown kind counts as serif); characters no font of the matching kind has are filled in from fonts of unknown or the other kind. Only the kinds of font the document needs are loaded (a sans-serif font is not loaded for characters that appear only in a serif context). A document's `font-family` cannot name an OS font. The result depends on the fonts of the machine, and the PDF reveals which fonts the machine has, so do not pass it when typesetting documents written by others. A `createTypesetter` option | `--system-fonts` |
+| `systemFonts` | A finder that sets characters no loaded font has a glyph for in OS fonts. Not used by default. In Node, pass `createSystemFonts()` from `kumiori/node` ([Node helpers](#node-helpers-kumiorinode)). Only characters that neither the default fonts nor the symbol and emoji fonts have are set in an OS font, limited to those characters (the fonts of other characters do not change), and each OS font used for typesetting is reported with `font/system-fallback`, with the characters set in it (after typesetting, one per font used). Characters in a serif (Mincho) context prefer a serif OS font, and characters in a sans-serif (Gothic) context prefer a sans-serif one (the kind comes from the OS/2 PANOSE and sFamilyClass and from the name; a specified font of unknown kind counts as serif); characters no font of the matching kind has are filled in from fonts of unknown or the other kind. Only the kinds of font the document needs are loaded (a sans-serif font is not loaded for characters that appear only in a serif context). A document's `font-family` cannot name an OS font. The result depends on the fonts of the machine, and the PDF reveals which fonts the machine has, so do not pass it when typesetting documents written by others. A `createTypesetter` option (implementing `SystemFontSource` yourself is experimental) | `--system-fonts` |
 | `loadFont` | How to load the default fonts. If omitted, they are fetched from Google Fonts (only `https:` URLs are tried) | |
 | `svgLanguages` | An array of language tags to match SVG `systemLanguage` against | `--svg-lang` |
 
@@ -150,8 +150,8 @@ The tables below list all the options. Their types and the finer rules are in th
 | `limits` | Change the input limits (image pixels, file sizes, nesting depths and so on; [Input limits](#input-limits-limits)) | `--limit` |
 | `signal` | A signal to stop typesetting (`AbortSignal`). Fetches in flight are stopped too ([Stopping and progress](#stopping-and-progress-signal-onprogress)) | |
 | `onProgress` | A progress callback ([Stopping and progress](#stopping-and-progress-signal-onprogress)) | |
-| `drawio` | Options for draw.io diagrams ([draw.io diagrams](#drawio-diagrams)) | `--no-drawio`, `--drawio-stencils` and others |
-| `plugins` | An array of plugins ([Plugins](#plugins)) | `--plugin` |
+| `drawio` | (experimental) Options for draw.io diagrams ([draw.io diagrams](#drawio-diagrams)) | `--no-drawio`, `--drawio-stencils` and others |
+| `plugins` | (experimental) An array of plugins ([Plugins](#plugins)) | `--plugin` |
 
 When typesetting others' documents on a server, disable `fetchImages` and `fetchStyles` or allow only certain URLs ([Files and external resources](#files-and-external-resources)).
 Check the exact names and syntax of the options in the Command column in the list in [`docs/en/cli.md`](cli.md).
@@ -255,7 +255,7 @@ It returns a `Promise<void>` that resolves when the page is drawn (since 0.8.0; 
 | --- | --- |
 | `guides` | Guide lines for the trim box and bleed |
 | `idPrefix` | The prefix of the ids inside the SVG. `k` by default |
-| `pageHref` | Where links to other pages go: a function that takes a page number (from 0) and returns the URL of that page's SVG (above; written without the link rules). Without it, links to other pages are not written |
+| `pageHref` | (experimental) Where links to other pages go: a function that takes a page number (from 0) and returns the URL of that page's SVG (above; written without the link rules). Without it, links to other pages are not written |
 | `signal` | A stop signal (the signal used for typesetting is not inherited; [Stopping and progress](#stopping-and-progress-signal-onprogress)) |
 
 An id is the prefix followed by a number and names clip paths, gradients, images and so on.
@@ -294,7 +294,7 @@ if (used() > budget) typesetter.releaseCaches({ images: true });
 if (used() > budget) typesetter.releaseCaches();
 ```
 
-- All of these are rough estimates (in bytes). The parts for the area tree, font tables and reuse caches multiply counts (areas, glyphs, the size of the line-breaking cache and so on) by a size per item, and differ between JavaScript engines. The way of counting and the factors may change before 1.0.
+- All of these are rough estimates (in bytes). The parts for the area tree, font tables and reuse caches multiply counts (areas, glyphs, the size of the line-breaking cache and so on) by a size per item, and differ between JavaScript engines. The way of counting and the factors are outside the compatibility promise and may change between versions (the calls and the shape of the results are kept).
   The size of JS objects differs between engines (V8 pointer compression: Node does not use it, Chromium does), so the factors measured in Node 22 are used in Node (an engine with `process.versions.node`), and those measured in a Chromium 158 Web Worker elsewhere (browsers, Web Workers). Firefox and Safari were not measured; they use the Chromium factors.
 - `result.memoryUsage()` (`{ total, images, fonts, layout }`) is what `dispose()` on that result frees.
   What is shared with the Typesetter (the Typesetter's fonts, OS fonts (`systemFonts`), the reuse caches) and what holds the caller's contents as they are (font files and attachments from `files` and `resolveResource`) are not counted.
@@ -458,7 +458,7 @@ return new Response(readable);
 Passing `encrypt` in the PDF options (`PdfOptions` of `toPdf`, `toPdfStream`, `typesetToPdf` and `typesetToPdfStream`) encrypts the PDF with AES-256
 (revision 6 of the standard security handler, ISO 32000-2 §7.6; the PDF keeps the 1.7 header and the catalog gets the Adobe extension marker (ExtensionLevel 8)).
 Node uses `crypto`; browsers and workers use WebCrypto (for the hashes that make the key) and a built-in AES (both give the same result). It also works for stream output.
-The shape may change before 1.0.
+The encryption method (currently AES-256, R 6) is outside the compatibility promise (the option names and the meaning of the permissions are kept).
 
 ```ts
 const { pdf } = await typesetToPdf(html, { loadFont }, {
@@ -498,7 +498,7 @@ The password used is the first 127 bytes of its UTF-8 after SASLprep (RFC 4013) 
 
 `measureText(text, style)` and `breakLines(text, style, width)` of the `Typesetter` from `createTypesetter` measure the length of a string, how it breaks into lines and the number of lines, without making a document
 (for example, to know beforehand whether a name or a heading fits in a box in a template or an editor). They use the fonts the Typesetter loaded (the default fonts, `fonts`, `systemFonts`).
-The shape may change before 1.0.
+(Experimental) may change in a minor version even after 1.0.
 
 ```ts
 const t = await createTypesetter({ loadFont });
@@ -817,6 +817,8 @@ You can place a page of a PDF as an image with `<img src="a.pdf">`, `fo:external
 
 ## draw.io diagrams
 
+(Experimental) may change in a minor version even after 1.0.
+
 `drawio` holds the options for draw.io (diagrams.net) diagram files (`.drawio`, `.dio`; the type is `DrawioOptions`).
 
 By default, draw.io diagrams are read as images, and a page is converted to SVG and placed in the PDF as shapes and text (the code that draws diagrams is loaded only when a diagram appears). With `false`, draw.io diagrams are not read as images.
@@ -832,6 +834,8 @@ The options are these.
 The syntax, page selection and what is drawn are described in [`docs/en/drawio.md`](drawio.md).
 
 ## Plugins
+
+(Experimental) may change in a minor version even after 1.0. The compatibility of the plugin interface is also shown by `PLUGIN_API_VERSION`.
 
 `plugins` is an array of plugins. For now, plugins can only add image formats.
 
@@ -993,6 +997,8 @@ async function showPreview(bodyHtml: string, container: HTMLElement) {
 
 ## Typesetting a page built by JavaScript (snapshotDocument)
 
+(Experimental) may change in a minor version even after 1.0.
+
 Kumiori does not run JavaScript. For a page whose content is built by JavaScript (charts, screens assembled from components, etc.), turn the document as JavaScript left it into text with `snapshotDocument(document, options)` in the browser window, and pass it to `typeset`.
 It picks up what `'<!doctype html>' + document.documentElement.outerHTML` alone loses (the current values of forms, the base for relative URLs, etc.) and waits for the right time to take the text. This function is available from 0.6.0.
 
@@ -1146,51 +1152,71 @@ How typesetting works inside (the logical tree before layout and so on, which is
 
 ## API stability (what is kept across versions)
 
-The public API (what `kumiori`, `kumiori/node` and `kumiori/browser` export) is divided into what is kept across versions (stable) and what may change.
-While the version is 0.x, incompatible changes may come in a minor version (such as 0.6.0 to 0.7.0). A patch version (such as 0.6.0 to 0.6.1) breaks neither.
-From 1.0.0, the stable parts follow [Semantic Versioning](https://semver.org/) (only a major version breaks compatibility).
+The public API (what `kumiori`, `kumiori/node` and `kumiori/browser` export, and the command) is divided into stable, experimental, versioned by its own number, and not promised.
+During 0.x, incompatible changes may come in a minor version (0.8.0 to 0.9.0, for example). A patch version (0.8.0 to 0.8.1, for example) never breaks compatibility.
+From 1.0.0, the stable parts follow [Semantic Versioning](https://semver.org/) (compatibility breaks only in a major version).
+Experimental parts may change incompatibly in a minor version even after 1.0 (never in a patch version). They are marked with `@experimental` in the type declarations, "(experimental)" in these documents, and `[experimental]` in the command's `--help`.
 
 ### Stable
 
-Names, arguments, the shape of returned values and their meaning are kept. An incompatible change comes in a minor version and is marked "**compatibility changes**" in the changelog (CHANGELOG).
-Where possible, the old form is still accepted for one version, with a deprecation warning. Adding options, fields or diagnostic names is a compatible change.
+Names, arguments, the shape of return values, the meaning and the default values are kept. During 0.x, an incompatible change comes in a minor version and is written in the changelog (CHANGELOG) as "**compatibility changes**".
+Where possible, the old form is still read for one version, with a deprecation warning.
 
-| What | What is stable |
+- Counted as a compatibility change: removing or renaming, narrowing the accepted types or widening the returned types, changing the meaning, changing a default value (except the defaults of `limits`), removing a diagnostic or error name or reusing it for another meaning
+- Within compatibility: adding options, fields, functions or diagnostic names, accepting more values, adding values of `TypesetProgress`'s `phase`, making an error a more specific subtype (the parent for `instanceof` is kept)
+- For items marked "effect not promised", the name and what it does are kept, but not the speed, the memory or what is reused inside (turning it off gives the same typeset result)
+
+| Item | What is stable |
 | --- | --- |
-| `typeset`・`typesetHtml`・`typesetFo`・`typesetToPdf` | The entry functions |
-| `createTypesetter` | The function that makes a typesetter, and the typesetter's `typeset` and `typesetToPdf` |
-| `decodeDocumentText`・`isKumioriError` | Turning bytes into a string; telling Kumiori errors apart |
-| `TypesetResult` | `areaTree`, `pageCount`, `warnings`, `diagnostics`, `layoutMs`, `truncated` (added in 0.6.0), and how `toPdf`, `renderPage`, `renderPageToSvg` and `renderPageToPng` are called, with their options (except `RenderPageOptions.guides` and `RenderPageSvgOptions.pageHref`, listed as subject to change below) |
-| `TypesetPdfResult` | `pdf`, `pageCount`, `warnings`, `diagnostics`, `layoutMs` and `truncated` of the result of `typesetToPdf` |
-| `TypesetOptions` | `name`, `kind`, `files`, `fonts`, `genericFonts`, `loadFont`, `style`, `pageSize`, `compat`, `print`, `lang`, `fetchImages`, `fetchStyles`, `fetchTimeoutMs`, `resolveResource`, `links`, `tagged`, `pdfua`, `documentLang`, and `signal`, `onProgress`, `maxPages` and `limits`, added in 0.6.0 (for `limits`, the field names; the default values may change) |
-| `PdfOptions` | `title`, `pdfx`, `pdfa`, `imageMaxDpi`, and `date`, `signal` and `onProgress`, added in 0.6.0 |
-| `KumioriError` | The error types (such as `KumioriInputError`) and the names in `ERROR_CODES` and `DIAGNOSTIC_CODES` (removing a name or changing its meaning is a compatibility change) |
-| `kumiori/node` | `createFontLoader`, `createFileResolver`, `createSystemFonts`, `defaultFontCacheDir`, `systemFontDirs`, `looksLikeFont` |
-| `walkAreaTree` | The functions that walk, write and read the Area Tree (`walkAreas`, `childrenOf`, `documentNodes`, `serializeAreaTree`, `parseAreaTree`), and `AreaTreeFormatError`, the error `parseAreaTree` throws |
-| `DEFAULT_FONTS` | Its shape (`base`, `math`, `mono`, `symbol`, `emoji`, and the fields of `FontSpec`). Which fonts are used may change |
+| Entry functions | `typeset`, `typesetHtml`, `typesetFo`, `typesetToPdf`, `typesetToPdfStream`, `decodeDocumentText`, `isKumioriError` |
+| `createTypesetter` | the typesetter's `typeset`, `typesetToPdf`, `typesetToPdfStream`, `memoryUsage`, `releaseCaches` |
+| `TypesetResult` | `areaTree`, `pageCount`, `warnings` (that it is an array of messages; the wording is not promised), `diagnostics`, `layoutMs`, `truncated`, `toPdf`, `toPdfStream`, `renderPage`, `renderPageToSvg`, `renderPageToPng`, `memoryUsage`, `dispose`, `disposed`, and the rendering options (`scale`, `devicePixelRatio`, `dpi`, `guides`, `idPrefix`, `signal`; the color and width of the `guides` lines are not promised) |
+| `TypesetPdfResult`, `TypesetPdfStreamResult` | `pdf` (`bytes` for the stream), `pageCount`, `warnings`, `diagnostics`, `layoutMs`, `truncated` |
+| `PdfOutput` | the shape of the output (a `WritableStream<Uint8Array>` or a function that takes chunks; a returned Promise is awaited). The chunk size and the order of writing are not promised |
+| `TypesetOptions` | `name`, `kind`, `files`, `unreferencedCss`, `fonts`, `genericFonts`, `systemFonts` (passing `createSystemFonts()`), `style`, `pageSize`, `compat`, `print`, `spotColors`, `loadFont`, `fetchTimeoutMs`, `lang`, `signal`, `onProgress`, `maxPages`, `diagnostics`, `fetchImages`, `resolveResource`, `svgLanguages`, `fetchStyles`, `deflate` (effect not promised), `links`, `limits` (the names; the defaults may change), `tagged`, `pdfua`, `documentLang`. For `style` and `compat`, the value names are kept; how they follow other typesetters is not promised |
+| `TypesetterOptions` | what it takes from `TypesetOptions`, and `reuse` (effect not promised), `imageCache` (`maxBytes`), `signal`, `onProgress` |
+| `PdfOptions` | `title`, `pdfx`, `pdfa`, `imageMaxDpi`, `date`, `signal`, `onProgress`, `encrypt` (`PdfEncryptOptions`, `PdfPermissions`; the encryption method is not promised), and `TypesetPdfOptions.lowMemory` (effect not promised) |
+| Memory estimates | the shape of `MemoryUsage`, `TypesetterMemoryUsage`, `TypesetterCacheDetail` and `ReleaseCacheKinds`, and the names of the kinds. How the estimates are counted and their factors are not promised |
+| Errors and diagnostics | the error types (`KumioriError` and its subtypes), the names in `ERROR_CODES` and `DIAGNOSTIC_CODES`, the shape of a diagnostic (`code`, `severity`, `message`, `args`, `source`, `count`) and the names in `args` (the "Promises" in [`docs/en/diagnostics.md`](diagnostics.md)). The severity of a diagnostic may change in a minor version (the name is then written in the changelog) |
+| Area Tree | the functions to walk, read and write it (`walkAreaTree`, `walkAreas`, `childrenOf`, `documentNodes`, `serializeAreaTree`, `parseAreaTree`), `AreaTreeFormatError`, and the main shape of the tree: the order of sheets and pages in `AreaTree.sheets`, the kind of an area (`type`), its position and size (`x`, `y`, `width`, `height`), how children are held (the children `childrenOf` walks), and the text of a `GlyphArea` (`text`). The other fields are versioned by `AREA_TREE_SCHEMA_VERSION` (below) |
+| `kumiori/node` | `createFontLoader`, `createFileResolver`, `createSystemFonts`, `defaultFontCacheDir`, `systemFontDirs`, `looksLikeFont`, `FontLoaderOptions`, `SystemFontOptions` |
+| `DEFAULT_FONTS` | the shape (`base`, `math`, `mono`, `symbol`, `emoji` and the fields of `FontSpec`). Which fonts are used may change |
+| Package | the three entry points in `exports` (`kumiori`, `kumiori/node`, `kumiori/browser`), being an ES module, the command name `kumiori` |
+| Command | options not marked "(experimental)", the exit status, the environment variables (`KUMIORI_LANG`, `KUMIORI_FONT_CACHE`, `SOURCE_DATE_EPOCH`), the keys of the one-line JSON of `--diagnostics json`, and how output file names are chosen ([`docs/en/cli.md`](cli.md)) |
+| Node | the minimum version is raised only to drop a Node version whose maintenance has ended. That may come in a minor version and is written in the changelog as "**compatibility changes**" |
 
-### May change
+### Experimental
 
-The following may change, even incompatibly, in a minor version. Changes are written in the changelog.
+These may change incompatibly in a minor version even after 1.0. Such a change is written in the changelog as "**compatibility changes (experimental)**". When one becomes stable, the changelog says so and the mark is removed.
 
-- The layout result itself (positions and shapes of glyphs, lines and images). It changes with each fix. A version where it changes says "**typesetting results change**" in the changelog
-- The details of the Area Tree fields (the types under `AreaTree`). When the meaning of a field or how children are held changes, `AREA_TREE_SCHEMA_VERSION` is raised (below)
-- The wording of warnings (`warnings`) and diagnostic messages. To tell them apart in a program, use the diagnostic name (`code`)
-- The internal structure of the PDF, SVG and PNG output (the order of PDF objects, how SVG elements are built, and so on)
-- New and experimental options:
-  `systemFonts`, `spotColors`, `svgLanguages`, `deflate`, `unreferencedCss`, `diagnostics`, `plugins`, `drawio` (and `createDrawioStencilRegistry`, `DRAWIO_MIME`, `isDrawio`), `reuse`, `TypesetPdfOptions.lowMemory`, `RenderPageOptions.guides`,
-  `RenderPageSvgOptions.pageHref` and how links are written in page SVG, added in 0.6.0, `snapshotDocument`, added in 0.6.0,
-  writing the PDF as a stream, added in 0.7.0 (`typesetToPdfStream`, the container's `typesetToPdfStream`, `TypesetResult.toPdfStream`, `PdfOutput`, `TypesetPdfStreamResult`, including how the output is handled, the chunk size and the order of writing),
-  and PDF encryption (`PdfOptions.encrypt`, `PdfEncryptOptions`, `PdfPermissions`) and the text measuring API (the Typesetter's `measureText`, `breakLines`, `TextStyle`, `MeasuredText`, `MeasuredLine`), added in 0.8.0,
-  and the APIs to estimate and release memory, added in 0.8.0 (`TypesetResult.memoryUsage`, `TypesetResult.dispose`, `Typesetter.memoryUsage`, `Typesetter.releaseCaches`, `MemoryUsage`, `TypesetterMemoryUsage`, including how the estimates are counted and their factors)
+| Name | What it is |
+| --- | --- |
+| `snapshotDocument`, `SnapshotOptions`, `DocumentSnapshot` | a snapshot of a page built by JavaScript ([Typesetting a page built by JavaScript](#typesetting-a-page-built-by-javascript-snapshotdocument)) |
+| `TypesetOptions.drawio`, `DrawioOptions`, `DrawioFile`, `DrawioFileData`, `DrawioStencilFetcher`, `DrawioStencilRegistry`, `createDrawioStencilRegistry`, `DRAWIO_MIME`, `isDrawio` | draw.io diagrams ([draw.io diagrams](#drawio-diagrams)) |
+| `TypesetOptions.plugins`, `KumioriPlugin`, `ImageFormat`, `ImageFormatContext`, `ImageFormatResult`, `MeasureFont`, `PLUGIN_API_VERSION` | plugins ([Plugins](#plugins)). The compatibility of the interface is also shown by `PLUGIN_API_VERSION` (below) |
+| `Typesetter.measureText`, `Typesetter.breakLines`, `TextStyle`, `MeasuredText`, `MeasuredLine` | measuring text without a document ([Measuring text without a document](#measuring-text-without-a-document-measuretext-breaklines)) |
+| `SystemFontSource`, `SystemFontRequest`, `SystemFontMatch`, `SystemFontKind` | implementing your own finder for OS fonts (passing `createSystemFonts()` is stable) |
+| `RenderPageSvgOptions.pageHref` | where links to other pages go in page SVG (and how the links are written) |
+| `AreaTree.structure`, `AreaStructure`, `StructNode`, `ArtifactKind` | the structure tree for tagged PDF |
+
+In the command, `--no-drawio`, `--drawio-stencils`, `--drawio-stencils-url`, `--fetch-drawio-stencils`, `--plugin` and `--plugin-option` are experimental.
+
+### Not promised
+
+These may change in any version. Changes are written in the changelog.
+
+- The typeset result itself (positions and shapes of characters, lines and images). It changes with each fix. A version that changes it says "**Typesetting results change**" in the changelog
+- The inside of the PDF, SVG and PNG written (the order of PDF objects, how SVG elements are put together, compression and so on). Reproducing the same output for the same input in the same version (`PdfOptions.date`, `SOURCE_DATE_EPOCH`) is kept
+- The wording of warnings (`warnings`) and diagnostics, of an error's `message`, and of the command's conversion report, `--help` and `--list-limits`. Use the names (`code`) of diagnostics and errors to tell them apart in a program
+- The default values of the limits (`limits`), how memory estimates are counted and their factors, and the names, split and size of the separate files (`chunks/`) of `kumiori/browser`
 - Anything not exported from `src/index.ts` or `src/node.ts` (it is not public API)
 
 ### The two version numbers
 
 Apart from the package version, two numbers state compatibility. Raising either is written in the changelog.
 
-- `PLUGIN_API_VERSION`: the version of the plugin interface (`KumioriPlugin`, `ImageFormat` and so on). It is raised when the interface changes incompatibly, and a plugin with a different `apiVersion` is refused as unreadable ([Plugins](#plugins)). The interface promises compatibility through this number, so it is not in either of the two groups above
-- `AREA_TREE_SCHEMA_VERSION`: the version of the Area Tree shape (the `schemaVersion` written by `serializeAreaTree`). It is raised when the meaning of a field or how children are held changes. `parseAreaTree` reads trees of the current version and of every earlier version (from version 1), and rejects a tree of an unknown version ([`docs/en/area-tree.md`](area-tree.md))
+- `PLUGIN_API_VERSION`: the version of the plugin interface (`KumioriPlugin`, `ImageFormat` and so on). It is raised when the interface changes incompatibly, and a plugin with a different `apiVersion` is refused as unreadable ([Plugins](#plugins)). Plugins are experimental, but a plugin that no longer fits never runs silently after the interface changes
+- `AREA_TREE_SCHEMA_VERSION`: the version of the Area Tree shape (the `schemaVersion` written by `serializeAreaTree`). It is raised when the meaning or the holding of a field outside the main shape above changes. `parseAreaTree` reads trees of the current version and of every earlier version (from version 1), and rejects a tree of an unknown version ([`docs/en/area-tree.md`](area-tree.md))
 
 ## API reference
 

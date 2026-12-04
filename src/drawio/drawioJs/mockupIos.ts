@@ -602,7 +602,6 @@ class MockupiPhone extends MockupShape {
     c.setStrokeWidth(1.5);
     this.fillColor(c, '#444444');
     c.setStrokeColor('#333333');
-    rSize = 4;
 
     c.roundrect(w * 0.375, h * 0.075, w * 0.25, h * 0.01875, w * 0.02, h * 0.01);
     c.fillAndStroke();
@@ -628,7 +627,6 @@ class MockupiPhone extends MockupShape {
     c.setAlpha(0.7);
     c.setStrokeWidth(1.5);
     c.setStrokeColor('#dddddd');
-    rSize = 4;
     c.roundrect(w * 0.4575, h * 0.905, w * 0.0875, h * 0.04375, h * 0.00625, h * 0.00625);
     c.stroke();
   }
@@ -4778,7 +4776,6 @@ class MockupiPad extends MockupShape {
     c.setAlpha(0.7);
     c.setStrokeWidth(1.5);
     c.setStrokeColor('#dddddd');
-    rSize = 4;
     c.roundrect(w * 0.4814, h * 0.9296, w * 0.0371, h * 0.0288, h * 0.00515, h * 0.004);
     c.stroke();
   }
@@ -5174,15 +5171,6 @@ class MockupStepBar extends MockupShape {
 
       currWidth = currWidth * w / minW;
 
-      if (i === 0)
-      {
-        startX = currWidth;
-      }
-      else if (i + 1 === selectedButton)
-      {
-        endX = currWidth;
-      }
-
       if (i < selectedButton)
       {
         c.setStrokeWidth(strokeWidth);
@@ -5462,7 +5450,7 @@ class MockupMapNavigator extends MockupShape {
     c.moveTo(w * 0.4662, h * 0.2);
     c.lineTo(w * 0.5326, h * 0.2);
     c.lineTo(w * 0.4994, h * 0.25);
-    c.close()
+    c.close();
     c.moveTo(w * 0.6654, h * 0.28);
     c.lineTo(w * 0.6654, h * 0.32);
     c.lineTo(w * 0.5824, h * 0.3);

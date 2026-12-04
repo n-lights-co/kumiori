@@ -13,6 +13,7 @@ import { Cache, PDFDocument, PDFFlateStream, PDFInvalidObject, PDFRef, StandardF
 import { DEFAULT_FONTS, typesetToPdf, type PdfOptions, type TypesetOptions } from '../src/index';
 import { PdfWriter, writePdf, __setPdfWriterForTest, type PdfWriteOptions } from '../src/pdfWriter';
 import { PdfOutputPort } from '../src/pdfOutput';
+import { embedPdfFonts } from '../src/pdfFont';
 import { encodeJpeg } from '../src/jpeg';
 import { encodePng } from '../src/pixels';
 import { makePdf } from './pdfImageFixtures';
@@ -21,6 +22,12 @@ import { testIccProfile } from './iccTestProfile';
 
 /** 前の書き方: pdf-lib の save と、前の pdfLibPatches.ts の useDeflate (flush の後に、圧縮する流れの覚えを差し替える)・版の書き換え */
 async function legacySave(pdf: PDFDocument, o: PdfWriteOptions): Promise<Uint8Array> {
+  // フォントは自前で埋め込む (pdf-lib の flush は、pdfFont.ts の PdfFont を知らない)。前に pdf-lib が埋め込んでいた時 (flush のたび) に埋め込む
+  const flush = pdf.flush.bind(pdf);
+  pdf.flush = async () => {
+    await embedPdfFonts(pdf);
+    await flush();
+  };
   if (o.deflate) {
     const deflate = o.deflate;
     await pdf.flush();

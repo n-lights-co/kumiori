@@ -13,7 +13,7 @@
  *  - HTML と CSS 編: 見本の @font-face は配信元の URL を指す。取得したファイルを、組む文書の隣 (out/html/fonts/) に URL の末尾の名前で置くので、
  *    コマンドは、ネットワークへ取りに行かずに、そのファイルを使う (Kumiori は、@font-face の url() を、一緒に渡したファイルの名前でも突き合わせる)
  *  - XSL-FO 編: 一覧の fo: true の書体を、コマンドの --font で渡す
- * 取得できない書体があれば、組まずに誤りで終わる (字の出ない説明書を、気付かずに作らない)。コマンドが警告を出したときも、誤りで終わる。
+ * 取得できない書体があれば、組まずに誤りで終わる (字の出ない説明書を、気付かずに作らない)。コマンドが警告かエラーの診断 (`  警告 [layout/…] …`・`  エラー [image/not-found] …` の形の行。英語では warning・error) を出したときも、エラーで終わる (情報の診断は通す)。
  * 奥付の印 (XSL-FO は <?kumiori-version?>、HTML は <!--kumiori-version-->) は、組む Kumiori の版 (package.json の version) にする。
  *
  * 使い方: npm run docs:conformance
@@ -66,10 +66,12 @@ for (const j of jobs) {
     }
   }
   const pdf = path.join(out, j.file.replace(/\.\w+$/, '.pdf'));
-  // コマンドの報告 (ページ数と、あれば警告) をそのまま出し、警告があれば誤りにする (取れない書体・読めない画像などを見逃さない)
+  // コマンドの報告 (ページ数と、あれば診断) をそのまま出し、警告かエラーの診断があればエラーにする (取得できないフォント・読めない画像などを見逃さない)。
+  // 診断の行は、src/cli.ts の severityLabel の語 (警告・エラー・情報。英語では warning・error・info) に続けて [コード] を書く形。
+  // 終了ステータスは、警告やエラーの診断があっても 0 なので、行の形で見る。情報 (情報 [...]・info [...]) は通す
   const r = spawnSync('node', [cli, path.join(work, j.file), '-o', pdf, ...j.args, ...(j.kind === 'fo' ? foFonts : [])], { cwd: root, encoding: 'utf8' });
   process.stdout.write(r.stdout);
   process.stderr.write(r.stderr);
   if (r.status !== 0) throw new Error(`${j.file}: 組めませんでした`);
-  if (/警告:|warning:/.test(r.stderr)) throw new Error(`${j.file}: 警告が出ました`);
+  if (/^\s*(警告|エラー|warning|error) \[/m.test(r.stderr)) throw new Error(`${j.file}: 警告かエラーの診断が出ました`);
 }

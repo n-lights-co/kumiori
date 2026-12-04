@@ -28,6 +28,9 @@ export type { StencilRegistry as DrawioStencilRegistry } from './drawioStencil';
  * 図形ライブラリの登録所を作る (DrawioOptions.provideStencils で返すため)。files は DrawioOptions.stencils と同じ形
  * (stencils.min.js・ライブラリの XML・配布物の画像)。図形ライブラリ・画像として読めないファイルがあれば Error で拒む (lang: その文の言語)。
  * 図を描く処理と一緒に読み込む (import())
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
  */
 export async function createDrawioStencilRegistry(files: DrawioFile[] = [], options: { lang?: 'ja' | 'en' } = {}): Promise<DrawioStencilRegistry> {
   const m = rejoin(thisCall(), await import('./load'));

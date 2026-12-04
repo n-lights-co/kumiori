@@ -16,8 +16,10 @@ import { msg } from './messages';
  * 測る文字列のスタイル (CSS のプロパティの一部。名前は CSS のプロパティを camelCase にしたもの)。値は CSS の値の文字列で、
  * 長さは数でも書ける (pt。fontSize・letterSpacing・wordSpacing・textIndent)。lineHeight の数は CSS と同じく倍率 (文字の大きさに掛ける)。
  * fontWeight の数は CSS の太さ (400・700 など)。lang は言語のタグ (ja・en など。HTML の lang と同じに、禁則・ハイフネーション・字形の選び方に効く)。
- * フォントは、Typesetter を作ったときに読み込んだもの (既定のフォント・fonts・systemFonts) から選ぶ (@font-face は使えない)。
- * 1.0 までに形を変えることがある
+ * フォントは、Typesetter を作ったときに読み込んだもの (既定のフォント・fonts・systemFonts) から選ぶ (@font-face は使えない)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
  */
 export interface TextStyle {
   fontFamily?: string;
@@ -49,7 +51,12 @@ export interface TextStyle {
   textAutospace?: string;
 }
 
-/** 測った 1 行 */
+/**
+ * 測った 1 行
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface MeasuredLine {
   /** 行の文字 (組んだ順。行末で語を分けたときのハイフンを含み、行の初め・終わりで除いた空白は含まない) */
   text: string;
@@ -62,7 +69,12 @@ export interface MeasuredLine {
   blockSize: number;
 }
 
-/** measureText・breakLines の結果 */
+/**
+ * measureText・breakLines の結果
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface MeasuredText {
   /** 行の数 */
   lineCount: number;

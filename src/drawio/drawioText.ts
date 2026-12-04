@@ -7,7 +7,7 @@
  * 描く処理 (drawio.ts の render) は同期なので、測り方は描く間だけ withMeasure で決める (drawioJs の形の中からも textWidth で使う)
  */
 
-import { StandardFontEmbedder, StandardFonts } from 'pdf-lib';
+import { helveticaWidth } from '../standardFontWidths';
 
 /** 測る文字の書体 */
 export interface DrawioFont {
@@ -63,7 +63,6 @@ export function textWidth(text: string, size: number, family = 'Helvetica', bold
   return em * size;
 }
 
-let helv: { r: StandardFontEmbedder; b: StandardFontEmbedder } | undefined;
 const estimates = new Map<string, number>();
 
 /** 字の幅の見積もり (em)。ASCII などの WinAnsi の字は Helvetica の幅、全角の字は 1、そのほかは 0.6 */
@@ -75,14 +74,9 @@ export function estimateChar(ch: string, bold: boolean): number {
   let w: number;
   if (isWide(cp)) w = 1;
   else if (cp < 0x2000) {
-    // (StandardFonts の値は、standard-fonts の FontNames と同じ名前の文字。型だけが別なので直す)
-    const font = (n: StandardFonts) => StandardFontEmbedder.for(n as unknown as Parameters<typeof StandardFontEmbedder.for>[0]);
-    helv ??= { r: font(StandardFonts.Helvetica), b: font(StandardFonts.HelveticaBold) };
-    try {
-      w = (bold ? helv.b : helv.r).widthOfTextAtSize(cp === 0xa0 ? ' ' : ch, 1000) / 1000;
-    } catch {
-      w = 0.6;
-    }
+    // Helvetica の送り (WinAnsiEncoding で書けない字は 0.6)。改行しない空白 (U+00A0) は、空白の送り
+    const hw = helveticaWidth(cp === 0xa0 ? 0x20 : cp, bold);
+    w = hw !== undefined ? hw / 1000 : 0.6;
   } else w = 0.6;
   if (estimates.size < 4096) estimates.set(key, w);
   return w;

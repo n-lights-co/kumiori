@@ -2794,7 +2794,12 @@ export interface AreaTree {
   diagnostics?: import('./diagnostics').Diagnostic[];
   /** 木が使う書体と画像の一覧 (識別に SHA-256) */
   resources?: AreaResources;
-  /** タグ付き PDF の構造の木と、Area の sourceRef → 構造の節の番号の表 (structure.ts)。入力が構造の木を持つときだけある */
+  /**
+   * タグ付き PDF の構造の木と、Area の sourceRef → 構造の節の番号の表 (structure.ts)。入力が構造の木を持つときだけある
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
+   */
   structure?: import('./structure').AreaStructure;
   /** 先頭から maxPages ページで止めた木 (TypesetOptions.maxPages) だけにある。止めない木には無い */
   truncated?: { maxPages: number };
@@ -2857,16 +2862,29 @@ export interface FontSpec {
 /**
  * OS の書体を探す部品 (TypesetOptions.systemFonts)。Node では kumiori/node の createSystemFonts() が作る。
  * 読み込んだどの書体にも字形の無い字を持つ書体を探す (CSS Fonts 4 §5.2 の処理系の後備の書体)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
  */
 export interface SystemFontSource {
   /** 字形の無い字 (request.chars) を持つ書体を探す。見つからない字は、返す書体に入れない。探せなければ空の並び */
   find(request: SystemFontRequest): Promise<SystemFontMatch[]>;
 }
 
-/** 書体の種類。serif: 明朝・セリフ体、sans: ゴシック・サンセリフ体、other: 手書き・装飾・記号の書体、unknown: 分からない */
+/**
+ * 書体の種類。serif: 明朝・セリフ体、sans: ゴシック・サンセリフ体、other: 手書き・装飾・記号の書体、unknown: 分からない
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export type SystemFontKind = 'serif' | 'sans' | 'other' | 'unknown';
 
-/** SystemFontSource.find に渡す求め */
+/**
+ * SystemFontSource.find に渡す求め
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface SystemFontRequest {
   /** 読み込んだどの書体にも字形の無い字 (符号位置 1 つの字。重ならず、符号位置の順) */
   chars: string[];
@@ -2891,7 +2909,12 @@ export interface SystemFontRequest {
   signal?: AbortSignal;
 }
 
-/** SystemFontSource.find が返す書体 */
+/**
+ * SystemFontSource.find が返す書体
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface SystemFontMatch {
   /** 同じ書体の印 (実体のパス・TTC の中の番号・大きさ・更新の時刻)。文書をまたいで、読み込んだ書体を使い回すのに使う */
   key: string;

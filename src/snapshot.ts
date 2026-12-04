@@ -17,7 +17,12 @@ import { DEFAULT_LIMITS, LIMIT_DEFS } from './limits';
 import { MESSAGE_LANGS, messageLang, msg, type MessageLang } from './messages';
 import { mapStyleRuleSelectors, quoteCss, renameTypeSelector, rewriteCssUrls, ruleDiff, scopeSelectorList, splitSelectorList, stripImports } from './snapshotCss';
 
-/** snapshotDocument の選択肢。どれも省略できる。知らない名前・型の違う値は KumioriOptionError (TypeError) で拒む */
+/**
+ * snapshotDocument の選択肢。どれも省略できる。知らない名前・型の違う値は KumioriOptionError (TypeError) で拒む
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface SnapshotOptions {
   /**
    * ページの側の「準備できた」の合図。Promise ならそれを待つ。関数なら、真の値を返すまで (Promise を返せば、その解決の値が真になるまで)、
@@ -46,7 +51,12 @@ export interface SnapshotOptions {
   lang?: MessageLang;
 }
 
-/** snapshotDocument の結果 */
+/**
+ * snapshotDocument の結果
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface DocumentSnapshot {
   /** 文字にした文書 (<!doctype html> から) */
   html: string;
@@ -121,6 +131,9 @@ function isThenable(v: unknown): v is PromiseLike<unknown> {
  * JS が組み上げた後の文書を、typeset にそのまま渡せる形 (DocumentSnapshot) にする。
  * 文書の読み込み・書体の読み込み・ページの側の合図 (waitFor)・描画の落ち着きを、この順に待ってから文字にする。
  * 使い方: const snap = await snapshotDocument(document); const r = await typeset(snap.html, { ...snap.options, pageSize: 'A4' });
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
  */
 export async function snapshotDocument(doc?: Document, options?: SnapshotOptions): Promise<DocumentSnapshot> {
   const { o, limits } = checkOptions(options);

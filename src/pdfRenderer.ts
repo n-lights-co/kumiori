@@ -22,8 +22,6 @@ import { DOCUMENT_ID_MARK, DocumentIdStream, finishDocumentId, markPdfStandard, 
 import { verifyPdfA } from './pdfaVerify';
 import { LINK_DESCRIPTION_MAX, PdfTagger, sameTag, type PdfTag } from './pdfTags';
 import {
-  CustomFontEmbedder,
-  CustomFontSubsetEmbedder,
   PDFDocument,
   PDFFont,
   PDFArray,
@@ -58,7 +56,6 @@ import {
   TextRenderingMode,
   type Color,
 } from 'pdf-lib';
-import fontkit from '@pdf-lib/fontkit';
 import type { FontManager } from './fontManager';
 import { variationSuffix } from './fontVariation';
 import { resolveRef } from './resources';
@@ -77,7 +74,8 @@ import { msg } from './messages';
 import { countDroppedLink, decodePath, droppedLinkWarning, judgeExternalLink, referencePath, summarizeDroppedLinks, type DroppedLinks, type LinkPolicy } from './linkPolicy';
 import { iccRgbToCmyk, type CmykConverter } from './icc';
 import { embedCmykImage, embedJpeg, embedPngChecked, embedPrepared, prepareJpeg, preparePng, type PdfImage, type PngEmbedOptions, type PreparedImage } from './imageEmbed';
-import { markCffSubset, memoEncode, pageOperators, patchCffEmbedding, patchFontkitSubset, patchSmallNumbers, PDF_REAL_MAX, sealContentStream, sealPageContents, widthOfHex, type FeatureFont } from './pdfLibPatches';
+import { pageOperators, patchSmallNumbers, PDF_REAL_MAX, sealContentStream, sealPageContents } from './pdfLibPatches';
+import { flushPdf, patchFontkitSubset, PdfFont, widthOfHex } from './pdfFont';
 import { shrinkJpeg } from './jpeg';
 import { PdfColorGlyphs, type PdfColorGlyphOptions, type PreparedGlyphImages } from './colorGlyphPdf';
 import { colorFontOf } from './colorGlyph';
@@ -537,7 +535,7 @@ function decimal(v: number): string {
  * 縦書きの書体の辞書を書く (書体が埋め込まれた後で呼ぶ): 横書きの Type 0 書体の辞書の写しで、Encoding を Identity-V にしたもの。
  * CIDFont には、縦書きの字の送りと原点 (DW2。全角でない字は W2) を足す
  */
-function finishVerticalFonts(pdf: PDFDocument, fonts: Map<PDFFont, VerticalFont>) {
+function finishVerticalFonts(pdf: PDFDocument, fonts: Map<PdfFont, VerticalFont>) {
   const ctx = pdf.context;
   for (const [font, vf] of fonts) {
     const base = ctx.lookup(font.ref, PDFDict);
@@ -693,13 +691,13 @@ class PdfPainter implements Painter {
   constructor(
     private page: PDFPage,
     private H: number,
-    private fontOf: (g: GlyphArea) => PDFFont,
+    private fontOf: (g: GlyphArea) => PdfFont,
     private imageOf: (src: string) => PdfImage | undefined,
     private vectorOf: (src: string) => SvgDoc | undefined = () => undefined,
     /** PDF の文書 (ExtGState・Form・模様などを登録する所)。描き手は、いつも PDF の文書に描く */
     private ctx: PDFDocument,
     /** SVG の中の字の書体 (読み込んだ書体の鍵 → 埋め込んだ書体) */
-    private svgFontOf: (key: string) => PDFFont | undefined = () => undefined,
+    private svgFontOf: (key: string) => PdfFont | undefined = () => undefined,
     /** SVG の中の画像 (SvgShape.image) を埋め込んだもの (renderPdf が文書ごとに持つ) */
     private svgImages: ReadonlyMap<object, PdfImage> = new Map(),
   ) {
@@ -1571,13 +1569,13 @@ class PdfPainter implements Painter {
    * 続けて描く字をためておき、同じ書体・大きさ・色・描き方の字を 1 つのテキストの区切り (BT…ET) にまとめて書く。
    * 字ごとの位置と向きは、テキストの行列 (Tm) で与える (これまでの cm と同じ行列)。字以外を描く前には書き出す
    */
-  private run?: { key: string; font: PDFFont; size: number; color: Color; css: string; fakeBold: boolean; ops: PDFOperator[]; seg?: TextSeg; vertical?: VerticalFont };
+  private run?: { key: string; font: PdfFont; size: number; color: Color; css: string; fakeBold: boolean; ops: PDFOperator[]; seg?: TextSeg; vertical?: VerticalFont };
   /** ページの資源の書体の名前 (書体ごとに 1 つ) */
-  private fontKeys = new Map<PDFFont, PDFName>();
+  private fontKeys = new Map<PdfFont, PDFName>();
   /** ページの資源の、縦書きの書体 (WMode 1 の Type 0 書体) の名前 */
-  private verticalFontKeys = new Map<PDFFont, PDFName>();
+  private verticalFontKeys = new Map<PdfFont, PDFName>();
   /** 文書の、縦書きの書体 (renderPdf が文書ごとに持つ)。無ければ、縦書きの字も横書きの書体で 1 字ずつ置く */
-  verticalFonts?: Map<PDFFont, VerticalFont>;
+  verticalFonts?: Map<PdfFont, VerticalFont>;
 
   /** 色つきの字形を持つ書体の字の描き手 (colorGlyphPdf.ts)。色つきの書体を使わない文書では undefined */
   colorGlyphs?: PdfColorGlyphs;
@@ -1661,7 +1659,7 @@ class PdfPainter implements Painter {
     let hex: PDFHexString;
     try {
       // 木に字形の番号があれば、それを書く (組版で測った字形と同じ)。無ければ、字を書体で組み直す
-      hex = own ? (font as FeatureFont).encodeGlyphs(g.glyphIds!, '') : g.glyphIds?.length ? (font as FeatureFont).encodeGlyphs(g.glyphIds, text) : (font as FeatureFont).encodeText(text, g.features);
+      hex = own ? font.encodeGlyphs(g.glyphIds!, '') : g.glyphIds?.length ? font.encodeGlyphs(g.glyphIds, text) : font.encodeText(text, g.features);
     } catch (e) {
       // 字形のデータが壊れている書体 (fontkit が読めない字) は、その字を描かずに続ける (PDF の書き出し全体を止めない)
       // 知らせは書体ごとに 1 度 (壊れた書体では、多くの字が描けない)。初めの字を例に書く
@@ -1698,7 +1696,7 @@ class PdfPainter implements Painter {
     const r = this.run;
     if (placedEach) {
       // GPOS の位置: 字形ごとに、送りの合計とずらし (書体の単位) の位置に置く。字 (text) は最初の字形の ToUnicode に使う
-      const fk = (font as unknown as { embedder: { font: { unitsPerEm: number; getGlyph(id: number): { advanceWidth: number } } } }).embedder.font;
+      const fk = font.fk;
       const k = g.fontSize / fk.unitsPerEm;
       // ToUnicode の字: 字と字形が同じ数なら字形ごとに 1 字、違えば最初の字形に全部 (encodeGlyphs と同じ)。
       // ActualText を付けた単位は、書体の cmap でその字形になる字だけ (own)
@@ -1713,7 +1711,7 @@ class PdfPainter implements Painter {
       });
       const put = (list: typeof placed) => {
         // ActualText を付ける単位 (own) の字は、広げた字の並びの ActualText (flushSeg) に入れない (ActualText は入れ子にできない)
-        for (const at of list) this.placeGlyph(m, g.fontSize, (font as FeatureFont).encodeGlyphs([at.id], textOf(at.i)), at.u * k, at.v * k, x - g.x, y - g.y, own ? undefined : textOf(at.i));
+        for (const at of list) this.placeGlyph(m, g.fontSize, font.encodeGlyphs([at.id], textOf(at.i)), at.u * k, at.v * k, x - g.x, y - g.y, own ? undefined : textOf(at.i));
       };
       if (own) {
         // 置き換えの文字列 (ISO 32000-1 §14.9.4 Replacement Text): 印の付いた内容 (/Span) の ActualText に、元の字の並びを UTF-16BE で書く。
@@ -1741,7 +1739,7 @@ class PdfPainter implements Painter {
     // (同じ字形を別の字に使う書体: ی の単独形と ى など) と、2 字以上を 1 つの字形で表すとき (ヘブライ文字の合字など) は、ActualText で字を与える
     if (rtl && g.glyphIds?.length === 1) {
       const multi = text.length > (text.codePointAt(0)! > 0xffff ? 2 : 1);
-      if (multi || (font as FeatureFont).glyphText(g.glyphIds[0]) !== text) {
+      if (multi || font.glyphText(g.glyphIds[0]) !== text) {
         this.flushSeg(r);
         r.ops.push(PDFOperator.of('BDC' as never, ['/Span', `<</ActualText <${utf16Hex(actual)}>>>`] as never));
         this.placeGlyph(m, g.fontSize, hex, 0, 0, x - g.x, y - g.y);
@@ -1814,7 +1812,7 @@ class PdfPainter implements Painter {
    * 字 g を縦書きの書体 (WMode 1) の字として書くなら、その書体。書かないなら undefined (これまでどおり、横書きの書体の字として置く)。
    * 縦書きの行の正立の字で、1 つの字形のものだけ: 横倒しの字 (rotation 90) は、回したテキストの行列の横書きの字のままで、上から下へ並ぶ
    */
-  private verticalFor(g: GlyphArea, font: PDFFont, hex: PDFHexString, complex: boolean): VerticalFont | undefined {
+  private verticalFor(g: GlyphArea, font: PdfFont, hex: PDFHexString, complex: boolean): VerticalFont | undefined {
     if (!this.verticalFonts || complex || (g.writingMode === 'horizontal-tb' && !this.cell) || g.rotation !== 0) return undefined;
     const w = widthOfHex(hex);
     const code = hex.asString();
@@ -2474,8 +2472,8 @@ function utf16Hex(text: string): string {
  * 対応しなければ (書体が合成・分解・並べ替えをした)、字形ごとの ToUnicode の字 (書体の cmap でその字形になる字。無ければ空) の並びを返す。
  * 対応するとみるのは、字と字形の数が同じとき (字形 i は字 i を置き換えたもの)。reorders (字形を並べ替えることのある用字) なら、いつも対応しないとみる
  */
-function reorderedGlyphChars(font: PDFFont, ids: number[], text: string, reorders: boolean): string[] | undefined {
-  const fk = (font as unknown as { embedder: { font: { glyphForCodePoint(cp: number): { id: number } } } }).embedder.font;
+function reorderedGlyphChars(font: PdfFont, ids: number[], text: string, reorders: boolean): string[] | undefined {
+  const fk = font.fk;
   const chars = [...text];
   if (!reorders && ids.length === chars.length) return undefined;
   let nominal: number[];
@@ -2502,8 +2500,8 @@ function reorderedGlyphChars(font: PDFFont, ids: number[], text: string, reorder
  * 字形の番号の並びが ids と合わなければ (組むときの機能の違いなど)、reorderedGlyphChars の決め方 (書体の cmap でその字形になる字) にする。
  * ここで決めるのは字形ごとの ToUnicode だけ (ActualText を読まない取り出し方のため。同じ字形を別の字に使う書体では、最初に使った字になる)
  */
-function rtlGlyphChars(font: PDFFont, ids: number[], text: string, features?: string[]): string[] {
-  const fk = (font as unknown as { embedder: { font: { layout(t: string, f?: unknown): { glyphs: Array<{ id: number }>; direction?: string }; getGlyph(id: number, cps?: number[]): unknown } } }).embedder.font;
+function rtlGlyphChars(font: PdfFont, ids: number[], text: string, features?: string[]): string[] {
+  const fk = font.fk;
   const calls: Array<{ id: number; cps: number[] }> = [];
   const orig = fk.getGlyph;
   const hadOwn = Object.prototype.hasOwnProperty.call(fk, 'getGlyph');
@@ -3332,19 +3330,6 @@ export interface PdfPageSource {
   layout?(early?: (sheet: SheetArea) => boolean): void | Promise<void>;
 }
 
-/**
- * フォントを埋め込む (pdf-lib の PDFDocument.embedFont と同じ物を同期で作る。ページを組みながら描画するときは、組版の中で待てないため)。
- * embedFont の非同期の所は fontkit.create を待つだけで、作る物・番号の取り方 (埋め込むフォントの番号を、作ったときに 1 つ取る) は同じ
- */
-function embedFontSync(pdf: PDFDocument, bytes: Uint8Array, subset: boolean, customName: string | undefined): PDFFont {
-  const font = fontkit.create(bytes);
-  type Embedder = Parameters<typeof PDFFont.of>[2];
-  const Make = (subset ? CustomFontSubsetEmbedder : CustomFontEmbedder) as unknown as new (font: unknown, data: Uint8Array, name?: string) => Embedder;
-  const pf = PDFFont.of(pdf.context.nextRef(), pdf, new Make(font, bytes, customName));
-  (pdf as unknown as { fonts: PDFFont[] }).fonts.push(pf);
-  return pf;
-}
-
 export async function renderPdf(tree: AreaTree, fonts: FontManager, opts: PdfRenderOptions = {}): Promise<Uint8Array> {
   const each = (visit: (sheet: SheetArea) => void) => tree.sheets.forEach((s) => visit(s));
   // 止める合図・進み具合を渡した呼び出しでは、ページを描く間で間をあける (渡さなければ、前と同じく同期で描く)。
@@ -3378,14 +3363,12 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   const date = pdfDocumentDate(opts.date);
   if (pdfa && std && !opts.pdfx?.profile) throw new KumioriPdfError('pdfx/profile-required', msg(`${std.label} と ${pdfa.label} を合わせるときは、出力の ICC プロファイル (pdfx.profile。CMYK のもの) が要ります (2 つの出力インテントに同じプロファイルを指させるため)`, `Combining ${std.label} with ${pdfa.label} requires an output ICC profile (pdfx.profile, CMYK), because both output intents must refer to the same profile`));
   if (opts.subset ?? true) patchFontkitSubset(fonts);
-  patchCffEmbedding();
   patchSmallNumbers();
   // 流して書く (opts.output): PDF/X・PDF/A は、後の検査が書いた全体を読み直し、合わなければ PDF を返さないので、流せない (api.ts が先に断る)
   if (opts.output && (std || pdfa)) throw new KumioriOptionError(msg('PDF/X・PDF/A はストリームで書き出せません (typesetToPdf を使ってください)', 'PDF/X and PDF/A cannot be written as a stream (use typesetToPdf)'), opts.pdfx ? 'pdfx' : 'pdfa');
   // 暗号化は、PDF/X・PDF/A と一緒に使えない (どちらも暗号化を禁じる。ISO 15930-1 §6.1.11・ISO 15930-7 §6.1.13 (PDF/X)・ISO 19005-2 §6.1.3 (PDF/A) の Encrypt の決まり)
   if (opts.encrypt && (std || pdfa)) throw encryptIncompatible(std ? std.label : pdfa!.label);
   const pdf = rejoin(thisCall(), await PDFDocument.create());
-  pdf.registerFontkit(fontkit);
   setDocumentInfo(pdf, src, opts, date);
   // PDF を書く途中の警告: opts.warnings があればそこに足す (同じ文は 1 度だけ)。無ければ console.warn
   const warned = new Set<string>();
@@ -3488,7 +3471,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   // 色つきの書体を使わない文書では、描き手を作らない (たどらない) ので、ここでたどる
   if (!scanned && !early) scan(glyphCollector?.visit, glyphCollector?.restart);
   if (glyphCollector && !early) rejoin(thisCall(), await PdfColorGlyphs.prepareGlyphImages(glyphImages, glyphCollector.images, colorOptions.png));
-  const embedded = new Map<string, PDFFont>();
+  const embedded = new Map<string, PdfFont>();
   /**
    * 書体を埋め込む (書体の key で覚える)。CFF の OpenType (先頭が OTTO) は、fontkit のサブセットが壊れた字形を出すので、
    * 自前の部分書体 (cff.ts。字の番号を変えない) にする。部分書体の名前は「大文字 6 字の印 + "+" + PostScript 名」(ISO 32000-2 §9.6.4)。
@@ -3501,9 +3484,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     // (PDF の書体の種類に可変フォントは無い。ISO 32000-2 §9.6・§9.7)
     const ps = String((f.instanceOf ? f.postscriptName : undefined) ?? (f.fk as { postscriptName?: string }).postscriptName ?? f.family).replace(/[^!-~]|[()<>[\]{}/%#]/g, '');
     const customName = wantSubset ? `${subsetTag(embedded.size)}+${ps}` : undefined;
-    const pf = embedFontSync(pdf, new Uint8Array(f.buffer), !cff && wantSubset, customName);
-    if (cff && wantSubset) markCffSubset(pf);
-    embedded.set(f.key, memoEncode(pf));
+    embedded.set(f.key, new PdfFont(pdf, new Uint8Array(f.buffer), { subset: !cff && wantSubset, cffSubset: cff && wantSubset, name: customName }));
   };
   // 画像・色つきの文字の無い文書 (先のたどりで見つからない文書と、組みながら描画する文書) は、フォントを、初めて使うページを描画する前に埋め込む
   // (pageFonts。組みながら描画するときは、組み終えるまで使うフォントが分からないので。どちらの道でも同じ番号と並びにする)。
@@ -3574,7 +3555,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   // 同じ SVG を同じ大きさで置く 2 度目からは、1 度目に描いた Form XObject を使い回す (PdfPainter.drawVector)
   const svgForms: SvgForms = new WeakMap();
   const failedFonts = new Set<string>();
-  const verticalFonts = new Map<PDFFont, VerticalFont>();
+  const verticalFonts = new Map<PdfFont, VerticalFont>();
   const trimSizes: Array<{ width: number; height: number }> = [];
   /** ページの番号と書式 (ページラベルを作る) */
   const numbering: PageNumbering[] = [];
@@ -3701,7 +3682,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     }
   }
   // FreeText の表示 (appearance stream) に使う書体: 注釈の文字をすべて持つ、埋め込み済みの書体
-  const textFont = (text: string): PDFFont | undefined => {
+  const textFont = (text: string): PdfFont | undefined => {
     const cps = [...text.replace(/\s/g, '')].map((c) => c.codePointAt(0)!);
     for (const f of fonts.all()) {
       const e = embedded.get(f.key);
@@ -3781,11 +3762,11 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   }
   // 縦書きの書体の辞書は、書体の辞書 (flush で作られる) から作る
   if (verticalFonts.size) {
-    rejoin(thisCall(), await pdf.flush());
+    rejoin(thisCall(), await flushPdf(pdf));
     finishVerticalFonts(pdf, verticalFonts);
   }
   if (pdfa) {
-    rejoin(thisCall(), await pdf.flush());
+    rejoin(thisCall(), await flushPdf(pdf));
     addTrueTypeLength1(pdf);
   }
   // 書く (pdfWriter.ts。pdf-lib の save と同じ PDF)。書体のストリーム (FontFile・ToUnicode) は書き手の前の手順の flush で作られ、
@@ -4373,7 +4354,7 @@ export function outlineText(
  * (ISO 32000-1 §14.8.4.5 の Form・§12.7.3.1 の TU、ISO 14289-1 §7.18.4・§7.18.1)。embedded なら、欄の文字の見た目を
  * 埋め込んだ書体で描く (PDF/UA-1 は、埋め込んでいない書体 (Helvetica) を使えない。§7.21.4.1)
  */
-async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont: (text: string) => PDFFont | undefined, submitAllowed: (url: string) => boolean = () => true, warn: (d: Diagnostic) => void = (d) => console.warn(d.message), tagger?: PdfTagger, embedded = false) {
+async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont: (text: string) => PdfFont | undefined, submitAllowed: (url: string) => boolean = () => true, warn: (d: Diagnostic) => void = (d) => console.warn(d.message), tagger?: PdfTagger, embedded = false) {
   const all = painters.flatMap((p, k) => p.marks.filter((m) => m.form).map((m) => ({ ...m, page: k })));
   if (!all.length) return;
   const form = pdf.getForm();
@@ -4397,7 +4378,7 @@ async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont:
     const [x1, y1, x2, y2] = m.rect;
     const page = pages[m.page];
     const text = f.kind === 'button' ? (f.caption ?? '') : f.kind === 'text' ? (f.value ?? '') : (f.options ?? []).map((o) => o.label).join('');
-    const font = latin(text) && !embedded ? helv : (textFont(text) ?? helv);
+    const font = latin(text) && !embedded ? helv : (textFont(text)?.forPdfLib() ?? helv);
     const tc = parseColor(f.color ?? '#000000');
     const opts = {
       x: x1,
@@ -4770,7 +4751,7 @@ interface PdfAAnnotations {
  * PDF/A の注釈の外観 (AP の N だけ。ISO 19005-2 §6.3.3) の命令: Text・FileAttachment の注釈の印 (紙の形)、Stamp の注釈の枠と名前。
  * 色は、CMYK の出力なら CMYK にする (出力意図の色空間の色だけを使う。§6.2.4.3)
  */
-function pdfaAppearance(kind: 'text' | 'file' | 'stamp', w: number, h: number, css: string, cmyk: CmykConverter | undefined, rgbOnly: RgbOnly | undefined, label?: { font: PDFFont; text: string }): PDFOperator[] {
+function pdfaAppearance(kind: 'text' | 'file' | 'stamp', w: number, h: number, css: string, cmyk: CmykConverter | undefined, rgbOnly: RgbOnly | undefined, label?: { font: PdfFont; text: string }): PDFOperator[] {
   const N = (v: number) => PDFNumber.of(v);
   const op = (o: Ops, ...a: number[]) => PDFOperator.of(o, a.map(N));
   const c = toPdfColor(css, cmyk, rgbOnly);
@@ -4800,7 +4781,7 @@ function addAnnotations(
   pdf: PDFDocument,
   painters: PdfPainter[],
   destinations: Record<string, number>,
-  textFont: (text: string) => PDFFont | undefined,
+  textFont: (text: string) => PdfFont | undefined,
   fileOf: (src: string) => Uint8Array | undefined = () => undefined,
   linkAction: LinkAction = () => undefined,
   tagger?: PdfTagger,

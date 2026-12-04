@@ -28,6 +28,7 @@
 import { PDFCrossRefSection, PDFCrossRefStream, PDFDocument, PDFFlateStream, PDFHeader, PDFInvalidObject, PDFName, PDFNull, PDFNumber, PDFObjectStream, PDFRef, PDFStream, PDFTrailer, PDFTrailerDict, Cache } from 'pdf-lib';
 import type { PDFContext, PDFDict, PDFObject } from 'pdf-lib';
 import { KumioriError } from './errors';
+import { flushPdf } from './pdfFont';
 import { msg } from './messages';
 import { pacing, pause, rejoin, thisCall } from './callContext';
 import type { PdfOutputPort } from './pdfOutput';
@@ -375,12 +376,12 @@ export class PdfWriter {
   private async prepare(): Promise<void> {
     const pdf = this.pdf;
     if (this.opts.deflate) {
-      rejoin(thisCall(), await pdf.flush());
+      rejoin(thisCall(), await flushPdf(pdf));
       for (const [, obj] of this.context.enumerateIndirectObjects()) deflateWith(obj, this.opts.deflate);
     }
     if ((this.opts.addDefaultPage ?? true) && pdf.getPageCount() === 0) pdf.addPage();
     formOf(pdf)?.updateFieldAppearances();
-    rejoin(thisCall(), await pdf.flush());
+    rejoin(thisCall(), await flushPdf(pdf));
   }
 
   /** trailer の辞書の中身 (pdf-lib の PDFWriter.createTrailerDict と同じ並び。無いものは書かない) */

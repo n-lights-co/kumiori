@@ -1609,6 +1609,12 @@ interface FlowInit {
   referenceArea?: boolean;
   /** 表のセルの中身を組む流れ (layoutCell・splitRow)。この流れの中の表の行だけ、行の高さを覚える (Flow.rowHeightRecord) */
   inCell?: boolean;
+  /**
+   * 行や箱に持たせた脚注 (holdFootnotes) を、この流れの今の断片を置くページに積むと増える、そのページの脚注の領域の高さ (親が渡す。splitRow)。
+   * fresh は、今の断片が前の断片の次のページにあるか。渡すと、行を置く・箱を置くときに、持たせた脚注の高さも段の残りから引いて入るかを決める
+   * (前は数えないので、脚注のあるリストの項目・セルを、脚注の入らない所で分け、項目ごと次のページへ送っていた)
+   */
+  heldFootnoteCost?: (fns: LFootnote[], fresh: boolean) => number;
   /** 強制改ページの後の、ページ・段の先頭の余白を捨てる (XSL。省略時は discardLeading と同じ) */
   discardAfterForced?: boolean;
   /** 前の群の末尾の余白 (使った高さに含めてある)。先頭の space-before からその分を差し引く (XSL の相殺: 大きい方) */
@@ -2042,6 +2048,8 @@ class Flow {
   /** 現ページの脚注領域 */
   private footnotes: FootEntry[] = [];
   private footReserve = 0;
+  /** 持たせた脚注を、今の断片のページに積むと増える高さ (FlowInit.heldFootnoteCost) */
+  private heldCost?: (fns: LFootnote[], fresh: boolean) => number;
   /** 次ページへ続く脚注 (長すぎて分割した残り) */
   private carry: FootEntry[] = [];
   /** いまのページは、本文の終わりの後に、脚注の続きのために足した、脚注だけのページ (finishPaginated) */
@@ -2154,6 +2162,7 @@ class Flow {
     this.foot = init.footnotes;
     this.side = init.sideNotes;
     this.ownFoot = !init.holdFootnotes;
+    this.heldCost = init.heldFootnoteCost;
     this.keepTrial = !!init.keepTrial;
     this.onPlaced = init.onPlaced;
     this.afterBelow = !!init.afterBelowContent;
@@ -2232,9 +2241,11 @@ class Flow {
   private footCost(entries: FootEntry[], existing: number, reserve = this.footReserve, uncapped = false, last?: FootEntry | null): number {
     if (this.pageLevel) return 0;
     let r = 0;
-    let prev: FootEntry | undefined = existing > 0 ? this.footnotes[existing - 1] : undefined;
-    // 行内に並べる脚注をつなぐ相手: last (行の見積もりで、前の行の脚注まで積んだと見なした最後の脚注。null は無し)。省略なら prev
-    let joinTo: FootEntry | undefined = last !== undefined ? (last ?? undefined) : prev;
+    // 前の脚注 (間隔 gapAfter と、行内に並べる脚注をつなぐ相手): last (行の見積もりで、前の行の脚注まで積んだと見なした最後の脚注。null は無し)。
+    // 省略ならページに積んだ最後の脚注。前は、間隔をいつもページに積んだ脚注で求めていたので、見積もりで積んだと見なした脚注 (existing は
+    // ページに積んだ数を超える) の後ろを、最初の脚注の前の区切り (sepHeight) の高さで数え、段落の 2 行目からの脚注を早く次のページへ送っていた
+    let prev: FootEntry | undefined = last !== undefined ? (last ?? undefined) : existing > 0 ? this.footnotes[existing - 1] : undefined;
+    let joinTo: FootEntry | undefined = prev;
     for (const e of entries) {
       // 行内に並べる脚注は、前の脚注の段落に続けて組む (増えるのは、つないだ段落の高さとの差。pushFootnote と同じ)
       const j = this.foot!.join(joinTo, e);
@@ -3095,14 +3106,47 @@ class Flow {
    * 箱が入るかを決めるとき、箱の高さに足す (段落の行の脚注と同じ。脚注を持つリストの項目など)
    */
   private heldFootCost(nodes: LNode[]): number {
+    if (!this.ownFoot && this.heldCost && this.foot && this.pages && !this.measureOnly) {
+      // 脚注を持たせる流れ (セルの中など): 親のページに積むときに増える高さ (今の断片に、もう持たせた脚注の分を除く)
+      const fns = this.heldFns(nodes);
+      if (!fns.length) return 0;
+      const base = this.heldFns([this.root]);
+      const fresh = this.breakCount > 0;
+      return this.heldCost([...base, ...fns], fresh) - this.heldCost(base, fresh);
+    }
     if (!this.foot || !this.pages || !this.ownFoot || this.measureOnly || this.pageLevel || this.sideArea()) return 0;
+    const fns = this.heldFns(nodes);
+    return fns.length ? this.footCost(fns.map((fn) => this.foot!.entry(fn, this.footWidth())), this.footnotes.length) : 0;
+  }
+
+  /** 箱 nodes の中の行が持つ、まだ積んでいない脚注 (文書の順) */
+  private heldFns(nodes: LNode[]): LFootnote[] {
     const fns: LFootnote[] = [];
     const walk = (n: LNode) => {
       for (const fn of n.fns ?? []) if (this.foot!.unclaimed(fn) && !fns.includes(fn)) fns.push(fn);
       for (const c of n.children) walk(c);
     };
     nodes.forEach(walk);
-    return fns.length ? this.footCost(fns.map((fn) => this.foot!.entry(fn, this.footWidth())), this.footnotes.length) : 0;
+    return fns;
+  }
+
+  /**
+   * この流れの中に、脚注を持たせて組む流れ (表の行を分けるセルの中) へ渡す heldFootnoteCost。持たせた脚注を、この流れの今のページ
+   * (fresh なら次のページ) に積むと増える脚注の領域の高さ。脚注を積む流れでも、持たせる流れの中でもなければ undefined
+   */
+  private heldFootnoteCostFor(): ((fns: LFootnote[], fresh: boolean) => number) | undefined {
+    if (!this.foot || !this.pages || this.measureOnly || this.pageLevel || this.sideArea()) return undefined;
+    const entries = (fns: LFootnote[]) => fns.map((fn) => this.foot!.entry(fn, this.footWidth()));
+    if (this.ownFoot) return (fns, fresh) => (fns.length ? (fresh ? this.footCost(entries(fns), 0, 0, false, null) : this.footCost(entries(fns), this.footnotes.length)) : 0);
+    const up = this.heldCost;
+    if (!up) return undefined;
+    return (fns, fresh) => {
+      if (!fns.length) return 0;
+      if (fresh) return up(fns, true);
+      const base = this.heldFns([this.root]);
+      const own = this.breakCount > 0;
+      return up([...base, ...fns], own) - up(base, own);
+    };
   }
 
   /**
@@ -5377,6 +5421,12 @@ class Flow {
       const retainAfter = topDesc?.retainBe ? Math.max(topDesc.m.be, 0) : 0;
       let fit = 0;
       let resv = this.footReserve;
+      // 脚注を持たせる流れ (セルの中): 今の断片に持たせた脚注と、見積もりで置いたと見なす行の脚注を、親のページに積む高さで数える (heldFootnoteCost)
+      const heldCost = holdFoot && !useFoot && this.heldCost && this.pages && !this.measureOnly ? this.heldCost : undefined;
+      const heldFresh = this.breakCount > 0;
+      let simHeld = heldCost ? this.heldFns([this.root]) : undefined;
+      let simHeldCost = simHeld && heldCost ? heldCost(simHeld, heldFresh) : 0;
+      resv += simHeldCost;
       let nFoot = this.footnotes.length;
       /** 見積もりで積んだと見なす最後の脚注 (行内に並べる脚注を、前の行の脚注につなぐ高さで見積もる) */
       let simLast: FootEntry | null = this.footnotes[this.footnotes.length - 1] ?? null;
@@ -5401,7 +5451,14 @@ class Flow {
         // 行グリッドの中では、最後の行の後ろの半行間は空けない (アンテナハウスの baseline-grid)。入るかの判定に数えない
         const gridTrail = this.gridTrailOf(lm, st);
         // 参照を含む行は「行 + その脚注」が一緒に入る場合だけ置く (入らなければ参照行ごと次ページへ)
-        const { count, inc, full, block, last: footLast } = this.footCostOfRefs(refs[k], useFoot, nFoot, resv, simLast);
+        let { count, inc, full, block, last: footLast } = this.footCostOfRefs(refs[k], useFoot, nFoot, resv, simLast);
+        if (simHeld && heldCost && refs[k].length) {
+          const next = [...simHeld, ...refs[k].filter((fn) => this.foot!.unclaimed(fn) && !simHeld!.includes(fn))];
+          const cost = heldCost(next, heldFresh);
+          inc = full = cost - simHeldCost;
+          simHeld = next;
+          simHeldCost = cost;
+        }
         const tol = this.host.lineFitTolerance ?? EPS;
         if (c + h - gridTrail + tail + resv + inc > this.limit + tol) {
           if (block && c + h - gridTrail + tail + resv <= this.limit + tol) policyBlock = true;
@@ -6922,8 +6979,12 @@ class Flow {
       return true;
     }
     const rowOf = (col: number) => Math.floor(col / n);
-    const { rows, lastLimit, split } = this.memoMeasure('colpaged', node.children, st, [...memoParts, avail, full, fillSequential], this.foot, () => {
-      const greedy = run((c) => (rowOf(c) === 0 ? avail : full), false);
+    // 段の行ごとの脚注の予約: 段の中の参照の脚注 (行に持たせ、段の行を置くページに積む) の高さを、その行の段の高さから引く
+    // (ページの段組の予約 (layoutColumnSequence の botAt) と同じ考え)。前は引かずに段を埋めたので、脚注の領域が段の本文に重なり、溢れの警告が出た
+    let resv: number[] = [];
+    const cut = (row: number, h: number) => Math.max(h - (resv[row] ?? 0), Math.min(h, st.fontSize * 2));
+    const measure = () => this.memoMeasure('colpaged', node.children, st, [...memoParts, avail, full, fillSequential, resv.join(',')], this.foot, () => {
+      const greedy = run((c) => cut(rowOf(c), rowOf(c) === 0 ? avail : full), false);
       const rows = Math.max(1, Math.ceil(greedy.roots.length / n));
       // 順に埋める段の組は、最後の行も釣り合わせない
       if (fillSequential) return { rows, lastLimit: rows === 1 ? avail : full, split: greedy.split };
@@ -6936,7 +6997,7 @@ class Flow {
           const mid = (lo + hi) / 2;
           // 空の段の先頭でも入らずにはみ出させた行のある高さ (over) は、収まるとみなさない (balanced の fits と同じ。段の中の強制の区切りの後の
           // 1 行だけの最後の行で、高さを 0 近くまで下げて、行が段からはみ出していた)。どの高さでも入らない行 (greedy でもはみ出す) は数えない
-          const r = run((c) => (rowOf(c) === 0 ? avail : rowOf(c) < rows - 1 ? full : mid), false);
+          const r = run((c) => cut(rowOf(c), rowOf(c) === 0 ? avail : rowOf(c) < rows - 1 ? full : mid), false);
           // 分けない指定 (keep-together.within-column) のブロックを、最後の行を低くしたために分けた高さも、収まるとみなさない (XSL 1.1 §7.20.3。
           // 段をページの高さにしても分かれるもの (greedy.split) は数えない)
           if (r.roots.length <= rows * n && (this.host.xslSpace || !r.over || greedy.over) && r.split <= greedy.split) hi = mid;
@@ -6944,7 +7005,7 @@ class Flow {
         }
         lastLimit = hi;
         // 最後の行も、最初の段をいちばん長くし、後の段ほど短くする (balanceColumns と同じ方針)
-        const limitOf = (h: number) => (c: number) => (rowOf(c) === 0 ? avail : rowOf(c) < rows - 1 ? full : h);
+        const limitOf = (h: number) => (c: number) => cut(rowOf(c), rowOf(c) === 0 ? avail : rowOf(c) < rows - 1 ? full : h);
         const ok = (h: number) => {
           const r = run(limitOf(h), false);
           if (r.roots.length > rows * n || (!this.host.xslSpace && r.over && !greedy.over) || r.split > greedy.split) return false;
@@ -6964,6 +7025,49 @@ class Flow {
       }
       return { rows, lastLimit, split: greedy.split };
     });
+    let { rows, lastLimit, split } = measure();
+    const footCostOf = this.heldFootnoteCostFor();
+    if (footCostOf && hasFootnoteInside(columnChildren(node))) {
+      // 段の行を前から順に、その行の予約を決める。行 r の中身は、r までの行の段の高さだけで決まる (段を順に埋める)。予約を大きくすると、
+      // 行に入る参照の脚注は、予約 0 で組んだときの脚注の並び F の先頭の一部になる。F の先頭 k 個を積む高さを予約にしたとき、行に入る脚注が
+      // k 個以下になる、いちばん小さい k を二分で探す (k が大きいほど予約が大きく、入る脚注は少ないので、この条件は k について単調)。
+      // 行の数の上限 (MAX_COLUMN_ROWS) で止め、そこから後ろの行の予約は 0 (今までどおり、収まらなければ溢れの警告)
+      const rowCost = (fns: LFootnote[], r: number) => (fns.length ? (r === 0 ? footCostOf(fns, false) : Math.max(0, footCostOf(fns, true) - this.footReserve)) : 0);
+      const greedyAt = () => run((c) => cut(rowOf(c), rowOf(c) === 0 ? avail : full), false);
+      const inRow = (t: { roots: LNode[] }, r: number) => this.heldFns(t.roots.slice(r * n, (r + 1) * n));
+      for (let r = 0; r < MAX_COLUMN_ROWS; r++) {
+        resv[r] = 0;
+        const t0 = greedyAt();
+        if (r * n >= t0.roots.length) {
+          resv.length = r;
+          break;
+        }
+        const F = inRow(t0, r);
+        if (!F.length) continue;
+        let lo = 0;
+        let hi = F.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          resv[r] = rowCost(F.slice(0, mid), r);
+          if (inRow(greedyAt(), r).length <= mid) hi = mid;
+          else lo = mid + 1;
+        }
+        resv[r] = rowCost(F.slice(0, lo), r);
+      }
+      while (resv.length && !resv[resv.length - 1]) resv.pop();
+      if (resv.length) ({ rows, lastLimit, split } = measure());
+      // 最後の行は、釣り合わせて残りの中身を全部入れるので、その脚注 (順に埋めたときより多いことがある) の高さを予約にして釣り合わせ直す
+      // (行の数が増えたら、その行も同じに。回数の上限 3)
+      for (let iter = 0; iter < 3 && resv.length; iter++) {
+        const t = run((c) => cut(rowOf(c), rowOf(c) === 0 ? avail : rowOf(c) < rows - 1 ? full : lastLimit), false);
+        const last = Math.max(0, Math.ceil(t.roots.length / n) - 1);
+        const need = rowCost(inRow(t, last), last);
+        if (need <= (resv[last] ?? 0) + EPS) break;
+        resv[last] = need;
+        for (let r = 0; r < last; r++) resv[r] ??= 0;
+        ({ rows, lastLimit, split } = measure());
+      }
+    }
     // いまのページから始めると、中の分けない指定のブロック (break-inside: avoid・keep-together) を分けるが、次のページから始めれば分ける数が
     // 減るなら、段組の前で改ページする (CSS Fragmentation 3 §4.4: 区切りは、避ける指定を破るものの少ない所を選ぶ。段組の前は、段組に
     // break-before: avoid が無ければ、どの指定も破らない区切り。XSL 1.1 §4.8 の keep も同じ)。前は、いまのページで分けていた。
@@ -6976,7 +7080,7 @@ class Flow {
         return this.layoutColumnsPaged(node, st, desc, ps);
       }
     }
-    const { roots, used, colMarkers, rowKinds } = run((c) => (rowOf(c) === 0 ? avail : rowOf(c) < rows - 1 ? full : lastLimit), true);
+    const { roots, used, colMarkers, rowKinds } = run((c) => cut(rowOf(c), rowOf(c) === 0 ? avail : rowOf(c) < rows - 1 ? full : lastLimit), true);
     // 段の行の箱は、コンテナ自身の断片: inline 方向の罫線と padding (block 方向のものは無い。呼ぶ側の条件)・id (page-number-citation の
     // 参照先)・元の入力の節を持つ。段は、その内容の箱 (padding と罫線の内側) の始めの端から並べる。
     // 背景の画像・斜めの罫線・効果 (decorOf)・角丸・影も、ページをまたぐブロックの断片 (breakPage で開き直す箱) と同じく、どの断片にも付ける。
@@ -9138,7 +9242,6 @@ class Flow {
   /** 表の後半: 表の端の間隔を足し、箱を閉じ、下の見出しを置く */
   private tableTail(c: TableCtx) {
     const { node, sp, savedSpacing, savedRowspanAh, savedTableBreak, savedTrailOut, cb, outerCb, out, bottomCaptions, caps, st, capIs, capTableI, bottomMargin } = c;
-    let desc = c.desc;
     // 最後の行と表の端の間の間隔
     if (sp?.b) this.cursor += sp.b;
     this.spacing = savedSpacing;
@@ -9159,8 +9262,7 @@ class Flow {
       // 表の最後の行の後ろの強制の区切り: 表の箱と下の見出しの間で区切る (上の見出しと同じ)
       const lastRow = node.footer?.rows.length ? node.footer.rows[node.footer.rows.length - 1] : node.body.rows[node.body.rows.length - 1];
       if (this.paginating && !this.host.xslSpace && lastRow?.breakAfter) this.forceBreak(lastRow.breakAfter === true ? 'page' : lastRow.breakAfter);
-      // 表の箱の左右の余白は、外枠の罫線の外へ出る分を引く前の値に戻す
-      desc = { ...desc, m: { ...desc.m, is: desc.m.is + out.is, ie: desc.m.ie + out.ie } };
+      // 見出しの左右の位置は、表を開く前に取った capIs・capTableI (外枠の罫線の外へ出る分を引く前の余白) で決める (上の見出しと同じ)
       this.placeTableCaptions(caps, 'bottom', { bs: 0, be: bottomMargin }, st, capIs, capTableI);
     }
     if (node.breakAfter) this.setBreakNext(node.breakAfter);
@@ -9580,6 +9682,9 @@ class Flow {
     let brokeFirst = false;
     // 行を置くページに、すでに中身があるか (セルの中の keep の判定で、セルの先頭をページの先頭と見なさないため)
     const outerHas = this.pageHasContent && !forced?.atPageStart;
+    // セルの中で持たせる脚注を、行を置くページ (atPageStart なら次のページの頭) に積む高さ
+    const heldCostAt = this.heldFootnoteCostFor();
+    const heldCost = heldCostAt && forced?.atPageStart ? (fns: LFootnote[], _fresh: boolean) => heldCostAt(fns, true) : heldCostAt;
     for (const cell of row.cells) {
       const cs = Math.max(1, cell.colSpan ?? 1);
       const w = sizes.slice(col, col + cs).reduce((a, b) => a + b, 0) + si * (Math.min(cs, nCols - col) - 1);
@@ -9635,9 +9740,11 @@ class Flow {
         },
         abs: this.abs,
         pageSize: this.pageSize,
-        // セルの中の脚注は、行に持たせて、行を置くページの脚注領域に積む (placeRows の placeHeldFootnotes)
+        // セルの中の脚注は、行に持たせて、行を置くページの脚注領域に積む (placeRows の placeHeldFootnotes)。分ける位置は、持たせた脚注の高さも
+        // ページの残りから引いて決める (heldFootnoteCost。数えないと、脚注の入らない所で分けて、行ごと次のページへ送り直していた)
         footnotes: this.foot,
         holdFootnotes: true,
+        ...(heldCost && hasFootnoteInside(cell.children) ? { heldFootnoteCost: heldCost } : {}),
         collectAbs: true,
         inCell: true,
       });
@@ -10975,6 +11082,27 @@ interface ColumnPassCtx {
   lin: { v: number };
   /** 本番の組版の、脚注の参照 (本文の並びの位置の順) */
   refs: Array<{ pos: number; e: FootEntry }>;
+}
+
+/** 段組のコンテナの、脚注の予約を決める段の行の数の上限 (layoutColumnsPaged。行ごとに数回組み直すので、長い段組で手間が増えすぎないように) */
+const MAX_COLUMN_ROWS = 64;
+
+/** 入力の木の中に脚注 (float: footnote・fo:footnote) があるか (セルの中で持たせる脚注の高さを数えるかを決める。数えるのは、ある所だけ) */
+const footnoteInside = new WeakMap<object, boolean>();
+function hasFootnoteInside(kids: ReadonlyArray<unknown>): boolean {
+  for (const k of kids) {
+    if (!k || typeof k !== 'object') continue;
+    const o = k as { type?: string; children?: unknown[]; body?: unknown; header?: unknown; footer?: unknown; rows?: unknown[]; cells?: unknown[] };
+    if (o.type === 'footnote') return true;
+    let v = footnoteInside.get(o);
+    if (v === undefined) {
+      const sub = [...(o.children ?? []), ...[o.header, o.body, o.footer].filter((x) => !!x), ...(o.rows ?? []), ...(o.cells ?? [])];
+      v = sub.length > 0 && hasFootnoteInside(sub);
+      footnoteInside.set(o, v);
+    }
+    if (v) return true;
+  }
+  return false;
 }
 
 /** 段組のページに脚注を置いた結果 (placeColumnFoots) */
@@ -16205,13 +16333,18 @@ function isLoadedFont(x: object): x is LoadedFont {
 
 /**
  * 文書をまたぐ行分けの覚えの鍵: 行の中身 (子の並びの全部の欄)・書式 (ResolvedStyle の全部の欄)・行の長さ・最初の行か・書字方向・
- * 中身の幅を測る組版か・block の入力の節の番号と、行分けに効く組版の設定 (互換のカーニング・XSL の空白の扱い・字の測り方)。
+ * 中身の幅を測る組版か・block の入力の節の番号 (無ければ、行の中の最初の節の番号) と、行分けに効く組版の設定 (互換のカーニング・XSL の空白の扱い・字の測り方)。
  * 関数の欄を持つ中身は、比べられないので覚えない (undefined)
  */
 function sharedLineKey(run: InlineChild[], st: ResolvedStyle, L: number, first: boolean, wm: WritingMode, host: FlowHost, intrinsic: boolean, minContent: boolean | 'grid', blockRef: number | undefined): string | undefined {
   let bad = false;
+  // 包む block の番号が無い行 (HTML の li・td に直に書いた行は、無名のブロックで組む) では、行の中の最初の節の入力の番号も鍵に入れる。
+  // 前の所で節を消す・足すと、行の中の節の番号がずれるのに、中身の JSON は同じなので、前の文書の番号のままの字形を返していた
+  // (タグ付き PDF の構造の要素と、印を付けた内容の対応がずれる)。中身の JSON が同じなら、中の節の番号の差も同じ (番号は文書の節の前順)
+  let firstRef: number | undefined;
   const replacer = (_k: string, v: unknown) => {
     if (typeof v === 'function' || typeof v === 'symbol') bad = true;
+    else if (blockRef === undefined && firstRef === undefined && v && typeof v === 'object') firstRef = sourceRef(v);
     return v;
   };
   let body: string;
@@ -16222,7 +16355,7 @@ function sharedLineKey(run: InlineChild[], st: ResolvedStyle, L: number, first: 
   }
   if (bad) return undefined;
   const backend = host.measurer.version().split(':')[0];
-  return `${lineMemoKey(0, L, first, wm, intrinsic, minContent, blockRef)}|${host.kernAh ? 1 : 0}${host.xslSpace ? 1 : 0}|${backend}|${body}`;
+  return `${lineMemoKey(0, L, first, wm, intrinsic, minContent, blockRef)}|${firstRef ?? ''}|${host.kernAh ? 1 : 0}${host.xslSpace ? 1 : 0}|${backend}|${body}`;
 }
 
 /**

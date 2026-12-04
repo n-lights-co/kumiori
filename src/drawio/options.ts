@@ -2,10 +2,20 @@
 
 import type { StencilRegistry } from './drawioStencil';
 
-/** ファイルの中身 */
+/**
+ * ファイルの中身
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export type DrawioFileData = Uint8Array | ArrayBuffer | string;
 
-/** ファイル (名前と中身。中身は、要るときに呼ぶ関数でもよい) */
+/**
+ * ファイル (名前と中身。中身は、要るときに呼ぶ関数でもよい)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface DrawioFile {
   /** ファイルの名前 (js/stencils.min.js・ライブラリの XML・配布物の画像のファイル名など) */
   name: string;
@@ -17,10 +27,18 @@ export interface DrawioFile {
  * 配布物のファイルを取る関数 (fetchStencils に渡す。手元に覚えておくときに使う)。
  * path: 配布物 (draw.io の webapp) の中の道。図形ライブラリは "js/stencils.min.js"、画像は "img/lib/sap/<名前>.svg" など。
  * url: 既定の取り先 (版を決めた draw.io の公開のリポジトリ)。fetch: Kumiori の取る道具 (大きさの上限・時限・転送の守りは本体と同じ)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
  */
 export type DrawioStencilFetcher = (path: string, ctx: { url: string; fetch: (url: string) => Promise<Uint8Array | undefined> }) => Promise<DrawioFileData | undefined>;
 
-/** draw.io (diagrams.net) の図のファイル (.drawio・.dio) の選択肢 (TypesetOptions.drawio) */
+/**
+ * draw.io (diagrams.net) の図のファイル (.drawio・.dio) の選択肢 (TypesetOptions.drawio)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface DrawioOptions {
   /**
    * 図形ライブラリのファイル: draw.io の配布物の js/stencils.min.js (draw.io のすべてのライブラリ) か、ライブラリの XML (<shapes name="mxgraph.…">)。
