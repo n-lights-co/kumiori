@@ -100,3 +100,23 @@ describe('地域の書体 (Noto Serif JP など、自分の言語系の locl が
     expect(glyphsOf(r.areaTree).filter((g) => /\p{Script=Han}|\p{Script=Hiragana}/u.test(g.text)).every((g) => !g.features?.some((f) => f.startsWith('@')))).toBe(true);
   });
 });
+
+describe('font-language-override (CSS Fonts 4 §6.13)', () => {
+  it('札の言語系で字形を選ぶ (字の言語によらない)。normal は字の言語のまま。書体の選び分けは字の言語のまま', async () => {
+    const ids = async (lang: string, css: string) => {
+      const gs = await html('<p>骨直</p>', lang, css);
+      return [idOf(gs, '骨'), idOf(gs, '直')];
+    };
+    const ja = await ids('ja', '');
+    const zh = await ids('zh-CN', '');
+    expect(ja).not.toEqual(zh);
+    // 日本語の文を、簡体字中国語の言語系で組む
+    expect(await ids('ja', 'p { font-language-override: "ZHS" }')).toEqual(zh);
+    // 中国語の文を、日本語の言語系で組む
+    expect(await ids('zh-CN', 'p { font-language-override: "JAN" }')).toEqual(ja);
+    // 受け継いだ札を normal で戻す
+    expect(await ids('ja', 'body { font-language-override: "ZHS" } p { font-language-override: normal }')).toEqual(ja);
+    // 読めない札 (5 字以上) は normal
+    expect(await ids('ja', 'p { font-language-override: "ZHSXX" }')).toEqual(ja);
+  });
+});

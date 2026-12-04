@@ -10,6 +10,7 @@
  *   cm = [ sx·cosφ, sx·sinφ, −sinφ, cosφ, P.x, H−P.y ]   (φ = −θ : y 上向きでは時計回り = 負の回転)
  * を求め、その内側で原点 (0,0) に drawText する。縦書きの横倒し字・縦中横の圧縮が同じ式で表現できる。
  */
+import { featureMap } from './featureValues';
 import { limits } from './limits';
 import { primaryLanguage } from './languageTag';
 import { fromBase64 } from './base64';
@@ -21,7 +22,7 @@ import type { PdfOutputPort } from './pdfOutput';
 import { DOCUMENT_ID_MARK, DocumentIdStream, finishDocumentId, markPdfStandard, pdfAOf, pdfDocumentDate, pdfStandardOf, pdfText, type PdfA, type PdfAOptions, type PdfStandard, type PdfXOptions } from './pdfStandard';
 import { verifyPdfA } from './pdfaVerify';
 import { LINK_DESCRIPTION_MAX, PdfTagger, sameTag, type PdfTag } from './pdfTags';
-import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFOperator, PDFOperatorNames as Ops, PDFRawStream, PDFRef, PDFString } from './pdfObjects';
+import { PDFArray, PDFBool, PDFDict, PDFHexString, PDFName, PDFNumber, PDFOperator, PDFOperatorNames as Ops, PDFRawStream, PDFRef, PDFString } from './pdfObjects';
 import { PDFDocument, PDFPage, sealContentStream } from './pdfDocument';
 import {
   beginText,
@@ -54,7 +55,7 @@ import { alphaOf, parseColor, type SpotColor } from './color';
 import { walkAreas, type AreaNode } from './areaTree';
 import { MONO_GENERIC, SANS } from './sampleData';
 import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, type Line, type Matrix, type PaintTag, type Painter, type PathSeg, type ClipGlyph } from './paint';
-import { clipGlyphsOutline } from './glyphOutline';
+import { clipGlyphsOutline, glyphAreaOutline } from './glyphOutline';
 import { checkPdfPages, commitPdfPlacement, embedPdfPage, pdfEmbedCache, pdfImageMatrix, pdfPageProblems, pdfPlanCache, pdfStreamBudget, preparePdfPlacement, type PdfPageGate, type PdfPagePlan, type PdfPageRefusal } from './pdfImageEmbed';
 import type { PdfRect } from './pdfImage';
 import { AssetStore, type ImageAsset } from './assets';
@@ -692,6 +693,10 @@ function solidOf(shapes: SvgShape[], toCmyk: CmykConverter, css?: string): FlatI
 }
 
 class PdfPainter implements Painter {
+  /** 字の影 (text-shadow) の形: 字の輪郭 (glyphOutline.ts)。書体の置き場が無ければ描かない */
+  glyphOutline(g: GlyphArea, x: number, y: number): PathSeg[] {
+    return this.fonts ? glyphAreaOutline(this.fonts, g, x, y) : [];
+  }
   private clips = 0;
   /** 透明を平らにする出力 (PDF/X-1a・X-3) の、ページの状態。ふつうの出力では undefined */
   fl?: FlatState;
@@ -1463,6 +1468,8 @@ class PdfPainter implements Painter {
   }
   private gradientMasks = 0;
 
+  /** 画像を描く所の image-rendering を、画像の辞書に書く (/Interpolate。renderPdf が渡す。PDF/A・PDF/X では無い) */
+  imageRendering?: (img: PdfImage, r: ImageArea['rendering']) => void;
   /** ページの資源の画像 (XObject) の名前 (画像ごとに 1 つ。pdf-lib の page.drawImage は描くたびに新しい名前を登録するので使わない) */
   private imageKeys = new Map<PdfImage, PDFName>();
   /**
@@ -1518,6 +1525,7 @@ class PdfPainter implements Painter {
     const form = this.pdfForms?.get(a.src);
     if (form !== undefined) return form ? this.drawPdfForm(form, a, x, y) : paintPlaceholder(a, x, y, this);
     const img = this.imageOf(a.src);
+    if (img) this.imageRendering?.(img, a.rendering);
     // 単位正方形の画像を (幅, 高さ) に伸ばして左下 (x, H − y − 高さ) に置く: q w 0 0 h x y cm /KmI Do Q
     if (img) this.page.pushOperators(pushGraphicsState(), concatTransformationMatrix(a.width, 0, 0, a.height, x, this.H - y - a.height), PDFOperator.of(Ops.DrawObject, [this.imageName(img)]), popGraphicsState());
   }
@@ -1561,6 +1569,7 @@ class PdfPainter implements Painter {
     }
     this.flushText();
     const img = this.imageOf(a.src);
+    if (img) this.imageRendering?.(img, a.rendering);
     if (!img) return true;
     const ctx = this.ctx.context;
     // パターンの行列はページの既定の座標からなので (ISO 32000-2 §8.7.3.1)、いまの変換 (transform の cm) を前に掛ける
@@ -2735,7 +2744,7 @@ function rtlGlyphChars(font: PdfFont, ids: number[], text: string, features?: st
   };
   let run: { glyphs: Array<{ id: number }>; direction?: string } | undefined;
   try {
-    run = fk.layout(text, { kern: false, liga: false, clig: false, ...Object.fromEntries((features ?? []).map((x) => [x, true])) });
+    run = fk.layout(text, { kern: false, liga: false, clig: false, ...featureMap((features ?? [])) });
   } catch {
     run = undefined;
   } finally {
@@ -3859,6 +3868,17 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   // 色つきの表を持つ書体の字は、別に Type 3 書体として書く (ふつうの埋め込みを通さない)。色つきの書体を使わない文書では undefined
   // 色つきの字・使う書体・画像は、ページを 1 度たどって集める (ページを作り直すときに、何度も作らない)
   const used = new Set<string>();
+  // image-rendering (CSS Images 3 §5.2) の smooth・high-quality: 画像の辞書の /Interpolate を true にする (ISO 32000-2 §8.9.5.3。表示する側が
+  // 拡大のときに補間する)。画像の XObject は同じ中身の画像で 1 つなので、その画像を初めて描く所の指定で決める。PDF/A (ISO 19005-2 §6.2.8)・
+  // PDF/X (ISO 15930-7 §6.10.3 など) は /Interpolate を true にできないので、付けない
+  const interpolated = new Set<PDFRef>();
+  const imageRendering = pdfa || std ? undefined : (img: PdfImage, r: ImageArea['rendering']) => {
+    if (interpolated.has(img.ref)) return;
+    interpolated.add(img.ref);
+    if (r !== 'smooth' && r !== 'high-quality') return;
+    const o = pdf.context.lookup(img.ref);
+    if (o instanceof PDFRawStream) o.dict.set(PDFName.of('Interpolate'), PDFBool.True);
+  };
   const imageScan = imageScanner();
   let scanned = false;
   const scan = (colorVisit?: (a: AreaNode) => void, colorRestart?: () => void) => {
@@ -4006,6 +4026,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     const painter = new PdfPainter(page, sheet.height, fontOf, (src) => images.get(src), (src) => vectors.get(src), pdf, svgFontOf, svgImages);
     painter.svgForms = svgForms;
     painter.pdfForms = pdfForms;
+    painter.imageRendering = imageRendering;
     painter.fonts = fonts;
     painter.deflate = opts.deflate;
     painter.spacingActualText = opts.spacingActualText !== false;
@@ -4469,6 +4490,10 @@ export function sheetToSvgShapes(sheet: SheetArea, fonts: FontManager, assets?: 
  * 座標は、ページの座標 (pt) に base を掛けたもの。字は書体の字形の輪郭 (斜体の傾き・太字の重ね・回転も)、画像は PNG・JPEG
  */
 class SvgShapePainter implements Painter {
+  /** 字の影 (text-shadow) の形: 字の輪郭 (glyphOutline.ts) */
+  glyphOutline(g: GlyphArea, x: number, y: number): PathSeg[] {
+    return glyphAreaOutline(this.fonts, g, x, y);
+  }
   shapes: SvgShape[] = [];
   private m: Matrix;
   private clips: SvgShape['clips'] = [];

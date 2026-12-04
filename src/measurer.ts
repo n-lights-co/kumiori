@@ -8,6 +8,7 @@
  *
  * 計測は 1000px の基準サイズで行い、実サイズへ線形スケールする（ヒンティングの影響を受けない）。
  */
+import { featureMap } from './featureValues';
 import type { FontManager, LoadedFont } from './fontManager';
 import { withOpticalSize } from './fontVariation';
 import type { WritingMode } from './types';
@@ -236,7 +237,7 @@ export class Measurer {
 
   /** 文脈・合字の確かめに渡す機能 (組版の印のうち、言語と語の途中の印は残し、文脈の印は外す) */
   private static shapingFeatures(features: readonly string[] | undefined, vertical: boolean): Record<string, boolean> {
-    return { kern: false, liga: false, clig: false, ...(vertical ? { vert: true } : {}), ...Object.fromEntries((features ?? []).filter((f) => !f.startsWith(CONTEXT_MARK)).map((f) => [f, true])) };
+    return { kern: false, liga: false, clig: false, ...(vertical ? { vert: true } : {}), ...featureMap((features ?? []).filter((f) => !f.startsWith(CONTEXT_MARK))) };
   }
 
   private memoContext(font: LoadedFont, key: string, f: () => boolean): boolean {
@@ -282,7 +283,7 @@ export class Measurer {
   ligatesAcross(font: LoadedFont, a: string, b: string, features: readonly string[] | undefined, ligatures: readonly string[] = []): boolean {
     return this.memoContext(font, `l\u0000${(features ?? []).join(',')}\u0000${ligatures.join(',')}\u0000${a}\u0001${b}`, () => {
       // ligatures: 有効な合字の機能 (liga など。標準の合字が有効なら clig も)
-      const f = { ...Measurer.shapingFeatures(features, false), ...Object.fromEntries(ligatures.map((x) => [x, true])) };
+      const f = { ...Measurer.shapingFeatures(features, false), ...featureMap(ligatures) };
       const n = (t: string) => font.fk.layout(t, f as never).glyphs.length;
       return n(a + b) < n(a) + n(b);
     });
@@ -311,7 +312,7 @@ export class Measurer {
     if (v === undefined) {
       v = false;
       try {
-        const base = { kern: false, liga: false, clig: false, ...(vertical ? { vert: true } : {}), ...Object.fromEntries((features ?? []).filter((f) => !f.startsWith(LANGUAGE_MARK)).map((f) => [f, true])) };
+        const base = { kern: false, liga: false, clig: false, ...(vertical ? { vert: true } : {}), ...featureMap((features ?? []).filter((f) => !f.startsWith(LANGUAGE_MARK))) };
         const text = this.clusterText(unit, font);
         const a = font.fk.layout(text, base as never);
         const b = font.fk.layout(text, { ...base, [mark[0]]: true } as never);
@@ -395,7 +396,7 @@ export class Measurer {
     if (features?.length) {
       // 機能を当てた字形の送り (Canvas では機能を指定できないので、どちらも fontkit で測る)
       // 送りは、機能で調整した後の値 (palt などの位置の機能も効く)
-      const run = font.fk.layout(ch, { kern: false, liga: false, clig: false, ...Object.fromEntries(features.map((f) => [f, true])) } as never);
+      const run = font.fk.layout(ch, { kern: false, liga: false, clig: false, ...featureMap(features) } as never);
       w = run.positions.reduce((a, p) => a + p.xAdvance, 0) / font.unitsPerEm;
     } else if (this.backend === 'canvas' && this.ctx && !font.instanceOf) {
       // 可変フォントの実体は、いつも fontkit で測る (ブラウザへの登録は後で終わるので、測り方を途中で変えない)
@@ -428,7 +429,7 @@ export class Measurer {
     if (hit !== undefined) return hit;
     let v = 0;
     try {
-      const run = fa.fk.layout(a + b, { kern: true, liga: false, clig: false, ...Object.fromEntries(feats.map((f) => [f, true])) } as never);
+      const run = fa.fk.layout(a + b, { kern: true, liga: false, clig: false, ...featureMap(feats) } as never);
       if (run.glyphs.length === 2) v = (run.positions[0].xAdvance - run.glyphs[0].advanceWidth) / fa.unitsPerEm;
       // アンテナハウス互換: 組の表 (PairPos 形式 2) で、最初の字がクラス 0 の組は詰めない
       if (v && style.skipClass0 && run.glyphs.length === 2 && pairClassZero(fa.fk, run.glyphs[0].id, run.glyphs[1].id)) v = 0;
@@ -465,7 +466,7 @@ export class Measurer {
       // 語の途中の印 (ベンガル文字。fontkitShaping.ts の NOT_WORD_INITIAL) のある組は、3 つとも語頭の形 (init) を当てずに比べる:
       // つないで組むと b は語頭でなくなり、a だけが語頭の形だと、別々に組んだ字形と食い違うため
       const noInit = fA.includes(NOT_WORD_INITIAL) || fB.includes(NOT_WORD_INITIAL);
-      const on = (fs: string[]) => ({ liga: false, clig: false, ...Object.fromEntries(fs.filter((f) => f !== NOT_WORD_INITIAL).map((f) => [f, true])), ...(noInit ? { init: false } : {}), kern: true });
+      const on = (fs: string[]) => ({ liga: false, clig: false, ...featureMap(fs.filter((f) => f !== NOT_WORD_INITIAL)), ...(noInit ? { init: false } : {}), kern: true });
       const run = fa.fk.layout(this.clusterText(a, fa) + this.clusterText(b, fa), on([...fA, ...fB]) as never);
       const ra = fa.fk.layout(this.clusterText(a, fa), on(fA) as never);
       const rb = fa.fk.layout(this.clusterText(b, fa), on(fB) as never);
@@ -775,9 +776,9 @@ export class Measurer {
     if (v === undefined) {
       try {
         const text = this.clusterText(unit0, font);
-        const own = Object.fromEntries((style.features ?? []).map((f) => [f, true]));
+        const own = featureMap((style.features ?? []));
         const ids = (feats: object) => font.fk.layout(text, feats as never).glyphs.map((g) => g.id).join(',');
-        v = ids({ kern: false, liga: false, clig: false, ...own }) !== ids({ kern: false, liga: false, clig: false, ...own, ...Object.fromEntries(features.map((f) => [f, true])) });
+        v = ids({ kern: false, liga: false, clig: false, ...own }) !== ids({ kern: false, liga: false, clig: false, ...own, ...featureMap(features) });
       } catch {
         v = false;
       }

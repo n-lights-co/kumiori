@@ -8,7 +8,7 @@
  */
 
 import { cssNestLimit, limits, noteLimitReached } from './limits';
-import { MAX_BACKTRACK_COMPOUNDS, parseNth, parseSelectorList } from './cssSelector';
+import { MAX_BACKTRACK_COMPOUNDS, parseNth, parseSelectorList, type NamespaceMap } from './cssSelector';
 import { spotColor } from './color';
 import { hex2, parseColor as parseCssColor, rgbHex, skipString, splitTop, splitWords, stripImportant, UNIT_PX, urlsIn } from './cssText';
 import type { FontPaletteRule } from './colorGlyph';
@@ -121,6 +121,60 @@ export interface FontFaceRule {
   namedInstance?: string;
   /** unicode-range の範囲 (字の番号の [下, 上])。無ければすべての字 */
   ranges?: Array<[number, number]>;
+  /**
+   * 書体の上の高さ・下の深さ・行間を置き換える値 (ascent-override・descent-override・line-gap-override。CSS Fonts 4 §4.11。
+   * 字の大きさに対する割合。normal の記述子は書かない)
+   */
+  metricsOverride?: { ascent?: number; descent?: number; lineGap?: number };
+}
+
+/**
+ * @font-feature-values の規則 (CSS Fonts 4 §6.9): 書体のファミリーの名前 (小文字) の並びと、別の字形の種類 (stylistic・historical-forms・styleset・
+ * character-variant・swash・ornaments・annotation) ごとの、名前 → 値の並び
+ */
+export interface FontFeatureValuesRule {
+  families: string[];
+  values: Partial<Record<FeatureValueType, Record<string, number[]>>>;
+}
+export type FeatureValueType = 'stylistic' | 'historical-forms' | 'styleset' | 'character-variant' | 'swash' | 'ornaments' | 'annotation';
+/** 別の字形の種類ごとの、値の数の範囲 ([最小, 最大]。Fonts 4 §6.9.2) */
+const FEATURE_VALUE_COUNTS: Record<FeatureValueType, [number, number]> = {
+  stylistic: [1, 1],
+  'historical-forms': [1, 1],
+  styleset: [1, Infinity],
+  'character-variant': [1, 2],
+  swash: [1, 1],
+  ornaments: [1, 1],
+  annotation: [1, 1],
+};
+
+/**
+ * @font-feature-values の中身を読む (CSS Fonts 4 §6.9.1・§6.9.2): 種類の塊 (@stylistic { 名前: 値 …; }) の宣言。値は 0 以上の整数の並びで、
+ * 数が種類の範囲 (FEATURE_VALUE_COUNTS) に合わないもの・知らない種類の塊は無視する。font-display の記述子は、印刷では意味が無いので読まない
+ */
+function parseFeatureValues(body: string): FontFeatureValuesRule['values'] {
+  const out: FontFeatureValuesRule['values'] = {};
+  const text = body.replace(/\/\*[\s\S]*?\*\//g, '');
+  let i = 0;
+  while (i < text.length) {
+    const open = text.indexOf('{', i);
+    if (open < 0) break;
+    const head = text.slice(i, open).replace(/^[\s\S]*;/, '').trim().toLowerCase();
+    const close = matchBrace(text, open + 1);
+    const inner = text.slice(open + 1, close);
+    i = close + 1;
+    const m = /^@(stylistic|historical-forms|styleset|character-variant|swash|ornaments|annotation)$/.exec(head);
+    if (!m) continue;
+    const type = m[1] as FeatureValueType;
+    const [lo, hi] = FEATURE_VALUE_COUNTS[type];
+    const tab = (out[type] ??= Object.create(null) as Record<string, number[]>);
+    for (const [name, v] of splitDecls(inner)) {
+      const ns = v.trim().split(/\s+/);
+      if (!/^-?[_a-zA-Z\u0080-\uffff][-\w\u0080-\uffff]*$/.test(name) || ns.length < lo || ns.length > hi || !ns.every((x) => /^\d+$/.test(x))) continue;
+      tab[name] = ns.map((x) => parseInt(x, 10));
+    }
+  }
+  return out;
 }
 
 /** 宣言の 1 つ: [性質, 値, !important] (splitDecls の形) */
@@ -138,6 +192,8 @@ export interface StyleRule {
    * 規則の中身を性質の名前で引く簡単な読み方 (::footnote-call の規則など) 用。カスケードの勝ち負けには使わない
    */
   decls: Record<string, string>;
+  /** この規則を書いたスタイルシートの名前空間の宣言 (@namespace。CSS Namespaces 3 §2)。セレクタはこの宣言で読む。宣言の無いシートは undefined */
+  ns?: NamespaceMap;
   /** カスケードの層 (@layer。Cascade 5 §6.4) の順位 (0 から。大きいほど強い: 先に現れた層ほど小さく、入れ子の層は親の直下より小さい。layerRanks)。層の無い規則は undefined */
   layer?: number;
 }
@@ -150,9 +206,11 @@ export interface ParsedCss {
   counterStyles: Map<string, CounterStyleRule>;
   /** @font-palette-values の規則 (CSS Fonts 4 §9.2。書いた順)。無ければ undefined */
   fontPaletteValues?: FontPaletteRule[];
+  /** @font-feature-values の規則 (CSS Fonts 4 §6.9。書いた順)。無ければ undefined */
+  fontFeatureValues?: FontFeatureValuesRule[];
   /** 根元 (:root・html・*) の規則に書かれたカスタム プロパティ (自前で読む宣言の var() の置き換え用)。無ければ undefined */
   rootVars?: Record<string, string>;
-  /** 読まずに捨てた、未対応の規則・書き方 ('@namespace' など)。現れた数だけ並べる。未対応の CSS の警告に出す (cssUnsupported)。無ければ undefined */
+  /** 読まずに捨てた、未対応の規則・書き方 (入れ子が深すぎる規則・照合の手間が大きすぎるセレクタなど)。現れた数だけ並べる。未対応の CSS の警告に出す (cssUnsupported)。無ければ undefined */
   ignored?: string[];
 }
 
@@ -174,6 +232,7 @@ export function concatCss(...sheets: ParsedCss[]): ParsedCss {
     fontFaces: sheets.flatMap((s) => s.fontFaces),
     counterStyles: new Map(sheets.flatMap((s) => [...s.counterStyles])),
     ...(sheets.some((s) => s.fontPaletteValues) ? { fontPaletteValues: sheets.flatMap((s) => s.fontPaletteValues ?? []) } : {}),
+    ...(sheets.some((s) => s.fontFeatureValues) ? { fontFeatureValues: sheets.flatMap((s) => s.fontFeatureValues ?? []) } : {}),
     ...(rootVars ? { rootVars } : {}),
     ...(sheets.some((s) => s.ignored) ? { ignored: sheets.flatMap((s) => s.ignored ?? []) } : {}),
   };
@@ -449,6 +508,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
   const pages: PageRule[] = [];
   const fontFaces: FontFaceRule[] = [];
   const fontPaletteValues: FontPaletteRule[] = [];
+  const fontFeatureValues: FontFeatureValuesRule[] = [];
   const counterStyles = new Map<string, CounterStyleRule>();
   const rules: StyleRule[] = [];
   // カスケードの層 (Cascade 5 §6.4): 名前 (入れ子は a.b)。初めて現れた順 (@layer a, b; の文も含む)。
@@ -460,6 +520,10 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
   // 用紙の大きさに依るメディアクエリの中にいる深さ (その中の @page の size は読まない。Page 3 §7.1)
   let sizeQualified = 0;
   const ignored: string[] = [];
+  // 名前空間の宣言 (@namespace)。シートの初めの宣言だけを読むので、規則の現れる前に決まる
+  let nsMap: NamespaceMap | undefined;
+  // @charset・@import・@namespace のほかの規則が現れたか (その後の @namespace は無効。CSS Namespaces 3 §2)
+  let ruleSeen = false;
   const layerOf = (name: string) => layers.add(name);
   // 規則の入れ子の深さ (walk と styleRule で共通に数える)
   let nesting = 0;
@@ -484,11 +548,22 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
       if (text[open] === ';') {
         // @layer a, b; は層の順だけを決める。ほか (@import / @charset) は読まない
         if (/^@layer\b/i.test(head)) for (const n of head.slice(6).split(',').map((x) => x.trim()).filter(Boolean)) layerOf(curLayer ? `${curLayer}.${n}` : n);
-        // @namespace (CSS Namespaces 3 §2) は読まない (名前空間の接頭辞の付いたセレクタ (svg|a) も読めない)。未対応として知らせる
-        else if (/^@namespace\b/i.test(head)) ignored.push('@namespace');
+        // @namespace (CSS Namespaces 3 §2): 接頭辞 (省けば既定の名前空間) と、名前空間の URI (文字列か url())。
+        // @charset・@import と前の @namespace のほかの規則より後に書いたものと、書き方の誤ったものは無効 (読まない)。
+        // 同じ接頭辞を 2 度宣言したら、後のもの
+        else if (/^@namespace\b/i.test(head)) {
+          const m = /^@namespace\s+(?:(-?[_a-zA-Z\u0080-\uffff][-\w\u0080-\uffff]*)\s+)?(?:"([^"]*)"|'([^']*)'|url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']*))\s*\))\s*$/i.exec(head);
+          if (m && !ruleSeen && nesting === 1) {
+            const uri = m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? '';
+            const prefixes = new Map(nsMap?.prefixes);
+            if (m[1]) prefixes.set(m[1], uri);
+            nsMap = { ...(m[1] ? (nsMap?.default !== undefined ? { default: nsMap.default } : {}) : { default: uri }), prefixes };
+          }
+        } else if (!/^@(charset|import)\b/i.test(head)) ruleSeen = true;
         i = open + 1;
         continue;
       }
+      ruleSeen = true;
       const close = matchBrace(text, open + 1);
       const body = text.slice(open + 1, close);
       i = close + 1;
@@ -527,6 +602,10 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
       else if (/^@counter-style\s/i.test(head)) {
         const name = head.slice(14).trim();
         if (name && !/^none$/i.test(name)) counterStyles.set(name, parseCounterStyleRule(splitDecls(body.replace(/\/\*[\s\S]*?\*\//g, '')).map(([k, v]) => [k, v])));
+      } else if (/^@font-feature-values\s/i.test(head)) {
+        // @font-feature-values <family-name># { … } (Fonts 4 §6.9.1)。総称のファミリーの名前は書けない (書いた規則は無効)
+        const families = splitTop(head.slice(20), ',').map((f) => unquote(f.trim()).trim().replace(/\s+/g, ' ').toLowerCase()).filter(Boolean);
+        if (families.length && !families.some((f) => /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|math|emoji|fangsong|ui-serif|ui-sans-serif|ui-monospace|ui-rounded)$/.test(f))) fontFeatureValues.push({ families, values: parseFeatureValues(body) });
       } else if (/^@font-palette-values\s/i.test(head)) {
         // @font-palette-values --名前 { font-family; base-palette; override-colors } (CSS Fonts 4 §9.2)。
         // 名前は <dashed-ident>。font-family の無い規則は無効 (§9.2: must be ignored entirely)。総称を含む並びは構文の誤り (§9.2.1)
@@ -575,6 +654,14 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
         const obRange = ob ? sorted([parseFloat(ob[1]), parseFloat(ob[2] ?? ob[1])]) : undefined;
         const obliqueRange = obRange && obRange[0] <= 0 && 0 <= obRange[1] ? obRange : undefined;
         const variationSettings = d['font-variation-settings'] !== undefined ? parseVariationSettings(d['font-variation-settings']) : undefined;
+        // ascent-override・descent-override・line-gap-override (Fonts 4 §4.11: [ normal | <percentage [0,∞]> ]{1,2})。百分率は字の大きさに
+        // 対する割合。2 つ目の値 (§4.11 は、合成した斜体・縦書きなどのためにとってある) は読まない。読めない値の記述子は無視する (normal と同じ)
+        const pctOf = (v: string | undefined) => {
+          const m = /^\s*(\d+(?:\.\d*)?|\.\d+)%(?:\s+(?:normal|(?:\d+(?:\.\d*)?|\.\d+)%))?\s*$/.exec(v ?? '');
+          return m ? parseFloat(m[1]) / 100 : undefined;
+        };
+        const mo = { ascent: pctOf(d['ascent-override']), descent: pctOf(d['descent-override']), lineGap: pctOf(d['line-gap-override']) };
+        const metricsOverride = Object.fromEntries(Object.entries(mo).filter(([, v]) => v !== undefined)) as NonNullable<FontFaceRule['metricsOverride']>;
         const ni = /^\s*(?:"([^"]*)"|'([^']*)')\s*$/.exec(d['font-named-instance'] ?? '');
         const namedInstance = ni ? (ni[1] ?? ni[2]) : undefined;
         if (family && srcs.length)
@@ -591,6 +678,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
             ...(widthRange ? { widthRange } : {}),
             ...(variationSettings && Object.keys(variationSettings).length ? { variationSettings } : {}),
             ...(namedInstance ? { namedInstance } : {}),
+            ...(Object.keys(metricsOverride).length ? { metricsOverride } : {}),
           });
       }
       else if (!head.startsWith('@') && head) styleRule(splitTop(head, ','), body);
@@ -614,7 +702,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
   }
   function styleRule1(selectors: string[], body: string) {
     // セレクタの並びに読めないものが 1 つでもあれば、規則ごと捨てる (Selectors 4 §3.9)。& を含む入れ子のものは置き換えてから調べる
-    const parsed = selectors.map((sel) => (sel.includes('&') ? undefined : parseSelectorList(sel)));
+    const parsed = selectors.map((sel) => (sel.includes('&') ? undefined : parseSelectorList(sel, false, nsMap)));
     if (parsed.some((list) => list && !list.length)) return;
     if (parsed.some((list) => list?.some((x) => x.tooComplex))) ignored.push(tooComplex());
     let rest = '';
@@ -661,7 +749,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
     if (curLayer !== undefined) layerOf(curLayer);
     if (Object.keys(decls).length)
       for (const sel of selectors) {
-        const r: StyleRule = { selector: sel, list: pairs, decls };
+        const r: StyleRule = { selector: sel, list: pairs, decls, ...(nsMap ? { ns: nsMap } : {}) };
         if (curLayer !== undefined) layered.push([r, curLayer]);
         rules.push(r);
       }
@@ -688,7 +776,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
   }
   const ranks = layerRanks(layers);
   for (const [r, name] of layered) r.layer = ranks.get(name);
-  return { pages, rules, fontFaces, counterStyles, ...(fontPaletteValues.length ? { fontPaletteValues } : {}), ...(rootVars ? { rootVars } : {}), ...(ignored.length ? { ignored } : {}) };
+  return { pages, rules, fontFaces, counterStyles, ...(fontPaletteValues.length ? { fontPaletteValues } : {}), ...(fontFeatureValues.length ? { fontFeatureValues } : {}), ...(rootVars ? { rootVars } : {}), ...(ignored.length ? { ignored } : {}) };
 }
 
 /**

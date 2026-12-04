@@ -18,10 +18,11 @@
  *    本文のリンクは、PDF のリンクの注釈と同じく、領域の矩形 (透明。押せる) を、ページの中身の上に重ねて書く
  * 描かないもの: 注釈・フォームの欄 (PDF の注釈。Canvas の画面の見本と同じ扱いにはしない)。
  */
+import { withoutExifOrientation } from './exifOrientation';
 import type { FontManager } from './fontManager';
 import { parseColor } from './color';
 import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, pdfPlaceholderDiagnostic, type Line, type Matrix, type Painter, type PathSeg, type ClipGlyph } from './paint';
-import { clipGlyphsOutline } from './glyphOutline';
+import { clipGlyphsOutline, glyphAreaOutline } from './glyphOutline';
 import type { Diagnostic } from './diagnostics';
 import type { AssetStore } from './assets';
 import { areaGlyphs, colorFontOf, COMPOSITE, plainStops, type ColorFill, type ColorOp, type Rgb } from './colorGlyph';
@@ -336,7 +337,9 @@ async function prepareImages(
     if (!asset?.bytes || asset.drawable === false) continue;
     const bytes = asset.bytes;
     if (asset.mime === 'image/png' || asset.mime === 'image/jpeg') {
-      images.set(imageKey(src, ''), { kind: 'raster', uri: `data:${asset.mime};base64,${base64(bytes)}` });
+      // EXIF の向きは、組版の向き (ImageArea.imageOrientation) で Kumiori が回して描くので、見る側が当てないように 1 にした写しを入れる
+      const raw = asset.exif ? withoutExifOrientation(bytes, asset.mime === 'image/png' ? 'png' : 'jpeg') : bytes;
+      images.set(imageKey(src, ''), { kind: 'raster', uri: `data:${asset.mime};base64,${base64(raw)}` });
       continue;
     }
     if (asset.mime === 'image/gif' || asset.mime === 'image/bmp' || asset.mime === 'image/webp') {
@@ -367,6 +370,10 @@ async function prepareImages(
 }
 
 class SvgPainter implements Painter {
+  /** 字の影 (text-shadow) の形: 字の輪郭 (glyphOutline.ts) */
+  glyphOutline(g: GlyphArea, x: number, y: number): PathSeg[] {
+    return glyphAreaOutline(this.fonts, g, x, y);
+  }
   /** 本体の要素 */
   private out: string[] = [];
   /** defs の中身 (切り抜き・グラデーション・模様・マスク) */
@@ -776,7 +783,9 @@ class SvgPainter implements Painter {
       // 領域の大きさに引き伸ばす (組版が、置く大きさを決めてある。Canvas の drawImage と同じ)
       // 置く大きさの image を参照する (大きさの違う置き方が多い画像は、単位正方形を変換で引き伸ばす。sizedImageId)
       const sized = this.sizedImageId(p.uri, a.width, a.height);
-      this.out.push(sized ? `<use xlink:href="#${sized}" x="${num(x)}" y="${num(y)}"/>` : this.useImage(this.imageId(p.uri), [a.width, 0, 0, a.height, x, y]));
+      // image-rendering (CSS Images 3 §5.2): use の style に書き、参照する image に受け継がせる (SVG 2 §15.2・§5.6: use の中は、use から受け継ぐ)
+      const ir = a.rendering ? ` style="image-rendering:${a.rendering}"` : '';
+      this.out.push(sized ? `<use xlink:href="#${sized}" x="${num(x)}" y="${num(y)}"${ir}/>` : this.useImage(this.imageId(p.uri), [a.width, 0, 0, a.height, x, y], ir));
       return;
     }
     // SVG の画像: viewBox と preserveAspectRatio で置く (SVG 2 §8.2 の equivalent transform。canvasRenderer.ts の drawSvgShapes と同じ)。

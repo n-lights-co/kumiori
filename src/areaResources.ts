@@ -4,6 +4,7 @@
  * 字形の番号は、PDF に書くときと同じやり方 (字を書体の OpenType の機能で組む。改行しない空白は空白の字形) で決める。
  * 書体・画像は、ファイルのバイト列の SHA-256 で識別する。
  */
+import { featureMap } from './featureValues';
 import type { AssetStore } from './assets';
 import type { FontManager, LoadedFont } from './fontManager';
 import { walkAreas, type AreaNode } from './areaTree';
@@ -34,7 +35,7 @@ export interface ShapedPosition {
  * ずらすので (Noto Serif JP の濁点 U+3099 など)、そのまま使うと結合文字が基底の字から 1 字分離れる。
  * 縦書きの機能が無いとき・字形が 1 つのとき・字形の数が変わるときは、run の位置のまま
  */
-export function uprightPositions(fk: LoadedFont['fk'], text: string, features: Record<string, boolean>, run: { glyphs: unknown[]; positions: ShapedPosition[] }): ShapedPosition[] {
+export function uprightPositions(fk: LoadedFont['fk'], text: string, features: Record<string, boolean | number>, run: { glyphs: unknown[]; positions: ShapedPosition[] }): ShapedPosition[] {
   if (run.glyphs.length < 2 || !(features.vert || features.vrt2)) return run.positions;
   try {
     const h = fk.layout(text, { ...features, vert: false, vrt2: false } as never);
@@ -99,7 +100,7 @@ export function resourceAttacher(fonts: FontManager, assets?: AssetStore): { vis
     if (!hit) {
       try {
         // 測るとき (measurer.ts) と同じ機能の組で組む (字の間の kern・任意の合字は、組版が別に扱う)
-        const feats = { kern: false, liga: false, clig: false, ...Object.fromEntries((a.features ?? []).map((x) => [x, true])) };
+        const feats = { kern: false, liga: false, clig: false, ...featureMap((a.features ?? [])) };
         const run = f.fk.layout(text, feats as never);
         const ids = run.glyphs.map((g) => g.id);
         // 字形のデータが読めない字形を知らせる (PDF の部分書体では、輪郭の無い字形になる。fontSanity.ts の checkGlyphData)

@@ -10,14 +10,15 @@
  * レイアウトはしないので、幅・高さが auto の要素の寸法 (ブラウザが返す使用値) は返さない (auto のまま)。
  * 百分率の幅・余白は、包含ブロックの幅を親から順に見積もって px にする。
  */
+import { parseImageOrientation } from './exifOrientation';
 import { cssNestLimit, limits, limitsKey } from './limits';
 import { MAX_VAR_LENGTH, parseCss, parseSpacingTrim, setSupportsDecl, serializeCssString, splitDecls, unescapeCss, validPagedValue, type ParsedCss } from './htmlPaged';
 import { parseGridAreas, parseGridLine } from './gridPlacement';
-import { fmtColor, GRID_REPEAT, gridTrackListInvalid, parseColor, replaceUrls, resolveLightDark, splitTop, stripImportant, UNIT_PX, type RGBA } from './cssText';
+import { fmtColor, GRID_REPEAT, splitWords, gridTrackListInvalid, parseColor, replaceUrls, resolveLightDark, splitTop, stripImportant, UNIT_PX, type RGBA } from './cssText';
 import { parseVariationSettings } from './fontVariation';
 import { UNSUPPORTED_CSS_PROPERTIES, UNSUPPORTED_CSS_VALUES } from './cssUnsupported';
 import { is3dTransformValue } from './cssTransform';
-import { asciiLower, createSelectorMemo, matches, matchesAbove, matchesRightmost, parentDecides, parseSelectorList, selectorIndex, setDocumentMode, splitsAtParent, type Selector } from './cssSelector';
+import { asciiLower, createSelectorMemo, matches, matchesAbove, matchesRightmost, namespaceKey, parentDecides, parseSelectorList, selectorIndex, setDocumentMode, splitsAtParent, type Selector } from './cssSelector';
 import type { StyleSource } from './htmlImport';
 import { addSelectorDeps, diffDomShapes, domShape, type DomShape, type SelectorDeps } from './cascadeReuse';
 import { blockLevelDisplay, bodyPageSwitchHolder, ownPageName, pageSwitchBox, pageSwitchHolder } from './pageFlow';
@@ -542,6 +543,8 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   'font-variant-east-asian': [true, 'normal', 'raw'],
   'font-variant-ligatures': [true, 'normal', 'raw'],
   'font-variant-position': [true, 'normal', 'raw'],
+  // 別の字形の選び方 (Fonts 4 §6.8。名前は @font-feature-values で決める。受け継ぐ)
+  'font-variant-alternates': [true, 'normal', 'raw'],
   'font-kerning': [true, 'auto', 'raw'],
   // 書体に無い字形を作ってよいか (Fonts 4 §2.8.1〜§2.8.4。auto | none。継承する)
   'font-synthesis-weight': [true, 'auto', 'raw'],
@@ -549,6 +552,8 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   'font-synthesis-small-caps': [true, 'auto', 'raw'],
   'font-synthesis-position': [true, 'auto', 'raw'],
   'font-feature-settings': [true, 'normal', 'raw'],
+  // 字形を選ぶ書体の言語系 (OpenType の language system。Fonts 4 §6.13: normal | <string>。受け継ぐ)
+  'font-language-override': [true, 'normal', 'raw'],
   // font-palette (CSS Fonts 4 §9.1): 継承する。font の一括指定では戻らない (§3.7 の「Cascaded Independently」)
   'font-palette': [true, 'normal', 'raw'],
   // 絵文字の表示 (CSS Fonts 4 §6.12)
@@ -561,6 +566,8 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   'tab-size': [true, '8', 'raw'],
   'text-align': [true, 'start', 'raw'],
   'text-align-last': [true, 'auto', 'raw'],
+  // 両端そろえの空きの配り方 (CSS Text 3 §6.4: auto | none | inter-word | inter-character。distribute は inter-character の古い名前)
+  'text-justify': [true, 'auto', 'raw'],
   'text-indent': [true, '0px', 'len'],
   'text-transform': [true, 'none', 'raw'],
   'text-decoration-line': [false, 'none', 'raw'],
@@ -570,6 +577,10 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   'text-decoration-thickness': [false, 'auto', 'len-auto'],
   // 下線をずらす量 (Text Decoration 4 §2.8: auto | <length> | <percentage>。受け継ぐ。百分率は % のまま受け継ぎ、線を指定した要素の 1em で決める)
   'text-underline-offset': [true, 'auto', 'len-auto'],
+  // 字の影 (Text Decoration 3 §4: none | [ <color>? && <length>{2,3} ]#。受け継ぐ)
+  'text-shadow': [true, 'none', 'raw'],
+  // 下線の位置 (Text Decoration 4 §2.7: auto | [ from-font | under ] || [ left | right ]。受け継ぐ)
+  'text-underline-position': [true, 'auto', 'raw'],
   'white-space': [true, 'normal', 'raw'],
   // 折り返すか (CSS Text 4 §5.1: wrap | nowrap。初期値 wrap。受け継ぐ)。white-space と text-wrap の両方の個別の性質 (一括指定は下の SHORTHANDS)
   'text-wrap-mode': [true, 'wrap', 'raw'],
@@ -617,6 +628,9 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   'overflow-x': [false, 'visible', 'raw'],
   'overflow-y': [false, 'visible', 'raw'],
   'object-fit': [false, 'fill', 'raw'],
+  // 画像の向きと拡大・縮小の仕方 (CSS Images 3 §5.1・§5.2。どちらも受け継ぐ)
+  'image-orientation': [true, 'from-image', 'raw'],
+  'image-rendering': [true, 'auto', 'raw'],
   'object-position': [false, '50% 50%', 'raw'],
   opacity: [false, '1', 'raw'],
   content: [false, 'normal', 'raw'],
@@ -1238,6 +1252,8 @@ const FONT_RESET_ONLY: Array<[string, string]> = [
   ['font-feature-settings', 'normal'],
   ['font-optical-sizing', 'auto'],
   ['font-variation-settings', 'normal'],
+  ['font-language-override', 'normal'],
+  ['font-variant-alternates', 'normal'],
 ];
 
 /** Kumiori の知っているプロパティか: PROPS にある (論理のプロパティは物理に直して)、または一括指定を分けた性質がすべて PROPS にある */
@@ -1447,7 +1463,7 @@ const backgroundShorthand: Expander = (_prop, v, global, ah) => {
 
 const fontVariantShorthand: Expander = (_prop, v, global) => {
   // 一括指定 (Fonts 4 §6.11): 値の語を、それぞれの個別の指定に振り分ける。none は合字だけ none、ほかは normal
-  const parts = ['font-variant-ligatures', 'font-variant-caps', 'font-variant-numeric', 'font-variant-east-asian', 'font-variant-position'];
+  const parts = ['font-variant-ligatures', 'font-variant-caps', 'font-variant-numeric', 'font-variant-east-asian', 'font-variant-position', 'font-variant-alternates'];
   if (global) return [['font-variant', v], ...each(parts, v)];
   const t = v.trim().toLowerCase();
   const out: Record<string, string[]> = Object.fromEntries(parts.map((p) => [p, []]));
@@ -1458,6 +1474,7 @@ const fontVariantShorthand: Expander = (_prop, v, global) => {
       else if (/^(lining-nums|oldstyle-nums|proportional-nums|tabular-nums|diagonal-fractions|stacked-fractions|ordinal|slashed-zero)$/.test(w)) out['font-variant-numeric'].push(w);
       else if (/^(jis78|jis83|jis90|jis04|simplified|traditional|full-width|proportional-width|ruby)$/.test(w)) out['font-variant-east-asian'].push(w);
       else if (/^(sub|super)$/.test(w)) out['font-variant-position'].push(w);
+      else if (/^(historical-forms|(stylistic|styleset|character-variant|swash|ornaments|annotation)\(.*\))$/s.test(w)) out['font-variant-alternates'].push(w);
       else return []; // 知らない値: 宣言を捨てる
     }
   return [
@@ -1850,6 +1867,14 @@ shorthand(['-ah-text-align', '-ah-text-align-last', '-ah-border-top-left-radius'
 shorthand(['-ah-text-decoration-line', '-ah-text-decoration-color'], (prop, v) => [[prop.slice(4), v]]);
 shorthand(['-ah-text-decoration-style'], (_p, v) => [['text-decoration-style', /^\s*wave\s*$/i.test(v) ? 'wavy' : v]]);
 shorthand(['-ah-text-line-width'], (_p, v) => [['text-decoration-thickness', v]]);
+// SVG 1.1 の glyph-orientation-vertical (CSS Writing Modes 4 §5.1.3): text-orientation の一括指定として読む。auto は mixed、0deg (0) は upright、
+// 90deg (90) は sideways。ほかの値は無効 (宣言ごと捨てる)
+shorthand(['glyph-orientation-vertical'], (_p, v, global) => {
+  if (global) return [['text-orientation', v]];
+  const k = v.trim().toLowerCase();
+  const to = k === 'auto' ? 'mixed' : /^0(deg)?$/.test(k) ? 'upright' : /^90(deg)?$/.test(k) ? 'sideways' : undefined;
+  return to ? [['text-orientation', to]] : [];
+});
 shorthand(['border-radius'], (_p, v, global) => {
   if (global) return each(['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'], v);
   // 水平の半径 / 垂直の半径 (/ が無ければ同じ)
@@ -1990,6 +2015,12 @@ shorthand(['text-align'], (_p, v, global) => {
   if (global) return [['text-align', v], ['text-align-last', v]];
   if (!/^(start|end|left|right|center|justify|justify-all|match-parent|-webkit-center|-webkit-left|-webkit-right)$/.test(k)) return [['text-align', v]];
   return [['text-align', v], ['text-align-last', k === 'justify-all' ? 'justify' : k === 'match-parent' ? 'match-parent' : 'auto']];
+});
+// text-align-all (CSS Text 3 §6.2: start | end | left | right | center | justify | match-parent。継承する): text-align の一括指定の個別の性質。
+// 計算値は text-align の名前で持つ (上の text-align の一括指定と同じ置き場)ので、text-align-last は変えない
+shorthand(['text-align-all'], (_p, v, global) => {
+  if (global) return [['text-align', v]];
+  return /^(start|end|left|right|center|justify|match-parent)$/i.test(v.trim()) ? [['text-align', v.trim().toLowerCase()]] : [];
 });
 // font-width (Fonts 4 §2.3)。font-stretch は、その古い名前 (legacy name alias)。計算値は font-stretch に持つ
 shorthand(['font-width'], (_p, v) => [['font-stretch', v]]);
@@ -2624,9 +2655,11 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
   const ruleKey: string[] | undefined = opts.reuse ? [] : undefined;
   const addSheet = (css: string | ParsedCss, origin: Origin) => {
     for (const r of sheetOf(css, ah).rules) {
-      ruleKey?.push(`${origin}\u0001${r.layer ?? ''}\u0001${r.selector}\u0001${JSON.stringify(r.list)}`);
-      let sels = selCache.get(r.selector);
-      if (!sels) selCache.set(r.selector, (sels = parseSelectorList(r.selector)));
+      // 名前空間の宣言 (@namespace) のあるシートの規則は、セレクタを、その宣言で読む (同じ字のセレクタでも、宣言が違えば別のもの)
+      const nk = r.ns ? `${r.selector}\u0002${namespaceKey(r.ns)}` : r.selector;
+      ruleKey?.push(`${origin}\u0001${r.layer ?? ''}\u0001${nk}\u0001${JSON.stringify(r.list)}`);
+      let sels = selCache.get(nk);
+      if (!sels) selCache.set(nk, (sels = parseSelectorList(r.selector, false, r.ns)));
       // 書いた順の宣言 (list)。同じ性質が並ぶときは、それぞれの !important で比べる
       const decls = r.list.map(([k, v, i]) => [k, v, !!i] as [string, string, boolean]);
       for (const sel of sels) rules.push({ sel, decls, origin, order: order++, ...(r.layer !== undefined ? { layer: r.layer } : {}) });
@@ -3698,7 +3731,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     percentOf: (el, prop) => get(el).pct?.[prop],
     sizeOrigin: (el, prop) => get(el).sizeFrom?.get(prop),
     // 要素の索引は最初に選ぶときに作る (collectPaged が規則ごとに呼ぶ。全要素の照合を規則の数だけ繰り返さない)
-    select: (selector) => (selIndex ??= selectorIndex(doc))(selector),
+    select: (selector, ns) => (selIndex ??= selectorIndex(doc))(selector, ns),
     contentWidth: (el) => get(el).cw,
   };
 }
@@ -3736,6 +3769,9 @@ const KEYWORDS: Record<string, Set<string>> = Object.fromEntries(
     'hyphenate-limit-last': 'none always column page spread',
     'text-align': 'start end left right center justify justify-all match-parent -webkit-center -webkit-left -webkit-right -internal-center',
     'text-align-last': 'auto start end left right center justify match-parent',
+    'text-justify': 'auto none inter-word inter-character distribute',
+    // image-rendering (CSS Images 3 §5.2)
+    'image-rendering': 'auto smooth high-quality pixelated crisp-edges',
     'white-space': 'normal pre nowrap pre-wrap pre-line break-spaces',
     'text-wrap-mode': 'wrap nowrap',
     'text-wrap-style': 'auto balance stable pretty avoid-short-last-line',
@@ -3856,7 +3892,7 @@ const ANY_CTX: LenCtx = { fs: 16, rootFs: 16, vw: 800, vh: 800, pct: 100 };
 /** 1 語だけを取るキーワードの性質 */
 const SINGLE_KEYWORD = new Set([
   'float', 'clear', 'position', 'visibility', 'box-sizing', 'box-decoration-break', 'table-layout', 'border-collapse', 'caption-side', 'empty-cells', 'list-style-position', 'direction', 'overflow-x', 'overflow-y', 'white-space', 'text-wrap-mode', 'text-wrap-style', 'word-break', 'overflow-wrap', 'hyphens', 'hyphenate-limit-last',
-  'text-align', 'text-align-last', 'writing-mode', 'column-span', 'column-fill', 'content-visibility', 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style', 'column-rule-style', 'outline-style',
+  'text-align', 'text-align-last', 'text-justify', 'image-rendering', 'writing-mode', 'column-span', 'column-fill', 'content-visibility', 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style', 'column-rule-style', 'outline-style',
   'flex-direction', 'flex-wrap', 'font-kerning', 'font-variant-caps', 'font-variant-position', 'line-break', 'text-orientation', 'unicode-bidi',
 ]);
 
@@ -3877,6 +3913,47 @@ function oneOfEachGroup(words: string[], groups: RegExp[]): boolean {
 const HAS_MATH_FUNCTION = /\b(calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
 
 /** color-scheme の値 (normal | [ light | dark | <custom-ident> ]+ && only?。CSS Color Adjust 1 §2.2) か */
+/** font-variant-alternates の値 (normal でないもの。Fonts 4 §6.8): 関数と historical-forms を、種類ごとに 1 つまで */
+function validAlternates(v: string): boolean {
+  const ID = String.raw`-?[_a-z\u0080-\uffff][-\w\u0080-\uffff]*`;
+  const one = new RegExp(String.raw`^\(\s*${ID}\s*\)$`, 'i');
+  const list = new RegExp(String.raw`^\(\s*${ID}(\s*,\s*${ID})*\s*\)$`, 'i');
+  const seen = new Set<string>();
+  for (const w of splitWords(v)) {
+    const m = /^([a-z-]+)(\(.*\))?$/is.exec(w);
+    if (!m) return false;
+    const name = m[1].toLowerCase();
+    if (seen.has(name)) return false;
+    seen.add(name);
+    if (name === 'historical-forms') {
+      if (m[2]) return false;
+    } else if (name === 'styleset' || name === 'character-variant') {
+      if (!m[2] || !list.test(m[2])) return false;
+    } else if (/^(stylistic|swash|ornaments|annotation)$/.test(name)) {
+      if (!m[2] || !one.test(m[2])) return false;
+    } else return false;
+  }
+  return seen.size > 0;
+}
+
+/** text-shadow の 1 つの影: 色 (0 か 1 つ) と、長さ 2〜3 つ (横・縦・ぼかし。ぼかしは負でない)。色は長さの前か後ろ (長さの間には書けない) */
+function validTextShadow(t: string, ctx: LenCtx): boolean {
+  const ws = splitWords(t);
+  if (!ws.length) return false;
+  const isLen = (w: string) => HAS_MATH_FUNCTION.test(w) || lengthPx(w, ctx) !== undefined || /^[+-]?0$/.test(w);
+  const lens = ws.map(isLen);
+  const first = lens.indexOf(true);
+  const last = lens.lastIndexOf(true);
+  if (first < 0 || lens.slice(first, last + 1).some((x: boolean) => !x)) return false;
+  const n = last - first + 1;
+  if (n < 2 || n > 3) return false;
+  const rest = [...ws.slice(0, first), ...ws.slice(last + 1)];
+  if (rest.length > 1 || (rest.length === 1 && (first > 0) === (last < ws.length - 1))) return false;
+  if (rest.length === 1 && parseColor(rest[0]) === undefined) return false;
+  if (n === 3 && negativeLiteral(ws[last])) return false;
+  return true;
+}
+
 function validColorScheme(v: string): boolean {
   const ws = v.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (ws.length === 1 && ws[0] === 'normal') return true;
@@ -4077,9 +4154,25 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
     case 'font-stretch':
       // normal | <percentage [0,∞]> | ultra-condensed | … | ultra-expanded (Fonts 4 §2.3 の font-width。font-stretch はその古い名前)
       return /^(normal|(ultra|extra|semi)-(condensed|expanded)|condensed|expanded)$/.test(lv) || HAS_MATH_FUNCTION.test(lv) || /^\+?(\d+(?:\.\d*)?|\.\d+)%$/.test(lv);
+    case 'image-orientation':
+      // from-image | none | [ <angle> || flip ] (Images 3 §5.1)
+      return parseImageOrientation(lv) !== null;
     case 'object-fit':
       // fill | none | [ contain | cover ] || scale-down (Images 4 §4.5。Images 3 §5.5 は 1 語だけ)
       return lv === 'fill' || lv === 'none' || oneOfEachGroup(ws, [/^(contain|cover)$/, /^scale-down$/]);
+    case 'font-variant-alternates':
+      // normal | [ stylistic(<feature-value-name>) || historical-forms || styleset(<feature-value-name>#) || character-variant(<feature-value-name>#) ||
+      // swash(<feature-value-name>) || ornaments(<feature-value-name>) || annotation(<feature-value-name>) ] (Fonts 4 §6.8)
+      return lv === 'normal' || validAlternates(lv);
+    case 'font-language-override':
+      // normal | <string> (Fonts 4 §6.13)
+      return lv === 'normal' || /^("(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*')$/.test(lv);
+    case 'text-shadow':
+      // none | [ <color>? && <length>{2,3} ]# (Text Decoration 3 §4。ぼかしの幅は負にできない)
+      return lv === 'none' || splitTop(lv, ',', { keepEmpty: true }).every((t) => validTextShadow(t.trim(), ctx));
+    case 'text-underline-position':
+      // auto | [ from-font | under ] || [ left | right ] (Text Decoration 4 §2.7)
+      return lv === 'auto' || oneOfEachGroup(ws, [/^(from-font|under)$/, /^(left|right)$/]);
     case 'text-decoration-line':
       // none | [ underline || overline || line-through || blink ] | spelling-error | grammar-error (Text Decoration 4 §2.1)
       return /^(none|spelling-error|grammar-error)$/.test(lv) || oneOfEachGroup(ws, [/^underline$/, /^overline$/, /^line-through$/, /^blink$/]);

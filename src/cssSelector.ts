@@ -8,18 +8,34 @@
  *    :checked :disabled :enabled。動的な疑似クラス (:hover など) は合わない
  *  - 疑似要素: ::before ::after (:before :after も)。ほかの疑似要素は名前だけ持つ
  *  - 詳細度は [id, class, type] を 1 つの数 (a×10⁶ + b×10³ + c) にする
+ *  - 名前空間 (CSS Namespaces 3 §2・Selectors 4 §5.3・§6.4): @namespace で宣言した接頭辞 (ns|E・ns|*・*|E・|E、[ns|att]・[*|att]・[|att]) と、
+ *    既定の名前空間。宣言の表は、規則ごとに parseSelectorList に渡す (NamespaceMap)
  */
 import { cssNestLimit } from './limits';
 import { splitTop } from './cssText';
 
 type AttrOp = '' | '=' | '~=' | '|=' | '^=' | '$=' | '*=';
 
+/**
+ * スタイルシートの名前空間の宣言 (CSS Namespaces 3 §2: @namespace の規則)。default は既定の名前空間 (型セレクタと全称セレクタに当たる。
+ * 属性のセレクタには当たらない)、prefixes は接頭辞 → 名前空間の URI。宣言はスタイルシートごと
+ */
+export interface NamespaceMap {
+  default?: string;
+  prefixes: ReadonlyMap<string, string>;
+}
+
 interface Compound {
   tag?: string;
+  /**
+   * 要素の名前空間の条件 (Selectors 4 §5.3)。無ければ、どの名前空間の要素にも合う (*|E、宣言の無いときの E)。
+   * null は名前空間の無い要素 (|E)、文字列はその URI の要素 (ns|E、既定の名前空間を宣言したときの E・* と、型セレクタの無い複合セレクタ)
+   */
+  ns?: string | null;
   ids: string[];
   classes: string[];
   /** ci: true は i (大文字小文字を区別しない)、false は s (区別する)、undefined は属性の名前で決める (HTML 5.2 §4.15.1) */
-  attrs: Array<{ name: string; op: AttrOp; value: string; ci?: boolean }>;
+  attrs: Array<{ name: string; op: AttrOp; value: string; ci?: boolean; ns?: string | null | '*' }>;
   /** of: :nth-child(An+B of S) の S。subSiblings: :has() の相対セレクタ (sub) ごとの、先頭の結合子が + ~ か */
   pseudos: Array<{ name: string; arg?: string; sub?: Selector[]; nth?: [number, number]; of?: Selector[]; subSiblings?: boolean[] }>;
   /** :scope を見るか (:is()・:not()・of S の中のものも含む。:has() の中は、基準を自分に置き換えるので数えない)。照合の結果を基準によらず覚えられるかの判定に使う */
@@ -78,14 +94,34 @@ const spec = (a: number, b: number, c: number) => a * 1e6 + b * 1e3 + c;
  * セレクタの並び (a, b) を読む。どれか 1 つでも読めなければ、並び全体を読めないとして空を返す (Selectors 4 §3.9)。
  * forgiving (:is()・:where() の中) なら、読めないものだけ捨てる
  */
-export function parseSelectorList(text: string, forgiving = false): Selector[] {
-  const out: Selector[] = [];
-  for (const part of splitComma(text)) {
-    const s = parseComplex(part.trim());
-    if (s) out.push(s);
-    else if (!forgiving) return [];
+export function parseSelectorList(text: string, forgiving = false, ns: NamespaceMap | undefined = activeNs): Selector[] {
+  const saved = activeNs;
+  activeNs = ns;
+  try {
+    const out: Selector[] = [];
+    for (const part of splitComma(text)) {
+      const s = parseComplex(part.trim());
+      if (s) out.push(s);
+      else if (!forgiving) return [];
+    }
+    return out;
+  } finally {
+    activeNs = saved;
   }
-  return out;
+}
+/** 読んでいるセレクタの名前空間の宣言 (入れ子の :is()・:not()・:has() などの中も、外と同じ宣言で読む) */
+let activeNs: NamespaceMap | undefined;
+/** 名前空間の接頭辞 (ns|・*|・|) を、要素の条件にする。* は undefined (どれでも)、空は null (名前空間なし)。宣言の無い接頭辞は false (読めない) */
+function nsOfPrefix(prefix: string): string | null | '*' | false {
+  if (prefix === '*') return '*';
+  if (prefix === '') return null;
+  // 宣言の無い接頭辞を使ったセレクタは読めない (CSS Namespaces 3 §2・Selectors 4 §5.3)
+  return activeNs?.prefixes.get(prefix) ?? false;
+}
+/** セレクタを覚えるときのキーの、名前空間の宣言の部分 (宣言の無いシートは空) */
+export function namespaceKey(ns: NamespaceMap | undefined): string {
+  if (!ns) return '';
+  return `${ns.default ?? ''}\u0001${[...ns.prefixes].map(([k, v]) => `${k}=${v}`).join('\u0001')}`;
 }
 
 /** 知っている疑似クラス (動的なもの・この処理では合わないものも含む)。知らない疑似クラスは、セレクタを読めなくする */
@@ -139,8 +175,12 @@ function parseComplex1(text: string): Selector | undefined {
   let btMixed = false;
   let curScope = false;
   const s = text;
+  // 型セレクタ・全称セレクタを書いたか (無ければ、既定の名前空間を宣言したシートでは、その名前空間の要素にだけ合う。Selectors 4 §5.3)
+  let typed = false;
   const push = () => {
     if (empty) return false;
+    if (!typed && activeNs?.default !== undefined) cur.ns = activeNs.default;
+    typed = false;
     if (curScope) cur.usesScope = true;
     curScope = false;
     compounds.push(cur);
@@ -175,8 +215,26 @@ function parseComplex1(text: string): Selector | undefined {
       continue;
     }
     empty = false;
-    if (ch === '*') {
-      i++;
+    if (ch === '*' || ch === '|') {
+      // 全称セレクタ (*・ns|*・*|*・|*) か、接頭辞の * か空の型セレクタ (*|E・|E)
+      let prefix: string | undefined;
+      if (ch === '*') i++;
+      if (s[i] === '|' && s[i + 1] !== '=') {
+        prefix = ch === '*' ? '*' : '';
+        i++;
+        if (s[i] === '*') i++;
+        else {
+          const m2 = IDENT.exec(s.slice(i));
+          if (!m2) return undefined;
+          cur.tag = unesc(m2[0]).toLowerCase();
+          i += m2[0].length;
+          c++;
+        }
+      } else if (ch === '|') return undefined;
+      const nsv = prefix === undefined ? (activeNs?.default ?? '*') : nsOfPrefix(prefix);
+      if (nsv === false) return undefined;
+      if (nsv !== '*') cur.ns = nsv;
+      typed = true;
     } else if (ch === '#' || ch === '.') {
       const m = IDENT.exec(s.slice(i + 1));
       if (!m) return undefined;
@@ -195,7 +253,12 @@ function parseComplex1(text: string): Selector | undefined {
       const m = /^((?:[-\w*]*\|(?!=))?[-\w]+)\s*(?:([~|^$*]?=)\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s\]]+))\s*([iIsS])?)?$/.exec(body);
       if (!m) return undefined;
       const flag = (m[6] ?? '').toLowerCase();
-      cur.attrs.push({ name: m[1].replace(/^\*?\|/, '').toLowerCase(), op: (m[2] ?? '') as AttrOp, value: unesc(m[3] ?? m[4] ?? m[5] ?? ''), ...(flag ? { ci: flag === 'i' } : {}) });
+      // 属性の名前空間 (Selectors 4 §6.4): ns|att はその名前空間、*|att はどれでも、|att と接頭辞の無い att は名前空間の無い属性
+      // (既定の名前空間は属性に当たらない)。接頭辞の無いものは、前のとおり名前で引く
+      const bar = m[1].indexOf('|');
+      const an = bar >= 0 ? nsOfPrefix(m[1].slice(0, bar)) : undefined;
+      if (an === false) return undefined;
+      cur.attrs.push({ name: m[1].slice(bar + 1).toLowerCase(), op: (m[2] ?? '') as AttrOp, value: unesc(m[3] ?? m[4] ?? m[5] ?? ''), ...(flag ? { ci: flag === 'i' } : {}), ...(bar >= 0 ? { ns: an } : {}) });
       b++;
       i = close + 1;
     } else if (ch === ':') {
@@ -284,17 +347,29 @@ function parseComplex1(text: string): Selector | undefined {
     } else {
       const m = IDENT.exec(s.slice(i));
       if (!m) return undefined;
-      // 名前空間の接頭辞 (svg|rect など) は読み飛ばす
-      let tag = m[0];
+      // 名前空間の接頭辞 (svg|rect・svg|* など。Selectors 4 §5.3)。接頭辞が無ければ、既定の名前空間 (宣言の無いときは、どれでも)
+      let tag: string | undefined = m[0];
       i += tag.length;
-      if (s[i] === '|') {
-        const m2 = IDENT.exec(s.slice(i + 1));
-        if (!m2) return undefined;
-        tag = m2[0];
-        i += 1 + m2[0].length;
+      let nsv: string | null | '*' | false = activeNs?.default ?? '*';
+      if (s[i] === '|' && s[i + 1] !== '=') {
+        nsv = nsOfPrefix(unesc(tag));
+        if (s[i + 1] === '*') {
+          tag = undefined;
+          i += 2;
+        } else {
+          const m2 = IDENT.exec(s.slice(i + 1));
+          if (!m2) return undefined;
+          tag = m2[0];
+          i += 1 + m2[0].length;
+        }
       }
-      cur.tag = unesc(tag).toLowerCase();
-      c++;
+      if (nsv === false) return undefined;
+      if (nsv !== '*') cur.ns = nsv;
+      typed = true;
+      if (tag !== undefined) {
+        cur.tag = unesc(tag).toLowerCase();
+        c++;
+      }
     }
   }
   if (!push() && !compounds.length) return undefined;
@@ -778,6 +853,30 @@ function selfOrAncestorMatches(from: Element, sel: Selector, k: number, memo: Se
   return found;
 }
 
+const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
+/** 要素の名前空間。HTML の文書の、名前空間を持たない要素 (DOM の実装による) は HTML の名前空間 */
+const elementNs = (el: Element): string | null => el.namespaceURI ?? (isHtmlDoc(el) ? HTML_NS : null);
+/**
+ * 名前空間の条件の付いた属性の値 (Selectors 4 §6.4)。'*' はどの名前空間でも (最初に見つかったもの)。
+ * 名前空間を持たない DOM の実装 (HTML の文書の xlink:href など) は、名前の接頭辞の xml・xlink・xmlns で名前空間を決める
+ */
+function attrValueNs(el: Element, name: string, ns: string | null | '*'): string | null {
+  for (const a of Array.from(el.attributes ?? [])) {
+    const qn = a.name.toLowerCase();
+    const colon = qn.indexOf(':');
+    // linkedom は、名前空間の無い属性の localName に接頭辞を含める (xlink:href)。そのときは名前から分ける
+    const ln = a.localName?.toLowerCase();
+    const local = ln && !ln.includes(':') ? ln : colon >= 0 ? qn.slice(colon + 1) : qn;
+    if (local !== name) continue;
+    const pre = colon >= 0 ? qn.slice(0, colon) : '';
+    const ans = a.namespaceURI ?? (pre === 'xml' ? XML_NS : pre === 'xlink' ? XLINK_NS : pre === 'xmlns' ? XMLNS_NS : null);
+    if (ns === '*' || ans === ns) return a.value;
+  }
+  return null;
+}
+
 function attrValue(el: Element, name: string): string | null {
   if (el.hasAttribute(name)) return el.getAttribute(name);
   // xml:lang など、接頭辞つきの属性
@@ -813,6 +912,7 @@ export const asciiLower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCas
 
 function matchCompound(el: Element, c: Compound, scope: Element | undefined, memo: SelectorMemo | undefined): boolean {
   if (c.tag && nameOf(el) !== c.tag) return false;
+  if (c.ns !== undefined && elementNs(el) !== c.ns) return false;
   const q = (c.ids.length || c.classes.length) && isQuirksDoc(el.ownerDocument as Document | null);
   const norm = q ? asciiLower : (s: string) => s;
   for (const id of c.ids) if (norm(el.getAttribute('id') ?? '') !== norm(id)) return false;
@@ -821,7 +921,7 @@ function matchCompound(el: Element, c: Compound, scope: Element | undefined, mem
     for (const k of c.classes) if (!cls.includes(norm(k))) return false;
   }
   for (const a of c.attrs) {
-    const v0 = attrValue(el, a.name);
+    const v0 = a.ns !== undefined ? attrValueNs(el, a.name, a.ns) : attrValue(el, a.name);
     if (v0 === null) return false;
     if (!a.op) continue;
     const ci = a.ci ?? (CI_ATTRS.has(a.name) && isHtmlEl(el) && isHtmlDoc(el));
@@ -1125,7 +1225,7 @@ function ofInfo(el: Element, p: Compound['pseudos'][number], scope: Element | un
  * 規則の数だけ選ぶとき (htmlImport の collectPaged) に、規則ごとの全要素の照合を繰り返さない。
  * 索引は作った時点の木 (文書の要素の増減には追わない。カスケードの後は id 属性を付けるだけという前提。id は索引に使わない)
  */
-export function selectorIndex(doc: Document): (text: string) => Element[] {
+export function selectorIndex(doc: Document): (text: string, ns?: NamespaceMap) => Element[] {
   const root = doc.documentElement;
   const all = root ? [root, ...descendants(root)] : [];
   const q = isQuirksDoc(doc);
@@ -1148,8 +1248,8 @@ export function selectorIndex(doc: Document): (text: string) => Element[] {
     if (c.tag && c.tag !== '*') return byTag.get(c.tag) ?? [];
     return all;
   };
-  return (text) => {
-    const sels = parseSelectorList(text).filter((s) => !s.pseudoElement);
+  return (text, ns) => {
+    const sels = parseSelectorList(text, false, ns).filter((s) => !s.pseudoElement);
     if (!sels.length) return [];
     // :has() などの覚えは、この 1 回の選び出しの間だけ (呼び出しの間に id 属性が付くことがある)
     const memo = sels.some((s) => s.heavy) ? createSelectorMemo() : undefined;

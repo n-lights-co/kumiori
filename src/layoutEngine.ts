@@ -10,6 +10,7 @@
  *  4. 行は widows/orphans を考慮して分割。ルビ付き行は前行との行間アキを調整する。
  *  5. 表は行単位でページをまたぎ、ヘッダ行を各ページ先頭に複製する。
  */
+import { exifToOrientation, NO_ORIENTATION, orientationSwapsAxes, sameOrientation } from './exifOrientation';
 import { limitsKey, limitTap, noteLimitReached, type LimitName } from './limits';
 import { TableMarkerScope, collectTableRetrieves, extendAreas, replaceRetrieves, type GroupMarkers, type MarkerArea } from './tableMarkers';
 import { messageLang, msg } from './messages';
@@ -3513,6 +3514,8 @@ class Flow {
     const w = bi.width ?? (bi.height !== undefined && nw && nh ? (bi.height * nw) / nh : nw);
     const h = bi.height ?? (bi.width !== undefined && nw && nh ? (bi.width * nh) / nw : nh);
     if (!w || !h) return {};
+    // 背景の画像は、いつも EXIF の向きで置く (CSS Images 3 §5.1: image-orientation は内容の画像にだけ効く)
+    if (asset?.exif) bi = { ...bi, imageOrientation: exifToOrientation(asset.exif) };
     // 百分率の大きさは、箱の大きさが決まってから (toArea で) 決める。縦横比だけ持たせておく
     // (auto のほうは percentImage で縦横比から決める)
     if (bi.widthPct !== undefined || bi.heightPct !== undefined) return { bgImage: { ...bi, width: w, height: h, aspect: nw && nh ? nw / nh : w / h } };
@@ -6751,7 +6754,12 @@ class Flow {
     }
     // 画像本来の大きさ (pt)。intrinsicFromImage なら、画像に書かれた解像度で決める
     const k = c.intrinsicFromImage && asset?.dpi ? 96 / asset.dpi : 1;
-    const nat = asset ? { w: asset.width * 0.75 * k, h: asset.height * 0.75 * k } : undefined;
+    // 置く向き (CSS Images 3 §5.1): from-image は EXIF の向き、none・角度は元の画素から。画像の置き場の大きさは EXIF の向きを当てたものなので、
+    // 指定の向きが EXIF の向きと縦横の入れ替えで違えば、本来の大きさの幅と高さを入れ替える
+    const exifO = exifToOrientation(asset?.exif);
+    const orient = c.imageOrientation ?? exifO;
+    const swapNat = orientationSwapsAxes(orient) !== orientationSwapsAxes(exifO);
+    const nat = asset ? (swapNat ? { w: asset.height * 0.75 * k, h: asset.width * 0.75 * k } : { w: asset.width * 0.75 * k, h: asset.height * 0.75 * k }) : undefined;
     // 百分率の幅・上限・下限 (HTML の CSS。LImage.percentSize): 行を組む包含ブロックの内容の幅で解き直す (横書きの行の中だけ)
     // 縦書きの行の中でも、長さだけの幅・上限・下限 (百分率の部分が 0。読み込みのときに画像本来の大きさが分からず、当てずに渡したもの) は当てる
     // (物理の幅・高さの上限なので、包含ブロックの大きさによらない。前は当てず、縦書きの max-width・max-block-size の画像を本来の大きさで描いていた)
@@ -6811,6 +6819,8 @@ class Flow {
         ...(c.scaling === 'non-uniform' && c.width !== undefined && c.height !== undefined ? { stretch: true } : {}),
         // 見えない要素 (CSS の visibility: hidden。読み込みが字の色を transparent にして運ぶ) の画像は、場所を残して描かない
         ...(st.color === 'transparent' ? { hidden: true } : {}),
+        ...(asset && !sameOrientation(orient, NO_ORIENTATION) ? { orientation: orient } : {}),
+        ...(c.imageRendering ? { rendering: c.imageRendering } : {}),
       },
       ...(c.id ? { src: c.id } : {}),
       ...(c.borderRadius ? { radius: c.borderRadius } : {}),
@@ -12336,7 +12346,7 @@ export function toArea(n: LNode, parentWm: WritingMode, PW: number): Area {
     case 'line':
       return { ...base, type: 'line', children: kids(), contentLength: n.contentLength ?? 0, hasRuby: !!n.hasRuby };
     case 'inline':
-      return { ...base, type: 'inline', children: kids() } as InlineArea;
+      return { ...base, type: 'inline', children: kids(), ...(n.textShadow?.length ? { textShadow: n.textShadow } : {}) } as InlineArea;
     case 'table':
       return { ...base, type: 'table', children: kids(), columnSizes: n.colSizes ?? [], isContinuation: !!n.cont };
     case 'row':
@@ -12354,6 +12364,8 @@ export function toArea(n: LNode, parentWm: WritingMode, PW: number): Area {
         ...(n.image?.fit ? { fit: n.image.fit, naturalWidth: n.image.naturalWidth, naturalHeight: n.image.naturalHeight, ...(n.image.fitPosition ? { fitPosition: n.image.fitPosition } : {}) } : {}),
         ...(n.image?.stretch ? { stretch: true } : {}),
         ...(n.image?.hidden ? { hidden: true } : {}),
+        ...(n.image?.orientation ? { imageOrientation: n.image.orientation } : {}),
+        ...(n.image?.rendering ? { rendering: n.image.rendering } : {}),
       };
     case 'region-body':
       return { ...base, type: 'region-body', children: kids() } as RegionBodyArea;

@@ -3,11 +3,12 @@
  * Canvas / PDF レンダラーは Painter を実装するだけで、座標計算は完全に共有される。
  * 座標はすべて「Sheet 左上原点・y 下向き・pt」。PDF 側で下原点に変換する。
  */
+import { composeOrientation, invertOrientation, NO_ORIENTATION, orientationMatrix, orientationSwapsAxes, sameOrientation, type ImageOrientation } from './exifOrientation';
 import { diag, type Diagnostic } from './diagnostics';
 import { nestLimit, NESTING_DEPTHS } from './limits';
 import { parseColor } from './color';
-import { IDENTITY, isIdentity, mul, type Matrix, type Seg } from './matrix';
-import type { Area, BorderRadius, BorderSide, GlyphArea, ImageArea, RadiusLength, Rect, SheetArea, TateChuYokoArea } from './types';
+import { IDENTITY, isIdentity, mul, transformSegs, type Matrix, type Seg } from './matrix';
+import type { Area, BorderRadius, BorderSide, GlyphArea, ImageArea, InlineArea, RadiusLength, Rect, SheetArea, TateChuYokoArea } from './types';
 import { msg } from './messages';
 import { KumioriLimitError } from './errors';
 
@@ -75,6 +76,33 @@ export function roundRectPathCorners(x: number, y: number, w: number, h: number,
   ];
 }
 
+/** 画像を描く向き (領域の向き) と、描画先の画素の向きの違い。違わなければ undefined */
+function turnOf(p: Painter, a: ImageArea): ImageOrientation | undefined {
+  const want = a.imageOrientation ?? NO_ORIENTATION;
+  const have = p.imageSourceOrientation?.(a) ?? NO_ORIENTATION;
+  if (sameOrientation(want, have)) return undefined;
+  return composeOrientation(invertOrientation(have), want);
+}
+const needsTurn = (p: Painter, a: ImageArea) => !!turnOf(p, a);
+
+/**
+ * 画像を、領域の向き (ImageArea.imageOrientation。CSS Images 3 §5.1 の image-orientation と EXIF の向き) で描く。描画先の画素の向き
+ * (Painter.imageSourceOrientation) との違いだけを回す: 元の画素の向きの箱 (縦横を入れ替える向きなら幅と高さを入れ替えた箱) に描き、
+ * 座標変換で領域の箱に移す
+ */
+export function drawImageOriented(p: Painter, a: ImageArea, x: number, y: number): void {
+  const t = turnOf(p, a);
+  if (!t) return p.drawImage(a, x, y);
+  const swap = orientationSwapsAxes(t);
+  const sw = swap ? a.height : a.width;
+  const sh = swap ? a.width : a.height;
+  const m = orientationMatrix(t, sw, sh);
+  // 元の画素の向きで描く画像には、領域の向きを付けない (描画先が、もう一度回さないように)
+  const raw: ImageArea = { ...a, width: sw, height: sh, x: 0, y: 0 };
+  delete raw.imageOrientation;
+  p.transform([m[0], m[1], m[2], m[3], m[4] + x, m[5] + y], () => p.drawImage(raw, 0, 0));
+}
+
 export interface Painter {
   fillRect(x: number, y: number, w: number, h: number, color: string): void;
   /** x, y: GlyphArea 左上の Sheet 座標 */
@@ -86,6 +114,12 @@ export interface Painter {
    */
   drawImagePart?(a: ImageArea, src: Rect, dst: Rect): boolean;
   drawImage(a: ImageArea, x: number, y: number): void;
+  /**
+   * 描画先が画像を描くときの、画素の向き (画像の元の画素から見た向き)。ブラウザーの Canvas の画像 (EXIF の向きを当ててデコードしたもの) と、
+   * 見る側が EXIF の向きを当てる SVG は、EXIF の向き。実装しなければ、元の画素のまま描く (PDF・PNG)。
+   * paint は、画像の領域の向き (ImageArea.imageOrientation) との違いだけを、座標変換で回して描く (drawImageOriented)
+   */
+  imageSourceOrientation?(a: ImageArea): ImageOrientation | undefined;
   /**
    * 画像 a を (x, y) から a.width・a.height の間隔で縦横に繰り返して region を埋める (背景画像の repeat)。
    * 描画先がタイルを 1 つの模様 (PDF のタイリングパターンなど) にできるときに実装する。扱えなければ false を返し、呼び手が 1 枚ずつ描く
@@ -120,6 +154,11 @@ export interface Painter {
    * 実装しない描画先では、字の形で切り抜く背景を描かない
    */
   clipGlyphs?(glyphs: readonly ClipGlyph[]): void;
+  /**
+   * 字の領域 g (左上 x・y) の字形の輪郭 (Sheet の座標の図形。glyphOutline.ts)。字の影 (CSS の text-shadow) を描くのに使う。
+   * 実装しない描画先では、字の影を描かない
+   */
+  glyphOutline?(g: GlyphArea, x: number, y: number): PathSeg[];
   /** 図形を線で描く (角丸の罫線・波線・細い線)。dash は [線の長さ, 間隔] */
   strokePath(path: PathSeg[], width: number, color: string, dash?: [number, number]): void;
   /** リンク・注釈・フォームの欄 (a.link / a.annotation / a.formField を持つ領域)。PDF は注釈・欄を作り、Canvas は目印・欄の見本を描く */
@@ -525,9 +564,9 @@ function openArea(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase
       const dx = fp ? at(fp.x, a.width - w, fp.xFromEnd) + (fp.xOffset ?? 0) : (a.width - w) / 2;
       const dy = fp ? at(fp.y, a.height - h, fp.yFromEnd) + (fp.yOffset ?? 0) : (a.height - h) / 2;
       p.clipRect({ x, y, width: a.width, height: a.height });
-      p.drawImage({ ...a, width: w, height: h }, x + dx, y + dy);
+      drawImageOriented(p, { ...a, width: w, height: h }, x + dx, y + dy);
       p.restore();
-    } else p.drawImage(a, x, y);
+    } else drawImageOriented(p, a, x, y);
     if (round) p.restore();
     if (a.outline) {
       p.tag?.('decor');
@@ -621,6 +660,8 @@ function openArea(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase
   // 角丸の箱は、padding の箱の角丸 (外側の半径 − 罫線の太さ) で切り抜く (CSS Backgrounds 3 §4.3)
   if (a.clip && rad) p.clipPath(shape(x + bl, y + bt, Math.max(a.width - bl - br, 0), Math.max(a.height - bt - bb, 0), bt));
   else if (a.clip) p.clipRect({ x: x + bl, y: y + bt, width: Math.max(a.width - bl - br, 0), height: Math.max(a.height - bt - bb, 0) });
+  // 字の影 (CSS の text-shadow。CSS Text Decoration 3 §4・§5.1): 行内の領域の字と飾りの線の下に、先に描く
+  if (a.type === 'inline' && a.textShadow?.length && phase !== 'bg' && p.glyphOutline) paintTextShadows(a, cx, cy, p);
   // 子は、paintArea の繰り返しが描く (描く順は areaTree.ts の childrenOf と同じ)
   let order: { kids: Area[]; phases: PaintPhase[] | undefined };
   switch (a.type) {
@@ -1395,6 +1436,47 @@ function paintInsetShadows(a: Area, x: number, y: number, p: Painter, shape: Ret
   }
 }
 
+/** 字の影のぼかしを近似する、影の形を重ねる数 (ぼかしの無い影は 1 つ) */
+const TEXT_SHADOW_SAMPLES = 24;
+/** 黄金角 (ずらしの向きを、重ならないように回す) */
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+
+/**
+ * 字の影 (CSS の text-shadow。CSS Text Decoration 3 §4): 行内の領域 a (中身の左上 cx・cy) の字の輪郭と、飾りの線 (背景の色で塗った細い箱) の形を、
+ * 影ごとにずらして塗る。並びの先の影ほど上 (後に描く)。影は字の形で切り取らない (§4: 半透明の字の下に、影が透けて見える)。
+ * ぼかし (box-shadow と同じく σ = ぼかしの幅 / 2。CSS Backgrounds 3 §6.1) は、影の形を、2 次の正規分布の位置 (原点からの距離はレイリー分布の
+ * 等分の点、向きは黄金角で回す) に TEXT_SHADOW_SAMPLES 個ずらして、薄く重ねて近似する (重なった所が影の不透明度になる濃さ)。
+ * 描画先によらず同じ図形で描くので、PDF にもベクターのまま入る
+ */
+function paintTextShadows(a: Area, cx: number, cy: number, p: Painter): void {
+  const shapes: PathSeg[] = [];
+  const add = (c: Area, x: number, y: number) => {
+    if (c.type === 'glyph') {
+      if (c.color !== 'transparent') shapes.push(...p.glyphOutline!(c, x + c.x, y + c.y));
+    } else if (c.type === 'ruby') for (const g of [...c.base, ...c.ruby]) add(g, x + c.x, y + c.y);
+    else if (c.type === 'tate-chu-yoko') for (const g of c.glyphs) add(g, x + c.x, y + c.y);
+    else if (c.type === 'block' && c.backgroundColor && !c.children.length && c.width > 0 && c.height > 0) shapes.push(...roundRectPath(x + c.x, y + c.y, c.width, c.height, 0, 0));
+  };
+  for (const c of a.type === 'inline' ? a.children : []) add(c, cx, cy);
+  if (!shapes.length) return;
+  p.tag?.('decor');
+  for (const sh of [...(a as InlineArea).textShadow!].reverse()) {
+    const op = sh.opacity ?? 1;
+    const std = (sh.blur ?? 0) / 2;
+    if (!(std > 0)) {
+      p.fillPath(transformSegs(shapes, [1, 0, 0, 1, sh.dx, sh.dy]), sh.color, false, op);
+      continue;
+    }
+    // 重ねた数だけ塗った所の不透明度が op になる、1 つの濃さ
+    const alpha = 1 - Math.pow(1 - Math.min(op, 0.999999), 1 / TEXT_SHADOW_SAMPLES);
+    for (let k = 0; k < TEXT_SHADOW_SAMPLES; k++) {
+      const r = std * Math.sqrt(-2 * Math.log(1 - (k + 0.5) / TEXT_SHADOW_SAMPLES));
+      const t = k * GOLDEN_ANGLE;
+      p.fillPath(transformSegs(shapes, [1, 0, 0, 1, sh.dx + r * Math.cos(t), sh.dy + r * Math.sin(t)]), sh.color, false, alpha);
+    }
+  }
+}
+
 /** 外側の影 (box-shadow。inset でないもの) を、箱 a (左上 x・y、形 shape、角丸 rad) に描く */
 function paintOuterShadows(a: Area, x: number, y: number, p: Painter, shape: ReturnType<typeof radiusShape>, rad: Area['borderRadius']): void {
   for (const sh of a.boxShadow ? [a.boxShadow].flat().reverse() : []) {
@@ -1545,7 +1627,21 @@ function paintBackgroundLayer(a: Area, layer: NonNullable<Area['backgroundImage'
   // (1e-9: 描く範囲と基準の領域の端が同じとき、丸めの誤差で 1 枚余分に手前から並べない)
   const startX = rx ? ox - Math.ceil((ox - minX) / bi.width - 1e-9) * bi.width : ox;
   const startY = ry ? oy - Math.ceil((oy - minY) / bi.height - 1e-9) * bi.height : oy;
-  const tile = { type: 'image', src: bi.src, missing: false, x: 0, y: 0, width: bi.width, height: bi.height, margin: a.margin, padding: a.padding, border: {}, writingMode: a.writingMode } as ImageArea;
+  const tile = {
+    type: 'image',
+    src: bi.src,
+    missing: false,
+    x: 0,
+    y: 0,
+    width: bi.width,
+    height: bi.height,
+    margin: a.margin,
+    padding: a.padding,
+    border: {},
+    writingMode: a.writingMode,
+    ...(bi.rendering ? { rendering: bi.rendering } : {}),
+    ...(bi.imageOrientation ? { imageOrientation: bi.imageOrientation } : {}),
+  } as ImageArea;
   // 角丸の箱の背景画像は、描く範囲の箱の角丸 (padding の箱なら、外側の半径 − 罫線の太さ) で切り抜く (CSS Backgrounds 3 §4.2・§4.3)
   if (a.borderRadius) p.clipPath(radiusShape(a.borderRadius, a.width, a.height)(clipR.x, clipR.y, clipR.width, clipR.height, clipK === 0 ? 0 : clipK === 1 ? bt : bt + a.padding.top));
   else p.clipRect(clipR);
@@ -1556,13 +1652,14 @@ function paintBackgroundLayer(a: Area, layer: NonNullable<Area['backgroundImage'
   };
   // 繰り返す方向だけ箱いっぱいに、繰り返さない方向は 1 枚の幅だけの範囲を、1 つの模様で埋める (タイルの数だけ命令を出さない)
   const region: Rect = { x: rx ? clipR.x : bx + startX, y: ry ? clipR.y : by + startY, width: rx ? clipR.width : bi.width, height: ry ? clipR.height : bi.height };
-  if ((rx || ry) && p.drawImageTiled?.(tile, bx + startX, by + startY, region)) {
+  // 向きを変えて描く画像 (EXIF の向きのある画像) は、1 枚ずつ回して描く (描画先の模様は、画像を元の画素のまま繰り返す)
+  if ((rx || ry) && !needsTurn(p, tile) && p.drawImageTiled?.(tile, bx + startX, by + startY, region)) {
     done();
     return;
   }
   for (let ty = startY; ty < maxY - 1e-6; ty += bi.height) {
     for (let tx = startX; tx < maxX - 1e-6; tx += bi.width) {
-      p.drawImage(tile, bx + tx, by + ty);
+      drawImageOriented(p, tile, bx + tx, by + ty);
       if (!rx) break;
     }
     if (!ry) break;

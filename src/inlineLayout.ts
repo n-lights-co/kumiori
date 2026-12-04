@@ -7,6 +7,7 @@
  *   5. buildLineNode : 行 → LNode (Line > Inline > Glyph/Ruby/TCY)
  * Atom と、その周りの型 (InlineFrame・BoxSpec・LeaderSpec・FlattenState・RawLine・PositionedLine) はここで定める
  */
+import { featureMap } from './featureValues';
 import { limits, noteLimitReached } from './limits';
 import type { Annotation, LinkTarget, LFootnote, LFootnoteCitation, LImage, LIndexPageCitationList, LInline, LInlineContainer, LLeader, LPageNumberCitation, LRuby, LTateChuYoko, RubyAlign } from './types';
 import { featuresOfFont, type GlyphMetrics, type Measurer, type RubyMetrics, type TateChuYokoMetrics } from './measurer';
@@ -489,6 +490,11 @@ function moveBreaksOutsideEdgeGaps(atoms: Atom[], firstIdx: number[]): void {
 export interface RawLine {
   items: Atom[];
   hang?: Atom;
+  /**
+   * hang が hanging-punctuation: last (CSS Text 3 §8.2.1) でぶら下げた、段落の最後の行の末尾の字か。行に収まるときも、行の外に置く
+   * (ぶら下げた字は、行の長さ・揃え・両端揃えに数えない) ので、settleHang で行の中に戻さない
+   */
+  hangLast?: true;
   /** 強制改行または最終行 (均等割付しない) */
   last: boolean;
   /** 空行 (強制改行のみ) のメトリクス用 */
@@ -807,7 +813,7 @@ function inkSpan(g: GlyphMetrics): [number, number] | undefined {
   if (hit === undefined) {
     hit = null;
     try {
-      const run = font.fk.layout(upright ? v!.glyph : g.ch, { kern: false, liga: false, clig: false, ...(upright && v!.features?.length ? Object.fromEntries(v!.features.map((f) => [f, true])) : {}) } as never);
+      const run = font.fk.layout(upright ? v!.glyph : g.ch, { kern: false, liga: false, clig: false, ...(upright && v!.features?.length ? featureMap(v!.features) : {}) } as never);
       const gl = run.glyphs.length === 1 ? run.glyphs[0] : undefined;
       const b = gl && gl.id !== 0 ? gl.bbox : undefined;
       const upm = font.unitsPerEm;
@@ -1082,6 +1088,18 @@ function markBreakSpace(atoms: Atom[], start: number, r: { line: RawLine; next: 
   if (p > start && a?.kind === 'glyph' && a.isSpace && !a.st.keepLineEndSpace) r.line.breakSpace = a.first;
 }
 
+/**
+ * hanging-punctuation: last (CSS Text 3 §8.2.1) でぶら下げる、段落の最後の字の位置。最後の字 (後ろの捨てる空白は除く) が、終わり括弧・引用符
+ * (一般区分 Pe・Pf・Pi と ' ") で、その字の書式が last を指定していれば、その位置。start より後ろでなければ (行にほかの字が無ければ) undefined
+ */
+function lastHangIndex(atoms: Atom[], start: number): number | undefined {
+  let p = atoms.length - 1;
+  while (p > start && atoms[p].kind === 'glyph' && atoms[p].isSpace && atoms[p].st.collapseSpaces !== false) p--;
+  const a = atoms[p];
+  if (p <= start || !a || a.kind !== 'glyph' || a.wari || !a.st.hangLast) return undefined;
+  return /^[\p{Pe}\p{Pf}\p{Pi}'"]$/u.test(a.last) && a.first === a.last ? p : undefined;
+}
+
 function breakOneAt(atoms: Atom[], start: number, L: number, indent: number, hangingDefault: boolean, hb?: HyphenBreak): { line: RawLine; next: number } {
   const n = atoms.length;
   const avail = Math.max(L - indent, 0);
@@ -1143,7 +1161,18 @@ function breakOneAt(atoms: Atom[], start: number, L: number, indent: number, han
     x += w;
     k++;
   }
-  if (k >= n) return { line: makeLine(atoms.slice(start, n), true, indent), next: n };
+  if (k >= n) {
+    // hanging-punctuation: last (CSS Text 3 §8.2.1): 段落の最後の行の末尾の終わり括弧類・引用符は、行に収まっても、行の外へぶら下げる
+    // (行の長さ・揃え・両端揃えに数えない)
+    const lastAt = lastHangIndex(atoms, start);
+    if (lastAt !== undefined) {
+      const line = makeLine(atoms.slice(start, lastAt), true, indent);
+      line.hang = atoms[lastAt];
+      line.hangLast = true;
+      return { line, next: n };
+    }
+    return { line: makeLine(atoms.slice(start, n), true, indent), next: n };
+  }
   if (atoms[k].kind === 'break') {
     const line = makeLine(atoms.slice(start, k), true, indent);
     if (line.items.length === 0) line.metric = atoms[k];
@@ -1170,6 +1199,13 @@ function breakOneAt(atoms: Atom[], start: number, L: number, indent: number, han
     let j = pushed;
     while (j < n && atoms[j].isSpace) j++;
     return { line: makeLine(atoms.slice(start, pushed), j >= n, indent), next: j };
+  }
+  // hanging-punctuation: last: 段落の最後の字があふれるとき、それが終わり括弧類・引用符なら、ぶら下げて最後の行に入れる
+  if (k > start && x <= avail + FIT_EPS && lastHangIndex(atoms, start) === k) {
+    const ln = makeLine(atoms.slice(start, k), true, indent);
+    ln.hang = cand;
+    ln.hangLast = true;
+    return { line: ln, next: n };
   }
   if (
     cand.kind === 'glyph' &&
@@ -1867,7 +1903,7 @@ function lineFitLength(raw: RawLine, W: number, st: ResolvedStyle): number | und
  * (breakOne は、ぶら下げた行を段落の終わりでも最後の行にしない。長さ L の行では、ぶら下げた行は満ちているので、揃えても空かない)
  */
 function settleHang(raw: RawLine, L: number, st: ResolvedStyle, atEnd: boolean): RawLine {
-  if (!raw.hang) return raw;
+  if (!raw.hang || raw.hangLast) return raw;
   const merged: RawLine = { ...raw, items: [...raw.items, raw.hang], last: raw.last || atEnd };
   delete merged.hang;
   return lineFitLength(merged, L, st) !== undefined ? merged : raw;
@@ -2422,6 +2458,18 @@ function stretchable(a: Atom, b: Atom): boolean {
   return canBreakAtoms(a, b);
 }
 
+/**
+ * text-justify: inter-character (CSS Text 3 §6.4) で空きを配る字間: 隣り合う字の単位 (typographic character unit) の間のすべて。
+ * ただし、つなげて書く用字 (アラビア文字・シリア文字・モンゴル文字・ンコ文字など) どうしの間は空けない (§6.4・§8.2: 字間を空けると、
+ * 字のつながりが切れる。つながる用字の字は letter-spacing でも空けない)。同じ熟語の熟語ルビの親文字の間も空けない (JLREQ §3.3.7)
+ */
+function interCharacter(a: Atom, b: Atom): boolean {
+  if (a.jukugo !== undefined && a.jukugo === b.jukugo) return false;
+  return !(CURSIVE.test(a.last) && CURSIVE.test(b.first));
+}
+/** つなげて書く用字の字 (Arabic・Syriac・Thaana の一部・NKo・Mandaic・Mongolian・Arabic Supplement/Extended・表示形) */
+const CURSIVE = /^[\u0600-\u06ff\u0700-\u074f\u0750-\u077f\u07c0-\u07ff\u0840-\u085f\u0860-\u08ff\u1800-\u18af\ufb50-\ufdff\ufe70-\ufeff]$/;
+
 /** 分離禁止で、同じ字が続く間を空けない字 (JLREQ §3.1.10: 二倍ダーシ ――・二点リーダー ‥‥・三点リーダー ……) */
 const INSEPARABLE_REPEAT = new Set(['\u2014', '\u2015', '\u2025', '\u2026']);
 
@@ -2576,12 +2624,16 @@ export function positionLine(raw: RawLine, L: number, style: ResolvedStyle, meas
   // 測る行の長さ (max-content では非常に長い) まで広げると、text-align-last: justify・text-align: justify-all の行の長さが、
   // 置く場所いっぱいと数えられる)。中央・末尾の揃えは、もとから中身の長さ (contentLength) に入らない
   const measuring = measureNoJustify && items.some((a) => a.intrinsic);
-  if (align === 'justify' && !measuring && (!raw.last || style.textAlignLast === 'justify') && free > EPS && !hasLeader && (!style.fixedLetterSpacing || (style.letterSpacingStretch ?? 0) > 0)) {
+  // text-justify (CSS Text 3 §6.4): none は両端揃えをしない (始めにそろえる)。inter-word は語間だけ、inter-character は字と字の間のすべてに、
+  // 等しく配る。auto は下の決まり (欧文は語間、和字を含む行は JLREQ §3.8.4 の順)
+  const tj = style.textJustify ?? 'auto';
+  const canStretch = tj === 'inter-word' ? (a: Atom) => a.isSpace : tj === 'inter-character' ? interCharacter : stretchable;
+  if (align === 'justify' && tj !== 'none' && !measuring && (!raw.last || style.textAlignLast === 'justify') && free > EPS && !hasLeader && (!style.fixedLetterSpacing || (style.letterSpacingStretch ?? 0) > 0)) {
     let slots = 0;
-    for (let k = 0; k + 1 < items.length; k++) if (stretchable(items[k], items[k + 1])) slots++;
+    for (let k = 0; k + 1 < items.length; k++) if (canStretch(items[k], items[k + 1])) slots++;
     if (slots > 0) gap = style.fixedLetterSpacing ? Math.min(free / slots, style.letterSpacingStretch ?? 0) : free / slots;
     // 和字を含む行は、空ける処理の順と限界 (JLREQ §3.8.4) で字間ごとに空ける。欧文だけの行は、語間に等しく配る (CSS Text 3 §7.1)
-    if (slots > 0 && !style.fixedLetterSpacing && items.some((a) => a.kind === 'glyph' && (isCjkJustify(a.first) || isCjkJustify(a.last)))) {
+    if (tj === 'auto' && slots > 0 && !style.fixedLetterSpacing && items.some((a) => a.kind === 'glyph' && (isCjkJustify(a.first) || isCjkJustify(a.last)))) {
       gaps = expandGaps(items, free);
       gap = 0;
     }
@@ -2593,13 +2645,13 @@ export function positionLine(raw: RawLine, L: number, style: ResolvedStyle, meas
   }
   // 語間を広げる上限 (wordSpaceStretchLimit: XSL-FO の word-spacing.maximum) があれば、その語間は上限までにし、超えた分は
   // 上限の無い字間に配り直す (配る先が無ければ、行の終わりに残す)
-  if ((gap || gaps) && items.some((a) => typeof a.st.wordSpaceStretchLimit === 'number')) gaps = capWordStretch(items, gaps ?? items.map((a, k) => (k + 1 < items.length && stretchable(a, items[k + 1]) ? gap : 0)));
+  if ((gap || gaps) && items.some((a) => typeof a.st.wordSpaceStretchLimit === 'number')) gaps = capWordStretch(items, gaps ?? items.map((a, k) => (k + 1 < items.length && canStretch(a, items[k + 1]) ? gap : 0)));
   if (gaps) gap = 0;
   let x = startOff;
   for (let k = 0; k < items.length; k++) {
     offsets.push(x);
     x += widths[k];
-    if (gap && k + 1 < items.length && stretchable(items[k], items[k + 1])) x += gap;
+    if (gap && k + 1 < items.length && canStretch(items[k], items[k + 1])) x += gap;
     if (gaps) x += gaps[k] ?? 0;
   }
   // 中身の長さ (中央・末尾揃えで寄せた分は含めない。inline-container の shrink-to-fit に使う)
@@ -2637,7 +2689,7 @@ function featureOffset(font: GlyphMetrics['font'], text: string, features: strin
   const key = text + '\u0000' + features.join(',');
   let v = byKey.get(key);
   if (v === undefined) {
-    const p = font.fk.layout(text, Object.fromEntries(features.map((t) => [t, true])) as never).positions[0];
+    const p = font.fk.layout(text, featureMap(features) as never).positions[0];
     v = p ? { x: p.xOffset, y: p.yOffset } : null;
     byKey.set(key, v);
   }
@@ -2880,10 +2932,13 @@ function addDecorations(inline: LNode, st: ResolvedStyle, lm: LineMetrics, span:
   const sign = wm === 'vertical-lr' ? -1 : 1; // vertical-lr は block 方向が左→右なので、下線 (左) は block の前側
   // 線の色: 線を指定した要素の色 (colors)。無ければ字の色
   const lines: Array<[number, string, 'underline' | 'overline' | 'lineThrough']> = [];
-  if (d.underline) lines.push([vertical ? base + sign * fs * 0.58 : base + fs * 0.12, d.colors?.underline ?? st.color, 'underline']);
+  // text-underline-position の right (Text Decoration 4 §2.7): 縦書きの下線を行の右 (上線の側) に引く。left と auto は左
+  const up = d.underlinePosition;
+  const ulRight = vertical && up?.side === 'right';
+  if (d.underline) lines.push([vertical ? base + (ulRight ? -1 : 1) * sign * fs * 0.58 : base + fs * 0.12, d.colors?.underline ?? st.color, 'underline']);
   if (d.overline) lines.push([vertical ? base - sign * fs * 0.58 : base - fs * 0.9, d.colors?.overline ?? st.color, 'overline']);
   if (d.lineThrough) lines.push([vertical ? base : base - fs * 0.3, d.colors?.lineThrough ?? st.color, 'lineThrough']);
-  if (!d.styles && !d.thickness && d.underlineOffset === undefined) {
+  if (!d.styles && !d.thickness && d.underlineOffset === undefined && !(up && (up.under || up.fromFont || ulRight) && d.underline)) {
     for (const [y, color] of lines) inline.children.push(newNode('block', wm, { i: 0, b: y - t / 2, isize: span, bsize: t, bg: color }));
     return;
   }
@@ -2895,14 +2950,21 @@ function addDecorations(inline: LNode, st: ResolvedStyle, lm: LineMetrics, span:
     const th = d.thickness?.[kind];
     const fromFont = th === 'from-font' && font ? ((font.fk as { underlineThickness?: number }).underlineThickness ?? 0) / font.unitsPerEm : 0;
     const w = typeof th === 'number' ? Math.max(th, 0.24) : fromFont > 0 ? fromFont * fs : t;
-    // 字から離れる向き (block 方向の符号)。取り消し線は 0 (中心を保つ)
-    const out = kind === 'lineThrough' ? 0 : kind === 'underline' ? (vertical ? sign : 1) : vertical ? -sign : -1;
+    // 字から離れる向き (block 方向の符号)。取り消し線は 0 (中心を保つ)。縦書きの右の下線は、上線と同じ向き
+    const out = kind === 'lineThrough' ? 0 : kind === 'underline' ? (vertical ? (ulRight ? -sign : sign) : 1) : vertical ? -sign : -1;
     // 太さを変えても、字に近い側の端は動かさない (下線・上線は外へ太る)。取り消し線は中心を保つ
     let centre = y + (out * (w - t)) / 2;
-    if (kind === 'underline' && d.underlineOffset !== undefined) {
+    // 横書きの下線の基準の位置 (Text Decoration 4 §2.8.1 の表): under は字面の下端 (text-under の端。書体のディセンダー)、from-font は
+    // 書体の下線の位置 (post の表の underlinePosition: 下線の上端の、基線からの高さ。書体に無ければ auto)。線は、その位置から外へ引く
+    const fk = font?.fk as { descent?: number; underlinePosition?: number } | undefined;
+    const fromFontAt = up?.fromFont && fk?.underlinePosition ? base - (fk.underlinePosition / font!.unitsPerEm) * fs : undefined;
+    const underAt = up?.under ? base + (fk?.descent ? (-fk.descent / font!.unitsPerEm) * fs : (1 - DEFAULT_BASELINE_RATIO) * fs) : undefined;
+    const zeroH = !vertical && kind === 'underline' ? (fromFontAt ?? underAt) : undefined;
+    if (zeroH !== undefined) centre = zeroH + (d.underlineOffset ?? 0) + w / 2;
+    else if (kind === 'underline' && d.underlineOffset !== undefined) {
       // 下線のずらし (Text Decoration 4 §2.8.1): text-underline-position が auto のときの基準は欧文の基線で、正の値は字から離れる向き。
       // 線は、その位置から外へ太さの分だけ引く。縦書きの欧文の基線は、字面の中央から下線の側へ (基線の比 − 0.5) em の所
-      const zero = vertical ? base + sign * (DEFAULT_BASELINE_RATIO - 0.5) * fs : base;
+      const zero = vertical ? base + (ulRight ? -1 : 1) * sign * (DEFAULT_BASELINE_RATIO - 0.5) * fs : base;
       centre = zero + out * (d.underlineOffset + w / 2);
     }
     const style = d.styles?.[kind] ?? 'solid';
@@ -2982,6 +3044,9 @@ export function buildLineNode(
       line.children.unshift(newNode('block', wm, { i: gStart, b: ext.top, isize: span, bsize: ext.size, bg, ...(group[0].a.ref !== undefined ? { fxRef: group[0].a.ref } : {}) }));
     }
     const inline = newNode('inline', wm, { i: gStart, b: emTop, isize: span, bsize: lm.em });
+    // 字の影 (text-shadow): この並びの字と飾りの線に、影を付ける (描く所で、字の輪郭から作る: paint.ts の paintTextShadows)
+    const shadows = group[0].a.st.textShadow;
+    if (shadows?.length) inline.textShadow = shadows;
     // 背景を字の形で切り抜く枠 (background-clip: text) の中の字の並び: いちばん内側の枠の番号を付ける (枠の箱が、この並びの字で切り抜く)
     const clipFrames = group[0].a.frames?.filter((f) => f.textClip !== undefined);
     if (clipFrames?.length) inline.textClip = clipFrames[clipFrames.length - 1].textClip;
@@ -3098,7 +3163,8 @@ export function buildLineNode(
         inline.children.push(tn);
       }
     }
-    addDecorations(inline, group[0].a.st, lm, span, wm, group[0].a.st.textDecoration?.thickness ? group.find((g) => g.a.g)?.a.g?.font : undefined);
+    const deco = group[0].a.st.textDecoration;
+    addDecorations(inline, group[0].a.st, lm, span, wm, deco?.thickness || deco?.underlinePosition ? group.find((g) => g.a.g)?.a.g?.font : undefined);
     line.children.push(inline);
     k = e;
   }

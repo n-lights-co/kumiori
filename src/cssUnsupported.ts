@@ -18,14 +18,7 @@ import { msg } from './messages';
 /** 対応していないプロパティ (対応仕様説明書 HTML と CSS 編 16 章) */
 export const UNSUPPORTED_CSS_PROPERTIES: ReadonlySet<string> = new Set([
   'font-size-adjust',
-  'font-variant-alternates',
-  'font-language-override',
-  'ascent-override',
-  'descent-override',
-  'line-gap-override',
   'text-decoration-skip-ink',
-  'image-orientation',
-  'image-rendering',
   'marker-side',
   'text-overflow',
   'overflow-block',
@@ -36,12 +29,7 @@ export const UNSUPPORTED_CSS_PROPERTIES: ReadonlySet<string> = new Set([
   'shape-image-threshold',
   'shape-margin',
 
-  'text-align-all',
-  'text-justify',
-  'text-underline-position',
-  'text-shadow',
 
-  'glyph-orientation-vertical',
 ]);
 
 /**
@@ -104,13 +92,11 @@ export const UNSUPPORTED_CSS_VALUES: Readonly<Record<string, readonly string[]>>
 const SUPPORTED_ONLY_VALUES: Readonly<Record<string, readonly string[]>> = {};
 
 /**
- * 対応しているプロパティのうち、値の中の語で見分ける、読まない値 (ほかの語と組んで書ける値)。「prop: 語」として数える
- *  - hanging-punctuation の last (CSS Text 3 §8.2.1: 最後の行の末尾の終わり括弧・引用符をぶら下げる。first・allow-end などは読む)
+ * 対応しているプロパティのうち、値の中の語で見分ける、読まない値 (ほかの語と組んで書ける値)。「prop: 語」として数える。
+ * いまは無い (hanging-punctuation の last も読む。CSS Text 3 §8.2.1)
  */
-const UNSUPPORTED_CSS_VALUE_WORDS: Readonly<Record<string, readonly string[]>> = {
-  'hanging-punctuation': ['last'],
-};
-/** 宣言の値の中の、読まない関数 (prop → 関数の名前)。「名前()」として数える。いまは無い (target-counters() は本文の生成内容で読む) */
+const UNSUPPORTED_CSS_VALUE_WORDS: Readonly<Record<string, readonly string[]>> = {};
+/** 宣言の値の中の、読まない関数 (prop → 関数の名前)。「名前()」として数える。いまは無い (target-counters() は本文の生成内容と余白の箱で読む) */
 const UNSUPPORTED_CSS_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {};
 
 export interface UnsupportedCssReport {
@@ -283,8 +269,8 @@ function count(rep: UnsupportedCssReport, prop: string, value: string, svg = fal
 /**
  * 作成者スタイルシート (読んだスタイルシート) と、文書の style 属性の宣言を数える。
  * @page の宣言と余白の箱の宣言、@font-face の記述子は、知らないプロパティとしては数えない (別の決まりで読む)。
- * @page の未対応の記述子と、余白の箱の content の未対応の関数 (target-counters()。余白の箱には参照元の要素が無い) は数える。
- * 読まずに捨てた規則・書き方 (@namespace。parseCss の ignored) も数える。
+ * @page の未対応の記述子は数える。
+ * 読まずに捨てた規則・書き方 (入れ子が深すぎる規則など。parseCss の ignored) も数える。
  * 読めない値の宣言 (invalid) は、規則と style 属性の宣言だけを数える (@page・余白の箱・@font-face は数えない)。
  * ah: カスケードに渡すのと同じ拡張の読み方 (互換の指定 --style ah のときは ALL_AH。省けば読まない)
  */
@@ -294,7 +280,6 @@ export function unsupportedCssReport(sheet: ParsedCss | undefined, doc?: Documen
   for (const k of sheet?.ignored ?? []) add(k);
   for (const pg of sheet?.pages ?? []) {
     for (const p of Object.keys(pg.decls)) if (UNSUPPORTED_CSS_PROPERTIES.has(p.toLowerCase())) add(p.toLowerCase());
-    for (const box of Object.values(pg.boxes)) if (box.content && /(^|[^-\w])target-counters\(/i.test(box.content)) add('target-counters()');
   }
   // 文書の中にじかに書いた <svg> があるか (SVG の要素にだけ当てはまる性質を、未対応に数えるかを決める)
   const hasSvg = !!doc && Array.from((doc.getElementsByTagName?.('svg') ?? []) as ArrayLike<Element>).length > 0;

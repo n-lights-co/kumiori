@@ -2,12 +2,14 @@
  * canvasRenderer — SheetArea を Canvas 2D に描画する。
  * ctx を scale(px/pt) して pt 単位のまま描くため、レイアウトと画素の対応が崩れない。
  */
+import { featureMap } from './featureValues';
+import { exifToOrientation, type ImageOrientation } from './exifOrientation';
 import { limits } from './limits';
 import type { FontManager } from './fontManager';
 import { uprightPositions } from './areaResources';
 import { toCss } from './color';
 import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, pdfPlaceholderDiagnostic, type Line, type Matrix, type Painter, type PathSeg, type ClipGlyph } from './paint';
-import { clipGlyphsOutline } from './glyphOutline';
+import { clipGlyphsOutline, glyphAreaOutline } from './glyphOutline';
 import type { AssetStore, ImageAsset } from './assets';
 import { readGradientSvg, type GradientPaint } from './cssGradient';
 import { colorFontOf } from './colorGlyph';
@@ -519,6 +521,10 @@ function gradientOf(asset: ImageAsset): GradientPaint | undefined {
 type Outline = { paths: Path2D[]; offsets: { x: number; y: number }[] };
 
 class CanvasPainter implements Painter {
+  /** 字の影 (text-shadow) の形: 字の輪郭 (glyphOutline.ts) */
+  glyphOutline(g: GlyphArea, x: number, y: number): PathSeg[] {
+    return glyphAreaOutline(this.fonts, g, x, y);
+  }
   private outlineCache = new Map<string, Outline>();
   /** 画素にしていない画像の、描画の前に引いたブラウザーの画像 (CanvasRenderOptions.deferredImage) */
   deferredImage?: (bytes: Uint8Array) => CanvasImageSource | undefined;
@@ -550,7 +556,7 @@ class CanvasPainter implements Painter {
     const key = `${f.key}\u0000${features.join(',')}\u0000${text}`;
     const hit = this.outlineCache.get(key);
     if (hit) return hit;
-    const feats = Object.fromEntries(features.map((t) => [t, true]));
+    const feats = featureMap(features);
     let run: ReturnType<typeof f.fk.layout>;
     let positions: ReturnType<typeof uprightPositions>;
     try {
@@ -640,7 +646,26 @@ class CanvasPainter implements Painter {
     this.ctx.drawImage(off as CanvasImageSource, dst.x, dst.y, dst.width, dst.height);
     return true;
   }
+  /** ブラウザーのデコードした画像 (element・描画するときにデコードする画像) は、EXIF の向きを当ててある */
+  imageSourceOrientation(a: ImageArea): ImageOrientation | undefined {
+    const asset = this.assets?.get(a.src);
+    return asset?.exifApplied ? exifToOrientation(asset.exif) : undefined;
+  }
   drawImage(a: ImageArea, x: number, y: number) {
+    const smooth = this.ctx.imageSmoothingEnabled;
+    const quality = this.ctx.imageSmoothingQuality;
+    // image-rendering (CSS Images 3 §5.2): pixelated・crisp-edges は補間しない (近い画素で拡大する)。high-quality は質の高い補間
+    if (a.rendering === 'pixelated' || a.rendering === 'crisp-edges') this.ctx.imageSmoothingEnabled = false;
+    else if (a.rendering === 'high-quality') this.ctx.imageSmoothingQuality = 'high';
+    else if (a.rendering === 'smooth') this.ctx.imageSmoothingQuality = 'medium';
+    try {
+      this.drawImage1(a, x, y);
+    } finally {
+      this.ctx.imageSmoothingEnabled = smooth;
+      this.ctx.imageSmoothingQuality = quality;
+    }
+  }
+  private drawImage1(a: ImageArea, x: number, y: number) {
     const asset = this.assets?.get(a.src);
     // PDF の画像は、PDF の出力だけが描く (design/pdf-as-image.md の 3 節)。画面は仮の枠
     if (asset?.pdfSource) {

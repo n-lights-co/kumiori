@@ -21,6 +21,7 @@
  * 埋め込むのは書き出しの前 (flushPdf。pdf-lib の flush の、フォントを埋め込む所と同じ時)。埋め込んだ後に新しい字を符号にしたら、
  * 次の flushPdf で、辞書を作り直す (pdf-lib と同じ)。
  */
+import { featureMap } from './featureValues';
 import { type PDFContext, PDFHexString, PDFRef, PDFString } from './pdfObjects';
 import { PDFDocument } from './pdfDocument';
 import { embedStandardFonts } from './pdfForm';
@@ -179,7 +180,7 @@ export class PdfFont {
     const key = text + featureKey(features);
     let v = this.textCache.get(key);
     if (!v) {
-      const glyphs = this.fk.layout(text, features?.length ? Object.fromEntries(features.map((x) => [x, true])) : undefined).glyphs;
+      const glyphs = this.fk.layout(text, features?.length ? featureMap(features) : undefined).glyphs;
       v = this.encodeList(glyphs);
       // 送りは、この機能の組で組んだ字形の advanceWidth の合計
       let w = 0;

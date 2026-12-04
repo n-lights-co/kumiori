@@ -4,6 +4,7 @@
  * 改行の機会 (markLineBreaks)・約物の詰め (adjustJapaneseSpacing)・分綴・双方向の深さは、この後で inlineLayout.ts が付ける。
  * inline の種類ごとの処理は flattenText・flattenInlineElement・… に分かれ、flattenInline がそれらを順に呼ぶ
  */
+import { featureMap } from './featureValues';
 import type { LFootnote, LImage, LInline, LInlineContainer, LLeader, LPageNumberCitation, LRuby, LTateChuYoko, WritingMode } from './types';
 import { isVariationSequence, UNIT_CLUSTER, UNIT_CONT, type GlyphMetrics, type Measurer } from './measurer';
 import { mayCluster } from './grapheme';
@@ -108,7 +109,7 @@ function fontLigates(font: GlyphMetrics['font'], seq: string, features: readonly
     try {
       // 標準の合字 (liga) を使わないとき (任意の合字 dlig だけなど) は、liga・clig を切って、その機能だけで確かめる
       const feats = features.includes('liga') ? { kern: false, liga: true } : { kern: false, liga: false, clig: false };
-      v = font.fk.layout(seq, { ...feats, ...Object.fromEntries(features.map((f) => [f, true])) } as never).glyphs.length === 1;
+      v = font.fk.layout(seq, { ...feats, ...featureMap(features) } as never).glyphs.length === 1;
     } catch {
       v = false;
     }
@@ -808,7 +809,8 @@ function flattenText(c: string, cx: FlattenCtx): void {
   // 前の字の単位 (同じ文字列の中)。語の途中かどうかを見る
   let unitBefore = '';
   // 字の言語の書体の言語系 (CSS Fonts 4 §6.2。Measurer.languageMark)。言語系のタグの候補と、共通の字に当てる前後の字の用字
-  const langTags = openTypeLanguages(st.language);
+  // font-language-override (CSS Fonts 4 §6.13) があれば、その札の言語系だけで組む (字の言語は、書体の選び分けにだけ使う)
+  const langTags = st.fontLanguageOverride ? [st.fontLanguageOverride] : openTypeLanguages(st.language);
   const unitList = langTags.length ? Array.from(units) : undefined;
   const scripts = unitList && CONTEXT_SCRIPT ? contextScripts(unitList) : undefined;
   let li = 0;

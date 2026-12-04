@@ -159,7 +159,20 @@ export interface TextStyle {
      * 線は、その位置から外へ太さの分だけ引く。無ければ字の大きさから決めた位置
      */
     underlineOffset?: number;
+    /**
+     * 下線の位置 (CSS の text-underline-position。CSS Text Decoration 4 §2.7)。線を指定した要素の値。無ければ auto (横書きは基線の少し下、
+     * 縦書きは行の左)。under: 字面の下端 (text-under の端) の下。fromFont: 書体の下線の位置 (post の表。無ければ auto)。
+     * side: 縦書きの下線を引く側 (left・right。横書きでは効かない)
+     */
+    underlinePosition?: { under?: true; fromFont?: true; side?: 'left' | 'right' };
   };
+  /**
+   * 字形を選ぶ書体の言語系 (OpenType の language system の札。CSS の font-language-override。CSS Fonts 4 §6.13)。継承する。
+   * 空の文字列は normal (字の言語 language から決める)。書体の選び分け (言語ごとの既定の書体) には使わない
+   */
+  fontLanguageOverride?: string;
+  /** 字の影 (CSS の text-shadow。CSS Text Decoration 3 §4)。継承する。空の並びは影なし (祖先の影を打ち消す) */
+  textShadow?: BoxShadow[];
   /** 和文と欧文・数字の間にアキを入れる (アンテナハウスの axf:text-autospace・CSS の text-autospace 相当)。既定 false */
   textAutospace?: boolean;
   /** 和欧間のアキの大きさ (字の大きさに対する比)。既定 0.25 (四分)。CSS の text-autospace は 0.125 (CSS Text 4) */
@@ -256,6 +269,11 @@ export interface TextStyle {
    * (CSS Text 3 §8.2.1 の hanging-punctuation: first)。既定 false
    */
   hangFirst?: boolean;
+  /**
+   * hanging-punctuation: last (CSS Text 3 §8.2.1): 段落の最後の行の末尾の終わり括弧類・引用符 (Pe・Pf・Pi と ' ") を、行の外へぶら下げる
+   * (行の長さ・揃え・両端揃えに数えない)。継承する
+   */
+  hangLast?: boolean;
   /** 行末の全角の終わり括弧類・句読点の後ろの二分アキを捨てる (アンテナハウスの axf:punctuation-trim の end。XSL-FO の互換モードの既定) */
   punctuationTrimEnd?: boolean;
   /** 段落の 1 行目の先頭の始め括弧類の前のアキを詰める (段落の途中で折り返した行の先頭は詰めない。XSL-FO の互換モードの既定) */
@@ -487,6 +505,11 @@ export interface TextStyle {
   textAlign?: TextAlign;
   /** 最終行 (と強制改行の直前の行) の揃え。省略時は textAlign に従い、justify のときだけ start (fo の relative) */
   textAlignLast?: TextAlign;
+  /**
+   * 両端揃えで、行の余りを配る字間 (CSS の text-justify。CSS Text 3 §6.4。継承する)。auto (省略): 欧文は語間、和字を含む行は JLREQ §3.8.4 の順。
+   * none: 両端揃えをしない (行の始めにそろえる)。inter-word: 語の区切り (空白) だけ。inter-character: 字と字の間のすべて (つなげて書く用字の字の間を除く)
+   */
+  textJustify?: 'auto' | 'none' | 'inter-word' | 'inter-character';
   /** 強制改行のほかは行を折り返さない (fo の wrap-option="no-wrap")。はみ出した分はそのまま */
   noWrap?: boolean;
   /**
@@ -681,6 +704,10 @@ export interface BorderImage {
 /** 背景画像 (fo の background-image / background-repeat / background-position) */
 export interface BackgroundImage {
   src: string;
+  /** 拡大・縮小するときの描き方 (CSS の image-rendering。背景の画像にも効く。CSS Images 3 §5.2) */
+  rendering?: ImageRendering;
+  /** 画像を置く向き (組版が、画像の EXIF の向きから付ける。背景の画像は、いつも from-image。CSS Images 3 §5.1) */
+  imageOrientation?: import('./exifOrientation').ImageOrientation;
   /** 既定 repeat */
   repeat?: 'repeat' | 'no-repeat' | 'repeat-x' | 'repeat-y';
   /** 位置。キーワード・pt・百分率 ("50%")。既定 0 (左・上) */
@@ -1578,6 +1605,13 @@ export interface LIndexKeyReference {
  * (無ければ、指定サイズ (既定 60×40pt) の灰色のプレースホルダで出力する)。
  */
 export interface LImage extends BaseNode {
+  /**
+   * 画像を置く向き (CSS の image-orientation。CSS Images 3 §5.1)。無ければ from-image (PNG・JPEG の EXIF の向き)。
+   * none と角度の指定は、元の画素からの向き (EXIF の向きを使わない)
+   */
+  imageOrientation?: import('./exifOrientation').ImageOrientation;
+  /** 画像を拡大・縮小するときの描き方 (CSS の image-rendering。CSS Images 3 §5.2)。無ければ auto */
+  imageRendering?: ImageRendering;
   /**
    * false: この箱 (行の中の、分けられない箱) そのものには、飾りの線 (下線・上線・取り消し線) を引かない
    * (CSS Text Decoration 3 §2: 画像やインラインブロックのような分けられないインラインの箱には、飾りの線を引かない)。HTML の読み込みが付ける。
@@ -2751,11 +2785,29 @@ export interface GlyphArea extends AreaBase {
 /** 行の中の箱 (枠・背景・変換の付いた行内の要素など)。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
 export interface InlineArea extends BlockLikeArea {
   type: 'inline';
+  /**
+   * 字の影 (CSS の text-shadow。CSS Text Decoration 3 §4)。この行内の領域の字と飾りの線の下に、並びの先のものほど上に描く。
+   * 値は box-shadow と同じ形 (広がり・inset は無い)
+   */
+  textShadow?: BoxShadow[];
 }
 
 /** 画像 (SVG・MathML の数式を含む)。欄の意味・単位 (pt)・座標の決まりは、リポジトリの docs/area-tree.md (組んだ結果の形) にある */
+/**
+ * 画像を拡大・縮小するときの描き方 (CSS の image-rendering。CSS Images 3 §5.2)。smooth・high-quality: 滑らかに補間する (PDF は /Interpolate を
+ * true にする)。pixelated・crisp-edges: 画素をぼかさずに、近い画素で拡大する
+ */
+export type ImageRendering = 'smooth' | 'high-quality' | 'pixelated' | 'crisp-edges';
+
 export interface ImageArea extends AreaBase {
   type: 'image';
+  /**
+   * 画像を置く向き: 元の画素 (ファイルの画素の並び) を、時計回りに rot × 90 度回し、flip なら左右を裏返して、領域に置く
+   * (CSS の image-orientation と、PNG・JPEG の EXIF の向き。CSS Images 3 §5.1)。無ければ、そのまま置く
+   */
+  imageOrientation?: import('./exifOrientation').ImageOrientation;
+  /** 拡大・縮小するときの描き方 (CSS の image-rendering)。無ければ auto (描画先の決まり) */
+  rendering?: ImageRendering;
   src: string;
   /** 画像データが無い (プレースホルダを描く) */
   missing: boolean;
