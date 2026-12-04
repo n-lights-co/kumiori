@@ -72,13 +72,13 @@ describe('axf:background-size (どのモードでも)', () => {
     for (const c of ['spec', 'antenna'] as const) {
       const of = (v: string) => imp(box(`background-image="url(a.png)" axf:background-size="${v}"`), c);
       expect(of('20pt 10pt').first.backgroundImage).toMatchObject({ src: 'a.png', width: 20, height: 10 });
-      expect(of('20pt').first.backgroundImage).toEqual({ src: 'a.png', width: 20 });
-      expect(of('auto 10pt').first.backgroundImage).toEqual({ src: 'a.png', height: 10 });
-      expect(of('cover').first.backgroundImage).toEqual({ src: 'a.png', size: 'cover' });
-      expect(of('contain').first.backgroundImage).toEqual({ src: 'a.png', size: 'contain' });
-      expect(of('50% 25%').first.backgroundImage).toEqual({ src: 'a.png', widthPct: 0.5, heightPct: 0.25, stretch: true });
-      expect(of('50%').first.backgroundImage).toEqual({ src: 'a.png', widthPct: 0.5, pctAuto: 'height' });
-      expect(of('auto').first.backgroundImage).toEqual({ src: 'a.png' });
+      expect(of('20pt').first.backgroundImage).toEqual({ src: 'a.png', intrinsicFromImage: true, width: 20 });
+      expect(of('auto 10pt').first.backgroundImage).toEqual({ src: 'a.png', intrinsicFromImage: true, height: 10 });
+      expect(of('cover').first.backgroundImage).toEqual({ src: 'a.png', intrinsicFromImage: true, size: 'cover' });
+      expect(of('contain').first.backgroundImage).toEqual({ src: 'a.png', intrinsicFromImage: true, size: 'contain' });
+      expect(of('50% 25%').first.backgroundImage).toEqual({ src: 'a.png', intrinsicFromImage: true, widthPct: 0.5, heightPct: 0.25, stretch: true });
+      expect(of('50%').first.backgroundImage).toEqual({ src: 'a.png', intrinsicFromImage: true, widthPct: 0.5, pctAuto: 'height' });
+      expect(of('auto').first.backgroundImage).toEqual({ src: 'a.png', intrinsicFromImage: true });
       expect(of('20pt').unsupported).toEqual({});
       // 読めない値・2 枚目からの層は、報告する
       expect(of('big').unsupported).toEqual({ 'axf:background-size:big': 1 });
@@ -97,8 +97,8 @@ describe('領域とページマスターの背景の画像 (FO-24 (R))', () => {
       });
       const bgs = bgOf(r.seq);
       expect(bgs.map((b) => b.backgroundImage)).toEqual([
-        { src: 'head.png', repeat: 'repeat-x' },
-        { src: 'wm.svg', x: 'center', y: '50%' },
+        { src: 'head.png', intrinsicFromImage: true, repeat: 'repeat-x' },
+        { src: 'wm.svg', intrinsicFromImage: true, x: 'center', y: '50%' },
       ]);
       // 本文の領域の矩形: ページの余白 10mm の内側の、margin-top 10mm から下
       const mm = 72 / 25.4;
@@ -114,7 +114,7 @@ describe('領域とページマスターの背景の画像 (FO-24 (R))', () => {
   it('fo:simple-page-master の background-image (仕様では当たらない。§6.4.13): 互換モードだけ、ページの背景として読む。仕様モードは報告する', () => {
     const spm = 'background-image="peace.svg" background-repeat="no-repeat" background-position-horizontal="center" background-position-vertical="center" axf:background-content-height="250pt"';
     const a = imp('<fo:block>x</fo:block>', 'antenna', { spm });
-    expect(a.seq.master.backgroundImage).toEqual({ src: 'peace.svg', repeat: 'no-repeat', x: 'center', y: 'center', height: 250 });
+    expect(a.seq.master.backgroundImage).toEqual({ src: 'peace.svg', intrinsicFromImage: true, repeat: 'no-repeat', x: 'center', y: 'center', height: 250 });
     expect(a.unsupported).toEqual({});
     const s = imp('<fo:block>x</fo:block>', 'spec', { spm });
     expect(s.seq.master.backgroundImage).toBeUndefined();

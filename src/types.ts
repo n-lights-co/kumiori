@@ -845,6 +845,11 @@ export interface FontSizeAdjust {
 
 export interface BackgroundImage {
   src: string;
+  /**
+   * 画像本来の大きさを、画像に書かれた解像度 (PNG の pHYs・JPEG の JFIF・BMP。無ければ 96dpi) で決める (XSL-FO の背景の画像。
+   * fo:external-graphic の LImage.intrinsicFromImage と同じ)。無ければ 96dpi (CSS の画像の 1 画素 = 1px)
+   */
+  intrinsicFromImage?: boolean;
   /** 拡大・縮小するときの描き方 (CSS の image-rendering。背景の画像にも効く。CSS Images 3 §5.2) */
   rendering?: ImageRendering;
   /** 画像を置く向き (組版が、画像の EXIF の向きから付ける。背景の画像は、いつも from-image。CSS Images 3 §5.1) */
@@ -1106,6 +1111,10 @@ export interface PageMaster {
   /** 角のトンボ (既定 true) とセンタートンボ (既定 true) を描くか */
   cornerMarks?: boolean;
   centerMarks?: boolean;
+  /** 角のトンボを仕上がりの線だけにする (塗り足しの線を描かない。アンテナハウスの axf:printer-marks="crop-trim") */
+  cornerMarksTrimOnly?: boolean;
+  /** センタートンボの十字に円を重ねる (アンテナハウスの axf:printer-marks="cross-circle"・"cross-registration") */
+  centerMarkCircle?: boolean;
   /**
    * 出力のページを、組んだ後に時計回りに回す角度 (CSS の page-orientation。CSS Paged Media 3 §7.1.2)。PDF ではページの /Rotate
    * (ISO 32000-1 Table 30。表示するときに時計回りに回す)。組み方は変えない
@@ -3370,6 +3379,11 @@ export interface AreaBase {
   /** デバッグ・トレース用 */
   sourceId?: string;
   /**
+   * タグ付き PDF で、この Area とその子孫を中身にせず、飾り (Artifact の Layout。ISO 32000-1 §14.8.2.2) にする。見開きのページの右のページに
+   * 置いた、左右をまたぐ物の写し (中身は左のページのもの。読む順に 2 度出さない)
+   */
+  artifact?: true;
+  /**
    * この Area を作った入力の節の通し番号 (documentNodes(doc) の位置。sourceRef.ts)。
    * 字は、それを含む inline (無ければ block) の番号
    */
@@ -3614,6 +3628,9 @@ export interface SheetArea extends AreaBase {
   trimMarkMargins?: { top: number; right: number; bottom: number; left: number };
   cornerMarks?: boolean;
   centerMarks?: boolean;
+  /** 角のトンボを仕上がりの線だけにする・センタートンボに円を重ねる (PageMaster の同じ名前の欄) */
+  cornerMarksTrimOnly?: boolean;
+  centerMarkCircle?: boolean;
   /** 出力のページを時計回りに回す角度 (PageMaster.rotation) */
   rotation?: 90 | 270;
   trimMarkLineWidth?: number;

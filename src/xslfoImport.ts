@@ -4886,7 +4886,9 @@ class Importer {
       const src = this.spec ? normalizeSrc(v) : backgroundPdfSrc(normalizeSrc(v));
       if (!src) return undefined;
       this.addImage(src);
-      bi = { src };
+      // 画像本来の大きさは、fo:external-graphic と同じく、画像に書かれた解像度で決める (アンテナハウスの見本 axf-spread-page-1 の
+      // 100dpi の JPEG の背景は、100dpi の大きさで置かれる)
+      bi = { src, intrinsicFromImage: true };
     }
     const rep = at('background-repeat');
     if (rep === 'repeat' || rep === 'no-repeat' || rep === 'repeat-x' || rep === 'repeat-y') bi.repeat = rep;

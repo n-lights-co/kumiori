@@ -99,6 +99,7 @@ export class PdfTagger {
   resolve(t: PaintTag): PdfTag {
     if (t === 'decor') return LAYOUT;
     if (t.pagination) return PAGINATION;
+    if (t.artifact) return LAYOUT;
     const raw = t.ref === undefined ? -1 : (this.s.tags[t.ref] ?? -1);
     const id = raw >= 0 && raw < this.s.nodes.length ? raw : 0;
     let tag = this.memo.get(id);

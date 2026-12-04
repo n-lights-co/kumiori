@@ -264,10 +264,15 @@ export type PaintTag = 'decor' | TagCtx;
 export interface TagCtx {
   readonly ref?: number;
   readonly pagination?: boolean;
+  /** 飾り (Area.artifact の付いた Area とその子孫) */
+  readonly artifact?: boolean;
 }
 
 /** 領域 a の中身の印 (a の sourceRef。無ければ親の印を受け継ぐ。繰り返した表の見出し・脚の行の中は pagination) */
 function tagCtxOf(a: Area, up: TagCtx | undefined): TagCtx {
+  // 飾りの Area (見開きの右のページの、またがる物の写し) の中は、すべて飾り
+  if (up?.artifact) return up;
+  if (a.artifact) return { artifact: true };
   const pagination = !!up?.pagination || (a.type === 'table-row' && a.isRepeatedHeader);
   const ref = a.sourceRef ?? up?.ref;
   if (up && ref === up.ref && pagination === !!up.pagination) return up;
@@ -1190,11 +1195,12 @@ export function trimMarkLines(sheet: SheetArea): Line[] {
       const y1 = cy + sy * (by(sy) + Ly(sy));
       // 水平線: 仕上がり線 (塗り足しの端まで。axf:printer-marks-line-length の 2 つ目の値があれば、塗り足しの中へその長さだけ) /
       // 塗り足し線 (仕上がりの位置まで伸ばして、仕上がりの縦線とつなぐ)
+      // 仕上がりの線だけの角のトンボ (cornerMarksTrimOnly。axf:printer-marks="crop-trim") は、塗り足しの線を描かない
       lines.push({ x1: x0 - sx * ex(sx < 0 ? B.left : B.right), y1: cy, x2: x1, y2: cy });
-      lines.push({ x1: cx, y1: y0, x2: x1, y2: y0 });
+      if (!sheet.cornerMarksTrimOnly) lines.push({ x1: cx, y1: y0, x2: x1, y2: y0 });
       // 垂直線: 仕上がり線 (同じく塗り足しの中へ) / 塗り足し線 (仕上がりの位置まで)
       lines.push({ x1: cx, y1: y0 - sy * ex(sy < 0 ? B.top : B.bottom), x2: cx, y2: y1 });
-      lines.push({ x1: x0, y1: cy, x2: x0, y2: y1 });
+      if (!sheet.cornerMarksTrimOnly) lines.push({ x1: x0, y1: cy, x2: x0, y2: y1 });
     }
   }
   if (sheet.centerMarks === false) return lines;
@@ -1215,6 +1221,7 @@ export function trimMarkLines(sheet: SheetArea): Line[] {
     for (const x of spine ? [mx - spine / 2, mx + spine / 2] : [mx]) lines.push({ x1: x, y1: yIn, x2: x, y2: yEdge + sy * L });
     const yb = yEdge + sy * Math.min(barOff(sy < 0 ? B.top : B.bottom), L);
     lines.push({ x1: mx - L - spine / 2, y1: yb, x2: mx + L + spine / 2, y2: yb });
+    if (sheet.centerMarkCircle) for (const x of spine ? [mx - spine / 2, mx + spine / 2] : [mx]) circleLines(lines, x, yb, L / 4);
   }
   // 左右
   for (const sx of [-1, 1]) {
@@ -1223,8 +1230,23 @@ export function trimMarkLines(sheet: SheetArea): Line[] {
     lines.push({ x1: xEdge - sx * ex(sx < 0 ? B.left : B.right), y1: my, x2: xEdge + sx * L, y2: my });
     const xb = xEdge + sx * Math.min(barOff(sx < 0 ? B.left : B.right), L);
     lines.push({ x1: xb, y1: my - L, x2: xb, y2: my + L });
+    if (sheet.centerMarkCircle) circleLines(lines, xb, my, L / 4);
   }
   return lines;
+}
+
+/**
+ * センタートンボの十字に重ねる円 (axf:printer-marks="cross-circle"・"cross-registration")。半径は十字の棒の長さの 1/8
+ * (既定の 20mm の棒で 2.5mm)。製品の説明は円の大きさを書いていないので、見本 axf-spread-page-1 の 3 つ目の見開きのトンボに近い大きさにした。
+ * 線の並びで描くので、48 の辺の多角形で近づける
+ */
+function circleLines(lines: Line[], cx: number, cy: number, r: number) {
+  const n = 48;
+  for (let k = 0; k < n; k++) {
+    const a0 = (2 * Math.PI * k) / n;
+    const a1 = (2 * Math.PI * (k + 1)) / n;
+    lines.push({ x1: cx + r * Math.cos(a0), y1: cy + r * Math.sin(a0), x2: cx + r * Math.cos(a1), y2: cy + r * Math.sin(a1) });
+  }
 }
 
 // ───────────────────────── 罫線の線種 ─────────────────────────

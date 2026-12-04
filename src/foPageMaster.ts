@@ -423,7 +423,7 @@ export function readSpreadMaster(fo: FoPageHost, m: XEl, masters: ReadonlyMap<st
     spread: { left: L.master, right: R.master, leftWidth: dx / PT_PER_MM },
     margins: first ? { top: first.y / PT_PER_MM, left: first.x / PT_PER_MM, right: (W - first.x - first.w) / PT_PER_MM, bottom: (H - first.y - first.h) / PT_PER_MM } : L.master.margins,
   };
-  for (const k of ['bleedSides', 'trimMarkMargin', 'trimMarkMargins', 'cornerMarks', 'centerMarks', 'trimMarkLineWidth', 'trimMarkColor', 'trimMarkLength', 'trimMarkBleedExtend', 'trimMarkSpineWidth', 'trimMarkZeroMargin', 'cropAreaVisible', 'backgroundColor', 'backgroundImage', 'sideNotes', 'rotation'] as const) delete master[k];
+  for (const k of ['bleedSides', 'trimMarkMargin', 'trimMarkMargins', 'cornerMarks', 'centerMarks', 'cornerMarksTrimOnly', 'centerMarkCircle', 'trimMarkLineWidth', 'trimMarkColor', 'trimMarkLength', 'trimMarkBleedExtend', 'trimMarkSpineWidth', 'trimMarkZeroMargin', 'cropAreaVisible', 'backgroundColor', 'backgroundImage', 'sideNotes', 'rotation'] as const) delete master[k];
   return {
     name,
     master,
@@ -491,14 +491,20 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
     out.bleedSides = { top: bleedSide[0] ?? d, right: bleedSide[1] ?? d, bottom: bleedSide[2] ?? d, left: bleedSide[3] ?? d };
   }
   if (marks && marks !== 'none') {
+    // 値の形 (製品の公開の説明 ahf-ext.html の axf:printer-marks): [crop | crop-trim] || [cross | cross-circle | cross-registration] || <uri>+。
+    // crop は仕上がりと塗り足しの位置の角のトンボ (日本式の内トンボと外トンボ)、crop-trim は仕上がりの位置だけ。cross はセンタートンボ、
+    // cross-circle はそれに円を重ねたもの、cross-registration は西洋式のレジスターマーク (十字に円を重ねた形で描く)
     const toks = marks.replace(/url\([^)]*(?:\)|$)/g, ' ').split(/\s+/).filter(Boolean);
-    const crop = toks.includes('crop');
-    const cross = toks.includes('cross');
+    const crop = toks.includes('crop') || toks.includes('crop-trim');
+    const cross = toks.includes('cross') || toks.includes('cross-circle') || toks.includes('cross-registration');
     if (crop || cross) {
       out.trimMarks = true;
       if (!crop) out.cornerMarks = false;
       if (!cross) out.centerMarks = false;
+      if (toks.includes('crop-trim') && !toks.includes('crop')) out.cornerMarksTrimOnly = true;
+      if (toks.includes('cross-circle') || toks.includes('cross-registration')) out.centerMarkCircle = true;
     }
+    for (const t of toks) if (!['crop', 'crop-trim', 'cross', 'cross-circle', 'cross-registration'].includes(t)) fo.miss(`axf:printer-marks="${t.slice(0, 20)}"`);
     if (/url\(/.test(marks)) fo.miss(msg('axf:printer-marks の画像 (url)', 'axf:printer-marks images (url)'));
   }
   // 紙の端から仕上がりまで (axf:crop-offset と辺ごとの axf:crop-offset-top など。辺ごとの名前が優先)
