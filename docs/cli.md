@@ -119,6 +119,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 ## オプション一覧
 
 表の「既定」の「—」は、書かなければその働きをしないことです。「何度でも」と書いたものは、同じオプションを何度でも書けます。
+説明に「(実験的)」と書いたオプション (draw.io の図・プラグイン) は、1.0 の後も minor のバージョンで変わることがあります (`--help` では `[実験的]`)。ほかのオプション・終了ステータス・環境変数・`--diagnostics json` の形は、1.0 からは互換を保ちます ([API の安定性](library.md#api-の安定性-バージョンをまたいだ約束))。
 
 ### 基本
 
@@ -339,22 +340,26 @@ kumiori report.html -o report.pdf --user-password 'open-me' --owner-password 'ad
 
 ### draw.io の図
 
+(実験的) 1.0 の後も minor のバージョンで変わることがあります。
+
 | オプション | 引数 / 型 | 既定 | 説明 |
 | --- | --- | --- | --- |
-| `--drawio-stencils` | ファイルかディレクトリ (`,` で区切る) | — | draw.io の図の図形ライブラリ (`js/stencils.min.js`・ライブラリの XML) と配布物の画像 (`.svg`・`.png`・`.jpg`) (何度でも) |
-| `--fetch-drawio-stencils` | — | 取得しない | ⚠️ 図に要る図形ライブラリ・画像が無ければ、draw.io の配布物 (v24.7.5) から取得するのを許す |
-| `--drawio-stencils-url` | `http(s)` の URL | — | 取得先の `stencils.min.js` の URL (`--fetch-drawio-stencils` も付けたことになる) |
-| `--no-drawio` | — | 読む | draw.io の図 (`.drawio`・`.dio`) を画像として読まない |
+| `--drawio-stencils` | ファイルかディレクトリ (`,` で区切る) | — | (実験的) draw.io の図の図形ライブラリ (`js/stencils.min.js`・ライブラリの XML) と配布物の画像 (`.svg`・`.png`・`.jpg`) (何度でも) |
+| `--fetch-drawio-stencils` | — | 取得しない | (実験的) ⚠️ 図に要る図形ライブラリ・画像が無ければ、draw.io の配布物 (v24.7.5) から取得するのを許す |
+| `--drawio-stencils-url` | `http(s)` の URL | — | (実験的) 取得先の `stencils.min.js` の URL (`--fetch-drawio-stencils` も付けたことになる) |
+| `--no-drawio` | — | 読む | (実験的) draw.io の図 (`.drawio`・`.dio`) を画像として読まない |
 
 - `--fetch-drawio-stencils` で取得した中身は、v24.7.5 の SHA-256 の一覧と比較し、合わなければ使わずに警告する。取得したものはフォントのキャッシュの場所に保存する (`--no-font-cache` なら保存しない)
 - 詳しくは [docs/drawio.md](drawio.md)
 
 ### プラグイン
 
+(実験的) 1.0 の後も minor のバージョンで変わることがあります。
+
 | オプション | 引数 / 型 | 既定 | 説明 |
 | --- | --- | --- | --- |
-| `--plugin` | モジュール (ファイルのパスかパッケージの名前) | — | ⚠️ プラグイン (API の `plugins`) を読み込む (何度でも)。プラグインはプログラムそのもので、Kumiori と同じ権限で動くので、信頼できるものだけを書く |
-| `--plugin-option` | `<名前>=<値>` | — | その前の `--plugin` の関数に渡すオプション (何度でも) |
+| `--plugin` | モジュール (ファイルのパスかパッケージの名前) | — | (実験的) ⚠️ プラグイン (API の `plugins`) を読み込む (何度でも)。プラグインはプログラムそのもので、Kumiori と同じ権限で動くので、信頼できるものだけを書く |
+| `--plugin-option` | `<名前>=<値>` | — | (実験的) その前の `--plugin` の関数に渡すオプション (何度でも) |
 
 - 探す順: (1) `./`・`../` で始まるもの、絶対のパス、`file:` の URL は、ファイルのパス (`./plugin.js` など)。(2) それ以外は、`import()` と同じに、まずパッケージの名前として探す (`import()` と同じ条件 (`exports` の `import`・`node`・`default`) で、今のディレクトリから。`@scope/name`・`name/sub` も、`kp/dist/plugin.js`・`chart.js` のような拡張子で終わるものも書ける。今のディレクトリに同じ名前のディレクトリがあっても、パッケージとして探す)。(3) パッケージとして読めなければ (パッケージが無いときのほか、指したサブパスをそのパッケージが `exports` で出していないときや、パッケージの入口のファイルが無いときも)、今のディレクトリのその名前のファイルを読む (`--plugin myplugin.js`)
 - パッケージとして読めるときはパッケージを読むので、確実にファイルを読ませたいときは `./` を付ける。見つからないときは、何をどの順に探したかをエラーの文に書く

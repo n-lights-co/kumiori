@@ -72,7 +72,7 @@ page-sequence ごとにページマスターを選び、本文のフロー (`Flo
 
 Area Tree をたどって描画する順を決めるのは `src/paint.ts` の 1 か所だけです。描画する先ごとの違いは、`Painter` インターフェースの実装 (Canvas・SVG・PNG・PDF) に閉じています。
 `renderPage` (Canvas) は非同期で、描画の前にそのページの画像をデコードして `ImageCache` に入れ、そろってから 1 度に描画します (図 9)。PNG は Canvas を使わずに自前でラスタライズするので、Node でも作れます。文書の中の SVG の画像は、どの書き出しでも `src/svg.ts` で図形にしてから描画します。
-PDF だけが使うモジュールには、PNG・JPEG の画像の埋め込み (`src/imageEmbed.ts`。pdf-lib の画像の埋め込みは使わない) と、暗号化 (`src/pdfEncrypt.ts`。`PdfOptions.encrypt`) もあります。
+PDF だけが使うモジュールには、フォントの埋め込み (`src/pdfFont.ts`。Type 0 のフォント・部分フォント・ToUnicode を直に書く。pdf-lib のフォントの埋め込みは使わない)、PNG・JPEG の画像の埋め込み (`src/imageEmbed.ts`。pdf-lib の画像の埋め込みは使わない) と、暗号化 (`src/pdfEncrypt.ts`。`PdfOptions.encrypt`) もあります。
 
 ### 7. PDF の 3 つの作り方
 
@@ -129,7 +129,7 @@ PDF だけが使うモジュールには、PNG・JPEG の画像の埋め込み (
 | `src/layoutEngine.ts` | ブロック/ページネーション/表/絶対配置、論理→物理 (Area Tree) 変換 |
 | `src/footnotes.ts`, `src/tableBorders.ts`, `src/lineBreak.ts`, `src/bidi.ts`, `src/hyphenation.ts`, `src/counterStyle.ts` | 脚注、表の罫線の結合、改行の機会 (UAX #14)、双方向 (UAX #9)、ハイフネーション、CSS の counter-style |
 | `src/paint.ts` | Area Tree 走査 + トンボ幾何 (Canvas / PDF 共通) |
-| `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfLibPatches.ts`, `src/matrix.ts` | Canvas / PDF レンダラー、pdf-lib の内部の差し替え (1 か所に集約)、行列と Seg |
+| `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfFont.ts`, `src/pdfLibPatches.ts`, `src/matrix.ts` | Canvas / PDF レンダラー、PDF へのフォントの埋め込み、pdf-lib の内部の差し替え (1 か所に集約)、行列と Seg |
 | `src/sampleData.ts`, `src/main.ts`, `index.html` | 究極のサンプルとプレビュー UI |
 | `src/htmlImport.ts`, `src/htmlPaged.ts`, `src/htmlPrepare.ts`, `src/htmlFrame.ts` | HTML+CSS の読み込み (計算値 → 論理ツリー、ページの組版の CSS、CSS の集め方、画面での読み込み (既定は自前のカスケード、比較用にブラウザーの iframe)) |
 | `src/cssCascade.ts`, `src/cssSelector.ts`, `src/cssText.ts` | ブラウザーを使わない CSS の解釈 (カスケード・計算値・セレクター)、CSS の字句の補助 (区切り・長さ・色) |

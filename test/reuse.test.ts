@@ -170,6 +170,20 @@ describe('createTypesetter の reuse: 使い回しても、組んだ結果は使
     }
   }, 300_000);
 
+  it('li・td に直に書いた行 (包む block の番号の無い行): 前の所で節を消しても、新しく組んだのと同じ PDF (タグ付き PDF の構造の対応がずれない)', async () => {
+    const on = await createTypesetter({ loadFont });
+    const off = await createTypesetter({ loadFont, reuse: false });
+    const doc = (extra: string) => `<!DOCTYPE html><html lang="ja"><head><title>t</title></head><body><p>A${extra}</p><ul><li>B<span>y</span></li></ul><table><tr><td>C<span>z</span></td></tr></table></body></html>`;
+    for (const v of [doc('<b>x</b>'), doc(''), doc('<b>x</b><i>w</i>')]) {
+      fixClockAndRandom();
+      const a = await snapshot(on, v, { kind: 'html', tagged: true });
+      fixClockAndRandom();
+      const b = await snapshot(off, v, { kind: 'html', tagged: true });
+      expect(a.tree).toBe(b.tree);
+      expect(a.pdf).toBe(b.pdf);
+    }
+  }, 120_000);
+
   it('reuse: false の器は、行分けの結果を使い回さない。reuse は真偽値だけ', async () => {
     const hits = countSharedHits();
     const off = await createTypesetter({ loadFont, reuse: false });

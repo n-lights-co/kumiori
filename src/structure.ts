@@ -14,6 +14,9 @@ import type { LDocument } from './types';
 /**
  * 構造の節 1 つ。role は PDF の標準の構造の型 (ISO 32000-1 §14.8.4) の名前か、'Artifact' (飾り。構造の木に入れず、中身を
  * Artifact として包む。§14.8.2.2)。
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
  */
 export interface StructNode {
   /** 構造の型 (P・H1・Figure・Table など。PDF の標準の構造の型の名前) か 'Artifact' */
@@ -69,10 +72,20 @@ export const STANDARD_STRUCT_TYPES = new Set([
   'Figure', 'Formula', 'Form',
 ]);
 
-/** 飾り (Artifact) の種類 (StructNode.artifact) */
+/**
+ * 飾り (Artifact) の種類 (StructNode.artifact)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export type ArtifactKind = 'pagination' | 'header' | 'footer' | 'layout';
 
-/** 領域の木の構造の情報: 構造の節の並び (0 番が文書) と、入力の節の通し番号 (sourceRef) → 構造の節の番号の表 (-1: 無し) */
+/**
+ * 領域の木の構造の情報: 構造の節の並び (0 番が文書) と、入力の節の通し番号 (sourceRef) → 構造の節の番号の表 (-1: 無し)
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
+ */
 export interface AreaStructure {
   /** 構造の節の並び (0 番が文書) */
   nodes: StructNode[];

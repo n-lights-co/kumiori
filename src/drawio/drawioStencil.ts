@@ -254,6 +254,9 @@ export function decodeInlineStencil(desc: string, limit = LIMITS.inflated, stats
 /**
  * 図形ライブラリの登録所。ライブラリの XML (<shapes>・<stencils>) と、draw.io の配布物 (stencils.min.js) を受け取り、
  * 形の名前 (小文字。空白は _) で引く。配布物の中のライブラリは、使うときに戻す
+ *
+ * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+ * @experimental
  */
 export class StencilRegistry {
   private shapes = new Map<string, XEl>();

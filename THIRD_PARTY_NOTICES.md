@@ -1261,6 +1261,7 @@ pako の LICENSE ファイル (上。3.0.3 と 1.0.11 で同じ本文) は MIT �
 
 元の AFM に添えられた Adobe の配布条件 (Core 14 AFM Files の ReadMe。`MustRead.html`) は、パッケージの中にはありません。下は、その本文です。
 条件のとおり、この文書で AFM のファイルに添えて配布し、上の変換をここに記します。
+Kumiori の `src/standardFontWidths.ts` も、このデータのうち Helvetica と Helvetica-Bold の字の送り (CharMetrics の WX) だけを、WinAnsiEncoding の符号位置ごとの表に書き直して持っています (変更の記載と、2 つの書体の `Notice` の文言は、そのファイルの先頭にあります)。
 
 - 取得元: https://raw.githubusercontent.com/apache/pdfbox/trunk/pdfbox/src/main/resources/org/apache/pdfbox/resources/afm/MustRead.html (Apache PDFBox が AFM のファイルと一緒に収めているもの。取得日 2026-11-08)
 - HTML から本文の段落だけを取り出しました (語句は書き換えていません。白い字で書かれた段落の外の語は含めていません)。

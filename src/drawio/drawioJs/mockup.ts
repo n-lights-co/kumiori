@@ -4145,8 +4145,6 @@ class Gauge extends Mock {
     y2 = h * 0.5 - h * -0.05 * Math.cos(needlePos);
     c.arcTo(w * 0.05, h * 0.05, 0, 0, 1, x2, y2);
 
-    x1 = x2;
-    y1 = y2;
     x2 = w * 0.5 - w * 0.05 * Math.cos(needlePos);
     y2 = h * 0.5 - h * 0.05 * Math.sin(needlePos);
     c.arcTo(w * 0.05, h * 0.05, 0, 0, 1, x2, y2);
@@ -4768,7 +4766,6 @@ class VolumeSlider extends Mock {
 
     let barMin = 0;
     let barMax = w - controlBarHeight * 1.3;
-    let videoBarStartY = (h - controlBarHeight) * 0.5;
     let barRange = barMax - barMin;
     barPos = (barRange * barPos) / 100;
     let barEnd = barMin + barPos;
@@ -4785,7 +4782,7 @@ class VolumeSlider extends Mock {
     c.fillAndStroke();
 
     let videoBarStartX = 0;
-    videoBarStartY = (h - controlBarHeight) * 0.5;
+    const videoBarStartY = (h - controlBarHeight) * 0.5;
     let videoBarEndX = w - controlBarHeight * 1.3;
     c.roundrect(videoBarStartX, videoBarStartY + controlBarHeight * 0.35, videoBarEndX, controlBarHeight * 0.3, 5, 5);
     c.fill();

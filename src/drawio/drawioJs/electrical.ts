@@ -3919,12 +3919,11 @@ class PidColumn extends MxShape {
       var stepY = w * 0.1;
       var stepX = w * 0.1;
       var range = h - 50;
-      var rem = range % stepY;
       var off = 25;
       var dot = Math.min(w, h) * 0.02;
       var dashed = this.gv('dashed', '0');
       var strokeColor = this.col('strokeColor', '#000000');
-      var odd = 0;
+      var odd;
       c.setFillColor(strokeColor);
       c.setDashed(true);
       c.begin();
@@ -3954,9 +3953,8 @@ class PidColumn extends MxShape {
     } else if (type === 'baffle') {
       var stepY = w * 0.2;
       var range = h - 50 - stepY;
-      var rem = range % stepY;
       var off = 25 + stepY * 0.5;
-      var odd = 0;
+      var odd;
       c.setDashed(true);
       c.begin();
       c.moveTo(0, 25);
@@ -3983,10 +3981,9 @@ class PidColumn extends MxShape {
     } else if (type === 'valve' || type === 'bubble') {
       var stepY = w * 0.2;
       var range = h - 50 - stepY;
-      var rem = range % stepY;
       var off = 25 + stepY * 0.5;
       var dashed = this.gv('dashed', '0');
-      var odd = 0;
+      var odd;
       c.setFillColor(strokeColor);
       c.setDashed(true);
       c.begin();

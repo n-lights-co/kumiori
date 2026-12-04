@@ -17,7 +17,6 @@ import base64
 import io
 import os
 import struct
-import sys
 import urllib.parse
 import zlib
 
@@ -479,4 +478,4 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    main()

@@ -119,6 +119,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 ## Options
 
 A "—" in the "Default" column means that the behavior is off unless the option is given. Options marked "repeatable" may be given several times.
+Options marked "(experimental)" (draw.io diagrams and plugins) may change in a minor version even after 1.0 (`[experimental]` in `--help`). The other options, the exit status, the environment variables and the `--diagnostics json` format keep compatibility from 1.0 ([API stability](library.md#api-stability-what-is-kept-across-versions)).
 
 ### Basics
 
@@ -339,22 +340,26 @@ Unsupported CSS properties and values (listed in chapter 16 of the Conformance G
 
 ### draw.io diagrams
 
+(Experimental) may change in a minor version even after 1.0.
+
 | Option | Argument / type | Default | Description |
 | --- | --- | --- | --- |
-| `--drawio-stencils` | files or directories (separated by `,`) | — | shape libraries (`js/stencils.min.js`, library XML) and distributed images (`.svg`, `.png`, `.jpg`) for draw.io diagrams (repeatable) |
-| `--fetch-drawio-stencils` | — | not fetched | ⚠️ allow fetching the shape libraries and images a diagram needs from draw.io's distribution (v24.7.5) when they are missing |
-| `--drawio-stencils-url` | `http(s)` URL | — | the URL of the `stencils.min.js` to fetch (implies `--fetch-drawio-stencils`) |
-| `--no-drawio` | — | read | do not read draw.io diagrams (`.drawio`, `.dio`) as images |
+| `--drawio-stencils` | files or directories (separated by `,`) | — | (experimental) shape libraries (`js/stencils.min.js`, library XML) and distributed images (`.svg`, `.png`, `.jpg`) for draw.io diagrams (repeatable) |
+| `--fetch-drawio-stencils` | — | not fetched | (experimental) ⚠️ allow fetching the shape libraries and images a diagram needs from draw.io's distribution (v24.7.5) when they are missing |
+| `--drawio-stencils-url` | `http(s)` URL | — | (experimental) the URL of the `stencils.min.js` to fetch (implies `--fetch-drawio-stencils`) |
+| `--no-drawio` | — | read | (experimental) do not read draw.io diagrams (`.drawio`, `.dio`) as images |
 
 - Content fetched with `--fetch-drawio-stencils` is checked against the SHA-256 list for v24.7.5, and is not used, with a warning, if it does not match. Fetched files are saved in the font cache directory (not saved with `--no-font-cache`)
 - See [docs/en/drawio.md](drawio.md)
 
 ### Plugins
 
+(Experimental) may change in a minor version even after 1.0.
+
 | Option | Argument / type | Default | Description |
 | --- | --- | --- | --- |
-| `--plugin` | module (a file path or a package name) | — | ⚠️ load a plugin (the API's `plugins`; repeatable). A plugin is a program that runs with the same rights as Kumiori, so give only ones you trust |
-| `--plugin-option` | `<name>=<value>` | — | an option passed to the function of the preceding `--plugin` (repeatable) |
+| `--plugin` | module (a file path or a package name) | — | (experimental) ⚠️ load a plugin (the API's `plugins`; repeatable). A plugin is a program that runs with the same rights as Kumiori, so give only ones you trust |
+| `--plugin-option` | `<name>=<value>` | — | (experimental) an option passed to the function of the preceding `--plugin` (repeatable) |
 
 - Search order: (1) a spec starting with `./` or `../`, an absolute path or a `file:` URL is a file path (`./plugin.js` and so on); (2) any other spec is first resolved as a package name, as `import()` does (from the current directory with the same conditions as `import()`: the `import`, `node` and `default` conditions of `exports`; `@scope/name`, `name/sub` and specs ending in an extension, such as `kp/dist/plugin.js` or `chart.js`, work too; a directory of the same name in the current directory does not make it a path); (3) if it cannot be loaded as a package (no such package, and also when the package does not export that subpath in `exports` or its entry file is missing), the file of that name in the current directory is loaded (`--plugin myplugin.js`)
 - Whenever it can be loaded as a package, the package is loaded, so write `./` to be sure the file is loaded. When nothing is found, the error message says what was searched, in order

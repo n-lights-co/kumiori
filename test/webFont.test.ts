@@ -13,7 +13,7 @@ import { brotliCompressSync, brotliDecompressSync, deflateSync } from 'node:zlib
 import fontkit from '@pdf-lib/fontkit';
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
 import { toSfnt, webFontKind } from '../src/webFont';
-import { cssRefs, cssStringChars, documentChars, parseUnicodeRange, rebaseFontFaceUrls } from '../src/resources';
+import { addGeneratedChars, cssRefs, cssStringChars, documentChars, parseUnicodeRange, rebaseFontFaceUrls } from '../src/resources';
 import { collectionFaces } from '../src/fontLoader';
 import { defaultFontBuffer, ensureFonts, extraTestFont, fontDir } from './helpers';
 import { DEFAULT_FONTS, typeset, walkAreaTree, type FontSpec, type GlyphArea } from '../src/index';
@@ -473,6 +473,41 @@ describe('unicode-range の絞り込みに使う字 (CSS Fonts 4 §4.5)', () => 
     expect(await asked('<h1>x</h1>', '', { 'https://example.test/late.css': 'h1::after { content: "日" }' })).toEqual(['0-7F']);
     expect(await asked('<link rel="stylesheet" href="https://example.test/late.css"><h1>x</h1>', '', { 'https://example.test/late.css': 'h1::after { content: "日" }' })).toEqual(['0-7F', '65E5']);
   }, 120_000);
+  it('リストの印・counter() の数え方と、text-transform で生まれる字を見る (文書の字に出てこない字)', async () => {
+    // 一 (U+4E00)・Ａ (U+FF21)・• (U+2022)・Ⅰ ではなく I (ASCII)・ア (U+30A2) の書体を足す
+    const more = ['4E00', 'FF21', '2022', '30A2'].map((r) => `@font-face { font-family: W; src: url(https://example.test/u${r}.woff2); unicode-range: U+${r} }`).join('\n');
+    // cjk-ideographic の数え方の字 (一〜九・十・百・千・、)
+    expect(await asked('<ol style="list-style-type: cjk-ideographic"><li>x</li></ol>', more)).toEqual(['0-7F', '2022', '4E00']);
+    expect(await asked('<h1>x</h1>', `${more}\nh1::before { content: counter(c, cjk-ideographic) }`)).toEqual(['0-7F', '4E00']);
+    // リストの既定の印 (disc の •)
+    expect(await asked('<ul><li>x</li></ul>', more)).toEqual(['0-7F', '2022']);
+    // CSS のファイルの中の @counter-style の、引用符の無い記号
+    expect(await asked('<p>x</p>', `${more}\n@counter-style k { system: cyclic; symbols: 一; } p::before { content: counter(c, k) }`)).toEqual(['0-7F', '4E00']);
+    // text-transform: full-width (a → Ａ を大文字にした後で全角に)、full-size-kana (ァ → ア)
+    expect(await asked('<p>a</p>', `${more}\np { text-transform: uppercase full-width }`)).toEqual(['0-7F', 'FF21']);
+    expect(await asked('<p>ァ</p>', `${more}\np { text-transform: full-size-kana }`)).toEqual(['0-7F', '30A2']);
+    // 使わなければ取らない
+    expect(await asked('<p>a</p>', more)).toEqual(['0-7F']);
+  }, 120_000);
+  it('addGeneratedChars: 定義済みの数え方 (extends と手順で作るもの)・ol の type・text-transform', () => {
+    const got = (texts: string[], start = '') => {
+      const s = new Set([...start].map((c) => c.codePointAt(0)!));
+      addGeneratedChars(texts, s);
+      return s;
+    };
+    // upper-roman (I V X L C D M)・ol の type="i" は lower-roman
+    expect([...'IVXLCDM'].every((c) => got(['li { list-style: upper-roman }']).has(c.codePointAt(0)!))).toBe(true);
+    expect([...'ivxlcdm'].every((c) => got(['<ol type="i"><li>x</li></ol>']).has(c.codePointAt(0)!))).toBe(true);
+    // 手順で作る数え方: 中国語の桁の印・負の符号・後置き、ethiopic-numeric の字
+    const zh = got(['p::before { content: counter(c, trad-chinese-formal) }']);
+    expect([...'零壹拾佰仟負、'].every((c) => zh.has(c.codePointAt(0)!))).toBe(true);
+    expect(got(['content: counter(c, ethiopic-numeric)']).has(0x1369)).toBe(true);
+    // extends で継ぐ数え方 (decimal-leading-zero は decimal の字)
+    expect(got(['content: counter(c, decimal-leading-zero)']).has(0x37)).toBe(true);
+    // text-transform: lowercase (Ä → ä)。値が無ければ足さない
+    expect(got(['p { text-transform: lowercase }'], 'Ä').has(0xe4)).toBe(true);
+    expect(got(['p { color: red }'], 'Ä').has(0xe4)).toBe(false);
+  });
   it('documentChars・cssStringChars', () => {
     expect([...documentChars('a&#x65E5;&#31532;\\7b2c')].sort((p, q) => p - q).filter((c) => c > 0x7f)).toEqual([0x65e5, 0x7b2c]);
     const s = new Set<number>();

@@ -303,7 +303,7 @@ class ReadBudgetError extends Error {}
 function counterOf(stream: FkStream): Counter {
   let c = counters.get(stream);
   if (c) return c;
-  const counter: Counter = (c = { n: 0, cap: Infinity, on: false, over: false });
+  const counter: Counter = { n: 0, cap: Infinity, on: false, over: false };
   for (let p = Object.getPrototypeOf(stream) as Record<string, unknown> | null; p && p !== Object.prototype; p = Object.getPrototypeOf(p) as Record<string, unknown> | null) {
     for (const k of Object.getOwnPropertyNames(p)) {
       if (!k.startsWith('read') || Object.prototype.hasOwnProperty.call(stream, k)) continue;

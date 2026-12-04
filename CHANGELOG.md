@@ -6,6 +6,8 @@
 
 ## 未公開
 
+- `@font-face` の `unicode-range` で分けたフォント (Google Fonts の CSS など) のうち、リストの印・`counter()`・`counters()` の数え方 (`cjk-ideographic` の一二三・`upper-roman` など。HTML の `ol` の `type` も)、CSS のファイルの中の `@counter-style` の引用符の無い記号、`text-transform` (大文字・小文字・全角・小書きの仮名の拡大) で生まれる文字だけを受け持つフォントを取得しなかったのを直す (その文字が既定のフォントで組まれていた)。文書と CSS の文字に、これらの文字を足して、取得するフォントを決める
+- **フォントの埋め込みを自前にした** (pdf-lib のフォントの埋め込み (`embedFont`・`CustomFontEmbedder`・`CustomFontSubsetEmbedder`) を本文の字に使わない。**PDF は、リポジトリの文書と手元のサンプルの 270 文書のどれも、前と同じバイト列**): Type 0 のフォント・CIDFont (TrueType は CIDFontType2、CFF の OpenType は CIDFontType0 と CIDFontType0C)・フォントの記述子・字の送り (W)・ToUnicode の CMap・部分フォントの名前を直に書く。辞書のキーと並び、オブジェクトの番号の取り方、部分フォントの作り方は前と同じ。draw.io の図の字の幅の見積もりは、pdf-lib の標準のフォントの代わりに、Helvetica・Helvetica-Bold の字の送りの表 (Adobe の AFM の値) を使う (見積もりの値は前と同じ)。フォームの欄の見た目の標準のフォント (Helvetica・ZapfDingbats) は、前と同じく pdf-lib で作る
 - **文書 (構成のドキュメントの PDF)**: 構成のドキュメント (`docs/architecture.md` と構成図) を、Kumiori で組んだ PDF (A4 横。日本語版と英語版) にする `npm run docs:architecture` を追加した。リリースごとの PDF (`kumiori-architecture-<バージョン>.pdf`・`.en.pdf`) を、対応仕様説明書と一緒に GitHub のリリースに付ける。
 - 暗号化した PDF (`encrypt`・`--encrypt`) に、貼った PDF の図の読めなかったオブジェクト (壊れた PDF の中の、読めない辞書など) を、暗号化せずに平文のまま書いていたのを直す。読めないオブジェクトは中の文字列・ストリームを見分けられず暗号化できないので、null にして、警告 `pdf/invalid-object-dropped` を出す (読む側が平文を復号して壊さないため。図の一部が欠けることがある)。暗号化しないときは、これまでどおりそのまま写す
 - 描画 (`renderPage`) で、呼ぶ側が dispose した結果に渡した画像の配列 (`files` の `Uint8Array`) に別の画像を入れて次の文書に渡すと、前の画像を描画していたのを直す (画像の中身の鍵の覚えを、組んだ結果ごとにした)
@@ -16,6 +18,12 @@
 - `text-autospace: punctuation` (フランス語の約物の前後の空き) で、時刻・URL・数字の比のコロン (`12:30`・`http://`・`3:2`) の前にも空きを入れていたのを直す。コロンの前に空けるのは、前が文字か閉じ括弧・終わりの引用符で、後ろが数字・`/` でない所だけにする (**組版の結果が変わる**: `lang` がフランス語で `text-autospace: punctuation` を書いた文書の、そのようなコロン)
 - `@page` の `marks` の構文 (`none | [ crop || cross ]`) を確かめ、合わない値 (`cropx` など) ではトンボの塗り足しの余白も付けない。`column-fill: balance-all` を読む (`balance` と同じに組む)。`:nth()`・`:nth-child()` の An+B の空白は、B の符号の前後だけに書ける (`2 n+1` は読めない)。`footnote-display`・`footnote-policy` の読めない値を、知らないプロパティでなく読めない値として警告する
 - `Intl.Segmenter` の無い環境で、タイ文字の SARA AM (U+0E33)・ラオ文字の AM (U+0EB3) の前でも折り返していた (字の単位の中で分けていた) のを直す
+- Typesetter の再利用 (`reuse`) で、HTML の `li`・`td` に直に書いた行の行分けの結果を、前の所で要素を消す・足した文書にも、前の文書の入力の番号のまま使い回していたのを直す (見た目は同じだが、タグ付き PDF の構造の要素と内容の対応がずれ、PDF が新しく組んだものと違った)
+- 1 つの段落の 2 行目からに脚注の参照があるとき、脚注の高さの見積もりで、前の行の脚注の後ろの間隔を、脚注の領域の区切り (罫線と上の padding) の高さで数えていたので、脚注の区切りが高いと、参照の行と脚注を早く次のページへ送っていたのを直す (**組版の結果が変わる**: 段落の中に脚注が続く文書で、ページの区切りが変わりうる)
+- 中に脚注のあるリストの項目 (`ul > li`)・表のセルを、ページの終わりで分けるときに、脚注の高さを数えずに分ける位置を決めていたので、項目ごと次のページへ送り、次のページも埋まらなかったのを直す (0.5.0 から。**組版の結果が変わる**: リストの項目・表のセルの中に脚注のある文書の、ページの区切り)
+- HTML のリストの項目 (`li`) の padding・罫線・背景を組む (前は、どれも捨てていた)。外側の記号は項目の箱の外に置き、背景は項目の margin の内側だけに塗る。上の padding・罫線のある項目では、最初の子の上の余白を項目の中に残す (前は捨てていた。入れ子のリストの最初の子も) (**組版の結果が変わる**: `li` に padding・罫線・背景を書いた文書)
+- ページをまたぐ段組のコンテナ (`section` などの `column-count`・XSL-FO の `axf:column-count`) の中に脚注があると、段を脚注の高さを引かずに埋めていたので、脚注の領域が段の本文に重なり、溢れの警告が出ていたのを直す。段の行ごとに、その行の参照の脚注の高さを段の高さから引く (**組版の結果が変わる**: 段組のコンテナの中に脚注のある文書)
+- **API の安定性の約束を決めた** (説明書・型の宣言の印。動きは変わらない): 公開の API を、1.0 から semver のとおりに保つ「安定」と、1.0 の後も minor のバージョンで変わりうる「実験的」に分けた ([`docs/library.md`](docs/library.md) の「API の安定性」)。実験的なのは、`snapshotDocument`・draw.io の図 (`drawio` ほか)・プラグイン (`plugins` ほか。`PLUGIN_API_VERSION` も残す)・文字列を測る `measureText`・`breakLines`・OS のフォントを探す受け口を自分で作るとき (`SystemFontSource` ほか)・`RenderPageSvgOptions.pageHref`・タグ付き PDF の構造の型 (`AreaTree.structure` ほか) と、コマンドの draw.io とプラグインのオプション。型の宣言に `@experimental` (API リファレンスにも印が出る)、説明書に「(実験的)」、`--help` に `[実験的]` を付けた。0.8.0 の説明書で「変わりうる」としていたもののうち、PDF のストリームの書き出し・メモリの見積もりと手放す API (見積もりの数え方と係数は約束の外)・PDF の暗号化 (暗号の方式は約束の外)・`guides`・`idPrefix`・`unreferencedCss`・`diagnostics`・`svgLanguages`・`spotColors`・`deflate`・`reuse`・`lowMemory` (最後の 3 つは、効き目 (速さ・メモリ) は約束しない) は、安定にした。Area Tree は、主な形 (シートとページの並び・`type`・位置と大きさ・子の持ち方・`GlyphArea` の `text`) を安定にし、ほかのフィールドは `AREA_TREE_SCHEMA_VERSION` で示す。診断の重大度は minor のバージョンで変えることがあり、Node の下限は保守が終わった版を minor のバージョンでも外す
 
 ## 0.8.0 (2026-11-26)
 

@@ -348,14 +348,16 @@ const shownCodes = (text: string) => [...text.matchAll(/<([0-9A-Fa-f]+)> Tj|\[([
 describe('PDF の字の符号化 (性能)', () => {
   it('同じ字の符号化 (字形の並べ直し) は書体ごとに 1 度だけで、字の並びは変わらない', async () => {
     const { vi } = await import('vitest');
-    const { CustomFontSubsetEmbedder, PDFDocument: Doc, decodePDFRawStream } = await import('pdf-lib');
+    const { PDFDocument: Doc, decodePDFRawStream } = await import('pdf-lib');
+    const { PdfFont } = await import('../src/pdfFont');
     const { fonts, engine } = await makeEngine();
-    const spy = vi.spyOn(CustomFontSubsetEmbedder.prototype, 'encodeText');
+    // 字形の並びを符号にする所 (覚えた結果を使わずに符号にしたとき)
+    const spy = vi.spyOn(PdfFont.prototype as unknown as { encodeList(g: Array<{ codePoints: number[] }>): unknown }, 'encodeList');
     try {
       const tree = engine.layout(doc([{ type: 'block', children: ['あいあいあ'.repeat(20)] }]));
       const bytes = await renderPdf(tree, fonts);
       // 字は 100 個、違う字は 2 種類 → 符号化は 2 回
-      expect(spy.mock.calls.map((c) => c[0]).sort()).toEqual(['あ', 'い']);
+      expect(spy.mock.calls.map((c) => c[0].map((g) => String.fromCodePoint(...g.codePoints)).join('')).sort()).toEqual(['あ', 'い']);
       // 描いた字の並び (Tj の符号) は、元の文字列の並びのまま
       const pdf = await Doc.load(bytes);
       const page = pdf.getPages()[0];
