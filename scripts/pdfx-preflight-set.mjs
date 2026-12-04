@@ -98,6 +98,8 @@ for (const x of VERSIONS) {
 }
 
 // ── 確かめる項目の一覧
+/** Markdown の表のセルに入れる文: \ を先に逃がしてから | を逃がす (逆にすると、文の中の \| が表の区切りに戻る) */
+const mdCell = (s) => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 const rel = (p) => path.relative(args.out, p) || '.';
 const lines = [
   '# PDF/X の出力のプリフライトの一式',
@@ -108,7 +110,7 @@ const lines = [
   '',
   '| ファイル | 規格 | 組めたか | pdfinfo の PDF subtype | 警告 |',
   '| --- | --- | --- | --- | --- |',
-  ...results.map((r) => `| ${r.file} | ${r.name} | ${r.ok ? '○' : '×'} | ${r.pdfx ?? '(pdfinfo が無い)'} | ${r.warnings.length ? r.warnings.map((w) => w.replace(/\|/g, '\\|')).join('<br>') : 'なし'} |`),
+  ...results.map((r) => `| ${r.file} | ${r.name} | ${r.ok ? '○' : '×'} | ${r.pdfx ?? '(pdfinfo が無い)'} | ${r.warnings.length ? r.warnings.map(mdCell).join('<br>') : 'なし'} |`),
   '',
   '組んだときの診断は、PDF と同じ名前の .log にある。',
   '',
