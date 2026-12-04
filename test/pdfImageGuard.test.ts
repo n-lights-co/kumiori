@@ -224,3 +224,54 @@ describe('ICC プロファイルの説明の文', () => {
     expect(() => iccProfileProblem(p)).not.toThrow();
   });
 });
+
+describe('pdf-lib の名前と参照のプール (読んだ PDF の名前と参照を、プロセスに残さない)', () => {
+  /** 番号 base から n 個の参照と名前を持つ PDF (番号と名前の違うものを読むたびに、pdf-lib のプールに入るもの) */
+  const manyRefs = (base: number, n: number) => {
+    const xs: string[] = [];
+    for (let i = 0; i < n; i++) xs.push(`${base + i} 0 R /N${base + i}`);
+    return rawPdf([], `/X [${xs.join(' ')}]`);
+  };
+
+  it('番号と名前の違う PDF を続けて読んでも、pdf-lib のプールと GC の後のヒープが増え続けない。生きている名前と参照は同じオブジェクト', async () => {
+    const v8 = await import('node:v8');
+    const vm = await import('node:vm');
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc') as () => void;
+    const { pdfLibPoolSizes } = await import('../src/pdfLibPools');
+    const { PDFRef } = await import('pdf-lib');
+    const heap = async () => {
+      for (let i = 0; i < 4; i++) {
+        await new Promise((res) => setTimeout(res, 0));
+        gc();
+      }
+      return process.memoryUsage().heapUsed;
+    };
+    const n = 50_000;
+    /** k 番目の PDF を読む (読んだ結果は持たない) */
+    const readOne = async (k: number) => {
+      const r = await load(manyRefs(1_000_000 + k * n, n));
+      expect(r.source).toBeDefined();
+    };
+    await readOne(0);
+    await readOne(1);
+    const sizes = pdfLibPoolSizes();
+    expect(sizes).toBeDefined();
+    const base = await heap();
+    for (let k = 2; k < 12; k++) await readOne(k);
+    // pdf-lib の強いプールには、読み込みのときの定数のほかは残らない
+    expect(pdfLibPoolSizes()).toMatchObject({ names: sizes!.names, refs: sizes!.refs });
+    // 直す前は、PDF を 1 つ読むたびに、参照と名前の 10 万個 (およそ 14MB) が残った (10 個で 140MB ほど)
+    expect((await heap()) - base).toBeLessThan(40 * MB);
+    // 弱いプールの項は、消えたものを抜いて、生きているもの (まだ捨てていない PDF の分) だけになる
+    const s = pdfLibPoolSizes()!;
+    expect(s.weakNames + s.weakRefs).toBeLessThan(4 * n);
+    // 生きている間は同じオブジェクト (pdf-lib は名前と参照を Map の鍵にして === で引く)
+    const name = PDFName.of('KumioriPoolTest');
+    const ref = PDFRef.of(987_654_321, 3);
+    await heap();
+    expect(PDFName.of('KumioriPool#54est')).toBe(name);
+    expect(PDFRef.of(987_654_321, 3)).toBe(ref);
+    expect(PDFName.of('Type')).toBe(PDFName.Type);
+  }, 120_000);
+});

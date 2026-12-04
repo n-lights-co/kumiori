@@ -7,9 +7,11 @@
  * あとは HTML と同じ処理 (CSS の適用・組版) に渡す。
  * XML として正しくない (整形式でない) 文書は、XML の構文の規則どおり誤りとする (例外)。
  */
+import { pushAll } from './arrayLoop';
 import { msg } from './messages';
 import { DOMParser } from '@xmldom/xmldom';
-import { KumioriInputError } from './errors';
+import { KumioriInputError, KumioriLimitError } from './errors';
+import { expandInternalEntities } from './xmlParse';
 
 const NS = {
   html: 'http://www.w3.org/1999/xhtml',
@@ -45,8 +47,11 @@ export function xhtmlToHtml(text: string): string {
   const errors: string[] = [];
   let doc: XNode;
   try {
-    doc = new DOMParser({ onError: (level: string, msg: string) => void (level !== 'warning' && errors.push(msg)) }).parseFromString(text, 'application/xhtml+xml') as unknown as XNode;
+    // xmldom は DOCTYPE の内部実体 (XML 1.0 §4.2.1・§4.4.2) を展開しないので、読む前に FO と同じく展開する (上限を超えたら KumioriLimitError)
+    const expanded = expandInternalEntities(text);
+    doc = new DOMParser({ onError: (level: string, msg: string) => void (level !== 'warning' && errors.push(msg)) }).parseFromString(expanded, 'application/xhtml+xml') as unknown as XNode;
   } catch (e) {
+    if (e instanceof KumioriLimitError) throw e;
     // 致命的な誤りでは、xmldom が自分の ParseError を投げる: 入力の誤りとして、同じ文にする
     const m = errors[0] ?? (e instanceof Error ? e.message : String(e));
     throw new KumioriInputError('input/xml-parse', msg(`XHTML (XML) の解析に失敗しました: ${m.slice(0, 200)}`, `XHTML (XML) parse error: ${m.slice(0, 200)}`), { cause: e });
@@ -103,7 +108,7 @@ export function xhtmlToHtml(text: string): string {
       return;
     }
     out.push(tag + '>');
-    if (ns === NS.html && name === 'head') out.push(...sheets);
+    if (ns === NS.html && name === 'head') pushAll(out, sheets);
     const raw = ns === NS.html && RAW.has(name);
     // pre・textarea・listing の開始タグの直後の改行は、HTML の構文では読み捨てられる (HTML Living Standard §13.2.6.4.7 の "pre"・"listing" と
     // "textarea" の開始タグ)。XML の構文では中身の字なので、中身が改行で始まるときは、改行をもう 1 つ書く (§13.3 の書き出しの注意)

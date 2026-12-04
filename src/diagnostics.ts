@@ -101,9 +101,11 @@ export type DiagnosticCode =
   | 'layout/beyond-max-pages'
   | 'layout/region-flow-missing'
   | 'layout/region-flow-overflow'
+  | 'layout/force-page-count-unmet'
   | 'limit/measure-nesting'
   | 'limit/table-row-span'
   | 'limit/table-columns'
+  | 'limit/page-nth'
   | 'limit/table-structure-cells'
   | 'limit/link-description'
   | 'pdf/glyph-not-drawn'
@@ -246,9 +248,11 @@ const DIAGNOSTIC_TABLE: Record<DiagnosticCode, DiagnosticSeverity> = {
   'layout/beyond-max-pages': 'warning',
   'layout/region-flow-missing': 'error',
   'layout/region-flow-overflow': 'error',
+  'layout/force-page-count-unmet': 'warning',
   'limit/measure-nesting': 'warning',
   'limit/table-row-span': 'warning',
   'limit/table-columns': 'warning',
+  'limit/page-nth': 'warning',
   'limit/table-structure-cells': 'warning',
   'limit/link-description': 'warning',
   // PDF の書き出し

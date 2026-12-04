@@ -15,9 +15,9 @@
  * ファイルの分け方: 親から子へ渡す文脈 (Ctx) は foContext.ts、fo:simple-page-master の読み取りは foPageMaster.ts、
  * 数式用の書体が無いときの MathML の組み替えは foMathFallback.ts。どちらも Importer の読み方 (attr・len・color など) を借りて動く
  */
-import { isStackExhausted, limits, nestLimit, NESTING_DEPTHS, stackExhaustedError } from './limits';
+import { isStackExhausted, limits, limitsKey, nestLimit, NESTING_DEPTHS, stackExhaustedError } from './limits';
 import { parseTextJustifyTrim } from './textJustifyTrim';
-import { msg } from './messages';
+import { messageLang, msg } from './messages';
 import { countDroppedLink, judgeExternalLink, type DroppedLinks, type LinkPolicy } from './linkPolicy';
 import { evalExpr, evalLength } from './foExpr';
 import { FO_NS, KUMIORI_NS, serializeSvg, utf8Base64, type XEl, type XNode } from './foDom';
@@ -1567,7 +1567,7 @@ class Importer {
       else this.miss(`axf:text-emphasis-skip="${skip.slice(0, 30)}"`);
     }
     if (size !== undefined) {
-      const num = /^[+]?(\d+\.?\d*|\.\d+)$/.test(size) ? parseFloat(size) : undefined;
+      const num = /^[+]?(\d+(?:\.\d*)?|\.\d+)$/.test(size) ? parseFloat(size) : undefined;
       const len = num === undefined ? this.len(size, fs) : undefined;
       const ratio = num ?? (len !== undefined && fs > 0 ? len / fs : undefined);
       if (ratio !== undefined && ratio > 0) e.scale = ratio;
@@ -5149,7 +5149,7 @@ class Importer {
     if (target.type === 'image' && !(!this.spec && (target as LImage).alignmentBaseline)) {
       ba.box = true;
       const aa = this.attrInh(n, 'alignment-adjust')?.trim();
-      const pm = aa && /^([+-]?(?:\d+\.?\d*|\.\d+))%$/.exec(aa);
+      const pm = aa && /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))%$/.exec(aa);
       if (pm && typeof ba.adjust === 'number') {
         delete ba.adjust;
         ba.adjustPct = Number(pm[1]) / 100;
@@ -6018,7 +6018,7 @@ class Importer {
     let scale: number | undefined;
     const fsRaw = inh('axf:ruby-font-size');
     if (fsRaw !== undefined) {
-      const num = /^[+]?(\d+\.?\d*|\.\d+)$/.test(fsRaw) ? parseFloat(fsRaw) : undefined;
+      const num = /^[+]?(\d+(?:\.\d*)?|\.\d+)$/.test(fsRaw) ? parseFloat(fsRaw) : undefined;
       const len = num === undefined ? this.len(fsRaw, c2.fontSize) : undefined;
       const ratio = num ?? (len !== undefined && c2.fontSize > 0 ? len / c2.fontSize : undefined);
       if (ratio !== undefined && ratio > 0) scale = ratio;
@@ -6861,7 +6861,7 @@ class Importer {
         const raw = this.attr(n, k)?.trim();
         if (!raw || raw === 'normal' || raw === 'none') return undefined;
         const vs = raw.split(/\s+/).map((t): AhLength | undefined => {
-          const m = /^([+-]?(?:\d+\.?\d*|\.\d+))%$/.exec(t);
+          const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))%$/.exec(t);
           return m ? { pct: parseFloat(m[1]) } : this.len(t, fs);
         });
         if (!sideways || vs.length > 2 || vs.some((v) => v === undefined)) {
@@ -8144,7 +8144,8 @@ export function importXslFo(xml: string, parse: (xml: string) => XNode, opts: Im
     };
     const fn = (_k: string, v: unknown) => (typeof v === 'function' ? NaN : v);
     const { sourceName, tagged, links, spotColors, bleedMm, trimMarks, compat, defaultFontSize, defaultLineHeight, mathFont } = opts;
-    optsKey = JSON.stringify([sourceName, tagged, links, spotColors, bleedMm, trimMarks, compat, defaultFontSize, defaultLineHeight, !!mathFont], fn);
+    // 呼び出しの言語 (警告の文) と上限 (表の列の数など、読み込みで切り詰める値) も結果を変えるので、キーに入れる
+    optsKey = JSON.stringify([sourceName, tagged, links, spotColors, bleedMm, trimMarks, compat, defaultFontSize, defaultLineHeight, !!mathFont, messageLang(), limitsKey()], fn);
     if (links && Object.values(links).some((v) => typeof v === 'function')) opts = { ...opts, reuse: undefined };
   }
   const importer = new Importer(opts);

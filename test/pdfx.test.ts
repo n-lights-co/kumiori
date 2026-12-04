@@ -238,8 +238,32 @@ describe('コマンドの --pdfx・--output-profile・--output-condition', () =>
   });
 });
 
+describe('PDF/X で、上限に当たって要件に合わなくなったら、エラーの文に当たった上限を書く', () => {
+  // 上限 imagePixelsTotal に当たると、JPEG を画素に戻せず CMYK に直せないので、ふつうの埋め込み (DeviceRGB) になり、PDF/X の要件のエラーで止まる。
+  // エラーで止まると上限の診断 (limit/reached) が出ないので、エラーの文に上限と上げ方を書く
+  const n = 100;
+  const data = new Uint8Array(n * n * 3);
+  for (let i = 0; i < data.length; i += 3) data.set([200, (i / 3) % 256, 40], i);
+  const jpg = encodeJpeg({ width: n, height: n, components: 3, data }, { quantScale: 0.5 });
+  const doc = '<p><img src="p.jpg" style="width: 1in; height: 1in"></p>';
+
+  it('PDF/X-1a・imagePixelsTotal', async () => {
+    const ok = await typesetHtml(doc, { loadFont, files: [{ name: 'p.jpg', data: jpg }] });
+    await expect(ok.toPdf({ pdfx: { version: 'X-1a' } })).resolves.toBeInstanceOf(Uint8Array);
+    const r = await typesetHtml(doc, { loadFont, files: [{ name: 'p.jpg', data: jpg }], limits: { imagePixelsTotal: 5000 } });
+    const e = await r.toPdf({ pdfx: { version: 'X-1a' } }).then(() => undefined, (x: unknown) => String(x));
+    expect(e).toMatch(/DeviceRGB/);
+    expect(e).toMatch(/上限 imagePixelsTotal \(5000\) に当たりました/);
+    expect(e).toMatch(/--limit imagePixelsTotal=<値>/);
+    const en = await typesetHtml(doc, { loadFont, lang: 'en', files: [{ name: 'p.jpg', data: jpg }], limits: { imagePixelsTotal: 5000 } });
+    const ee = await en.toPdf({ pdfx: { version: 'X-1a' } }).then(() => undefined, (x: unknown) => String(x));
+    expect(ee).toMatch(/reached the limit imagePixelsTotal \(5000\)/);
+    expect(ee).not.toMatch(/[぀-ヿ一-鿿]/);
+  }, 60_000);
+});
+
 describe('PDF/X-1a の出力', () => {
-  const html = '<title>見本</title><h1 style="color: #c03020">見出し</h1><p style="background: linear-gradient(90deg, #f00, #00f)">色の段落</p><p><a href="https://example.com/">リンク</a></p>';
+  const html ='<title>見本</title><h1 style="color: #c03020">見出し</h1><p style="background: linear-gradient(90deg, #f00, #00f)">色の段落</p><p><a href="https://example.com/">リンク</a></p>';
 
   it('PDF/X-1a:2001: PDF 1.3、GTS_PDFXVersion と GTS_PDFXConformance、TrimBox だけ、XMP を書かない。書き出した PDF の検査に通る', async () => {
     const { verifyPdfX1a } = await import('../src/pdfxVerify');

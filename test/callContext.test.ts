@@ -106,3 +106,35 @@ describe(`呼び出しごとの文脈 (置き場所 ${kind})`, () => {
     expect(en.status === 'rejected' && String(en.reason)).toMatch(/positive number/);
   });
 });
+
+describe('読めない @font-face の書体の警告 (font/file-unreadable) も、呼び出しの言語で書く', () => {
+  // 壊れた WOFF2 (署名の後が途中で終わる) と、壊れた WOFF 1.0 (表の数が 1 で、目録が無い)
+  const woff2 = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 1, 2, 3, 4]);
+  const woff = new Uint8Array(44);
+  woff.set([0x77, 0x4f, 0x46, 0x46, 0, 1, 0, 0]);
+  woff[13] = 1;
+  const doc =
+    '<!DOCTYPE html><html><head><style>@font-face { font-family: B2; src: url(b.woff2) } @font-face { font-family: B1; src: url(b.woff) }' +
+    ' .x { font-family: B2 } .y { font-family: B1 }</style></head><body><p class="x">a</p><p class="y">b</p></body></html>';
+  const resolveResource = async (url: string) => (/\.woff2$/.test(url) ? woff2 : /\.woff$/.test(url) ? woff : undefined);
+  const unreadable = async (lang: 'ja' | 'en') => {
+    const r = await typesetHtml(doc, { name: 't.html', loadFont, lang, resolveResource });
+    return r.diagnostics.filter((d) => d.code === 'font/file-unreadable').map((d) => d.message);
+  };
+
+  it('lang: ja では、警告の文に英語だけの説明が混ざらない', async () => {
+    const ja = await unreadable('ja');
+    expect(ja.length).toBe(2);
+    for (const m of ja) {
+      expect(m).toMatch(/のフォントを読めません/);
+      // 括弧の中の復号のエラーの文も日本語 (WOFF・WOFF2 の後に、日本語の文字がある)
+      expect(m).toMatch(/\(WOFF2?: [^)]*[぀-ヿ一-鿿]/);
+    }
+  }, 60_000);
+
+  it('lang: en では英語', async () => {
+    const en = await unreadable('en');
+    expect(en.length).toBe(2);
+    for (const m of en) expect(m).not.toMatch(/[぀-ヿ一-鿿]/);
+  }, 60_000);
+});

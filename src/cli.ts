@@ -96,7 +96,7 @@ import { parsePageSize } from './htmlImport';
 import { FO_COMPATS, HTML_STYLES, type FoCompat } from './compat';
 import { isXhtmlFile } from './xhtml';
 import { decodeDocumentText, typeset, typesetToPdf, typesetToPdfStream, type KumioriFile, type TypesetOptions, type TypesetPdfOptions, type TypesetResult } from './api';
-import { normalizeSrc } from './assets';
+import { IMAGE_EXTENSIONS, normalizeSrc } from './assets';
 import { RESOURCE_USE, type ResourceUse } from './resourceUse';
 import type { Diagnostic } from './diagnostics';
 import type { PdfEncryptOptions, PdfPermissions } from './pdfEncrypt';
@@ -1795,7 +1795,8 @@ export function watchInputDir(root: string, onChange: (ev: string, file: string)
 }
 
 /** --watch で見張るファイル */
-const WATCHED = /\.(x?html?|fo|xml|xsl|css|png|jpe?g|gif|svgz?|webp|tiff?|bmp|emf|wmf|eps|cgm|drawio|dio|mml|ttf|otf|ttc|otc|woff2?)$/i;
+// 画像の拡張子は、文書の読む画像の形式 (assets.ts の IMAGE_EXTENSIONS。PostScript の .ps・PDF の .pdf も) から作り、読む形式と食い違わないようにする
+const WATCHED = new RegExp(`\\.(?:x?html?|fo|xml|xsl|css|${IMAGE_EXTENSIONS.join('|')}|drawio|dio|ttf|otf|ttc|otc|woff2?)$`, 'i');
 
 /** 使い方の文 (日英) に出てくるオプションの名前 (--print・-o など)。parseArgs が、値の所に置かれたオプションを見分けるのに使う */
 let optionNameSet: Set<string> | undefined;

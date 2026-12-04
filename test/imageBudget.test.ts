@@ -168,13 +168,13 @@ describe('PNG・WOFF・WOFF2: 展開の大きさに上限を置く (IMG-19 (2))'
     };
     const zeros = (n: number) => new Uint8Array(deflateSync(new Uint8Array(n)));
     // 4GB 近い origLength
-    expect(() => toSfnt(woff(0xffffffff, zeros(1000)))).toThrow(/too large/);
+    expect(() => toSfnt(woff(0xffffffff, zeros(1000)))).toThrow(/大きすぎ/);
     // 2MB を 2KB ほどに縮めたもの: 比は 1,032 倍の内だが、ファイルの 100 倍 + 1MB を超える
     const z = zeros(2 << 20);
     expect(z.length).toBeLessThan(4000);
-    expect(() => toSfnt(woff(2 << 20, z))).toThrow(/too large/);
+    expect(() => toSfnt(woff(2 << 20, z))).toThrow(/大きすぎ/);
     // deflate では作れない比
-    expect(() => toSfnt(woff(500_000, new Uint8Array(100)))).toThrow(/compression ratio/);
+    expect(() => toSfnt(woff(500_000, new Uint8Array(100)))).toThrow(/圧縮の比/);
     expect(webFontSfntBudget(1 << 30)).toBe(WEBFONT_MAX_SFNT_BYTES);
   });
 
@@ -188,7 +188,7 @@ describe('PNG・WOFF・WOFF2: 展開の大きさに上限を置く (IMG-19 (2))'
     };
     const head = [...ascii('wOF2'), ...be32(0x00010000), ...be32(0), ...be16(1), ...be16(0), ...be32(N), ...be32(comp.length), ...be16(1), ...be16(0), ...new Array(20).fill(0)];
     const b = new Uint8Array([...head, 0x3f, ...ascii('____'), ...base128(N), ...comp]);
-    expect(() => toSfnt(b.buffer)).toThrow(/too large/);
+    expect(() => toSfnt(b.buffer)).toThrow(/大きすぎ/);
   });
 });
 
@@ -283,5 +283,32 @@ describe('ピクセルに展開する画像の合計 (imagePixelsTotal)', () => 
     // 既定の上限では、3 枚とも描く
     const ok = await typesetHtml(html, { loadFont: loadCachedFont, files });
     expect(ok.diagnostics.map((d) => d.code)).not.toContain('limit/reached');
+  });
+  it('JPEG は、画素に戻すとき (imageMaxDpi で縮める・PNG に描画する) だけ数え、超えたら縮めない・描かない', async () => {
+    const { typesetHtml } = await import('../src/index');
+    const { loadCachedFont } = await import('./helpers');
+    const { encodeJpeg } = await import('../src/jpeg');
+    const files = Array.from({ length: 3 }, (_, k) => {
+      const data = new Uint8Array(100 * 100 * 3);
+      for (let i = 0; i < data.length; i++) data[i] = (i * (k + 3)) & 255;
+      return { name: `j${k}.jpg`, data: encodeJpeg({ width: 100, height: 100, components: 3, data }) };
+    });
+    const html = '<p><img src="j0.jpg" style="width: 20pt"><img src="j1.jpg" style="width: 20pt"><img src="j2.jpg" style="width: 20pt"></p>';
+    const reached = (ds: readonly { code: string; args?: Record<string, unknown> }[]) => ds.filter((d) => d.code === 'limit/reached').map((d) => d.args?.limit);
+    // PDF にそのまま入れる JPEG は数えない
+    const r = await typesetHtml(html, { loadFont: loadCachedFont, files, limits: { imagePixelsTotal: 25_000 } });
+    await r.toPdf();
+    expect(reached(r.diagnostics)).toEqual([]);
+    // 縮める (100 画素を 20pt に置くと 360dpi。72dpi に縮める) JPEG は 1 枚 10,000 画素: 3 枚目で上限を超える
+    await r.toPdf({ imageMaxDpi: 72 });
+    expect(reached(r.diagnostics)).toEqual(['imagePixelsTotal']);
+    const p = await typesetHtml(html, { loadFont: loadCachedFont, files, limits: { imagePixelsTotal: 25_000 } });
+    await p.renderPageToPng(0, { dpi: 72 });
+    expect(reached(p.diagnostics)).toEqual(['imagePixelsTotal']);
+    // 既定の上限では数えても届かない
+    const ok = await typesetHtml(html, { loadFont: loadCachedFont, files });
+    await ok.toPdf({ imageMaxDpi: 72 });
+    await ok.renderPageToPng(0, { dpi: 72 });
+    expect(reached(ok.diagnostics)).toEqual([]);
   });
 });

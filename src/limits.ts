@@ -30,9 +30,14 @@ export const NESTING_DEPTHS = Object.freeze({ html: 128, fo: 250, svg: 250, math
  */
 export const STACK_BUDGET_KB = 512;
 
-/** 呼び出しのスタックが尽きた誤りか (V8・JavaScriptCore の RangeError「Maximum call stack size exceeded」、SpiderMonkey の InternalError「too much recursion」) */
+/**
+ * 呼び出しのスタックが尽きた誤りか (V8・JavaScriptCore の RangeError「Maximum call stack size exceeded」、SpiderMonkey の InternalError「too much recursion」)。
+ * スタックが尽きかけた所で呼ばれることがあるので、正規表現を使わない (初めて使うときのコンパイルが、スタックが無くて SyntaxError になる)
+ */
 export function isStackExhausted(e: unknown): boolean {
-  return (e instanceof RangeError || (e instanceof Error && e.name === 'InternalError')) && /call stack|recursion/i.test(e.message);
+  if (!(e instanceof RangeError || (e instanceof Error && e.name === 'InternalError'))) return false;
+  const m = e.message.toLowerCase();
+  return m.includes('call stack') || m.includes('recursion');
 }
 
 /** 呼び出しのスタックが尽きたときの誤り (code は limit/nesting-depth。いまの呼び出しの言語の文) */
@@ -81,7 +86,7 @@ export interface KumioriLimits {
   /** 1 回の呼び出しで読むフォントの表の読みの回数の合計 (フォントを確かめる読み・整形の表・CFF の輪郭)。上げ下げできる */
   fontReadsTotal?: number;
   /**
-   * 1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG。JPEG はそのまま PDF に入れるので数えない) のピクセルの合計。上げ下げできる
+   * 1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG と、縮小・CMYK への変換・PNG への描画で展開する JPEG。PDF にそのまま入れる JPEG は数えない) のピクセルの合計。上げ下げできる
    */
   imagePixelsTotal?: number;
   /** 渡したファイル 1 つ・取得する画像 1 件・EPUB の 1 項目の大きさ (バイト)。上げ下げできる */
@@ -171,6 +176,11 @@ export interface KumioriLimits {
   nestedSelectors?: number;
   /** セレクターの照合のキャッシュの計算量。上げ下げできる */
   selectorWork?: number;
+  /**
+   * 1 回の呼び出しで、CSS の var() を置き換えて作る文字の数の合計 (要素ごと・宣言ごとの置き換えを足したもの)。超えた後の var() を含む宣言は、計算値の時点で無効 (unset) にする。
+   * 上げ下げできる
+   */
+  varSubstitutionChars?: number;
   /** 同じ名前の診断の数 (超えた分は「ほかに n 件」にまとめる)。上げ下げできる */
   diagnosticsPerCode?: number;
   // 組版
@@ -184,6 +194,8 @@ export interface KumioriLimits {
   mathGlyphs?: number;
   /** グリッドの列の並びを展開した数 (repeat())。上げ下げできる */
   gridTracks?: number;
+  /** force-page-count の数値 (アンテナハウスの拡張) で足す白ページの数 (文書の全体)。上げ下げできる */
+  forcedBlankPages?: number;
   /** 3D の文脈の交わる面を切り分けた面の数 (既定 4096。面の数の 16 倍とこの値の小さい方。超えた文脈は切り分けずに描く) */
   sceneSplits?: number;
   // SVG
@@ -246,7 +258,7 @@ export type LimitName = keyof KumioriLimits;
 export const LIMIT_DEFS = {
   // 画像・ファイル・取得
   fontReadsTotal: { def: 32_000_000, kind: 'size', ceiling: 2 ** 40, ja: '1 回の呼び出しで読むフォントの表の読みの回数の合計 (フォントを確かめる読み・整形の表・CFF の輪郭)', en: 'total number of reads of font tables in one call (checking fonts, layout tables, CFF outlines)' },
-  imagePixelsTotal: { def: 1e9, kind: 'size', ceiling: PIXELS_CEILING * 100, ja: '1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG。JPEG は数えない) のピクセルの合計', en: 'total pixels of the raster images decoded to pixels in one call (GIF, BMP, WebP, TIFF, PNG; JPEG is not counted)' },
+  imagePixelsTotal: { def: 1e9, kind: 'size', ceiling: PIXELS_CEILING * 100, ja: '1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG と、縮小・CMYK への変換・PNG への描画で展開する JPEG。PDF にそのまま入れる JPEG は数えない) のピクセルの合計', en: 'total pixels of the raster images decoded to pixels in one call (GIF, BMP, WebP, TIFF, PNG, and JPEG decoded for downsampling, CMYK conversion or PNG rendering; JPEG embedded in PDF as is is not counted)' },
   imagePixels: { def: 1e8, kind: 'size', ceiling: PIXELS_CEILING, ja: '1 枚の画像のピクセルの数 (EPS の画像の合計、PNG に書き出すときにキャッシュする画像も)', en: 'pixels in one image (also the total of EPS images, and the images kept when writing PNG)' },
   fileBytes: { def: 256 * MB, kind: 'size', ceiling: BYTES_CEILING, ja: '渡したファイル 1 つ・取得する画像 1 件の大きさ (バイト。画面で EPUB を読むときの 1 項目の大きさにも使う。画面では既定の値)', en: 'size of one given file or one fetched image (bytes; also the size of one EPUB entry when the browser app reads an EPUB, with the default value there)' },
   cssBytes: { def: 16 * MB, kind: 'size', ceiling: BYTES_CEILING, ja: '取得する CSS 1 件の大きさ (バイト)', en: 'size of one fetched CSS file (bytes)' },
@@ -292,6 +304,7 @@ export const LIMIT_DEFS = {
   entityChars: { def: 2 ** 27, kind: 'size', ceiling: STRING_CEILING, ja: 'XML の内部実体の展開で増える文字の数', en: 'characters added by expanding XML internal entities' },
   nestedSelectors: { def: 10_000, kind: 'size', ja: 'CSS の入れ子の規則を展開したセレクターの数', en: 'selectors made by expanding nested CSS rules' },
   selectorWork: { def: 30_000_000, kind: 'size', ja: 'セレクターの照合のキャッシュの計算量', en: 'work for memoized selector matching' },
+  varSubstitutionChars: { def: 64 * MB, kind: 'size', ja: '1 回の呼び出しで、CSS の var() を置き換えて作る文字の数の合計 (要素ごと・宣言ごとの置き換えを足したもの。超えた後の var() を含む宣言は、計算値の時点で無効)', en: 'total characters produced by substituting CSS var() in one call (summed over elements and declarations; later declarations with var() are invalid at computed-value time)' },
   diagnosticsPerCode: { def: 200, kind: 'size', ja: '同じ名前の診断の数 (超えた分は「ほかに n 件」にまとめる)', en: 'diagnostics with the same code (the rest are summarized as "n more")' },
   // 組版
   tableColumns: { def: 1000, kind: 'size', ja: '表の列の数 (col の span・colspan も)', en: 'table columns (also col span and colspan)' },
@@ -299,6 +312,7 @@ export const LIMIT_DEFS = {
   leaderRepeats: { def: 20_000, kind: 'size', ja: '1 つのリーダーに並べる文字の数', en: 'characters repeated in one leader' },
   mathGlyphs: { def: 20_000, kind: 'size', ja: '1 つの数式の文字の数', en: 'glyphs in one formula' },
   gridTracks: { def: 10_000, kind: 'size', ja: 'グリッドの列の並びを展開した数 (repeat())', en: 'grid tracks after expanding repeat()' },
+  forcedBlankPages: { def: 10_000, kind: 'size', ja: 'XSL-FO の force-page-count の数値 (アンテナハウスの拡張。互換の指定のとき) で足す白ページの数 (文書の全体)', en: 'blank pages added by a numeric XSL-FO force-page-count (an Antenna House extension, with the compatibility option) (whole document)' },
   sceneSplits: { def: 4096, kind: 'size', ja: '3D の文脈 (transform-style: preserve-3d) の交わる面を切り分けた面の数 (面の数の 16 倍とこの値の小さい方。超えた文脈は、切り分けずに面の中央の奥行きの順に描く)', en: 'planes after splitting intersecting planes of a 3D rendering context (transform-style: preserve-3d); the smaller of 16 times the number of planes and this value (a context beyond it is drawn by the depth of plane centers without splitting)' },
   // SVG
   svgElements: { def: 500_000, kind: 'size', ja: 'SVG の use で広げた要素の数', en: 'SVG elements expanded by use' },

@@ -11,7 +11,7 @@
  * を求め、その内側で原点 (0,0) に drawText する。縦書きの横倒し字・縦中横の圧縮が同じ式で表現できる。
  */
 import { featureMap } from './featureValues';
-import { limits } from './limits';
+import { limits, type LimitName } from './limits';
 import { formatPageNumber } from './pageNumber';
 import { primaryLanguage } from './languageTag';
 import { fromBase64 } from './base64';
@@ -3430,9 +3430,11 @@ async function embedImages(
      * SVG を図形にする。systemLanguage (SVG 2 §5.6.5) は、画像を置いた所の言語 (文書の lang・xml:lang・language) で照らす。
      * 言語の違う所に置いた SVG は、言語ごとに図形にする (vectors の鍵は src と言語)。言語の指定が無ければ、実行環境の言語で照らす
      */
+    let why = '';
     const toVectors = async (approximateFilters: boolean): Promise<boolean> => {
       const parseAt = (lang?: string) =>
         parseSvg(svgText!, xml!, {
+          onUnsupported: (w) => (why = w),
           outline: svgOutliner(fonts, !!opts.svgFontUniqueNames),
           image,
           resource,
@@ -3485,8 +3487,8 @@ async function embedImages(
     }
     const data = rejoin(thisCall(), await opts.assets?.forPdf(src, (wPt / 72) * dpi));
     if (!data) {
-      // ラスタライズできない (Node): filter を近似して図形にする (影・ぼかし)
-      if (svgText) rejoin(thisCall(), await toVectors(true));
+      // ラスタライズできない (Node): filter を近似して図形にする (影・ぼかし)。近似しても図形にできなければ、警告して描画しない
+      if (svgText && !rejoin(thisCall(), await toVectors(true))) svgUndrawable(warn, src, why, asset);
       continue;
     }
     try {
@@ -3508,6 +3510,17 @@ async function embedImages(
   /** 画像ごとの、いちばん大きく置かれた大きさ (入稿の検査の解像度に使う) */
   const placed = new Map([...sizes].map(([src, w]) => [src, { width: w, height: heights.get(src) ?? 0 }]));
   return { images, vectors, svgImages, placed, pdfForms, ...(flat ? { flat } : {}) };
+}
+
+/**
+ * 組む前の確かめ (assets.ts の svgDrawableInPdf) では図形にでき、PDF に描画するときに図形にできなかった SVG の画像の警告。
+ * foreignObject の中身を組んだ図形は描画するときにだけ渡すので、それを写して線分の上限を超える SVG などがこうなる。その画像は描画しない
+ */
+function svgUndrawable(warn: (d: Diagnostic) => void, src: string, why: string, asset: ImageAsset | undefined) {
+  // 組む前の確かめで図形にできなかった画像は、組むときに警告して仮の枠で描いてある (layoutEngine.ts の image/unsupported)
+  if (asset?.drawable === false) return;
+  const shown = src.length > 200 ? src.slice(0, 200) + '…' : src;
+  warn(diag('image/unsupported', msg(`SVG の画像 ${shown} は図形にできないため、描画しません (${why})`, `SVG image ${shown} cannot be converted to shapes, so it is not drawn (${why})`), { src: shown, detail: why }));
 }
 
 /**
@@ -3638,10 +3651,14 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
     if (!doc) {
       if (a.element) return false;
       let raster = false;
-      doc = parseSvg(text, xml!, { ...parseOptions(image, resource, foreign), approximateFilters: true, rasterFilter: (...args: Parameters<typeof rasterFilter>) => ((raster = true), rasterFilter(...args)), filterResolution: 1 });
+      let why = '';
+      doc = parseSvg(text, xml!, { ...parseOptions(image, resource, foreign), approximateFilters: true, rasterFilter: (...args: Parameters<typeof rasterFilter>) => ((raster = true), rasterFilter(...args)), filterResolution: 1, onUnsupported: (w) => (why = w) });
       if (raster) return false;
-      // 近似しても図形にできない SVG は、描画しない (embedImages と同じ)
-      if (!doc) return { kind: 'none' };
+      // 近似しても図形にできない SVG は、警告して描画しない (embedImages と同じ)
+      if (!doc) {
+        svgUndrawable(warn, a.key, why, a);
+        return { kind: 'none' };
+      }
     }
     return { kind: 'svg', doc, inner: rejoin(thisCall(), await prepareInner(doc)), uses };
   };
@@ -3679,10 +3696,12 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
       svgText && opts.typesetForeign
         ? rejoin(thisCall(), await typesetForeignObjects(svgText, xml!, opts.typesetForeign, fonts, assets, (b) => parseSvg(new TextDecoder().decode(b), xml!, { outline: svgOutliner(fonts, !!opts.svgFontUniqueNames), approximateFilters: true, rasterFilter }), warn, { resource, ...(opts.svgLanguages?.length ? { languages: opts.svgLanguages.map(svgLanguageTag) } : {}) }))
         : [];
+    let why = '';
     const toVectors = async (approximateFilters: boolean): Promise<Prep | undefined> => {
       const parseAt = (lang?: string) =>
         parseSvg(svgText!, xml!, {
           ...parseOptions(image, resource, foreign),
+          onUnsupported: (w) => (why = w),
           ...(lang ? { languages: [svgLanguageTag(lang)] } : {}),
           ...(approximateFilters ? { approximateFilters: true, rasterFilter, filterResolution: Math.max(1, Math.min(8, ((wPt / 72) * dpi) / Math.max(1, a.width ?? wPt))) } : {}),
         });
@@ -3714,7 +3733,13 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
       if (v) return v;
     }
     const data = rejoin(thisCall(), await assets?.forPdf(src, (wPt / 72) * dpi));
-    if (!data) return (svgText && rejoin(thisCall(), await toVectors(true))) || { kind: 'none' };
+    if (!data) {
+      // 近似しても図形にできない SVG は、警告して描画しない (embedImages と同じ)
+      const v = svgText && rejoin(thisCall(), await toVectors(true));
+      if (v) return v;
+      if (svgText) svgUndrawable(warn, src, why, a);
+      return { kind: 'none' };
+    }
     const raster = async (bytes: Uint8Array, kind: 'png' | 'jpg'): Promise<Prep> => {
       const r = rasterOf(bytes, kind);
       if (!r.prepared && !r.image) r.prepared = kind === 'png' ? rejoin(thisCall(), await preparePng(bytes, pngOpts)) : prepareJpeg(bytes);
@@ -4587,8 +4612,29 @@ async function verifyStandard(bytes: Uint8Array, std: PdfStandard) {
         : std.transparency === 'forbid'
           ? msg(`\n透明を使う文書は、${std.label} では出せません (透明をフラット化する処理が無いため)。PDF/X-4 を使ってください`, `\nDocuments that use transparency cannot be written as ${std.label} (transparency flattening is not supported). Use PDF/X-4`)
           : '';
-    throw new KumioriPdfError('pdfx/not-conforming', msg(`${std.label} の要件に合わないので、${std.label} の PDF にできません:\n${shown}${more}${hint}`, `The output does not meet the ${std.label} requirements, so it cannot be written as ${std.label}:\n${shown}${more}${hint}`));
+    const reached = limitHint(true);
+    throw new KumioriPdfError('pdfx/not-conforming', msg(`${std.label} の要件に合わないので、${std.label} の PDF にできません:\n${shown}${more}${hint}${reached}`, `The output does not meet the ${std.label} requirements, so it cannot be written as ${std.label}:\n${shown}${more}${hint}${reached}`));
   }
+}
+
+/**
+ * 要件に合わないエラーに添える、この呼び出しで当たった上限 (CallContext.limitsReached)。上限に当たると、エラーで止まるので
+ * 上限の診断 (limit/reached) が出ない。PDF/X では、上限 (imagePixelsTotal など) で画素に戻せず CMYK に直せなかった画像は、
+ * ふつうの埋め込み (DeviceRGB) になり、要件のエラーは「使えない色空間 DeviceRGB」としか出ないので、上限と上げ方をここに書く (pdfx: PDF/X のエラーか。
+ * そのときは DeviceRGB になる訳も書く)。PDF/A のエラーにも、当たった上限を書く
+ */
+function limitHint(pdfx: boolean): string {
+  const names = [...(thisCall()?.limitsReached ?? [])].sort() as LimitName[];
+  if (!names.length) return '';
+  return names
+    .map((name) => {
+      const value = limits()[name];
+      return msg(
+        `\nこの呼び出しで上限 ${name} (${value}) に当たりました。上限のために要件に合わない所が残ったかもしれません${pdfx ? ' (上限で CMYK に直せなかった画像は DeviceRGB で埋め込まれます)' : ''}。上げるには、API の limits.${name}、コマンドの --limit ${name}=<値>`,
+        `\nThis call reached the limit ${name} (${value}); some of the problems may be caused by the limit${pdfx ? ' (images that could not be converted to CMYK because of the limit are embedded as DeviceRGB)' : ''}. To raise it, use limits.${name} in the API or --limit ${name}=<value> on the command line`,
+      );
+    })
+    .join('');
 }
 
 /**
@@ -4608,7 +4654,8 @@ async function verifyStandardA(bytes: Uint8Array, pdfa: PdfA, withX: boolean) {
         `\n${pdfa.label} with an RGB (sRGB) output intent cannot use CMYK images (such as CMYK JPEGs; color values and spot colors are converted to RGB, but CMYK images are not). Combine it with PDF/X and pass a CMYK ICC profile (on the command line: --pdfx x4 --output-profile <ICC>)`,
       )
     : '';
-  throw new KumioriPdfError('pdfa/not-conforming', msg(`${pdfa.label} の要件に合わないので、${pdfa.label} の PDF にできません:\n${shown}${more}${hint}`, `The output does not meet the ${pdfa.label} requirements, so it cannot be written as ${pdfa.label}:\n${shown}${more}${hint}`));
+  const reached = limitHint(false);
+  throw new KumioriPdfError('pdfa/not-conforming', msg(`${pdfa.label} の要件に合わないので、${pdfa.label} の PDF にできません:\n${shown}${more}${hint}${reached}`, `The output does not meet the ${pdfa.label} requirements, so it cannot be written as ${pdfa.label}:\n${shown}${more}${hint}${reached}`));
 }
 
 /**

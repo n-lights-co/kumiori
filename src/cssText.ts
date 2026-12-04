@@ -348,7 +348,7 @@ export function gridTrackListInvalid(src: string, isLength: (t: string) => boole
 
 /** 1 つの列 (行) の大きさ (CSS Grid 1 §7.2.1 の <track-size>) として読めるか。isLength は、語が長さ・百分率か */
 export function gridTrackSizeOk(t: string, isLength: (t: string) => boolean): boolean {
-  const breadth = (x: string, flex: boolean) => /^(auto|min-content|max-content)$/i.test(x) || (flex && /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?fr$/i.test(x) && !(parseFloat(x) < 0)) || (!/fr$/i.test(x) && isLength(x));
+  const breadth = (x: string, flex: boolean) => /^(auto|min-content|max-content)$/i.test(x) || (flex && /^[+-]?(\d+(?:\.\d*)?|\.\d+)(e[+-]?\d+)?fr$/i.test(x) && !(parseFloat(x) < 0)) || (!/fr$/i.test(x) && isLength(x));
   const mm = gridMinmaxArgs(t);
   if (mm) return breadth(mm[0], false) && breadth(mm[1], true);
   if (/^minmax\(/i.test(t)) return false;

@@ -106,6 +106,41 @@ describe('axf:spread-page-master', () => {
     expect(texts(tree.sheets[0])[0].t).toBe('先頭 2 3');
   });
 
+  it('縦書きの見開きでも、右のページに置いた id のリンクの飛び先とページ番号の参照は、右のページ', async () => {
+    // またがる領域の無い見開き (左右の region-body をつないで、右から左へ流す)
+    const extra = `<axf:spread-page-master master-name="v" axf:left-page-master-reference="p" axf:right-page-master-reference="p"/>`;
+    const paras = Array.from({ length: 30 }, () => `<fo:block>段落 あいうえおかきくけこ</fo:block>`).join('');
+    const tree = await typeset(
+      doc(
+        `<fo:page-sequence master-reference="v" writing-mode="tb-rl" initial-page-number="2"><fo:flow flow-name="xsl-region-body"><fo:block id="a">先頭<fo:page-number-citation ref-id="b"/></fo:block>${paras}<fo:block id="b">終端</fo:block></fo:flow></fo:page-sequence>`,
+        extra,
+      ),
+    );
+    expect(tree.sheets.length).toBe(2);
+    const has = (s: SheetArea, t: string) => texts(s).some((r) => r.t.includes(t));
+    expect(has(tree.sheets[1], '終')).toBe(true);
+    expect(tree.destinations?.a).toBe(0);
+    expect(tree.destinations?.b).toBe(1);
+    // 参照は右のページの番号 (3。数字は参照のほかに無い)
+    expect(has(tree.sheets[0], '3')).toBe(true);
+    expect(has(tree.sheets[0], '2')).toBe(false);
+  });
+
+  it('先頭から N ページで止める (maxPages) ときも、見開きの右のページを足し、見開きを 2 ページと数える', async () => {
+    const extra = `<axf:spread-page-master master-name="v" axf:left-page-master-reference="p" axf:right-page-master-reference="p"/>`;
+    const paras = Array.from({ length: 300 }, (_, i) => `<fo:block>段落${i + 1}</fo:block>`).join('');
+    const xml = doc(`<fo:page-sequence master-reference="v">${footer}<fo:flow flow-name="xsl-region-body"><fo:block id="x">参照 <fo:page-number-citation ref-id="x"/></fo:block>${paras}</fo:flow></fo:page-sequence>`, extra);
+    const full = await typeset(xml);
+    expect(full.sheets.length).toBeGreaterThan(12);
+    for (const n of [3, 4]) {
+      const cut = (await typesetFo(xml, { loadFont: loadCachedFont, maxPages: n })).areaTree;
+      expect(cut.truncated?.maxPages).toBe(n);
+      expect(cut.sheets.map((s) => s.page.pageNumber)).toEqual(Array.from({ length: n }, (_, i) => i + 1));
+      // 中身は全体を組んだときと同じ (右のページの中身も抜けない)
+      for (let k = 0; k < n; k++) expect(texts(cut.sheets[k]).map((r) => r.t)).toEqual(texts(full.sheets[k]).map((r) => r.t));
+    }
+  });
+
   it('force-page-count と odd-or-even は、見開きを 2 ページと数える', async () => {
     const tree = await typeset(
       doc(
@@ -158,11 +193,73 @@ describe('axf:spread-page-master', () => {
     expect(texts(tree.sheets[1]).find((r) => r.t.startsWith('右'))?.t).toBe('右 3');
   });
 
-  it('force-page-count の白ページに見開きのマスターを選んだら、右のページも足す', async () => {
-    const tree = await typeset(doc(`<fo:page-sequence master-reference="s" initial-page-number="2" force-page-count="end-on-even">${footer}<fo:flow flow-name="xsl-region-body"><fo:block>a</fo:block></fo:flow></fo:page-sequence>`));
-    // 見開きは 2 ページずつなので、最後を偶数にはできない (2 回まで白ページの見開きを足して止める)
-    expect(tree.sheets.map((s) => s.page.pageNumber)).toEqual([2, 3, 4, 5, 6, 7]);
-    expect(texts(tree.sheets[5]).find((r) => /^p\d/.test(r.t))?.t).toBe('p7');
+  it('force-page-count の白ページに見開きのマスターが選ばれて偶奇を合わせられなければ、白ページを足さずに知らせる', async () => {
+    const r = await typesetFo(doc(`<fo:page-sequence master-reference="s" initial-page-number="2" force-page-count="end-on-even">${footer}<fo:flow flow-name="xsl-region-body"><fo:block>a</fo:block></fo:flow></fo:page-sequence>`), { loadFont: loadCachedFont });
+    // 見開きは 2 ページずつなので、最後を偶数にはできない (前は白ページの見開きを 2 つ足して、それでも合わなかった)
+    expect(r.areaTree.sheets.map((s) => s.page.pageNumber)).toEqual([2, 3]);
+    expect((r.diagnostics ?? []).filter((d) => d.code === 'layout/force-page-count-unmet')).toHaveLength(1);
+    // 1 ページ目が見開きでなく、後ろが見開きの繰り返し: 偶数にできない
+    const psm = `<fo:page-sequence-master master-name="m"><fo:single-page-master-reference master-reference="p"/><fo:repeatable-page-master-reference master-reference="s"/></fo:page-sequence-master>`;
+    const r2 = await typesetFo(doc(`<fo:page-sequence master-reference="m" force-page-count="even">${footer}<fo:flow flow-name="xsl-region-body"><fo:block>一</fo:block></fo:flow></fo:page-sequence>`, psm), { loadFont: loadCachedFont });
+    expect(r2.areaTree.sheets.map((s) => s.page.pageNumber)).toEqual([1]);
+    expect((r2.diagnostics ?? []).filter((d) => d.code === 'layout/force-page-count-unmet')).toHaveLength(1);
+  });
+
+  it('数値の force-page-count の白ページに見開きのマスターを選んだら、右のページも足す', async () => {
+    const r = await typesetFo(doc(`<fo:page-sequence master-reference="s" force-page-count="6">${footer}<fo:flow flow-name="xsl-region-body"><fo:block>a</fo:block></fo:flow></fo:page-sequence>`), { loadFont: loadCachedFont, compat: 'antenna' });
+    expect(r.areaTree.sheets.map((s) => s.page.pageNumber)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(texts(r.areaTree.sheets[5]).find((x) => /^p\d/.test(x.t))?.t).toBe('p6');
+  });
+
+  it('またがる領域からあふれた中身は、見開きでないページに置かずに飛ばし、次の見開きに流す。見開きがもう来なければ止めて 1 件だけ知らせる', async () => {
+    const spr = (n: number) => `<fo:flow flow-name="spread">${Array.from({ length: n }, (_, i) => `<fo:block>またがる${i}</fo:block>`).join('')}</fo:flow>`;
+    const body = `<fo:flow flow-name="xsl-region-body"><fo:block>本文</fo:block></fo:flow>`;
+    // 見開きの後は、見開きでないページの繰り返し: 収まらない中身は捨てて、region-flow-overflow を 1 件だけ (行ごとのエラーを出さない)
+    const psm1 = `<fo:page-sequence-master master-name="m1"><fo:single-page-master-reference master-reference="s"/><fo:repeatable-page-master-reference master-reference="p"/></fo:page-sequence-master>`;
+    const r1 = await typesetFo(doc(`<fo:page-sequence master-reference="m1">${footer}${spr(200)}${body}</fo:page-sequence>`, psm1), { loadFont: loadCachedFont });
+    expect(r1.areaTree.sheets.map((s) => s.page.pageNumber)).toEqual([1, 2]);
+    expect((r1.diagnostics ?? []).map((d) => d.code)).toEqual(['layout/region-flow-overflow']);
+    // 見開きでないページを挟んで、また見開き: 挟んだページを飛ばして、後ろの見開きに続きを置く
+    const psm2 = `<fo:page-sequence-master master-name="m2"><fo:single-page-master-reference master-reference="p"/><fo:repeatable-page-master-reference master-reference="s"/></fo:page-sequence-master>`;
+    const r2 = await typesetFo(doc(`<fo:page-sequence master-reference="m2">${footer}${spr(12)}${body}</fo:page-sequence>`, psm2), { loadFont: loadCachedFont });
+    expect(r2.diagnostics ?? []).toEqual([]);
+    const sheets = r2.areaTree.sheets;
+    expect(sheets.length).toBeGreaterThanOrEqual(5);
+    const rows = sheets.map((s) => texts(s).map((r) => r.t).join('|'));
+    // 1 ページ目 (見開きでない) には置かない。またがる0 は 2 ページ目 (見開きの左)、またがる11 も見開きのどこか
+    expect(rows[0]).not.toContain('またがる');
+    expect(rows[1]).toContain('またがる0');
+    expect(rows.some((r, i) => i >= 3 && r.includes('またがる11'))).toBe(true);
+  });
+
+  it('またがる領域を含めてつないだ流れ (段組の組み) も、見開きでないページを飛ばし、見開きがもう来なければ止めて 1 件だけ知らせる', async () => {
+    // 上に region-before (10mm) のあるページ q と、その見開き c。流れ x を、見開きのまたがる領域 spread と region-before につなぐ (flow-map)。
+    // 見開きでは左右のページの region-before を段にしてつなぎ、見開きでないページ q には、その流れの領域が無い
+    const masters =
+      `<fo:simple-page-master master-name="q" page-width="100mm" page-height="100mm" margin="10mm"><fo:region-body margin-top="10mm" margin-bottom="10mm"/><fo:region-before extent="10mm"/><fo:region-after extent="10mm"/></fo:simple-page-master>` +
+      `<axf:spread-page-master master-name="c" axf:left-page-master-reference="q" axf:right-page-master-reference="q">` +
+      `<axf:spread-region region-name="spread" margin-top="30mm" margin-left="10mm" margin-right="10mm" height="20mm"/></axf:spread-page-master>`;
+    const map =
+      `<fo:flow-map flow-map-name="F"><fo:flow-assignment><fo:flow-source-list><fo:flow-name-specifier flow-name-reference="x"/></fo:flow-source-list>` +
+      `<fo:flow-target-list><fo:region-name-specifier region-name-reference="spread"/><fo:region-name-specifier region-name-reference="xsl-region-before"/></fo:flow-target-list></fo:flow-assignment>` +
+      `<fo:flow-assignment><fo:flow-source-list><fo:flow-name-specifier flow-name-reference="xsl-region-body"/></fo:flow-source-list>` +
+      `<fo:flow-target-list><fo:region-name-specifier region-name-reference="xsl-region-body"/></fo:flow-target-list></fo:flow-assignment></fo:flow-map>`;
+    const flows = (n: number) =>
+      `<fo:flow flow-name="x">${Array.from({ length: n }, (_, i) => `<fo:block>つなぐ${i}</fo:block>`).join('')}</fo:flow>` +
+      `<fo:flow flow-name="xsl-region-body"><fo:block>本文</fo:block></fo:flow>`;
+    // 見開きの後は、見開きでないページの繰り返し: 収まらない中身は捨てて、region-flow-overflow を 1 件だけ (行ごとのエラーを出さない)
+    const psm1 = `<fo:page-sequence-master master-name="m1"><fo:single-page-master-reference master-reference="c"/><fo:repeatable-page-master-reference master-reference="q"/></fo:page-sequence-master>`;
+    const r1 = await typesetFo(doc(`<fo:page-sequence master-reference="m1" flow-map-reference="F">${footer}${flows(200)}</fo:page-sequence>`, masters + psm1 + map), { loadFont: loadCachedFont });
+    expect(r1.areaTree.sheets.map((s) => s.page.pageNumber)).toEqual([1, 2]);
+    expect((r1.diagnostics ?? []).map((d) => d.code)).toEqual(['layout/region-flow-overflow']);
+    // 見開きでないページを挟んで、また見開き: 挟んだページを飛ばして、後ろの見開きに続きを置く (中身を捨てない)
+    const psm2 = `<fo:page-sequence-master master-name="m2"><fo:single-page-master-reference master-reference="q"/><fo:repeatable-page-master-reference master-reference="c"/></fo:page-sequence-master>`;
+    const r2 = await typesetFo(doc(`<fo:page-sequence master-reference="m2" flow-map-reference="F">${footer}${flows(16)}</fo:page-sequence>`, masters + psm2 + map), { loadFont: loadCachedFont });
+    expect(r2.diagnostics ?? []).toEqual([]);
+    const rows = r2.areaTree.sheets.map((s) => texts(s).map((r) => r.t).join('|'));
+    expect(rows[0]).not.toContain('つなぐ');
+    expect(rows[1]).toContain('つなぐ0');
+    expect(rows.some((r, i) => i >= 3 && r.includes('つなぐ15'))).toBe(true);
   });
 
   it('axf:printer-marks の crop-trim は仕上がりの線だけの角のトンボ、cross-registration は円を重ねたセンタートンボ', async () => {

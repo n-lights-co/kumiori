@@ -331,6 +331,28 @@ function initialState(): State {
   };
 }
 
+/**
+ * 状態の表 (色表・線種と模様の線の定義・PATTERN TABLE・GEOMETRIC PATTERN DEFINITION・バンドル表) のうち、複数の状態で共有しているもの。
+ * cloneState は表を写さずに共有し、書く側 (cgmToSvg の own) が、共有している表を書く前に写す (copy-on-write)。
+ * BEGIN SEGMENT ごと (セグメントの始めの状態。第 1 部 6.10)・BEGIN PICTURE ごと (既定値に戻す。第 1 部 7.2.3) に状態を写すので、
+ * 表を丸ごと写すと、大きな COLOUR TABLE の後にセグメントを並べるだけで、メモリと時間が「表の大きさ × セグメントの数」になる
+ */
+const sharedTables = new WeakSet<Map<unknown, unknown>>();
+const share = <K, V>(m: Map<K, V>): Map<K, V> => {
+  sharedTables.add(m as Map<unknown, unknown>);
+  return m;
+};
+/** 共有している表を書く前に写した項の数の合計の上限 (1 つの CGM で)。超えたら、その後の表の定義は読まない */
+const TABLE_COPY_LIMIT = 1 << 21;
+/**
+ * 色表の項の数の上限。色番号は COLOUR INDEX PRECISION (第 1 部 7.1.8) のビット数で書き、精度は 32 ビットまであるので、
+ * 番号の範囲では縛れない (MAXIMUM COLOUR INDEX (第 1 部 7.1.9) は、番号の上限の申告で、表の大きさを縛るものではない)。
+ * 色番号 16 ビットの表 (65,536 色) まで持つ
+ */
+const MAX_COLOUR_TABLE = 65536;
+/** 覚えるセグメントの数の上限 (セグメントごとに、始めの状態を持つ) */
+const MAX_SEGMENTS = 16384;
+
 function cloneState(s: State): State {
   return {
     ...s,
@@ -343,16 +365,15 @@ function cloneState(s: State): State {
     markerSize: [...s.markerSize],
     edgeWidth: [...s.edgeWidth],
     textAlign: [...s.textAlign] as State['textAlign'],
-    colourTable: new Map(s.colourTable),
-    colourTableAlpha: new Map(s.colourTableAlpha),
-    fonts: [...s.fonts],
-    lineTypeDefs: new Map(s.lineTypeDefs),
-    hatchDefs: new Map(s.hatchDefs),
-    patternTable: new Map(s.patternTable),
-    geoPatterns: new Map(s.geoPatterns),
+    // 表は写さずに共有する (書く前に写す。sharedTables)。fonts・charSets は、FONT LIST・CHARACTER SET LIST で新しい配列に置き換えるだけなので、そのまま共有する
+    colourTable: share(s.colourTable),
+    colourTableAlpha: share(s.colourTableAlpha),
+    lineTypeDefs: share(s.lineTypeDefs),
+    hatchDefs: share(s.hatchDefs),
+    patternTable: share(s.patternTable),
+    geoPatterns: share(s.geoPatterns),
     scores: [...s.scores],
-    charSets: [...s.charSets],
-    bundles: { line: new Map(s.bundles.line), marker: new Map(s.bundles.marker), text: new Map(s.bundles.text), fill: new Map(s.bundles.fill), edge: new Map(s.bundles.edge) },
+    bundles: { line: share(s.bundles.line), marker: share(s.bundles.marker), text: share(s.bundles.text), fill: share(s.bundles.fill), edge: share(s.bundles.edge) },
     asf: [...s.asf],
     inherit: [...s.inherit],
   };
@@ -936,6 +957,23 @@ export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8
   let s = cloneState(defaults);
   const warnings = new Set<string>();
   const warn = (m: string) => warnings.add(m);
+  /** 共有している表を書く前に写した項の数 (TABLE_COPY_LIMIT で縛る) */
+  let tableCopies = 0;
+  /**
+   * 状態の表を書く前に呼ぶ。他の状態と共有している表なら写して put で置き、書ける表を返す。
+   * 写した項の数の合計が上限を超えるなら undefined を返す (呼び手はその定義を読まない)
+   */
+  const own = <K, V>(cur: Map<K, V>, put: (m: Map<K, V>) => void): Map<K, V> | undefined => {
+    if (!sharedTables.has(cur as Map<unknown, unknown>)) return cur;
+    if (tableCopies + cur.size > TABLE_COPY_LIMIT) {
+      warn(msg('属性の表 (色表・バンドル表など) を写す量が上限を超えたので、その後の表の定義は読みません', 'copying the attribute tables (color table, bundle tables, etc.) exceeded the limit; later table definitions are not read'));
+      return undefined;
+    }
+    tableCopies += cur.size;
+    const m = new Map(cur);
+    put(m);
+    return m;
+  };
   let inPicture = false;
   /** BEGIN PICTURE BODY の後 (背景色は BEGIN PICTURE BODY で決まり、絵の本体の色番号 0 の定義では変わらない。第 1 部 7.7.34) */
   let inBody = false;
@@ -1985,7 +2023,8 @@ export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8
           rec = { id: p.N(), els: [], snap: cloneState(st), bodyStart: body.length, shown: inBody };
         } else if (id === 7 && rec && !replayDepth) {
           // END SEGMENT: 覚える。絵の本体のセグメントに SEGMENT TRANSFORMATION があれば、その場で描いたものに掛ける
-          segments.set(rec.id, { els: rec.els, snap: rec.snap, xf: rec.xf });
+          if (segments.size < MAX_SEGMENTS || segments.has(rec.id)) segments.set(rec.id, { els: rec.els, snap: rec.snap, xf: rec.xf });
+          else warn(msg(`セグメントの数が上限 (${MAX_SEGMENTS}) を超えるので、超えた分は覚えません`, `the number of segments exceeds the limit (${MAX_SEGMENTS}); the rest are not kept`));
           geoFrags.clear();
           if (rec.shown && rec.xf) {
             const part = body.splice(rec.bodyStart);
@@ -2056,7 +2095,7 @@ export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8
         else if (id === 7) {
           // BACKGROUND COLOUR: 引数は常に直接色。色番号の流儀 (indexed) では、色番号 0 の初めの色も決める (第 1 部 7.4.7)
           st.background = toRgb(st, p.CD());
-          if (st.colourSelection === 0) st.colourTable.set(0, st.background);
+          if (st.colourSelection === 0) own(st.colourTable, (m) => (st.colourTable = m))?.set(0, st.background);
         }
         else if (id === 16) st.interiorMode = p.E() as SpecMode;
         else if (id === 17) {
@@ -2065,7 +2104,7 @@ export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8
           const repeat = p.SS(st.lineWidthMode);
           const dashes: number[] = [];
           while (p.left >= st.intPrec) dashes.push(Math.max(0, p.I()));
-          if (idx < 0 && dashes.length) st.lineTypeDefs.set(idx, { repeat, mode: st.lineWidthMode, dashes });
+          if (idx < 0 && dashes.length) own(st.lineTypeDefs, (m) => (st.lineTypeDefs = m))?.set(idx, { repeat, mode: st.lineWidthMode, dashes });
         } else if (id === 18) {
           // HATCH STYLE DEFINITION (第 1 部 7.4.18)
           const idx = p.IX();
@@ -2077,7 +2116,7 @@ export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8
           for (let k = 0; k < n && p.left > 0; k++) gaps.push(Math.max(0, p.I()));
           const types: number[] = [];
           for (let k = 0; k < n && p.left > 0; k++) types.push(p.IX());
-          if (idx < 0) st.hatchDefs.set(idx, { cross, dirs, duty, gaps, types, mode: st.interiorMode });
+          if (idx < 0) own(st.hatchDefs, (m) => (st.hatchDefs = m))?.set(idx, { cross, dirs, duty, gaps, types, mode: st.interiorMode });
         } else if (id === 11 || id === 15) {
           // LINE / EDGE REPRESENTATION (第 1 部 7.4.11・7.4.15): 番号・線種・太さ (その時の WIDTH SPECIFICATION MODE の単位)・色
           const idx = p.IX();
@@ -2085,14 +2124,14 @@ export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8
           const mode = id === 11 ? st.lineWidthMode : st.edgeWidthMode;
           const width = p.SS(mode);
           const colour = p.CO();
-          (id === 11 ? st.bundles.line : st.bundles.edge).set(idx, { type, width, mode, colour });
+          (id === 11 ? own(st.bundles.line, (m) => (st.bundles.line = m)) : own(st.bundles.edge, (m) => (st.bundles.edge = m)))?.set(idx, { type, width, mode, colour });
         } else if (id === 12) {
           // MARKER REPRESENTATION (第 1 部 7.4.12)
           const idx = p.IX();
           const type = p.IX();
           const mode = st.markerSizeMode;
           const size = p.SS(mode);
-          st.bundles.marker.set(idx, { type, size, mode, colour: p.CO() });
+          own(st.bundles.marker, (m) => (st.bundles.marker = m))?.set(idx, { type, size, mode, colour: p.CO() });
         } else if (id === 13) {
           // TEXT REPRESENTATION (第 1 部 7.4.13): 番号・書体・精度・字の間隔・横の拡大率・色
           const idx = p.IX();
@@ -2100,19 +2139,19 @@ export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8
           const precision = p.E();
           const spacing = p.R();
           const expansion = p.R();
-          st.bundles.text.set(idx, { font, precision, spacing, expansion, colour: p.CO() });
+          own(st.bundles.text, (m) => (st.bundles.text = m))?.set(idx, { font, precision, spacing, expansion, colour: p.CO() });
         } else if (id === 14) {
           // FILL REPRESENTATION (第 1 部 7.4.14): 番号・内側の塗り方・色・模様の線の番号・模様の番号
           const idx = p.IX();
           const style = p.E();
           const colour = p.CO();
           const hatch = p.IX();
-          st.bundles.fill.set(idx, { style, colour, hatch, pattern: p.IX() });
+          own(st.bundles.fill, (m) => (st.bundles.fill = m))?.set(idx, { style, colour, hatch, pattern: p.IX() });
         } else if (id === 19) {
           // GEOMETRIC PATTERN DEFINITION (第 1 部 7.4.19)
           const idx = p.IX();
           const seg = p.N();
-          st.geoPatterns.set(idx, { seg, ext: [p.P(), p.P()] });
+          own(st.geoPatterns, (m) => (st.geoPatterns = m))?.set(idx, { seg, ext: [p.P(), p.P()] });
         }
         return;
       case 3: // 制御
@@ -2342,7 +2381,7 @@ export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8
           }
         }
         if (k < nx * ny) cells.fill(slot(-1, () => ({ index: 1 })), k);
-        st.patternTable.set(idx, { nx, ny, uid: ++patternTableSeq, palette, cells });
+        own(st.patternTable, (m) => (st.patternTable = m))?.set(idx, { nx, ny, uid: ++patternTableSeq, palette, cells });
         break;
       }
       case 33:
@@ -2368,16 +2407,23 @@ export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8
         // COLOUR TABLE: 開始番号と直接色の並び
         let i = p.CI();
         const n = compsOf(st.colourModel);
-        while (p.left >= n * st.colourPrec) {
+        const table = own(st.colourTable, (m) => (st.colourTable = m));
+        const alphas = own(st.colourTableAlpha, (m) => (st.colourTableAlpha = m));
+        while (table && alphas && p.left >= n * st.colourPrec) {
+          // 項の数を縛る (MAX_COLOUR_TABLE)。上限の外の番号は読まない
+          if (table.size >= MAX_COLOUR_TABLE && !table.has(i)) {
+            warn(msg(`COLOUR TABLE の色の数が上限 (${MAX_COLOUR_TABLE}) を超えるので、超えた分は読みません`, `COLOUR TABLE has more colors than the limit (${MAX_COLOUR_TABLE}); the rest are not read`));
+            break;
+          }
           const v = p.CD();
           const c = toRgb(st, v);
           // 絵の記述子・METAFILE DEFAULTS REPLACEMENT で色番号 0 を決めると、背景色も決まる (第 1 部 7.7.34)
           if (i === 0 && !inBody) st.background = c;
           // 色の型 6・8 (RGB-alpha・sRGB-alpha) の不透明度も覚える
           const a = toAlpha(st, v);
-          if (a < 1) st.colourTableAlpha.set(i, a);
-          else st.colourTableAlpha.delete(i);
-          st.colourTable.set(i++, c);
+          if (a < 1) alphas.set(i, a);
+          else alphas.delete(i);
+          table.set(i++, c);
         }
         break;
       }
@@ -2727,7 +2773,13 @@ export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8
           warn(msg(`${id === 25 ? 'NON-UNIFORM RATIONAL B-SPLINE' : 'NON-UNIFORM B-SPLINE'} の制御点・節点が足りないので描画しません`, `${id === 25 ? 'NON-UNIFORM RATIONAL B-SPLINE' : 'NON-UNIFORM B-SPLINE'} is not drawn because it lacks control points or knots`));
           break;
         }
+        if (overflow) break;
         const v = bspline(k, ctrl, knots, Math.max(tmin, knots[k - 1]), Math.min(tmax, knots[n]), id === 25 ? wts : undefined);
+        if (!v) {
+          if (!splineOver) warn(msg('B-SPLINE の計算量が上限を超えたので、その後の B-SPLINE は描画しません', 'the work for B-SPLINE exceeded the limit; later B-SPLINEs are not drawn'));
+          splineOver = true;
+          break;
+        }
         if (v.length >= 2) line(pathOf(v, false), false);
         break;
       }
@@ -2745,11 +2797,21 @@ export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8
   };
 
   const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1]];
-  /** B スプラインの点列 (de Boor の算法。重みがあれば有理: 同次座標で計算する) */
-  const bspline = (k: number, P: Pt[], T: number[], t0: number, t1: number, w?: number[]): Pt[] => {
+  /**
+   * B スプラインの計算量の勘定。1 点の de Boor の算法は次数 k の 2 乗の半分の計算なので、要素ごとに (点の数 + 1)・k²/2 を数え、
+   * 合計がファイルの大きさに比例する上限 (固定の分 + 1 バイトあたり) を超えたら、その後の B スプラインは描かない
+   * (次数 64・制御点 300 の要素 (2.6KB) は 1 つで約 800 万回の計算になり、267KB の CGM で 16 秒かかった)。
+   * 3 次 (k = 4) の曲線は、1 バイトあたりの計算が約 10 回なので、上限に届かない
+   */
+  const splineBudget = 1e7 + 16 * bytes.length;
+  let splineWork = 0;
+  let splineOver = false;
+  /** B スプラインの点列 (de Boor の算法。重みがあれば有理: 同次座標で計算する)。計算量の上限を超えたら undefined */
+  const bspline = (k: number, P: Pt[], T: number[], t0: number, t1: number, w?: number[]): Pt[] | undefined => {
     const n = P.length;
     if (!(t1 >= t0)) return [];
-    const at = (t: number): Pt | undefined => {
+    const dw = new Float64Array(3 * k);
+    const at = (t: number): Pt | null => {
       // t を含む区間 T[i] ≤ t < T[i+1] (k−1 ≤ i ≤ n−1。二分探索。終わりの値は最後の空でない区間に入れる)
       let lo = k - 1;
       let hi = n - 1;
@@ -2760,25 +2822,30 @@ export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8
       }
       let i = lo;
       while (i > k - 1 && T[i] === T[i + 1]) i--;
-      const d: Array<[number, number, number]> = [];
+      // 同次座標 (x·w, y·w, w) を、点ごとに配列を作らずに、3 つずつ並べた作業の領域 (dw) で計算する
       for (let j = 0; j < k; j++) {
         const q = P[i - k + 1 + j];
         const wt = w ? w[i - k + 1 + j] : 1;
-        if (!q) return undefined;
-        d.push([q[0] * wt, q[1] * wt, wt]);
+        if (!q) return null;
+        dw[3 * j] = q[0] * wt;
+        dw[3 * j + 1] = q[1] * wt;
+        dw[3 * j + 2] = wt;
       }
       for (let r = 1; r < k; r++)
         for (let j = k - 1; j >= r; j--) {
           const ii = i - k + 1 + j;
           const den = T[ii + k - r] - T[ii];
           const a = den ? (t - T[ii]) / den : 0;
-          d[j] = [(1 - a) * d[j - 1][0] + a * d[j][0], (1 - a) * d[j - 1][1] + a * d[j][1], (1 - a) * d[j - 1][2] + a * d[j][2]];
+          for (let c = 0; c < 3; c++) dw[3 * j + c] = (1 - a) * dw[3 * j - 3 + c] + a * dw[3 * j + c];
         }
-      const [x, y, h] = d[k - 1];
-      return h ? [x / h, y / h] : undefined;
+      const h = dw[3 * k - 1];
+      return h ? [dw[3 * k - 3] / h, dw[3 * k - 2] / h] : null;
     };
     const spans = new Set(T.filter((v) => v >= t0 && v <= t1)).size + 1;
-    const m = Math.min(4000, Math.max(16, spans * 16));
+    // 点の数は、区間ごとに 16 (4000 まで)。次数の大きな曲線は、1 点の計算が重いので、1 要素の計算が 40 万回ほどに収まるように減らす (16 点は残す)
+    const m = Math.max(16, Math.min(4000, spans * 16, Math.floor(4e5 / (k * k))));
+    splineWork += ((m + 1) * k * k) / 2;
+    if (splineOver || splineWork > splineBudget) return undefined;
     const out: Pt[] = [];
     for (let j = 0; j <= m; j++) {
       const q = at(t0 + ((t1 - t0) * j) / m);

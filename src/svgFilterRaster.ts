@@ -20,7 +20,7 @@ import { currentCall } from './callContext';
 import { apply, invert, mul, type Matrix, type Seg } from './matrix';
 import { strokeOutline } from './strokeOutline';
 import { decodePng } from './colorGlyphCanvas';
-import { decodeJpeg } from './jpeg';
+import { decodeJpegCounted } from './jpeg';
 import { parseColor } from './color';
 import { defaultSubregion, subregionAttrs, subregionRefs } from './svgFilterSubregion';
 import type { FilterRasterRequest, FilterRasterResult, SvgClip, SvgGradient, SvgShape, SvgBlend } from './svg';
@@ -419,7 +419,8 @@ function decodeImage(img: NonNullable<SvgShape['image']>): { w: number; h: numbe
     const p = decodePng(img.bytes);
     return p ? { w: p.width, h: p.height, rgba: new Uint8Array(p.data.buffer, p.data.byteOffset, p.data.length) } : undefined;
   }
-  const j = decodeJpeg(img.bytes);
+  // 画素に戻すので、呼び出しのピクセルの合計 (imagePixelsTotal) に数える
+  const j = decodeJpegCounted(img.bytes);
   if (!j) return undefined;
   const rgba = new Uint8Array(j.width * j.height * 4);
   for (let i = 0; i < j.width * j.height; i++) {

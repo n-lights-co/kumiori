@@ -12,7 +12,8 @@ export interface Pixels {
 }
 
 import { deflateSyncAny } from './imageDeflate';
-import { inflateZlib } from './imageDeflate';
+import { inflateNode, inflateZlib } from './imageDeflate';
+import { inflateFast } from './inflateFast';
 import { BMP_RLE_PIXELS_PER_BYTE, DEFLATE_MAX_RATIO, maxPixels, gifPixelBudget, pixelBudget } from './imageLimits';
 import { msg } from './messages';
 import { rejoin, thisCall } from './callContext';
@@ -558,25 +559,8 @@ export interface PngPixelsForPdf {
   alpha?: Uint8Array;
 }
 
-/**
- * PDF に入れるための PNG の画素: どの形の PNG (色の型 0 灰・2 RGB・3 色の表・4 灰と α・6 RGBA、ビットの深さ 1〜16、tRNS、
- * Adam7 の飛び越し。W3C の PNG の仕様 (Second Edition) §11.2.2 の表 11.1) も、8 ビットの RGB と α にする。
- * 値は、いままで使っていた pdf-lib の展開 (UPNG の toRGBA8 と、embedPng の RGB と α の分け方) と同じ:
- *  - 16 ビットの成分は上位の 8 ビット (切り捨て)。1・2・4 ビットの灰は 255 / (2^深さ − 1) 倍 (§13.12 の拡げ方)
- *  - 色の表に無い番号の画素は黒 (0, 0, 0)、tRNS の項の無い番号は不透明
- *  - tRNS (§11.3.2.1): 灰・RGB は、成分の値 (元の深さのまま) が tRNS の値と同じ画素を透明 (α 0)、色の表は番号ごとの α
- *  - α が全部 255 なら alpha は無し
- * ただし、pdf-lib の展開の誤りは引き継がない: 16 ビットの灰の tRNS (pdf-lib は違う位置の 2 バイトと比べていた)、
- * 飛び越しの 2 つ目からのパスの最初の行の平均のフィルタ (pdf-lib は 1 つ目のパスの位置を戻していた)、1・2・4 ビットの飛び越しの PNG の
- * 走査線の大きさ (pdf-lib は少なく見積もり、終わりの画素を 0 にしていた。§8.2 のパスごとの行のバイト数の和) は、仕様のとおりにする。
- * 展開 (imageDeflate.ts の inflateZlib。Node は zlib、ブラウザ・Web Worker は DecompressionStream) した走査線を、行ごとに、
- * フィルタを戻して (§9.2〜9.4) すぐ RGB と α に書く (1 度の走査。行がキャッシュにあるうちに分ける)。
- * 戻り値: 画素のデータが終わりまで展開できない・フィルタの種類が 0〜4 でない行がある PNG は 'broken'。
- * 動く PNG (acTL のコマが 2 つ以上。APNG) は 'animated' (pdf-lib も断っていた。コマが 1 つなら IDAT の画像を使う)。
- * PNG でない・IHDR が読めない・色の型とビットの深さの組が無いもの・圧縮やフィルタの方式が 0 でない・色の表の要る PNG に色の表が無いものは undefined。
- * pngWithinLimits を通った PNG に使う
- */
-export async function decodePngForPdf(b: Uint8Array): Promise<PngPixelsForPdf | 'broken' | 'animated' | undefined> {
+/** PNG の頭のチャンクを読み、IDAT をつなぐ (decodePngForPdf・decodePngForPdfSync)。animated が 'first' なら、動く PNG も断らない */
+function parsePngForPdf(b: Uint8Array, animated: 'refuse' | 'first'): PngParsed | 'animated' | undefined {
   const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
   if (b.length < 33 || sig.some((v, i) => b[i] !== v)) return undefined;
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
@@ -603,7 +587,7 @@ export async function decodePngForPdf(b: Uint8Array): Promise<PngPixelsForPdf | 
     } else if (type === 'IDAT') parts.push(body);
     else if (type === 'PLTE') plte = body;
     else if (type === 'tRNS') trns = body;
-    else if (type === 'acTL' && body.length >= 4 && dv.getUint32(at + 8) > 1) return 'animated';
+    else if (animated === 'refuse' && type === 'acTL' && body.length >= 4 && dv.getUint32(at + 8) > 1) return 'animated';
     else if (type === 'IEND') break;
     at += 12 + len;
   }
@@ -615,7 +599,12 @@ export async function decodePngForPdf(b: Uint8Array): Promise<PngPixelsForPdf | 
   const all = parts.length === 1 ? parts[0] : new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   if (parts.length > 1) parts.reduce((o, p) => (all.set(p, o), o + p.length), 0);
   const need = interlace ? adam7Size(width, height, bits) : (Math.ceil((width * bits) / 8) + 1) * height;
-  const raw = rejoin(thisCall(), await inflateZlib(all, need));
+  return { width, height, depth, ct, interlace, plte, trns, bits, all, need };
+}
+
+/** 展開した走査線 raw (parsePngForPdf の need バイトまで) から、RGB と α を作る */
+function pngPixelsFromRaw(h: PngParsed, raw: Uint8Array): PngPixelsForPdf | 'broken' {
+  const { width, height, depth, ct, interlace, plte, trns, bits, need } = h;
   if (raw.length < need) return 'broken';
   const rgb = new Uint8Array(width * height * 3);
   const alpha = new Uint8Array(width * height);
@@ -642,6 +631,56 @@ export async function decodePngForPdf(b: Uint8Array): Promise<PngPixelsForPdf | 
     at += (stride + 1) * ph;
   }
   return put.opaque() ? { width, height, rgb } : { width, height, rgb, alpha };
+}
+
+/**
+ * PDF に入れるための PNG の画素: どの形の PNG (色の型 0 灰・2 RGB・3 色の表・4 灰と α・6 RGBA、ビットの深さ 1〜16、tRNS、
+ * Adam7 の飛び越し。W3C の PNG の仕様 (Second Edition) §11.2.2 の表 11.1) も、8 ビットの RGB と α にする。
+ * 値は、いままで使っていた pdf-lib の展開 (UPNG の toRGBA8 と、embedPng の RGB と α の分け方) と同じ:
+ *  - 16 ビットの成分は上位の 8 ビット (切り捨て)。1・2・4 ビットの灰は 255 / (2^深さ − 1) 倍 (§13.12 の拡げ方)
+ *  - 色の表に無い番号の画素は黒 (0, 0, 0)、tRNS の項の無い番号は不透明
+ *  - tRNS (§11.3.2.1): 灰・RGB は、成分の値 (元の深さのまま) が tRNS の値と同じ画素を透明 (α 0)、色の表は番号ごとの α
+ *  - α が全部 255 なら alpha は無し
+ * ただし、pdf-lib の展開の誤りは引き継がない: 16 ビットの灰の tRNS (pdf-lib は違う位置の 2 バイトと比べていた)、
+ * 飛び越しの 2 つ目からのパスの最初の行の平均のフィルタ (pdf-lib は 1 つ目のパスの位置を戻していた)、1・2・4 ビットの飛び越しの PNG の
+ * 走査線の大きさ (pdf-lib は少なく見積もり、終わりの画素を 0 にしていた。§8.2 のパスごとの行のバイト数の和) は、仕様のとおりにする。
+ * 展開 (imageDeflate.ts の inflateZlib。Node は zlib、ブラウザ・Web Worker は DecompressionStream) した走査線を、行ごとに、
+ * フィルタを戻して (§9.2〜9.4) すぐ RGB と α に書く (1 度の走査。行がキャッシュにあるうちに分ける)。
+ * 戻り値: 画素のデータが終わりまで展開できない・フィルタの種類が 0〜4 でない行がある PNG は 'broken'。
+ * 動く PNG (acTL のコマが 2 つ以上。APNG) は 'animated' (pdf-lib も断っていた。コマが 1 つなら IDAT の画像を使う)。
+ * PNG でない・IHDR が読めない・色の型とビットの深さの組が無いもの・圧縮やフィルタの方式が 0 でない・色の表の要る PNG に色の表が無いものは undefined。
+ * pngWithinLimits を通った PNG に使う
+ */
+export async function decodePngForPdf(b: Uint8Array): Promise<PngPixelsForPdf | 'broken' | 'animated' | undefined> {
+  const h = parsePngForPdf(b, 'refuse');
+  if (!h || h === 'animated') return h;
+  return pngPixelsFromRaw(h, rejoin(thisCall(), await inflateZlib(h.all, h.need)));
+}
+
+/**
+ * decodePngForPdf の同期版 (PNG に描画するときの画像。描画は同期なので待てない)。展開は、Node の zlib (inflateNode) か、
+ * それが断ったとき・Node でない環境は自前の展開 (inflateFast。壊れたデータは壊れた所まで) で、decodePngForPdf と同じ画素にする。
+ * 動く PNG (APNG) は、断らずに IDAT の画像 (APNG の仕様の既定の画像。APNG を読まない復号器が描くもの) を返す。pngWithinLimits を通った PNG に使う
+ */
+export function decodePngForPdfSync(b: Uint8Array): PngPixelsForPdf | 'broken' | undefined {
+  const h = parsePngForPdf(b, 'first');
+  if (!h || h === 'animated') return undefined;
+  const raw = inflateNode(h.all, h.need);
+  return pngPixelsFromRaw(h, raw && raw.length >= h.need ? raw : inflateFast(h.all, h.need));
+}
+
+/** parsePngForPdf の読んだ頭と、つないだ IDAT (all) と、展開する走査線のバイト数 (need) */
+interface PngParsed {
+  width: number;
+  height: number;
+  depth: number;
+  ct: number;
+  interlace: boolean;
+  plte: Uint8Array | undefined;
+  trns: Uint8Array | undefined;
+  bits: number;
+  all: Uint8Array;
+  need: number;
 }
 
 /** 数の並び (Uint32Array) が、下位のバイトが先か (ほとんどの環境。そうでない環境は、rgba8Rows を使わない) */

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { latin1 } from '../src/psInterp';
 import { runEps } from '../src/eps';
 import { strokeOutline } from '../src/psShading';
+import { expectWithin } from './timing';
 import type { DisplayItem } from '../src/psGraphics';
 
 const eps = (body: string) => latin1(`%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 100\n${body}\n%%EOF\n`);
@@ -171,5 +172,28 @@ describe('模様の線と、標本の関数の 3 次スプライン', () => {
     };
     expect(Math.abs(at(1) - 128)).toBeLessThan(6);
     expect(Math.abs(at(3) - 191)).toBeLessThan(6);
+  });
+});
+
+describe('網かけの関数の木の大きさ', () => {
+  // 同じ関数の配列を何度も指す入れ子は、木を展開すると関数の数が 32^段 になる。作るのも、1 回の評価で全部を呼ぶのも指数で増えていた
+  const nested = (levels: number, wrap: string) =>
+    `/f << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> def\n1 1 ${levels} { pop ${wrap} /f exch def } for\n` +
+    '<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 100 0] /Function f >> shfill';
+  it('関数の配列を、同じ配列を 32 回指して 2 段に入れ子にしても、すぐに終わり、網かけを描かない (配列の中の配列は拒む)', async () => {
+    const r = await expectWithin(1000, () => runEps(eps(nested(2, '[ 32 { f } repeat ]')))!, { reps: 1 });
+    expect(images(r.items)).toEqual([]);
+  });
+  it('FunctionType 3 の Functions を、同じ関数を 32 回指して 3 段に入れ子にしても、すぐに終わる (木の関数の数を縛る)', async () => {
+    const r = await expectWithin(500, () =>
+      runEps(eps(nested(3, '<< /FunctionType 3 /Domain [0 1] /Functions [ 32 { f } repeat ] /Bounds [ 1 1 31 { 32 div } for ] /Encode [ 32 { 0 1 } repeat ] >>')))!,
+      { reps: 1 },
+    );
+    expect(images(r.items)).toEqual([]);
+  });
+  it('成分ごとの関数の配列 (1 出力の関数 3 つ) は、これまでどおり描く', () => {
+    const g = (c: number) => `<< /FunctionType 2 /Domain [0 1] /C0 [${c}] /C1 [${c}] /N 1 >>`;
+    const r = runEps(eps(`<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Function [${g(1)} ${g(0)} ${g(0)}] >> shfill`))!;
+    expect(near(pixelAt(images(r.items)[0], 50, 50), RED)).toBe(true);
   });
 });

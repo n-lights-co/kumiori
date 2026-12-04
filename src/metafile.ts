@@ -1334,14 +1334,46 @@ export function wmfToSvg(b: Uint8Array, widthPx?: number, heightPx?: number, war
   const out = new SvgOut(b.length);
   if (images) out.hrefOf = images;
   const objs: Array<Obj | undefined> = [];
-  // オブジェクトは、空いている一番小さい番号に入れる ([MS-WMF] 3.1.4.1)。空きを探し始める位置 (low) を覚えて、
-  // 消さずに作り続ける記録が多いファイルでも、毎回先頭から探さない
-  let low = 0;
+  // オブジェクトは、空いている一番小さい番号に入れる ([MS-WMF] 3.1.4.1)。表の中の空き (消した番号) は、小さい順に取り出せる
+  // ヒープで持つ (前は空きを先頭の方から順に探していて、作る・消すを繰り返す記録で、記録ごとに表の全体をたどり、入力の 2 乗の時間になった)。
+  // ヒープには、消した後に使い直した番号も残りうるので、取り出すときに空いているかを確かめる
+  const free: number[] = [];
+  const pushFree = (k: number) => {
+    let i = free.push(k) - 1;
+    while (i > 0) {
+      const up = (i - 1) >> 1;
+      if (free[up] <= free[i]) break;
+      [free[up], free[i]] = [free[i], free[up]];
+      i = up;
+    }
+  };
+  const popFree = (): number => {
+    const top = free[0];
+    const last = free.pop()!;
+    if (free.length) {
+      free[0] = last;
+      for (let i = 0; ; ) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < free.length && free[l] < free[m]) m = l;
+        if (r < free.length && free[r] < free[m]) m = r;
+        if (m === i) break;
+        [free[m], free[i]] = [free[i], free[m]];
+        i = m;
+      }
+    }
+    return top;
+  };
   const add = (o: Obj) => {
-    let k = low;
-    while (k < objs.length && objs[k]) k++;
-    objs[k] = o;
-    low = k + 1;
+    while (free.length) {
+      const k = popFree();
+      if (k < objs.length && !objs[k]) {
+        objs[k] = o;
+        return;
+      }
+    }
+    objs.push(o);
   };
   const i16 = (o: number) => v.getInt16(o, true);
   records: for (let guard = 0; p + 6 <= b.length && guard < 1e6; guard++) {
@@ -1546,8 +1578,11 @@ export function wmfToSvg(b: Uint8Array, widthPx?: number, heightPx?: number, war
       case 0x01f0: // DELETEOBJECT
         {
           const k = v.getUint16(a, true);
-          objs[k] = undefined;
-          low = Math.min(low, k);
+          // 表の外の番号を消す記録は何もしない (前は表を伸ばして、間の番号を空きにしていた。作っていない番号は空きのままなので、結果は同じ)
+          if (k < objs.length && objs[k]) {
+            objs[k] = undefined;
+            pushFree(k);
+          }
         }
         break;
       case 0x001e: // SAVEDC

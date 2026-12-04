@@ -114,6 +114,22 @@ describe('SVG: 参照で増える線分の上限', () => {
     expect(doc!.shapes.length).toBe(3000);
     expect(doc!.shapes[2999].segs.length).toBe(80);
   });
+  it('組んだ図形の多い foreignObject を use で 1000 回置く SVG は、図形にしない。1 回置くのと、小さな中身を数回置くのは、これまでどおり', T, () => {
+    // 呼ぶ側が foreignObject の中身を組んだ図形 (ここでは 300 線分の図形 1 つと、輪郭を後で作る字 1 つ)
+    const shape = (n: number) => ({ segs: Array.from({ length: n }, (_, k) => ({ op: 'L' as const, x: k, y: 0 })), fill: '#000000', evenOdd: false, strokeWidth: 0, lineCap: 0 as const, lineJoin: 0 as const, fillOpacity: 1, strokeOpacity: 1 });
+    const glyph = { ...shape(0), text: { chars: [{ ch: 'a', font: 'f', x: 0 }], size: 10, matrix: [1, 0, 0, 1, 0, 0] as [number, number, number, number, number, number], outline: () => shape(40).segs } };
+    const foreignShapes = () => [shape(300), glyph];
+    const opts = { foreignShapes, approximateFilters: true };
+    const fo = '<foreignObject width="10" height="10"><div xmlns="http://www.w3.org/1999/xhtml">x</div></foreignObject>';
+    const nest = (k: number) => `<defs><g id="a0">${fo}</g>${rep(k, (i) => `<g id="a${i + 1}">${rep(10, () => `<use href="#a${i}"/>`)}</g>`)}</defs><use href="#a${k}"/>`;
+    expect(svgResult(`<svg ${X} width="10" height="10">${nest(3)}</svg>`, opts)).toEqual(TOO_MANY);
+    const once = svgResult(`<svg ${X} width="10" height="10">${fo}</svg>`, opts);
+    expect(once.why).toBe('');
+    expect(once.doc!.shapes).toHaveLength(2);
+    const few = svgResult(`<svg ${X} width="10" height="10">${nest(1)}</svg>`, opts);
+    expect(few.why).toBe('');
+    expect(few.doc!.shapes).toHaveLength(20);
+  });
   it('数十万字の属性 (stroke-dasharray) を持つ要素を use で 2000 回置く SVG は、図形にしない', T, () => {
     const s = `<svg ${X} viewBox="0 0 1000 1000"><defs><path id="p" d="M0 0h9" stroke="red" stroke-dasharray="${'1 2 '.repeat(50000)}"/></defs>${rep(2000, (i) => `<use xlink:href="#p" y="${i % 900}"/>`)}</svg>`;
     expect(svgResult(s)).toEqual({ doc: null, why: 'too many elements' });

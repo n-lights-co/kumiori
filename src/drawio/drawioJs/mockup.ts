@@ -24,6 +24,7 @@
  * shapes/ の下のファイルは、draw.io が shapes/ に利用の制限 (shapes/LICENSE。v29.3.2 から) を付ける前の、Apache License 2.0 だけの版から移した。
  */
 
+import { maxOf } from '../../arrayLoop';
 import type { ShapeCanvas } from '../drawioCanvas';
 import type { ShapeEnv, ShapePainter } from '../drawioShapes';
 import { textWidth } from '../drawioText';
@@ -1861,7 +1862,7 @@ class VerTabBar extends Mock {
       }
     }
 
-    let tabW = 2 * labelOffset + Math.max.apply(Math, labelWidths);
+    let tabW = 2 * labelOffset + maxOf(labelWidths);
     let minW = tabW + rSize;
     w = Math.max(w, minW);
     h = Math.max(h, 2 * startOffset + tabCount * tabH + (tabCount - 1) * tabOffset);

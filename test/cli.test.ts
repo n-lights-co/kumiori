@@ -461,6 +461,35 @@ describe('Node のコマンド', () => {
     }
   }, 120_000);
 
+  it('--watch: 文書の読む PostScript (.ps)・PDF の画像の変更でも組み直す。書いた PDF の出力では組み直さない', async () => {
+    const dir = fs.mkdtempSync(path.join(work, 'watch-ps-'));
+    const html = path.join(dir, 'w.html');
+    const ps = path.join(dir, 'a.ps');
+    fs.writeFileSync(ps, '%!PS-Adobe-3.0\n%%BoundingBox: 0 0 10 10\n0 0 10 10 rectfill\n');
+    fs.writeFileSync(html, '<p><img src="a.ps"></p>');
+    const child = spawn(process.execPath, [path.join(root, 'dist-cli/cli.js'), html, '--watch', '--font-dir', fontDir], { stdio: ['ignore', 'pipe', 'pipe'], env: JA_ENV });
+    let log = '';
+    child.stdout.on('data', (d) => (log += d));
+    child.stderr.on('data', (d) => (log += d));
+    const until = async (re: RegExp) => {
+      for (let i = 0; i < 300 && !re.test(log); i++) await new Promise((r) => setTimeout(r, 100));
+      return re.test(log);
+    };
+    const count = () => log.match(/w\.pdf: 1 ページ/g)?.length ?? 0;
+    try {
+      expect(await until(/監視して/), log).toBe(true);
+      expect(await until(/w\.pdf: 1 ページ/), log).toBe(true);
+      fs.writeFileSync(ps, '%!PS-Adobe-3.0\n%%BoundingBox: 0 0 20 20\n0 0 20 20 rectfill\n');
+      for (let i = 0; i < 300 && count() < 2; i++) await new Promise((r) => setTimeout(r, 100));
+      expect(count(), log).toBe(2);
+      // 書いた w.pdf (画像の拡張子でもある) の変更で、組み直しが続かない
+      await new Promise((r) => setTimeout(r, 2000));
+      expect(count(), log).toBe(2);
+    } finally {
+      child.kill();
+    }
+  }, 120_000);
+
   it('--watch と --format svg: 複数ページの文書で、書いたページの SVG (a-1.svg …) の変更では組み直さない', async () => {
     const dir = fs.mkdtempSync(path.join(work, 'watch-svg-'));
     const html = path.join(dir, 'w.html');

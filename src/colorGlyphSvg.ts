@@ -11,6 +11,7 @@
  * 図形にできない文書 (svg.ts が扱えない機能: フィルタ・文字など) は undefined (呼び出し側が、輪郭を文字の色で描く)。
  * マスク・模様 (どちらも、SVG の表では対応が任意) を使う図形は描かない。
  */
+import { pushAll } from './arrayLoop';
 import type { Matrix } from './matrix';
 import { parseColor } from './color';
 import { inflateBytes } from './psFilters';
@@ -105,7 +106,7 @@ function shapesOps(shapes: SvgShape[]): ColorOp[] {
       stack[stack.length - 1].push(node);
       stack.push(node.ops);
     }
-    stack[stack.length - 1].push(...shapeOps(sh));
+    pushAll(stack[stack.length - 1], shapeOps(sh));
   });
   const prune = (ops: ColorOp[]): ColorOp[] => ops.filter((o) => o.op !== 'clip' || (o.ops = prune(o.ops)).length > 0);
   return prune(root);

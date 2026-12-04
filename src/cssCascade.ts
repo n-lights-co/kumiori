@@ -13,7 +13,7 @@
 import type { FontSizeAdjust } from './types';
 import { parseImageOrientation } from './exifOrientation';
 import { cssNestLimit, limits, limitsKey } from './limits';
-import { MAX_VAR_LENGTH, parseCss, parseSpacingTrim, setSupportsDecl, serializeCssString, splitDecls, unescapeCss, validPagedValue, type ParsedCss } from './htmlPaged';
+import { MAX_VAR_LENGTH, spendVarChars, parseCss, parseSpacingTrim, setSupportsDecl, serializeCssString, splitDecls, unescapeCss, validPagedValue, type ParsedCss } from './htmlPaged';
 import { parseGridAreas, parseGridLine } from './gridPlacement';
 import { fmtColor, GRID_REPEAT, splitWords, gridTrackListInvalid, parseColor, replaceUrls, resolveLightDark, splitTop, stripImportant, UNIT_PX, type RGBA } from './cssText';
 import { parseVariationSettings } from './fontVariation';
@@ -24,7 +24,7 @@ import { asciiLower, createSelectorMemo, matches, matchesAbove, matchesRightmost
 import type { StyleSource } from './htmlImport';
 import { addSelectorDeps, diffDomShapes, domShape, type DomShape, type SelectorDeps } from './cascadeReuse';
 import { blockLevelDisplay, bodyPageSwitchHolder, ownPageName, pageSwitchBox, pageSwitchHolder } from './pageFlow';
-import { maxOf, minOf } from './arrayLoop';
+import { maxOf, minOf, pushAll } from './arrayLoop';
 
 /** 計算値を持つ疑似要素 */
 type PseudoName = 'before' | 'after' | 'first-letter' | 'first-line' | 'marker';
@@ -877,8 +877,33 @@ function calcTokens(body: string): string[] {
   return toks;
 }
 
-/** 長さ (calc() を含む) を px に。読めなければ undefined */
+/** 長い値の長さの読みのキャッシュ (LONG_LENGTH_MEMO_MIN 字以上の値だけ。値 → 長さの基準と calc() の入れ子の上限の鍵 → 結果) */
+const LONG_LENGTH_MEMO = new Map<string, Map<string, number | undefined>>();
+/** キャッシュする値の長さの下限 (字)。ふつうの値は短く、読み直しても安い */
+const LONG_LENGTH_MEMO_MIN = 1024;
+/** キャッシュする値の数の上限 (超えたら空にする。長い値を持ち続けない) */
+const LONG_LENGTH_MEMO_MAX = 4;
+
+/**
+ * 長さ (calc() を含む) を px に。読めなければ undefined。
+ * 長い値 (var() で長い式を置き換えた calc() など) は、結果を値の文字列と長さの基準ごとにキャッシュする: 同じ値を要素ごとに字句に分けて
+ * 解き直さない (結果は値・基準・calc() の入れ子の上限だけで決まるので、キャッシュしても変わらない)
+ */
 export function lengthPx(v: string, ctx: LenCtx): number | undefined {
+  if (v.length < LONG_LENGTH_MEMO_MIN) return lengthPxUncached(v, ctx);
+  const key = `${ctx.fs},${ctx.rootFs},${ctx.vw},${ctx.vh},${ctx.lh},${ctx.rootLh},${ctx.pct},${cssNestLimit(MAX_CALC_DEPTH)}`;
+  let byCtx = LONG_LENGTH_MEMO.get(v);
+  if (byCtx?.has(key)) return byCtx.get(key);
+  const r = lengthPxUncached(v, ctx);
+  if (!byCtx) {
+    if (LONG_LENGTH_MEMO.size >= LONG_LENGTH_MEMO_MAX) LONG_LENGTH_MEMO.clear();
+    LONG_LENGTH_MEMO.set(v, (byCtx = new Map()));
+  }
+  if (byCtx.size >= 256) byCtx.clear();
+  byCtx.set(key, r);
+  return r;
+}
+function lengthPxUncached(v: string, ctx: LenCtx): number | undefined {
   const s = v.trim().toLowerCase();
   if (s === '0') return 0;
   // 数の書き方: 先頭の + と、指数の + も読む (Values 4 §5.3)
@@ -1663,7 +1688,7 @@ function gridTemplateShorthand(v: string): { rows: string; columns: string; area
       // 行の後ろの名前と、次の行 (文字列) の前の名前は、つないで 1 つの線の名前にする。行と行の間に書ける名前の並びは、その 2 つまで
       if (state === 'before' || (state === 'start' && names.length)) return undefined;
       if (state === 'string') rows.push('auto');
-      names.push(...t.slice(1, -1).trim().split(/\s+/).filter(Boolean));
+      pushAll(names, t.slice(1, -1).trim().split(/\s+/).filter(Boolean));
       const was = state as 'start' | 'string' | 'size' | 'after' | 'before';
       state = was === 'string' || was === 'size' ? 'after' : was === 'after' ? 'before' : was;
       continue;
@@ -1931,7 +1956,7 @@ shorthand(['background-position'], (_p, v, global) => {
   if (global) return each(['background-position-x', 'background-position-y'], v);
   // 層ごとの位置 (コンマ区切り。Backgrounds 3 §2.1・§2.6)。どの層も <bg-position> (1〜4 の語の <position>) でなければ、宣言ごと読めない
   // (長さ・百分率は、数と単位の形と数学の関数だけを見る。単位の名前は、分けた後の個別の性質の検査が見る)
-  const lenPct = (t: string) => HAS_MATH_FUNCTION.test(t) || /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?([a-z]+|%)$/i.test(t) || /^[+-]?0*\.?0+$/.test(t);
+  const lenPct = (t: string) => HAS_MATH_FUNCTION.test(t) || /^[+-]?(\d+(?:\.\d*)?|\.\d+)(e[+-]?\d+)?([a-z]+|%)$/i.test(t) || /^[+-]?0*\.?0+$/.test(t);
   if (!splitTop(v, ',', { keepEmpty: true }).every((layer) => isCssPosition(tokens(layer).map((t) => t.toLowerCase()), lenPct, true))) return [];
   const pairs = splitTop(v, ',').map((layer) => positionXY(tokens(layer)));
   if (!pairs.length) pairs.push(positionXY([]));
@@ -2988,6 +3013,11 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     }
     return (rootVhMemo = h);
   };
+  /**
+   * 前の要素の、当たった規則の並びと宣言 (declsFor)。当たった規則の並びが同じで、規則のほかの宣言 (HTML の属性・style 属性など) が無い要素
+   * (同じクラスの兄弟の段落など) には、同じ宣言の並びを返す (並べ直さない。宣言は規則で決まるので、同じ並びになる)
+   */
+  let lastDecls: { pseudo?: string; hits: RuleEntry[]; out: DeclaredValue[] } | undefined;
   const declsFor = (el: Element, pseudo?: string, parent?: Computed) => {
     const out: DeclaredValue[] = [];
     const push = (prop: string, value0: string, important: boolean, origin: Origin, specificity: number, ord: number, layer?: number) => {
@@ -3000,15 +3030,16 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
       const l = layer ?? Infinity;
       out.push({ prop, value, rank, lay: important ? -l : l, spec: specificity, order: ord });
     };
+    const hits: RuleEntry[] = [];
     for (const r of candidates(el)) {
       if ((r.sel.pseudoElement ?? undefined) !== pseudo) continue;
       if (!ruleMatches(el, r)) continue;
-      r.decls.forEach(([p, v, imp], k) => push(p, v, imp, r.origin, r.sel.specificity, r.order + k / 1e4, r.layer));
+      hits.push(r);
     }
     // 親で決まる規則は、親ごとに照合した結果から (どの規則も 1 つの組の 1 つの引き出しにだけ入るので、上の候補と重ならない。宣言は下で並べ直すので、加える順によらない)
     for (const r of byParentFor(el)) {
       if ((r.sel.pseudoElement ?? undefined) !== pseudo) continue;
-      r.decls.forEach(([p, v, imp], k) => push(p, v, imp, r.origin, r.sel.specificity, r.order + k / 1e4, r.layer));
+      hits.push(r);
     }
     if (!pseudo) {
       // th は、親の text-align が初期値 (start) のときだけ、既定のスタイルで中央にそろえる (HTML Living Standard §15.3.8)
@@ -3024,7 +3055,14 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
       const st = el.getAttribute('style');
       if (st) splitDecls(st).forEach(([p, v, imp], k) => push(p, v, !!imp, 2, 0, order + 1 + k / 1e4));
     }
+    // 規則のほかの宣言が無く、当たった規則の並びが前の要素と同じなら、前の要素の並びを返す (規則の宣言を並べ直さない)
+    const onlyRules = out.length === 0;
+    const prev = lastDecls;
+    if (onlyRules && prev && prev.pseudo === pseudo && prev.hits.length === hits.length && prev.hits.every((r, k) => r === hits[k])) return prev.out;
+    // 規則の宣言 (宣言は下で並べ直すので、規則のほかの宣言の後に加えてよい)
+    for (const r of hits) r.decls.forEach(([p, v, imp], k) => push(p, v, imp, r.origin, r.sel.specificity, r.order + k / 1e4, r.layer));
     out.sort((a, b) => b.rank - a.rank || (a.lay === b.lay ? 0 : b.lay > a.lay ? 1 : -1) || b.spec - a.spec || b.order - a.order);
+    lastDecls = onlyRules ? { ...(pseudo !== undefined ? { pseudo } : {}), hits, out } : undefined;
     return out;
   };
 
@@ -3121,7 +3159,8 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
             : t.replace(VAR_RE, (_m, n: string, fb?: string) => {
                 const r = resolveOwn(n);
                 if (typeof r === 'string') {
-                  if ((length += r.length) <= MAX_VAR_LENGTH) return r;
+                  // 呼び出しの合計の上限 (limits.varSubstitutionChars。spendVarChars) を超えたときも無効にする
+                  if ((length += r.length) <= MAX_VAR_LENGTH && spendVarChars(r.length)) return r;
                   bad = true;
                   return '';
                 }
@@ -3169,12 +3208,18 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     // 値の無い (必ず無効な値の) カスタム プロパティを fallback なしで参照した宣言は、計算値の時点で無効 (Variables 1 §3・§3.1)。
     // 残りの語だけで読める値になっても、有効な宣言にしない
     let invalidVar = false;
-    // 置き換えた値の長さの合計が上限 (MAX_VAR_LENGTH) を超えたら、空の値 (計算値の時点で無効な宣言) にする (Variables 1 §3.3)
+    // 置き換えた値の長さの合計が上限 (MAX_VAR_LENGTH) を超えたら、空の値 (計算値の時点で無効な宣言) にする (Variables 1 §3.3)。
+    // 呼び出しの全体で置き換えて作る文字の合計の上限 (limits.varSubstitutionChars。spendVarChars) を超えたときも同じ
+    // (同じ長い値を、要素ごとに置き換え直すので、1 つの値の長さの上限だけでは、手間が要素の数との掛け算で増える)
     const resolveVar = (v: string, depth = 0, budget = { left: MAX_VAR_LENGTH }): string => {
       if (depth > 10 || !/var\(/i.test(v)) return v;
       const out = v.replace(VAR_RE, (_m, n: string, fb?: string) => {
         const r = vars.get(n) ?? fb ?? ((invalidVar = true), '');
-        return (budget.left -= r.length) < 0 ? '' : r;
+        if ((budget.left -= r.length) < 0 || !spendVarChars(r.length)) {
+          budget.left = -1;
+          return '';
+        }
+        return r;
       });
       return budget.left < 0 ? '' : resolveVar(out, depth + 1, budget);
     };
@@ -3182,6 +3227,11 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     const reverted = new Set<string>();
     for (const d of decls) {
       if (d.prop.startsWith('--')) continue;
+      // 個別の性質 (一括指定でないもの。分けても自分の名前の 1 つだけ) で、もっと強い宣言で値が決まっていれば、この宣言は
+      // 読めても読めなくても効かない (Cascade 5 §6: 勝つのは、読める宣言のうち一番強いもの。下の読めない var() の unset も、
+      // 決まっていない性質だけに入れる)。置き換えと値の確かめ (valid) を飛ばす: 全部の要素に当たる同じ性質の規則が多いと、
+      // 要素ごとに全部の宣言を確かめ直して、規則の数 × 要素の数 の手間がかかった
+      if (cascaded.has(d.prop) && !SHORTHANDS.has(d.prop)) continue;
       // attr() も var() と同じく、計算値を決めるときに置き換え、置き換えた後に構文を調べる (CSS Values 5 §7.7.1)。
       // content など、属性の値を文字として自前で読む性質 (ATTR_OWN_PROPS) は置き換えない
       const hasAttr = substitutesAttr(d.prop) && ATTR_FN_RE.test(d.value);
@@ -3230,6 +3280,31 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
       if (d && !/^(inline\b|ruby|contents|none)/.test(d) && !/^(inline|revert|revert-layer|unset|initial|inherit)$/.test(d)) cascaded.set('line-height', 'inherit');
     }
     return { cascaded, rank, ...(svgFrom ? { svgFrom } : {}), ...(sizeFrom ? { sizeFrom } : {}) };
+  };
+
+  /**
+   * 前の要素の cascadeDecls の結果。宣言の並び (declsFor が同じ並びを返したもの)・変数の表・長さの基準 (親の字の大きさ)・要素の名前が同じで、
+   * attr() を含む宣言の無い要素 (同じ規則の当たる兄弟の段落など) には、同じ結果の写しを返す (宣言ごとの置き換えと確かめを、要素ごとにし直さない。
+   * 結果は、これらだけで決まる)
+   */
+  let lastCascade: { decls: DeclaredValue[]; vars: VarTable; key: string; r: ReturnType<typeof cascadeDecls> } | undefined;
+  const cascadeDeclsReusing = (decls: DeclaredValue[], vars: VarTable, fsCtx: () => LenCtx, el: Element): ReturnType<typeof cascadeDecls> => {
+    const c = fsCtx();
+    const key = `${c.fs},${c.rootFs},${c.pct},${(el.localName ?? el.nodeName).toLowerCase()}`;
+    const prev = lastCascade;
+    let r: ReturnType<typeof cascadeDecls>;
+    if (prev && prev.decls === decls && prev.vars === vars && prev.key === key) r = prev.r;
+    else {
+      r = cascadeDecls(decls, vars, fsCtx, el);
+      lastCascade = decls.some((d) => ATTR_FN_RE.test(d.value)) ? undefined : { decls, vars, key, r };
+    }
+    // 結果の表は、後 (論理→物理・light-dark()) で書き換えるので、写しを返す
+    return {
+      cascaded: new Map(r.cascaded),
+      rank: new Map(r.rank),
+      ...(r.svgFrom ? { svgFrom: new Map(r.svgFrom) } : {}),
+      ...(r.sizeFrom ? { sizeFrom: new Map(r.sizeFrom) } : {}),
+    };
   };
 
   /** ③ 論理→物理: 論理的な性質を、この要素の書字方向で物理的な性質に写す。同じ辺の物理的な性質と両方あれば、強い (先に決まった) 方 */
@@ -3319,7 +3394,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     const rootFs = cache.get(rootEl)?.fs ?? 16;
     const vars = resolveCustomProps(decls, parent);
     const fsCtx = (): LenCtx => ({ fs: parent?.fs ?? 16, rootFs: isRoot ? 16 : rootFs, vw, vh, pct: parent?.fs ?? 16 });
-    const { cascaded, rank, svgFrom, sizeFrom } = cascadeDecls(decls, vars, fsCtx, el);
+    const { cascaded, rank, svgFrom, sizeFrom } = cascadeDeclsReusing(decls, vars, fsCtx, el);
     mapLogical(cascaded, rank, parent, sizeFrom);
     // light-dark() (CSS Color 5 §7) は、要素の色の組の側の色にする。宣言が無ければ親の color-scheme を継ぐ
     if ([...cascaded.values()].some((v) => /light-dark\(/i.test(v))) {
@@ -4408,7 +4483,7 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
       return ws.length >= 1 && ws.length <= 2 && ws.filter((w) => /^(content-box|padding-box|border-box)$/.test(w)).length <= 1 && ws.filter((w) => !/^(content-box|padding-box|border-box)$/.test(w)).every((w) => lenPct(w, true) && !/%/.test(w)) && ws.filter((w) => !/^(content-box|padding-box|border-box)$/.test(w)).length <= 1;
     case 'shape-image-threshold':
       // <opacity-value> (Shapes 1 §6.2: <number> | <percentage>。範囲の外は、計算値で 0〜1 に収める)
-      return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?%?$/.test(lv);
+      return /^[+-]?(\d+(?:\.\d*)?|\.\d+)(e[+-]?\d+)?%?$/.test(lv);
     case 'list-style-type':
       // <counter-style> | <string> | none (Lists 3 §3.4)。<counter-style> = <counter-style-name> | symbols() (Counter Styles 3 §6)
       return (ws.length === 1 && new RegExp(`^(--|-?${NAME_START})${NAME_CHAR}*$`).test(ws[0])) || /^("(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|symbols\(.*\))$/.test(lv);

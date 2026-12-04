@@ -76,6 +76,7 @@
  * Licensed under the Apache License, Version 2.0 (Kumiori の LICENSE。THIRD_PARTY_NOTICES.md の 13 節)。
  */
 
+import { maxOf, minOf, pushAll } from '../arrayLoop';
 import { isWide, textWidth, withMeasure, type DrawioMeasure } from './drawioText';
 import { sketchKind, sketchSvg } from './drawioSketch';
 import { DRAWIO_MIME, isDrawio } from './sniff';
@@ -2235,7 +2236,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     if (!sketchKind(e.style)) return svg;
     const xs = pts.map((p) => p.x);
     const ys = pts.map((p) => p.y);
-    return sketchSvg(svg, { id: e.id, style: e.style, size: Math.max(...xs) - Math.min(...xs) + Math.max(...ys) - Math.min(...ys), budget: stencilCtx.budget });
+    return sketchSvg(svg, { id: e.id, style: e.style, size: maxOf(xs) - minOf(xs) + maxOf(ys) - minOf(ys), budget: stencilCtx.budget });
   };
   const drawEdge = (e: Cell, out: string[]) => {
     const pts = routeEdge(e);
@@ -2384,7 +2385,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
           jc.setFillColor('none');
           jc.setStrokeColor(stroke);
           paintLineJumps(jc, jump, [line[0], line[line.length - 1]], flag(s, 'rounded'), num(s.arcSize, 20) / 2, num(s.jumpSize, 6), s.jumpStyle);
-          layers.push(...jc.out);
+          pushAll(layers, jc.out);
         } else layers.push(path(stroke, sw, true));
         if (shape === 'filledEdge' && sw >= 3 && fillCol) layers.push(path(fillCol, sw - 2, true));
       }

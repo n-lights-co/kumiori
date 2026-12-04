@@ -7,8 +7,11 @@ import fs from 'node:fs';
 import * as fontkit from 'fontkit';
 import { PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { instantiateFont, readVariationInfo } from '../src/fontInstancer';
-import { charStringWithoutOverlaps, compositeWithoutOverlaps, glyphWithoutOverlaps, parseSimple } from '../src/glyfOverlaps';
-import { raiseMaxp } from '../src/pdfFont';
+import { charStringWithoutOverlaps, compositeWithoutOverlaps, glyphWithoutOverlaps, parseSimple, writeSimple } from '../src/glyfOverlaps';
+import { DOC_UNION_BUDGET, raiseMaxp, withUnionBudget } from '../src/pdfFont';
+import { runInCall } from '../src/callContext';
+import { GLYPH_UNION_BUDGET } from '../src/outlineUnion';
+import { expectWithin } from './timing';
 import { buildCff2Font, charString } from './cff2TestFont';
 import { cffCharStrings } from '../src/cff';
 import { fillDifference, type Contour, type Pt } from '../src/outlineUnion';
@@ -301,3 +304,50 @@ function singleGlyphFont(buf: ArrayBuffer, gid: number, data: Uint8Array): Array
   });
   return out.buffer;
 }
+
+describe('重なりの除去の手間の予算', () => {
+  /** 同じ位置の円 (線の点と曲線の点を交互に 16 点) を count 個重ねた、OVERLAP_SIMPLE の印の付いた単純な字形 */
+  const stackedCircles = (count: number): Uint8Array => {
+    const xs: number[] = [];
+    const ys: number[] = [];
+    const fl: number[] = [];
+    const endPts: number[] = [];
+    for (let k = 0; k < count; k++) {
+      for (let i = 0; i < 16; i++) {
+        const a = (Math.PI * 2 * i) / 16;
+        const r = i % 2 ? 400 / Math.cos(Math.PI / 8) : 400;
+        xs.push(Math.round(600 + r * Math.cos(a)));
+        ys.push(Math.round(600 + r * Math.sin(a)));
+        fl.push(i % 2 ? 0 : 1);
+      }
+      endPts.push(xs.length - 1);
+    }
+    const g = { endPts, instructions: new Uint8Array(0), flags: Uint8Array.from(fl), xs: new Float64Array(xs), ys: new Float64Array(ys) };
+    return writeSimple(g, Int32Array.from(xs), Int32Array.from(ys), [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
+  };
+  it('重なった曲線の組の多い字形 (同じ円 125 個・2000 点) は、字形ごとの予算で止めて元のまま使う (字形 1 つで数秒かかっていた)', async () => {
+    const raw = stackedCircles(125);
+    expect(raw[10 + 125 * 2 + 2] & 0x40).toBe(0x40);
+    await expectWithin(600, () => expect(glyphWithoutOverlaps(raw)).toBeUndefined(), { label: '同じ円 125 個の字形' });
+  });
+  it('文書 (呼び出し) ごとの予算: 使い切った後の字形は、取り除かずに元のまま。別の呼び出しは、別の予算', () => {
+    const owner = {};
+    const spendAll = () => {
+      let calls = 0;
+      while (withUnionBudget(owner, (b) => {
+        calls++;
+        expect(b.left).toBeLessThanOrEqual(GLYPH_UNION_BUDGET);
+        b.left = -1;
+        return true;
+      }) && calls < 10_000);
+      return calls;
+    };
+    const n = runInCall({ lang: 'ja' }, spendAll);
+    expect(n).toBe(Math.ceil(DOC_UNION_BUDGET / GLYPH_UNION_BUDGET));
+    expect(runInCall({ lang: 'ja' }, spendAll)).toBe(n);
+    // 使わなかった分は、文書の予算に残る
+    runInCall({ lang: 'ja' }, () => {
+      for (let i = 0; i < 1000; i++) expect(withUnionBudget(owner, (b) => b.left === GLYPH_UNION_BUDGET || b.left)).toBe(true);
+    });
+  });
+});

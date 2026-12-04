@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { DOMParser } from '@xmldom/xmldom';
 import { parseHTML } from 'linkedom';
 import { FAMILY, makeEngine } from './helpers';
+import { cpuMs, scaled } from './timing';
 import { cascadeStyles, HTML_UA_CSS } from '../src/cssCascade';
 import { layerRanks, parseCss } from '../src/htmlPaged';
 import { prepareHtml } from '../src/htmlPrepare';
@@ -82,6 +83,15 @@ describe('@layer の入れ子の順 (Cascade 5 §6.4)', () => {
     const r = layerRanks(['a', 'a.x', 'b', 'a.y', 'b.p', 'c']);
     expect([...r.entries()].sort((p, q) => p[1] - q[1]).map(([n]) => n)).toEqual(['a.x', 'a.y', 'a', 'b.p', 'b', 'c']);
     expect([...layerRanks(['a.x', 'b']).keys()].sort()).toEqual(['a', 'a.x', 'b']);
+  });
+  it('同じ親の下に層が多くても、層の数に比例する手間で並べる (前は 8 万の名前で 27 秒。同じ親の下の数の 2 乗)', async () => {
+    const names = Array.from({ length: 100_000 }, (_, k) => `a${k}`);
+    const { ms } = await cpuMs(() => parseCss(`@layer ${names.join(',')};`));
+    expect(ms).toBeLessThan(scaled(3000));
+    const r = layerRanks(['n.z', ...names.slice(0, 5000).map((n) => `n.${n}`)]);
+    expect(r.get('n.z')).toBe(0);
+    expect(r.get('n.a4999')).toBe(5000);
+    expect(r.get('n')).toBe(5001);
   });
   it('層の直下の宣言は、その入れ子の層の宣言より強い (後に書いても)', () => {
     expect(style('<p id="p">x</p>', '@layer a { p { color: red } } @layer a.x { p { color: blue } }', 'p')('color')).toBe(RED);

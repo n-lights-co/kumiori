@@ -280,7 +280,7 @@ describe('WOFF・WOFF2 を sfnt に戻す (webFont.ts)', () => {
     for (const [tag, d] of ta) expect(tb.get(tag)).toEqual(d);
     // 2 つめの書体が 1 つめの書体の loca を使う (glyf と loca の組が合わない): 投げる (§4.2)
     const bad = [{ ...fonts[0] }, { ...fonts[1], indices: fonts[1].indices.map((ix) => (all[ix].tag === 'loca' ? a.findIndex((t) => t.tag === 'loca') : ix)) }];
-    expect(() => toSfnt(makeWoff2Collection(all, bad).buffer as ArrayBuffer)).toThrow(/paired/);
+    expect(() => toSfnt(makeWoff2Collection(all, bad).buffer as ArrayBuffer)).toThrow(/対/);
   }, 120_000);
   it('壊れた WOFF2 は投げる (黙って違う書体にしない)', () => {
     const w = makeWoff2Null(arimo).slice(0, 60);

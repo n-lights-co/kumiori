@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { cgmToSvg, isCgm } from '../src/cgm';
 import { imageInfo } from '../src/imageInfo';
 import { encodeJpeg } from '../src/jpeg';
+import { cpuMs, expectWithin, scaled } from './timing';
 
 /** 命令を作る (ISO/IEC 8632-3 5.4: 類 4 ビット・番号 7 ビット・長さ 5 ビット。長さ 31 以上は長い形) */
 function cmd(cls: number, id: number, data: number[] = []): number[] {
@@ -410,6 +411,21 @@ describe('CGM (ISO/IEC 8632 の 2 進符号化)', () => {
     const big = cgmToSvg(metafile([...cmd(4, 24, [...i16(1000, 1000)]), ...cmd(4, 1, i16(0, 0, 10, 0))]))!;
     expect(big.warnings.some((w) => w.includes('B-SPLINE'))).toBe(true);
   });
+  it('次数の大きな B スプラインを多く並べても、計算量の上限で止める (前は次数 64・制御点 300 の 1000 個 (2.6MB) で数分)', async () => {
+    const k = 64;
+    const n = 300;
+    const data = [...i16(k, n)];
+    for (let i = 0; i < n; i++) data.push(...i16(i, (i * 7) % 50));
+    for (let i = 0; i < n + k; i++) data.push(...i16(i, 0)); // 実数 (固定小数点: 整数部 16 ビット・小数部 16 ビット)
+    data.push(...i16(0, 0, 30000, 0));
+    const el = cmd(4, 24, data);
+    const body: number[] = [];
+    for (let i = 0; i < 1000; i++) for (const x of el) body.push(x);
+    const bytes = metafile(body);
+    const { ms, value } = await cpuMs(() => cgmToSvg(bytes)!);
+    expect(value.warnings.some((w) => w.includes('B-SPLINE') && w.includes('上限'))).toBe(true);
+    expect(ms).toBeLessThan(scaled(5000));
+  }, 120_000);
   describe('まれな機能 (第 3 版・第 4 版の要素)', () => {
     /** メタファイル記述子 (md) と絵の記述子 (desc) を足した CGM */
     const full = (md: number[], desc: number[], body: number[]) =>
@@ -692,5 +708,54 @@ describe('CGM の大きさ: imageInfo (組むときの大きさ) と cgmToSvg (�
 
   it('幅か高さが 0 の VDC EXTENT からは、大きさを決めない', async () => {
     expect(await imageInfo(file([], cmd(2, 6, i16(0, 0, 0, 50)), []))).toBeUndefined();
+  });
+});
+
+describe('CGM の属性の表とセグメントの大きさ', () => {
+  /** 長い形の命令。32766 バイトずつに分け、続きのある分割は長さの上のビットを立てる (ISO/IEC 8632-3 5.4) */
+  const longCmd = (cls: number, id: number, data: number[]): number[] => {
+    const h = (cls << 12) | (id << 5) | 31;
+    const out = [h >> 8, h & 0xff];
+    for (let o = 0; o < data.length; o += 32766) {
+      const part = data.slice(o, o + 32766);
+      const len = part.length | (o + 32766 < data.length ? 0x8000 : 0);
+      out.push(len >> 8, len & 0xff, ...part);
+      if (part.length % 2) out.push(0);
+    }
+    return out;
+  };
+  /** 色番号 0 からの n 色の COLOUR TABLE */
+  const table = (n: number) => {
+    const d = [0];
+    for (let i = 0; i < n; i++) d.push(i & 255, (i >> 8) & 255, 7);
+    return longCmd(5, 34, d);
+  };
+
+  it('大きな COLOUR TABLE の後に BEGIN SEGMENT を並べても、セグメントごとに色表を写さない', async () => {
+    const body = [...table(10000)];
+    for (let k = 1; k <= 1000; k++) body.push(...cmd(0, 6, i16(k)), ...cmd(0, 7));
+    body.push(...cmd(4, 1, i16(0, 0, 100, 50)));
+    const r = await expectWithin(500, () => cgmToSvg(metafile(body))!, { reps: 1 });
+    expect(pathD(r.svg)).toEqual(['M0 200L400 0']);
+  });
+
+  it('セグメントの始めの状態は、後で色表を書き換えても変わらない (書くときに写す)', () => {
+    const body = [
+      ...cmd(5, 34, [2, 255, 0, 0]), // 色番号 2 = 赤
+      ...cmd(0, 6, i16(1)), // BEGIN SEGMENT 1
+      ...cmd(5, 4, [2]),
+      ...cmd(4, 1, i16(0, 0, 10, 0)),
+      ...cmd(0, 7),
+      ...cmd(5, 34, [2, 0, 0, 255]), // 色番号 2 = 青
+      ...cmd(8, 1, [...i16(1), ...i16(1, 0, 0, 0, 0, 0, 1, 0), ...i16(0, 0), ...i16(0)]), // COPY SEGMENT 1
+      ...cmd(4, 1, i16(0, 10, 10, 10)),
+    ];
+    const strokes = [...cgmToSvg(metafile(body))!.svg.matchAll(/stroke="(#[0-9a-f]+)"/g)].map((m) => m[1]);
+    expect(strokes).toEqual(['#ff0000', '#ff0000', '#0000ff']);
+  });
+
+  it('COLOUR TABLE の色の数は 65,536 まで読む', () => {
+    const r = cgmToSvg(metafile([...table(70000), ...cmd(4, 1, i16(0, 0, 10, 0))]))!;
+    expect(r.warnings.some((w) => w.includes('COLOUR TABLE'))).toBe(true);
   });
 });

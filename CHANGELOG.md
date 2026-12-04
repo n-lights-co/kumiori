@@ -78,6 +78,9 @@
   いままでは互換モードでは持ち込みませんでしたが、アンテナハウスの見本も持ち込んでいます。
 - **段組フロート (`float: multicol top`) が、幅の `gr` の段だけをまたぐ** (**組版の結果が変わる** のは、`float: multicol top` の幅が全部の段より狭い文書): いままでは、幅によらず全部の段をまたぐブロックにしていました。
   またぐ段だけをフロートの下から組み、ほかの段は段の上端から組みます (アンテナハウスの見本『CSSページ組版入門』第 4 版の 9.3.6 と同じ形)。
+- **XSL-FO の `force-page-count` の数値で足す白ページに、文書の全体の上限を置く** (セキュリティの直し): 互換の指定 (`--compat antenna`) で読む
+  `force-page-count` の数値 (アンテナハウスの拡張) は、白ページを page-sequence ごとに 1 万ページまで足せたので、数 KB の FO で数十万ページを作らせられました。
+  足す白ページの数を、新しい上限 `forcedBlankPages` (文書の全体。既定 1 万) までにします。上限に当たると `limit/reached` の診断を出します。
 - **ネットワークから取る資源の、呼び出しの全体の大きさに上限を置く** (セキュリティの直し): gzip などで縮めた小さな応答を並べた数百バイトの文書が、
   1 件の上限 (`fileBytes`・`cssBytes`) × 件数のメモリを使わせられました (画像 8 件で約 4.6GB、`@import` の CSS 100 件で約 3.5GB)。
   取って持つ画像・CSS・フォントの大きさの合計 (展開した後の大きさ) を、新しい上限 `fetchTotalBytes` (既定 512MB) までにします。画像として読めない応答は、
@@ -305,7 +308,7 @@
 - XSL-FO の `axf:form-field` で、文字の欄の揃え (`axf:field-text-align`。PDF の欄の Q) と、入りきらない文字を送らない指定 (`axf:field-scroll="false"`。DoNotScroll の旗) を読み、`axf:field-type="signature"` を、まだ署名していない署名の欄 (FT が Sig。ISO 32000-2 §12.7.5.5) にする (いままでは読まずに報告していた)
 - XSL-FO の `axf:form-field` のボタンのアイコン (`axf:field-button-icon`) と、キャプションとの並べ方 (`axf:field-button-layout`) を読み、欄の注釈の MK の I・TP (ISO 32000-2 §12.5.6.19) と見た目に書く
 - XSL-FO の `axf:form-field` の `axf:field-name-suffix-page-number` を読み、フィールドの名前の後ろに、置かれたページのページ番号を、その値の書式 (`format` と同じ) で付ける (`fo:static-content` のフォームを、ページごとに別のフィールドにする。アンテナハウスの公開の説明と見本と同じ形)
-- XSL-FO の見開きのページマスター (アンテナハウスの拡張 `axf:spread-page-master` と、左右のページにまたがる領域 `axf:spread-region`) を組む。見開きは左右の 2 ページになり、ページ番号・ページマスターの並び・`force-page-count` では 2 ページと数える。またがる領域に重なる `region-body` は縮め、左右の `region-body` は左から順につないで流す。リンクの飛び先とページ番号の参照は、物の置かれたページ (`docs/xslfo-import.md`)
+- XSL-FO の見開きのページマスター (アンテナハウスの拡張 `axf:spread-page-master` と、左右のページにまたがる領域 `axf:spread-region`) を組む。見開きは左右の 2 ページになり、ページ番号・ページマスターの並び・`force-page-count` では 2 ページと数える。またがる領域に重なる `region-body` は縮め、左右の `region-body` は左から順につないで流す。リンクの飛び先とページ番号の参照は、物の置かれたページ。`force-page-count` の白ページに見開きが選ばれて偶奇を合わせられないときは、白ページを足さずに知らせる (`layout/force-page-count-unmet`) (`docs/xslfo-import.md`)
 - XSL-FO の互換モード (`--compat antenna`) で、`right` だけを書いて `left` も幅も書いていない絶対配置の `fo:block-container` の左の端を、基準の領域の左端に置く (前は紙の左端に置き、幅が紙の左端から `right` の所までになっていた)
 - XSL-FO の見開きのページ: 左右をまたぐ物の右のページの写しを、タグ付き PDF の飾り (Artifact) にする (読む順に 1 度だけ出る)。本文の領域が右のページだけにある見開きの id のリンクとページ番号の参照を右のページに、`force-page-count` の白ページの見開きにも右のページを足す
 - XSL-FO の `axf:printer-marks` の値 `crop-trim` (仕上がりの位置だけの角のトンボ)・`cross-circle`・`cross-registration` (円を重ねたセンタートンボ) を読む (前は読まずにトンボを描かなかった)

@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PDFDocument, decodePDFRawStream, type PDFArray } from 'pdf-lib';
-import { DEFAULT_FONTS, typesetHtml, type FontSpec } from '../src/index';
+import { DEFAULT_FONTS, typesetHtml, typesetToPdf, type FontSpec } from '../src/index';
 import { sheetToSvgShapes } from '../src/pdfRenderer';
 import { ensureFonts, fontDir } from './helpers';
 
@@ -58,6 +58,24 @@ describe('SVG の foreignObject の中身を、本文と同じ組版で組む', 
     // 分数の字は、数式の書体の文字として描く (PDF の文字。輪郭の曲線ではない)。分数の線は図形
     expect((ops.match(/ Tj\n/g) ?? []).length).toBeGreaterThanOrEqual(2);
     expect(ops).toMatch(/\nf\n/);
+  }, 120_000);
+});
+
+describe('SVG の foreignObject を use で何度も置く', () => {
+  it('文字の多い foreignObject を use で 1000 回置く SVG (1.2KB) は、組んだ図形の写しを線分の上限に数え、警告して描画せず、すぐに終わる', async () => {
+    const fo = `<foreignObject width="200" height="200"><div xmlns="http://www.w3.org/1999/xhtml">${'hello world '.repeat(40)}</div></foreignObject>`;
+    const nest = (k: number) => `<defs><g id="a0">${fo}</g>${Array.from({ length: k }, (_, i) => `<g id="a${i + 1}">${`<use href="#a${i}"/>`.repeat(10)}</g>`).join('')}</defs><use href="#a${k}"/>`;
+    const t0 = performance.now();
+    const r = await typesetToPdf('<img src="f.svg">', { loadFont, files: [{ name: 'f.svg', data: new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">${nest(3)}</svg>`) }] });
+    const pdf = r.pdf;
+    expect(r.diagnostics.filter((d) => d.code === 'image/unsupported').map((d) => d.message).join('\n')).toMatch(/f\.svg は図形にできないため、描画しません \(too many path segments\)/);
+    expect(pdf.length).toBeLessThan(1_000_000);
+    // 直す前は、組んだ図形を 1000 回写して、100 秒ほど・数 GB のメモリ・70MB の PDF になっていた
+    expect(performance.now() - t0).toBeLessThan(30_000);
+    // 1 回だけ置くなら、これまでどおり組んで描く
+    const one = await typesetToPdf('<img src="g.svg">', { loadFont, files: [{ name: 'g.svg', data: new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">${fo}</svg>`) }] });
+    expect(one.diagnostics.filter((d) => d.code.startsWith('image/'))).toEqual([]);
+    expect(await pageOps(one.pdf)).toMatch(/ Tj\n/);
   }, 120_000);
 });
 

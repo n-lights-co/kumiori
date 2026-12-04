@@ -7,6 +7,7 @@ import { MONO_GENERIC, SANS, SERIF } from './sampleData';
 import { normalizeFamily } from './fontLoader';
 import { parseCss, type ParsedCss } from './htmlPaged';
 import { diag } from './diagnostics';
+import { msg } from './messages';
 import { rejoin, thisCall } from './callContext';
 import { openTypeLanguages } from './languageTag';
 import { splitVariation } from './fontVariation';
@@ -836,7 +837,9 @@ export function createFontMapping(
         // 読めない書体 (壊れた・細工した書体を含む) は、書体の組の知らせ (onNotice) に出す。API・コマンドでは、結果の警告 (warnings) に入る
         // (console.warn に出すだけだと、ライブラリの利用者には見えなかった)。画面では、これまでどおりコンソールに出る
         // args は、ほかの所 (API の fonts の書体ファイル) と同じく、読めなかったファイルの名前 (file)。書体の名前の分かる @font-face では font も
-        fonts.onNotice(diag('font/file-unreadable', `@font-face ${ff.family}: ${e instanceof Error ? e.message : String(e)}`, { file: file.name, ...(ff.family ? { font: ff.family } : {}) }));
+        // 文は呼び出しの言語で書く (例外の文は、WOFF・WOFF2 の復号のものは呼び出しの言語、fontkit のものは英語のまま。括弧の中に添える)
+        const why = e instanceof Error ? e.message : String(e);
+        fonts.onNotice(diag('font/file-unreadable', msg(`@font-face ${ff.family} のフォントを読めません${why ? ` (${why})` : ''}`, `cannot read the @font-face font ${ff.family}${why ? ` (${why})` : ''}`), { file: file.name, ...(ff.family ? { font: ff.family } : {}) }));
       }
     }
     // 前の文書だけにあった face を外す (画面は、書体の組と割り当てを 1 つだけ作って使い回す。前の文書の太字の face が、

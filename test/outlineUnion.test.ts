@@ -3,7 +3,8 @@
  * 結果の輪郭は重ならず (mayOverlap が false)、塗り (非ゼロの規則) は元と同じ (fillDifference)
  */
 import { describe, expect, it } from 'vitest';
-import { fillDifference, mayOverlap, removeOverlaps, reverseContours, type Contour, type Pt } from '../src/outlineUnion';
+import { GLYPH_UNION_BUDGET, fillDifference, mayOverlap, removeOverlaps, reverseContours, type Contour, type Pt } from '../src/outlineUnion';
+import { expectWithin } from './timing';
 
 /** 多角形 (反時計回り = 塗られる側が左) の輪郭 */
 const poly = (...pts: Pt[]): Contour => pts.map((p, i) => [p, pts[(i + 1) % pts.length]]);
@@ -70,5 +71,44 @@ describe('輪郭の重なりの除去', () => {
     const src = [rect(0, 0, 100, 100), rect(100, 0, 200, 100)];
     const r = removeOverlaps(src);
     if (r) same(src, r);
+  });
+});
+
+/** 2 次の曲線 n 本の円 (反時計回り)。TrueType の字形の円の形 */
+const quadCircle = (cx: number, cy: number, r: number, n = 8): Contour => {
+  const c: Contour = [];
+  const rc = r / Math.cos(Math.PI / n);
+  for (let k = 0; k < n; k++) {
+    const a0 = (2 * Math.PI * k) / n;
+    const a1 = (2 * Math.PI * (k + 1)) / n;
+    const am = (a0 + a1) / 2;
+    c.push([[cx + r * Math.cos(a0), cy + r * Math.sin(a0)], [cx + rc * Math.cos(am), cy + rc * Math.sin(am)], [cx + r * Math.cos(a1), cy + r * Math.sin(a1)]]);
+  }
+  return c;
+};
+
+describe('重なりの除去の手間の予算', () => {
+  it('同じ円を 125 重ねた輪郭 (2000 点。重なった曲線の組の二分が上限まで回る) は、予算で止めて元のまま (undefined) にし、時間が伸びない', async () => {
+    const same125 = Array.from({ length: 125 }, () => quadCircle(500, 500, 400));
+    // 予算の無かったときは、mayOverlap だけで 5 秒ほど、removeOverlaps は 9 秒ほどかかった
+    await expectWithin(600, () => expect(removeOverlaps(same125)).toBeUndefined(), { label: '同じ円 125 個の removeOverlaps' });
+    await expectWithin(600, () => expect(mayOverlap(same125)).toBe(false), { label: '同じ円 125 個の mayOverlap' });
+    // 少しずつずらした円 125 個 (交点が多い) も、予算の内で止まる
+    const shifted = Array.from({ length: 125 }, (_, i) => quadCircle(500 + 3 * i, 500, 400));
+    await expectWithin(600, () => removeOverlaps(shifted), { label: 'ずらした円 125 個の removeOverlaps' });
+  });
+  it('予算を使い切ったら取り除かない。ふつうの重なり (円と矩形) は、既定の予算の内で取り除ける', () => {
+    const src = [quadCircle(0, 0, 100), rect(-20, -150, 20, 150)];
+    const budget = { left: GLYPH_UNION_BUDGET };
+    const r = removeOverlaps(src, budget);
+    expect(r).toHaveLength(1);
+    same(src, r!);
+    const used = GLYPH_UNION_BUDGET - budget.left;
+    expect(used).toBeGreaterThan(0);
+    expect(used).toBeLessThan(GLYPH_UNION_BUDGET / 20);
+    // 予算が足りなければ、確かめの途中で止めて、重なりの無いもの (取り除かない) として扱う
+    expect(removeOverlaps(src, { left: 0 })).toBeUndefined();
+    expect(mayOverlap(src, { left: 0 })).toBe(false);
+    expect(mayOverlap(src)).toBe(true);
   });
 });

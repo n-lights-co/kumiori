@@ -103,7 +103,7 @@ import { firstCssUrl, wholeCssUrl } from './cssUrlScan';
 import { parseTextJustifyTrim } from './textJustifyTrim';
 import { dropWarichuBoxes, parseWarichuBrackets } from './warichu';
 import { graphemeClusters } from './grapheme';
-import { AH_ALIASES, unescapeCss, compatOnlyValue, counterText, isPagedDecl, parseSpacingTrim, SPACING_TRIM_WORD, validPagedValue, mediaPageOf, printColor, type SpotColors, pageNumberFormatOf, parseContent, parseCss, resolvePageRules, parseNthKey, splitDecls, substituteRootVars, unquote, type ContentToken, type FeatureValueType, type PageRule, type PageSelect, type ParsedCss, type StyleRule } from './htmlPaged';
+import { AH_ALIASES, unescapeCss, compatOnlyValue, counterText, isPagedDecl, parseSpacingTrim, SPACING_TRIM_WORD, validPagedValue, mediaPageOf, printColor, type SpotColors, pageNumberFormatOf, parseContent, parseCss, resolvePageRules, pageRuleResolver, parseNthKey, splitDecls, substituteRootVars, unquote, type ContentToken, type FeatureValueType, type PageRule, type PageSelect, type ParsedCss, type StyleRule } from './htmlPaged';
 import { documentModeOf, isQuirksDoc, matches, parseSelectorList, type Selector } from './cssSelector';
 import { maxOf, pushAll } from './arrayLoop';
 import { autospaceNonIdeographic, isAutospaceIdeograph, isLatinAlnum, kinsokuOf } from './jis';
@@ -968,6 +968,14 @@ function capSpan(n: number): number {
 /** 表の列の数の上限の既定 (呼び出しの上限 limits.tableColumns で動く) */
 export const MAX_TABLE_COLUMNS = 1000;
 const MAX_ROW_SPAN = 65534;
+
+/**
+ * 1 つのページシーケンスで、ページのマスターを作る @page :nth() の鍵 (CSS GCPM 3 §3.1) の数の上限 (PAGE_NTH_KEYS) と、
+ * マスターの数 × マスターに重ねる @page の宣言の数の上限 (PAGE_NTH_WORK)。鍵ごとにマスターを作るので、鍵の数だけ手間が掛かる
+ * (実際の文書の :nth() の鍵は、ずっと少ない)
+ */
+const PAGE_NTH_KEYS = 1000;
+const PAGE_NTH_WORK = 250_000;
 
 /**
  * 生成内容 (content の文字列・attr()・counters()・target-text() など) で作る字の数の、文書全体の予算 (UTF-16 の単位)。
@@ -2251,7 +2259,7 @@ class HtmlImporter {
     const out: LInlineLevel[] = [];
     let buf = '';
     const flush = () => {
-      if (buf) out.push(...this.smallCaps(buf, el));
+      if (buf) pushAll(out, this.smallCaps(buf, el));
       buf = '';
     };
     for (const m of t.matchAll(/[0-9]+|[\s\S]/gu)) {
@@ -4086,7 +4094,7 @@ class HtmlImporter {
         let rows = 0;
         let nr = 0;
         for (let k = 0; k < blocks.length; k += n) {
-          rows += Math.max(...blocks.slice(k, k + n));
+          rows += maxOf(blocks.slice(k, k + n));
           nr++;
         }
         const rg = c('row-gap');
@@ -5414,7 +5422,7 @@ class HtmlImporter {
           case 'target-counter':
           case 'target-counters':
           case 'target-text':
-            out.push(...this.targetContent(el, t.name, a));
+            pushAll(out, this.targetContent(el, t.name, a));
             break;
           case 'leader': {
             const v = unquote(a[0] ?? 'dotted');
@@ -7990,7 +7998,7 @@ class HtmlImporter {
         }
         // 流れの中の中身の無い組 (空白・目印だけ) は、箱にせず、そのまま並べる
         if (!live.includes(p)) {
-          out.push(...p.filter((x) => typeof x !== 'string'));
+          pushAll(out, p.filter((x) => typeof x !== 'string'));
           continue;
         }
         const { children: _c, ...props } = b;
@@ -11136,7 +11144,7 @@ class HtmlImporter {
     }
     for (const t0 of toks) {
       const t = t0.kind === 'str' ? { ...t0, v: whiteSpaceText(t0.v.replace(/[\u2000\r]/g, ' '), ws, false) } : t0;
-      if (t.kind === 'str') out.push(...(plain ? [t.v] : this.marginText(t.v, tt, sc)));
+      if (t.kind === 'str') pushAll(out, (plain ? [t.v] : this.marginText(t.v, tt, sc)));
       else if (t.kind !== 'fn') continue;
       else if (t.name === 'counter' && t.args[0] === 'page') {
         const fmt = pageNumberFormatOf(t.args[1]) ?? '1';
@@ -11150,7 +11158,7 @@ class HtmlImporter {
       } else if (t.name === 'counter' && t.args[0] === 'pages') out.push('{totalPages}');
       else if (t.name === 'env') {
         // env(doc-title): 文書の題 (<title>)。env(url) などは空
-        if (t.args[0] === 'doc-title') out.push(...(plain ? [this.docTitle] : this.marginText(this.docTitle, tt, sc)));
+        if (t.args[0] === 'doc-title') pushAll(out, (plain ? [this.docTitle] : this.marginText(this.docTitle, tt, sc)));
       } else if (t.name === 'string' || t.name === 'element') {
         const pos = t.args[1] ?? 'first';
         // string() の値には、この箱の text-transform・small caps を当てた変種を取り出す (stringSet が作る)。
@@ -11164,7 +11172,7 @@ class HtmlImporter {
         const items = this.targetContent(this.bodyEl, t.name, t.args);
         for (const x of items) {
           if (typeof x !== 'string') out.push(x);
-          else out.push(...(plain ? [x] : this.marginText(x, tt, sc)));
+          else pushAll(out, (plain ? [x] : this.marginText(x, tt, sc)));
         }
       } else this.miss(`@page content:${t.name}()`);
     }
@@ -11964,10 +11972,28 @@ class HtmlImporter {
     // マスターは条件の順に選ぶので、2 つの :nth() に合うページは、両方の組のマスターになる)。of の名前は、そのページの組 (§3.2) の中の順で、
     // Kumiori では名前付きページの 1 つのシーケンスの中の順。of の無いものは文書の先頭からのページの順。組の数は 2^鍵の数なので、
     // 鍵が 4 つを超えると、1 つずつの組だけにする (2 つ以上に合うページは、先に書いた鍵のものになる)
-    const nthKeys = [...new Set(pages.filter((r) => !r.name || r.name === name).flatMap((r) => r.pseudos.filter((p) => p.startsWith('nth('))))].filter((k) => {
+    let nthKeys = [...new Set(pages.filter((r) => !r.name || r.name === name).flatMap((r) => r.pseudos.filter((p) => p.startsWith('nth('))))].filter((k) => {
       const of = parseNthKey(k)?.of;
       return of === undefined || of === name;
     });
+    // 鍵ごとのマスターの手間は、マスターの数と、マスターに重ねる宣言の数の積 (マスターごとに、余白・枠・余白の箱の宣言を全部読む)。
+    // 宣言の多い @page と多くの :nth() の鍵で組版の時間が延びないように、鍵の数を、その積が PAGE_NTH_WORK に収まる数
+    // (多くて PAGE_NTH_KEYS。少なくとも 4) までにし、超えた鍵 (後に書いたもの) の規則は使わずに警告する
+    if (nthKeys.length > 4) {
+      let entries = 1;
+      for (const r of pages) if ((!r.name || r.name === name || r.name === blankName) && !r.pseudos.some((p) => p.startsWith('nth('))) {
+        entries += Object.keys(r.decls).length;
+        for (const b of Object.values(r.boxes)) entries += 1 + Object.keys(b).length;
+      }
+      const max = Math.max(4, Math.min(PAGE_NTH_KEYS, Math.floor(PAGE_NTH_WORK / (blanks.length * firsts.length * sides.length * entries))));
+      if (nthKeys.length > max) {
+        this.report.diagnostics = [
+          ...(this.report.diagnostics ?? []),
+          diag('limit/page-nth', msg(`@page の :nth() の鍵 (${nthKeys.length} 個) が多すぎるので、先に書いた ${max} 個までを使い、残りの :nth() の規則を使いません`, `too many @page :nth() selectors (${nthKeys.length}); using the first ${max} and ignoring the rules with the rest`), { limit: max }),
+        ];
+        nthKeys = nthKeys.slice(0, max);
+      }
+    }
     const nthSets: string[][] = [];
     if (nthKeys.length <= 4) {
       for (let bits = (1 << nthKeys.length) - 1; bits > 0; bits--) nthSets.push(nthKeys.filter((_, k) => bits & (1 << k)));
@@ -11983,12 +12009,14 @@ class HtmlImporter {
     const alts: ConditionalPageMaster[] = [];
     /** マスターごとの、余白の箱の最初の counter(page) の書式 (無ければ null) */
     const formats: Array<[PageMaster, string | null]> = [];
+    // :nth() の鍵ごとのマスターは、鍵で規則を引く表で重ねる (鍵ごとに規則の全部を調べ直さない)
+    const resolve = nthKeys.length ? pageRuleResolver(pages, ...this.pageWm) : (sel: PageSelect) => resolvePageRules(pages, sel, ...this.pageWm);
     for (const nth of nthSets)
     for (const kind of blanks)
       for (const first of firsts)
         for (const side of sides) {
           const blank = kind !== 'none';
-          const r = resolvePageRules(pages, { name: (kind === 'trailing' ? blankName : name) || undefined, first, side, blank, firstSequence: index === 0, ...(nth.length ? { nth } : {}) }, ...this.pageWm);
+          const r = resolve({ name: (kind === 'trailing' ? blankName : name) || undefined, first, side, blank, firstSequence: index === 0, ...(nth.length ? { nth } : {}) });
           // @page に背景の指定が無ければ、根元の要素 (html・body) の背景をページの背景にする (CSS ではページ全体に広がる)
           const hasBg = Object.keys(r.decls).some((k) => /^background/.test(k));
           if (!hasBg && this.rootBackground) Object.assign(r.decls, this.rootBackground);

@@ -6,7 +6,12 @@
  * (3) 分けた辺ごとに、中点の左と右の少し離れた点の巻き数 (非ゼロの規則) を数え、片側だけが塗られる辺 (外形の辺) を残し、
  * 塗られる側が左になる向きにそろえる。(4) 残した辺を端点でつないで、閉じた輪郭にする。
  * 座標は y 上向き (字形の単位)。結果は、塗られる側が左 (反時計回りが外形)。TrueType の向き (外形は時計回り) には reverseContours で直す。
- * 求められない (辺がつながらない・交点が多すぎる) ときは undefined。形が変わっていないことの確かめ (画素で比べる) は fillDifference で呼ぶ側がする
+ * 求められない (辺がつながらない・交点が多すぎる・手間の予算を超えた) ときは undefined。形が変わっていないことの確かめ (画素で比べる) は fillDifference で呼ぶ側がする。
+ *
+ * 手間の予算: 交点を求める手間は、辺の組の数 (点の数の 2 乗) と、曲線の組ごとの二分の歩み (重なった曲線では上限まで回る) の積で伸びる。
+ * 字形 1 つの手間 (二分の歩み・辺の組・巻き数を数える折れ線の点) の合計に予算 (UnionBudget) を持たせ、超えたら取り除かずに元の字形のまま使う。
+ * 重なりのある輪郭は、元のままでも非ゼロの規則で正しく塗られる (TrueType の 'glyf' の OVERLAP_SIMPLE・PDF 32000-1 の 8.5.3.3.2) ので、
+ * 取り除くのは見た目 (重なった所の縁の描画) をよくするためで、取り除かなくても塗りは変わらない
  */
 
 export type Pt = [number, number];
@@ -20,6 +25,18 @@ const MAX_HITS = 4096;
 /** 曲線を二分して交点を詰める深さと、詰める大きさ (字形の単位) */
 const MAX_DEPTH = 40;
 const TOL = 1e-2;
+
+/**
+ * 重なりの除去にかける手間の予算 (残り。単位は曲線の組の二分の 1 歩ほど)。left が負になったら、そこで止めて、重なりを取り除かない。
+ * 複数の字形で 1 つを共にすれば、字形の合計の上限になる (pdfFont.ts の文書ごとの予算)
+ */
+export interface UnionBudget {
+  left: number;
+}
+/** 字形 1 つの手間の予算の既定 (約 80ms。ふつうのフォントの字形は、ほとんどが数千〜数万で、多くても 10 万ほど。超えるのは、重なった曲線の組の多い字形) */
+export const GLYPH_UNION_BUDGET = 200_000;
+/** 予算を使う。使い切ったら true */
+const spend = (b: UnionBudget, n: number): boolean => (b.left -= n) < 0;
 
 function pointAt(e: Edge, t: number): Pt {
   const u = 1 - t;
@@ -183,9 +200,11 @@ const MAX_PAIR_STEPS = 4000;
 
 /**
  * 2 つの辺の交点の媒介変数の組 (t, s)。線分どうし・線分と曲線は式で、曲線どうしは外接矩形の二分で求める。
- * 二分の手間が上限を超えた組 (2 つの曲線が重なっている) は、交点を数えない。交点の数が limit を超えたら false
+ * 二分の手間が上限を超えた組 (2 つの曲線が重なっている) は、交点を数えない。交点の数が limit を超えたら false。
+ * 手間は budget から引く (使い切ったら false。呼ぶ側は budget.left < 0 で見分ける)
  */
-function intersections(a: Edge, b: Edge, out: Array<[number, number]>, limit: number): boolean {
+function intersections(a: Edge, b: Edge, out: Array<[number, number]>, limit: number, budget: UnionBudget): boolean {
+  if (spend(budget, 1)) return false;
   if (a.length === 2 && b.length > 2) {
     lineCurve(a, b, out, true);
     return out.length <= limit;
@@ -209,6 +228,7 @@ function intersections(a: Edge, b: Edge, out: Array<[number, number]>, limit: nu
   // 区間の曲線 (ea・eb) は、二分のたびに半分に分けて渡す (元の曲線から区間を切り出し直さない)
   const rec = (ea: Edge, t0: number, t1: number, eb: Edge, s0: number, s1: number, depth: number): boolean => {
     if (++steps > MAX_PAIR_STEPS) return false;
+    if (spend(budget, 1)) return false;
     const ba = bbox(ea);
     const bb = bbox(eb);
     if (!meets(ba, bb, TOL)) return true;
@@ -217,7 +237,8 @@ function intersections(a: Edge, b: Edge, out: Array<[number, number]>, limit: nu
     if ((sa < TOL && sb < TOL) || depth >= MAX_DEPTH) {
       const t = (t0 + t1) / 2;
       const s = (s0 + s1) / 2;
-      // 同じ交点を、隣の区間から 2 度数えない
+      // 同じ交点を、隣の区間から 2 度数えない (見比べる交点の数も手間に数える)
+      if (spend(budget, (out.length - found) / 16)) return false;
       if (!out.some(([pt, ps]) => Math.abs(pt - t) < 1e-6 && Math.abs(ps - s) < 1e-6)) out.push([t, s]);
       return out.length <= limit;
     }
@@ -231,6 +252,7 @@ function intersections(a: Edge, b: Edge, out: Array<[number, number]>, limit: nu
     return rec(ea, t0, t1, l, s0, sm, depth + 1) && rec(ea, t0, t1, r, sm, s1, depth + 1);
   };
   if (rec(a, 0, 1, b, 0, 1, 0)) return true;
+  if (budget.left < 0) return false;
   // 手間の上限を超えた (2 つの曲線が重なる・接する所が長い): この組の交点は数えない。結果の塗りの確かめ (fillDifference) が、
   // 違う形になった字形を元に戻す
   out.length = found;
@@ -253,6 +275,11 @@ function polylines(contours: Contour[], tol = 0.02): Pt[][] {
     return pts;
   });
 }
+
+/** 巻き数を数える折れ線の点の、二分の 1 歩に当たる数 (手間の予算の単位に直す) */
+const WINDING_PER_STEP = 32;
+/** 折れ線の点の数 */
+const polyPoints = (polys: Pt[][]) => polys.reduce((n, p) => n + p.length, 0);
 
 /** 点 p の巻き数 (非ゼロの規則) */
 function winding(polys: Pt[][], p: Pt): number {
@@ -280,26 +307,45 @@ function signedArea(c: Contour): number {
 
 /**
  * 輪郭の重なりがあるか: 隣り合わない辺が交わる (輪郭どうし・1 つの輪郭の中)、または同じ向きの輪郭が、もう 1 つの中にある (非ゼロの規則で 2 重に塗る)。
- * 穴 (向きの逆の、中の輪郭) だけの字は、重なりが無い
+ * 穴 (向きの逆の、中の輪郭) だけの字は、重なりが無い。手間の予算 (既定は字形 1 つ分) を使い切ったら、確かめずに false (取り除かない)
  */
-export function mayOverlap(contours: Contour[]): boolean {
+export function mayOverlap(contours: Contour[], budget: UnionBudget = { left: GLYPH_UNION_BUDGET }): boolean {
+  return overlapScan(contours, budget) === true;
+}
+
+/** mayOverlap の中身。予算を使い切ったら undefined */
+function overlapScan(contours: Contour[], budget: UnionBudget): boolean | undefined {
   const boxes = contours.map((c) => bbox(c.flat()));
   const edgeBoxes = contours.map((c) => c.map(bbox));
   // 輪郭ごとの折れ線 (中にあるかを見るとき。1 度だけ作る)
   const polyOf: Array<Pt[][] | undefined> = [];
-  const cross = (a: Edge, b: Edge) => {
+  const polyFor = (i: number) => {
+    let p = polyOf[i];
+    if (!p) {
+      p = polyOf[i] = polylines([contours[i]]);
+      spend(budget, polyPoints(p) / WINDING_PER_STEP);
+    }
+    return p;
+  };
+  const cross = (a: Edge, b: Edge): boolean | undefined => {
     const hits: Array<[number, number]> = [];
-    intersections(a, b, hits, 4);
+    intersections(a, b, hits, 4, budget);
+    if (budget.left < 0) return undefined;
     return hits.some(([t, s]) => t > 1e-4 && t < 1 - 1e-4 && s > 1e-4 && s < 1 - 1e-4);
   };
   for (let i = 0; i < contours.length; i++)
     for (let j = i + 1; j < contours.length; j++) {
       if (!meets(boxes[i], boxes[j])) continue;
       for (let a = 0; a < contours[i].length; a++)
-        for (let b = 0; b < contours[j].length; b++) if (meets(edgeBoxes[i][a], edgeBoxes[j][b]) && cross(contours[i][a], contours[j][b])) return true;
+        for (let b = 0; b < contours[j].length; b++) {
+          if (!meets(edgeBoxes[i][a], edgeBoxes[j][b])) continue;
+          const x = cross(contours[i][a], contours[j][b]);
+          if (x !== false) return x;
+        }
       // 交わらない 2 つの輪郭: 片方がもう片方の中にあり、向きが同じなら、重なり
-      const polys = (polyOf[i] ??= polylines([contours[i]]));
-      const polysJ = (polyOf[j] ??= polylines([contours[j]]));
+      const polys = polyFor(i);
+      const polysJ = polyFor(j);
+      if (spend(budget, (polyPoints(polys) + polyPoints(polysJ)) / WINDING_PER_STEP)) return undefined;
       const inI = winding(polys, contours[j][0][0]) !== 0;
       const inJ = winding(polysJ, contours[i][0][0]) !== 0;
       if ((inI || inJ) && Math.sign(signedArea(contours[i])) === Math.sign(signedArea(contours[j]))) return true;
@@ -310,18 +356,21 @@ export function mayOverlap(contours: Contour[]): boolean {
     for (let i = 0; i < c.length; i++)
       for (let j = i + 2; j < c.length; j++) {
         if (i === 0 && j === c.length - 1) continue;
-        if (meets(eb[i], eb[j]) && cross(c[i], c[j])) return true;
+        if (!meets(eb[i], eb[j])) continue;
+        const x = cross(c[i], c[j]);
+        if (x !== false) return x;
       }
   }
   return false;
 }
 
 /**
- * 重なりを取り除いた輪郭 (塗られる側が左)。重なりの無い輪郭はそのまま返さず undefined (呼ぶ側が元のまま使う)。求められなければ undefined
+ * 重なりを取り除いた輪郭 (塗られる側が左)。重なりの無い輪郭はそのまま返さず undefined (呼ぶ側が元のまま使う)。求められなければ undefined。
+ * 手間の予算 (既定は字形 1 つ分。mayOverlap の確かめと共にする) を使い切ったら、そこで止めて undefined (元の輪郭のまま使う)
  */
-export function removeOverlaps(contours: Contour[]): Contour[] | undefined {
+export function removeOverlaps(contours: Contour[], budget: UnionBudget = { left: GLYPH_UNION_BUDGET }): Contour[] | undefined {
   const cs = contours.filter((c) => c.length > 0);
-  if (!cs.length || !mayOverlap(cs)) return undefined;
+  if (!cs.length || overlapScan(cs, budget) !== true) return undefined;
   const edges: Array<{ e: Edge; cuts: Array<{ t: number; p: Pt }>; c: number; k: number; n: number }> = [];
   cs.forEach((c, ci) => c.forEach((e, k) => edges.push({ e: [...e], cuts: [], c: ci, k, n: c.length })));
   const boxes = edges.map((x) => bbox(x.e));
@@ -352,7 +401,7 @@ export function removeOverlaps(contours: Contour[]): Contour[] | undefined {
       // 同じ輪郭の隣り合う辺 (端の点を共にする) は、交わらないとみる (曲線が自分の隣の辺と交わる輪は、ほとんど無い)
       if (edges[i].c === edges[j].c && (Math.abs(edges[i].k - edges[j].k) === 1 || Math.abs(edges[i].k - edges[j].k) === edges[i].n - 1)) continue;
       const hits: Array<[number, number]> = [];
-      if (!intersections(edges[i].e, edges[j].e, hits, MAX_HITS)) return undefined;
+      if (!intersections(edges[i].e, edges[j].e, hits, MAX_HITS, budget)) return undefined;
       for (const [t, s] of hits) {
         // 端の点どうしの接し (つながった辺の端) は、切らない。曲線の交点は二分で詰めた近似なので、端の点の近く (字形の単位で 0.01) も端とみる
         const pa = pointAt(edges[i].e, t);
@@ -387,8 +436,9 @@ export function removeOverlaps(contours: Contour[]): Contour[] | undefined {
       p0 = c.p;
     }
   }
-  // 外形の辺を選ぶ
+  // 外形の辺を選ぶ (辺ごとに 2 点の巻き数を数える手間を、先に予算から引く)
   const polys = polylines(cs);
+  if (spend(budget, ((2 * pieces.length + 1) * polyPoints(polys)) / WINDING_PER_STEP)) return undefined;
   const kept: Edge[] = [];
   for (const e of pieces) {
     const m = pointAt(e, 0.5);
