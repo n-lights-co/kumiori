@@ -2,7 +2,7 @@
  * doc-sources — 確かめの道具が組む文書の群 (リポジトリの文書と外の見本) の一覧。scripts/check-relayout.mjs・check-resume.mjs と scripts/check-pdfs.mjs で使う。
  *   conformance … 対応仕様説明書 (HTML と CSS 編・XSL-FO 編。日本語と英語。scripts/build-conformance.mjs と同じく、コードの表示を差し込み、見本の書体を渡す)
  *   examples    … examples の HTML と FO (examples/preview の画面のコードは除く)
- *   samples     … samples の FO (--compat spec と antenna)
+ *   samples     … samples の FO (--compat spec と antenna) と HTML (特色の値 spot-colors.json を置いたものは --style ah で、その値を渡す)
  *   generated   … scripts/gen-stress-docs.mjs の種を決めた乱数の文書
  *   ah          … アンテナハウスのサンプル FO 集 (<samples>/fo/samples。--compat antenna)
  *   css-print   … 『CSSページ組版入門』第 4 版 (<samples>/css-print/src。--style ah)
@@ -68,7 +68,12 @@ export function listDocs({ groups, filter, samples, weasyprint: weasyDir, fontDi
   if (groups.includes('samples'))
     for (const f of repoDocs('samples', /\.(fo|x?html?)$/i)) {
       if (f.endsWith('.fo')) for (const compat of ['spec', 'antenna']) add(fileDoc(`${path.relative(root, f)} (--compat ${compat})`, f, { compat }));
-      else add(fileDoc(path.relative(root, f), f, {}));
+      else {
+        // 特色の値 (spot-colors.json) を置いた HTML は、特色の rgb-icc() を読む --style ah で、その値を渡して組む
+        // (samples/check/pdfx/pdfx-check.html。コマンドの --style ah --spot-colors spot-colors.json と同じ)
+        const spot = path.join(path.dirname(f), 'spot-colors.json');
+        add(fileDoc(path.relative(root, f), f, fs.existsSync(spot) ? { style: 'ah', spotColors: JSON.parse(fs.readFileSync(spot, 'utf8')) } : {}));
+      }
     }
   if (groups.includes('generated')) {
     for (const shape of ['nest', 'table', 'rules', 'para', 'images', 'fonest', 'fotable'])

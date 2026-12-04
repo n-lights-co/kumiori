@@ -1020,7 +1020,6 @@ async function convert(input: string, output: string, args: Args, text: string) 
   const files = [...chosen.map((p) => lazy(p, path.relative(dir, p).split(path.sep).join('/'))), ...outside.map((p) => lazy(p, path.basename(p)))];
   // --fo・--xhtml は拡張子によらない (前は --xhtml を、.xml の入力では見ずに XSL-FO として読んでいた)。両方なら --fo
   const kind = args.fo ? 'fo' : args.xhtml ? 'xhtml' : stdin ? undefined : /\.(fo|xml)$/i.test(input) ? 'fo' : isXhtmlFile(input) ? 'xhtml' : 'html';
-  const pdfxWarnings: string[] = [];
   const docOptions: TypesetOptions = {
     ...(kind ? { kind } : {}),
     // 診断の場所 (source.file) に入れる、入力のファイルの名前
@@ -1051,7 +1050,7 @@ async function convert(input: string, output: string, args: Args, text: string) 
     ...(args.spotColors ? { spotColors: args.spotColors } : {}),
     // SVG・PNG の出力には構造の木を書かないので、作らない (作ると、タグ付き PDF の表の構造の上限などの、PDF にだけ関わる診断が出る)
     ...(args.tagged !== undefined ? { tagged: args.tagged } : args.format === 'svg' || args.format === 'png' ? { tagged: false } : {}),
-    ...(args.pdfua ? { pdfua: { warnings: pdfxWarnings } } : {}),
+    ...(args.pdfua ? { pdfua: true } : {}),
     ...(args.documentLang ? { documentLang: args.documentLang } : {}),
     ...(args.maxPages !== undefined ? { maxPages: args.maxPages } : {}),
     ...(args.explainBreaks ? { explainBreaks: true } : {}),
@@ -1083,11 +1082,10 @@ async function convert(input: string, output: string, args: Args, text: string) 
             version: args.pdfx,
             ...(args.outputProfile ? { profile: args.outputProfile } : {}),
             ...(args.outputCondition !== undefined ? { condition: args.outputCondition } : {}),
-            warnings: pdfxWarnings,
           },
         }
       : {}),
-    ...(args.pdfa ? { pdfa: { version: args.pdfa, warnings: pdfxWarnings } } : {}),
+    ...(args.pdfa ? { pdfa: { version: args.pdfa } } : {}),
     ...(args.encrypt ? { encrypt: args.encrypt } : {}),
     ...(args.viewer ? { viewer: args.viewer } : {}),
     // 書くページ (--pages)。終わりの無い範囲 (7-) は、組む前にはページの数が分からないので、上限 (PDF_PAGE_RANGE_MAX) までの番号にする
@@ -1142,7 +1140,7 @@ async function convert(input: string, output: string, args: Args, text: string) 
   // ファイルの名前の改行・制御文字も見える形にする (名前に改行と { があると、{ で始まる偽の行に見える)
   const target = output === '-' ? msg('(標準出力)', '(stdout)') : printable(path.basename(output));
   log(msg(`${target}: ${res.pageCount} ページ${truncatedNote(res.truncated, args)} (組版 ${res.layoutMs}ms)`, `${target}: ${res.pageCount} page${res.pageCount === 1 ? '' : 's'}${truncatedNote(res.truncated, args)} (layout ${res.layoutMs}ms)`));
-  // PDF/X・PDF/A・PDF/UA の知らせ (pdfxWarnings) も、診断 (res.diagnostics) に入っている
+  // PDF/X・PDF/A・PDF/UA の知らせも、診断 (res.diagnostics) の pdfx/*・pdfa/*・pdfua/* に入っている
   reportDiagnostics(input, res.diagnostics, args);
 }
 

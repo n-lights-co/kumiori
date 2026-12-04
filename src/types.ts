@@ -2657,7 +2657,17 @@ export interface LBlockContainer extends BaseNode, BoxStyle {
    * 列の幅はその列のいちばん広い子の幅、列の間は gap。reverse (wrap-reverse) なら列を右から並べる。stretch (align-content: normal・stretch) なら、
    * 余った幅を列に等しく分けて列を広げる (Flexbox 1 §9.4 の 15)
    */
-  flexWrapColumns?: { gap: number; reverse?: boolean; stretch?: boolean; justify?: 'start' | 'center' | 'end' | 'space-between' | 'space-around' | 'space-evenly' };
+  flexWrapColumns?: {
+    gap: number;
+    reverse?: boolean;
+    stretch?: boolean;
+    justify?: 'start' | 'center' | 'end' | 'space-between' | 'space-around' | 'space-evenly';
+    /**
+     * column-reverse (主軸の向きが逆): 子は逆の順に並んでいる (読み込みが入れ替えた)。列に分けるのは元の順 (最初の項目から) で、列の中は逆の順に
+     * 並べる (Flexbox 1 §9.3 の 5: 行に集めるのは order を当てた文書の順。§5.1: column-reverse は主軸の始めと終わりを入れ替える)
+     */
+    mainReverse?: boolean;
+  };
   /** 書字方向の裏返し (XSL-FO の bt-lr・lr-bt など。WritingFlip) */
   writingFlip?: WritingFlip;
   /**
@@ -2880,6 +2890,12 @@ export interface LTableColumn {
    * width の分 (LFlexItemColumn.prefOuter と同じ。行の表のセルからは主軸の大きさの指定を除くので、セルを測っても数えられない。Flexbox 1 §9.9.1)
    */
   flexWrapPref?: number;
+  /**
+   * 折り返す flex の行の、flex-basis で基準の大きさを決めた、縮められる (flex-shrink > 0) 伸びない項目の列。中身の幅を測る組版での寄与は、
+   * 列の幅 (基準の大きさ) と、測った中身の幅の小さい方 (Flexbox 1 §9.9.1: 縮められる項目の max-content の寄与は flex base size を超えない。
+   * 中身が狭ければ中身の幅)。値は、項目の中身による最小の大きさ (自動の最小の大きさ。寄与はこれを下回らない。§4.5)。HTML の読み込みが付ける
+   */
+  flexWrapBasis?: number;
   /**
    * flex の項目の列で、主軸の大きさ (flex-basis か width) がパーセント値のもの: 外側の幅 = f × 容器の内容の幅 + edge (pt。長さの部分と、余白・枠・内側の余白)。
    * width は読み込みのときの容器の幅の見積もりで解いた幅。組版エンジンは、組むときの表の内容の幅で解き直す。中身の幅を測る組版では、
@@ -3126,6 +3142,11 @@ export interface GridItemFloor {
 
 export interface LTable extends BaseNode, BoxStyle {
   /** HTML の flex の容器の 1 行の表 (htmlImport の flexNoRect)。中身の幅を測るとき、比例の列は足す固定の長さだけを数える (LNode.flexContentI) */
+  /**
+   * 折り返す flex の容器 (flex-wrap: wrap・wrap-reverse) の行の表 (flexLine と一緒に付く)。中身の幅を測る組版の min-content は、行の項目の寄与の和でなく、
+   * いちばん大きいもの (Flexbox 1 §9.9.1: 複数行の容器の min-content は、項目の min-content の寄与のいちばん大きいもの)
+   */
+  flexWrapLine?: boolean;
   flexLine?: boolean;
   /**
    * flex の 1 行の表 (flexLine) で、主軸の始めが行の向きの終わりの側 (横書きの row-reverse) で、項目を主軸の始めへ詰めるもの (justify-content が

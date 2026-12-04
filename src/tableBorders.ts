@@ -269,9 +269,14 @@ export function collapseTableBorders(table: LTable, wm: WritingMode): LTable {
   const isEdge = (p: Placed, side: Side) =>
     (side === S.bs && p.r === 0) || (side === S.be && p.r + p.rs >= nRows) || (side === S.is && p.c === 0) || (side === S.ie && p.c + p.cs >= nCols);
   const sameSide = (a: BorderSide | undefined, b: BorderSide | undefined) => a === b || (!!a && !!b && a.width === b.width && a.color === b.color && (a.style ?? 'solid') === (b.style ?? 'solid'));
+  // CSS の表 (XSL-FO の表でも、アンテナハウス互換でもないもの) も、外周の線分の罫線の太さがそろわなければ、端のセルが線分ごとに持つ。表の罫線は、
+  // 辺に沿ういちばん太い線の半分で、セルは自分の線の半分を持つ (CSS 2.1 §17.6.2・CSS Tables 3 §3.6.2。Chromium と同じ。前は、いちばん太い線を
+  // 表が辺の全体で持ち、細い線のセルの中身も、太い線の分だけ下がった)
+  const cssModel = !table.keepRowsSpec && !table.collapseToAfterCell;
   const uniform = (side: Side) => {
     const segs = edgeSegs[side] ?? [];
-    return !P || segs.every((w) => sameSide(w, segs[0]));
+    if (!P) return !cssModel || segs.every((w) => (w?.width ?? 0) === (segs[0]?.width ?? 0));
+    return segs.every((w) => sameSide(w, segs[0]));
   };
   const tableOwns = (side: Side) => !!tb[side] && tb[side]!.style !== 'hidden' && uniform(side);
   // 線ごとの、いちばん太い線の太さ。線の中心をそろえる (グリッド線に置く) ために、細い線を内へずらす量を決める。
@@ -319,6 +324,13 @@ export function collapseTableBorders(table: LTable, wm: WritingMode): LTable {
         continue;
       }
       if (open.get(p)?.has(side)) {
+        // CSS の表の行の境目 (上下) で、向こうの行に、この列のセルの無い辺: セルは線の半分の場所だけを取り、線はグリッド線を中心に全体の太さで
+        // 描く (CSS 2.1 §17.6.2: 罫線はグリッド線を中心に置き、両側のセルが半分ずつ持つ。セルの無い側の半分は、どの行の高さにも入らない。
+        // 中身の無い行との境目と同じ。Chromium と同じ。前は全体の太さをセルに入れ、表がその分だけ高くなった)
+        if (!table.keepRowsSpec && !table.collapseToAfterCell && (side === S.bs || side === S.be)) {
+          out[side] = { width: w.width / 2, color: w.color, ...(w.style ? { style: w.style } : {}), collapse: { paintWidth: w.width } };
+          continue;
+        }
         out[side] = { width: w.width, color: w.color, ...(w.style ? { style: w.style } : {}) };
         continue;
       }

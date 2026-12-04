@@ -2324,7 +2324,7 @@ class HtmlImporter {
       ...b,
       type: 'block-container',
       ...(align && !wrap ? { blockAlign: align } : {}),
-      ...(wrap ? { flexWrapColumns: { gap, ...(align ? { justify: align } : {}), ...(c('flex-wrap') === 'wrap-reverse' ? { reverse: true } : {}), ...(/^(normal|stretch)$/.test(alignKeyword(c('align-content'))) ? { stretch: true } : {}) } } : {}),
+      ...(wrap ? { flexWrapColumns: { gap, ...(align ? { justify: align } : {}), ...(c('flex-wrap') === 'wrap-reverse' ? { reverse: true } : {}), ...(c('flex-direction') === 'column-reverse' ? { mainReverse: true } : {}), ...(/^(normal|stretch)$/.test(alignKeyword(c('align-content'))) ? { stretch: true } : {}) } } : {}),
     } as unknown as LBlock;
   }
 
@@ -2396,7 +2396,11 @@ class HtmlImporter {
       // (幅を書いた項目は、その幅。仮の交差軸の大きさは、書いた大きさ: Flexbox 1 §9.4 の 7)。中身の最も狭い幅は、書いた幅で決まる下限
       // (fixedMinWidth) だけを数える: 字・表の min-content の見積もり (minContentWidth) は、overflow-wrap: anywhere・表の列の配り方を
       // 数えきれず広すぎることがあり、広すぎると、列が容器より大きく広がり、揃え (center) で項目がページの外へ出た
-      line = Math.max(line, this.fixedMinWidth(x.el) + m);
+      // (幅が auto の縦書きの項目 (直交する項目): 仮の交差軸の大きさは、中身のブロックの向きの大きさ (CSS Writing Modes 3 §7.3)。その見積もり
+      // (verticalBlockSize。字・grid の行も数える) も数える。前は書いた幅で決まる下限だけで、中身で容器より広くなる縦書きの項目のある列の、
+      // ほかの項目の揃えが容器の幅の中になった)
+      const ortho = !x.text && /^(vertical|sideways)/.test(kc('writing-mode')) && this.display(x.el) === 'block' && this.src.isAuto?.(x.el, 'width') !== false;
+      line = Math.max(line, (ortho ? Math.max(this.fixedMinWidth(x.el), this.verticalBlockSize(x.el, undefined)) : this.fixedMinWidth(x.el)) + m);
     }
     return line > W + 0.5 ? line : undefined;
   }
@@ -2412,13 +2416,44 @@ class HtmlImporter {
     if (this.src.isAuto?.(el, 'width') === false && cssLen(c('width')) !== undefined) return cssLen(c('width'))! + (c('box-sizing') === 'border-box' ? 0 : pad);
     // 縦書きの要素の中のブロックは、左右に並ぶ (幅の和)。横書きは、いちばん広いもの
     const vertical = /^(vertical|sideways|tb)/.test(c('writing-mode'));
+    const skip = (k: Element, d: string) => d === 'none' || /^(absolute|fixed)$/.test(this.cs(k)('position')) || (this.cs(k)('float') || 'none') !== 'none';
+    // (列を書いていない grid (暗黙の 1 列。CSS Grid 1 §7.5) も数える: 項目は、ブロックと同じに block の向きに積まれる)
+    const counted = (k: Element, d: string) => this.isBlock(d, k) && (!/^(table|flex|grid|inline-)/.test(d) || (d === 'grid' && /^(none|)$/.test(this.cs(k)('grid-template-columns') ?? '')));
     let widest = 0;
-    for (const k of Array.from(el.children)) {
-      const d = this.display(k);
-      if (d === 'none' || !this.isBlock(d, k) || /^(table|flex|grid|inline-)/.test(d) || /^(absolute|fixed)$/.test(this.cs(k)('position')) || (this.cs(k)('float') || 'none') !== 'none') continue;
-      const kc = this.cs(k);
-      const w = this.fixedMinWidth(k) + (cssLen(kc('margin-left')) ?? 0) + (cssLen(kc('margin-right')) ?? 0);
-      widest = vertical ? widest + w : Math.max(widest, w);
+    if (!vertical) {
+      for (const k of Array.from(el.children)) {
+        const d = this.display(k);
+        if (skip(k, d) || !counted(k, d)) continue;
+        const kc = this.cs(k);
+        widest = Math.max(widest, this.fixedMinWidth(k) + (cssLen(kc('margin-left')) ?? 0) + (cssLen(kc('margin-right')) ?? 0));
+      }
+      return widest + pad;
+    }
+    // 縦書き: ブロックと、ブロックの間の字の並び (無名のブロックの箱。CSS 2.1 §9.2.1.1。少なくとも 1 行の行の高さ。normal なら字の大きさの
+    // 1.2 倍とみる) を、block の向き (左右) に並べる。隣り合うブロックの block の向きの margin は畳む (大きい方。CSS 2.1 §8.3.1。字の並びを
+    // 挟めば畳まない)。前は字の行を数えず、margin を足し合わせ、折り返す縦並びの flex の列の幅を項目と違えて見積もった
+    const lr = /-lr$/.test(c('writing-mode'));
+    const fs = cssLen(c('font-size')) ?? 12;
+    const lineH = cssLen(c('line-height')) ?? fs * 1.2;
+    let pendEnd = 0;
+    let inRun = false;
+    for (const n of Array.from(el.childNodes)) {
+      if (n.nodeType === 1) {
+        const k = n as Element;
+        const d = this.display(k);
+        if (skip(k, d)) continue;
+        if (counted(k, d)) {
+          const kc = this.cs(k);
+          const ms = cssLen(kc(lr ? 'margin-left' : 'margin-right')) ?? 0;
+          const me = cssLen(kc(lr ? 'margin-right' : 'margin-left')) ?? 0;
+          widest += (inRun ? ms : Math.max(pendEnd, ms) - pendEnd) + this.fixedMinWidth(k) + me;
+          pendEnd = me;
+          inRun = false;
+          continue;
+        }
+        if (this.isBlock(d, k) && !/^inline-/.test(d)) continue;
+        if (!inRun) [widest, inRun, pendEnd] = [widest + lineH, true, 0];
+      } else if ((n.nodeType === 3 || n.nodeType === 4) && (n.textContent ?? '').trim() && !inRun) [widest, inRun, pendEnd] = [widest + lineH, true, 0];
     }
     return widest + pad;
   }
@@ -2560,7 +2595,9 @@ class HtmlImporter {
     // 高さが決まっていれば、justify-content を中身の上下の揃えにする
     if (!isGrid && /^column/.test(c('flex-direction'))) {
       // 項目の要素 (display: contents の子は、その子。CSS Display 3 §2.5)
-      for (const k of this.flexItemSources(el).filter((x) => !x.ps).map((x) => x.el)) {
+      // (無名の項目 (直下の文字の並び。text) は除く: その el は字の持ち主 (容器そのもの・display: contents の子) で、項目の要素ではない。
+      // 前は容器の揃えを、容器そのものの、外の縦並びの容器の項目としての揃えにしてしまい、容器が中身の幅に縮んで寄った)
+      for (const k of this.flexItemSources(el).filter((x) => !x.ps && x.text === undefined).map((x) => x.el)) {
         const kc0 = this.cs(k);
         const kc = (n: string) => kc0(L(n));
         const al = kc('align-self') && kc('align-self') !== 'auto' ? kc('align-self') : c('align-items');
@@ -2605,6 +2642,71 @@ class HtmlImporter {
       }
     };
     let W = vert ? this.verticalInlineSize(el) : (this.src.contentWidth?.(el) ?? 0) * PT_PER_PX;
+    // 横書きの中の縦書きの根 (直交する流れ) の中の、高さの決まらない縦書きの折り返す容器で、根からこの容器までの箱がこの容器だけを持つとき:
+    // 根の行の向きの大きさは fit-content (CSS Writing Modes 3 §7.3: 使える長さ (ページの高さ) と max-content の小さい方) で、max-content は
+    // この容器の max-content (項目の max-content の寄与の和。Flexbox 1 §9.9.1。flex-basis で基準を決めた縮められる項目の寄与は、基準の大きさと
+    // 中身の大きさの小さい方) なので、行に分ける長さをそれで抑える (前はページの高さで分け、折り返すべき項目が 1 行に並んだ)
+    /** 縦書きの根の fit-content (項目の寄与の和) で行の長さを抑えた容器 */
+    let rootFit = false;
+    if (vert && c0('flex-wrap') !== 'nowrap') {
+      let alone = true;
+      let sized = false;
+      for (let e: Element | null = el; e; e = e.parentElement) {
+        if (this.src.isAuto?.(e, 'height') === false) {
+          sized = true;
+          break;
+        }
+        const p = e.parentElement;
+        if (!p || !/^(vertical|sideways|tb)/.test(this.cs(p)('writing-mode'))) break;
+        const others = Array.from(p.childNodes).some((n) => n !== e && ((n.nodeType === 1 && this.display(n as Element) !== 'none') || ((n.nodeType === 3 || n.nodeType === 4) && (n.textContent ?? '').trim())));
+        if (others) {
+          alone = false;
+          break;
+        }
+      }
+      if (!sized && alone) {
+        let sum = 0;
+        const gap = cssLen(c('column-gap')) ?? 0;
+        let n = 0;
+        for (const it of Array.from(el.children)) {
+          if (this.display(it) === 'none' || /^(absolute|fixed)$/.test(this.cs(it)('position'))) continue;
+          const ic = this.cs(it);
+          const k = (nm: string) => ic(L(nm));
+          const pd = (cssLen(k('padding-left')) ?? 0) + (cssLen(k('padding-right')) ?? 0) + (cssLen(k('border-left-width')) ?? 0) + (cssLen(k('border-right-width')) ?? 0);
+          const mg = (cssLen(k('margin-left')) ?? 0) + (cssLen(k('margin-right')) ?? 0);
+          const content = measure(() => this.maxContentWidth(it));
+          const fb = ic('flex-basis');
+          const basis = fb && fb !== 'auto' && !/content$|%$/.test(fb) ? cssLen(fb) : undefined;
+          const shrink = parseFloat(ic('flex-shrink') || '1');
+          const main = this.src.isAuto?.(it, L('width') as 'width' | 'height') === false ? cssLen(k('width')) : undefined;
+          const bb = k('box-sizing') === 'border-box' ? 0 : pd;
+          // flex-basis で基準を決めた項目の寄与は、中身の max-content の寄与を、伸びない項目なら基準の大きさで上から、縮まない項目なら
+          // 基準の大きさで下から抑えたもの (Flexbox 1 §9.9.1。前は伸びる項目も基準の大きさで抑え、flex: 1 の項目を 0 と数えた)
+          const grow = parseFloat(ic('flex-grow') || '0');
+          const flexed = basis !== undefined ? Math.max(shrink > 0 ? 0 : basis + pd, grow > 0 ? content : Math.min(basis + pd, content)) : undefined;
+          let contrib = flexed !== undefined ? flexed : main !== undefined ? main + bb : content;
+          // 寄与は、主軸の max・min の大きさで挟む (Flexbox 1 §9.9.1。min が勝つ。前は min-height の項目を 0 と数え、1 行に入る項目を折り返した)
+          const mx = cssLen(k('max-width'));
+          const mn = cssLen(k('min-width'));
+          if (mx !== undefined) contrib = Math.min(contrib, mx + bb);
+          if (mn !== undefined) contrib = Math.max(contrib, mn + bb);
+          sum += contrib + mg;
+          n++;
+        }
+        // 文字の無名の項目 (容器の直下の文字の並び。Flexbox 1 §4) も、その max-content の幅を寄与として数える (前は要素の子だけを数え、
+        // 文字の項目のある容器の行の長さが短すぎた)
+        for (const t of Array.from(el.childNodes)) {
+          if ((t.nodeType !== 3 && t.nodeType !== 4) || !/\S/.test(t.textContent ?? '')) continue;
+          sum += measure(() => this.textWidth((t.textContent ?? '').replace(CSS_WS, ' ').trim(), el));
+          n++;
+        }
+        sum += gap * Math.max(n - 1, 0);
+        if (n > 0 && sum > 0 && sum <= W) {
+          W = sum;
+          rootFit = true;
+        }
+      }
+    }
     const isGrid = /grid$/.test(this.display(el));
     if (!W) return undefined;
     // 横に並べる 1 行の flex の容器の項目 (入れ子の flex): 幅が auto で min-width も auto の項目は、自動の最小の大きさ (中身の最も狭い幅。
@@ -2760,7 +2862,7 @@ class HtmlImporter {
        */
       /** collapse の項目の支柱のもと: 畳む前の組みで同じ行にあった項目と、その幅 (同じ行の支柱どうしで分け合う) */
       type StrutLine = Array<{ el: Item; w: number }>;
-      type Cell = { el?: Item; w: number; star?: number; strut?: StrutLine; flex?: LFlexItemColumn; late?: LFlexItemColumn; pct?: LTableColumn['percentWidth']; wrapPref?: number };
+      type Cell = { el?: Item; w: number; star?: number; strut?: StrutLine; flex?: LFlexItemColumn; late?: LFlexItemColumn; pct?: LTableColumn['percentWidth']; wrapPref?: number; wrapBasis?: number };
       const lines: Cell[][] = [];
       {
         /**
@@ -2811,12 +2913,15 @@ class HtmlImporter {
           // 横書きの容器の中の縦書きの項目 (直交する流れ): 中身の大きさの候補は、主軸 (横) の min-content の大きさ = 中身のブロックの向きの
           // 大きさ (書いた幅を除いて見積もる。verticalBlockSize)。自動の最小の大きさは、それと書いた幅の小さいほう (Flexbox 1 §4.5)。
           // 組版エンジンに測らせると、書いた幅のある縦書きの箱をそのまま測り、書いた幅より縮まなかった。
-          // 幅を書いていない項目と、段組み・grid・flex (中身の無いものは除く。中身の大きさは 0)・表の項目は、これまでどおり組版エンジンに測らせる
+          // 段組みのブロックも同じ (前は組版エンジンに測らせ、書いた幅より縮まなかった)。
+          // 幅を書いていない項目と、grid・flex (中身の無いものは除く。中身の大きさは 0)・表の項目は、これまでどおり組版エンジンに測らせる
           // (verticalBlockSize は、ふつうのブロックの中身の見積もりで、行の中の inline-block などを数えない)
           const kcs = this.cs(k.el);
-          const multicol = (kcs('column-count') || 'auto') !== 'auto' || (kcs('column-width') || 'auto') !== 'auto';
-          if (!vert && k.ortho && !k.anon && !k.ps && /^(vertical|sideways)/.test(kcs('writing-mode')) && fixedW && (/^(block|flow-root|list-item)$/.test(this.display(k.el)) || (/^(flex|grid)$/.test(this.display(k.el)) && !k.el.firstElementChild && !/\S/.test(k.el.textContent ?? ''))) && !multicol) {
-            const own = this.verticalBlockSize(k.el, undefined, true);
+          const empty = !k.el.firstElementChild && !/\S/.test(k.el.textContent ?? '');
+          if (!vert && k.ortho && !k.anon && !k.ps && /^(vertical|sideways)/.test(kcs('writing-mode')) && fixedW && (/^(block|flow-root|list-item)$/.test(this.display(k.el)) || (/^(flex|grid)$/.test(this.display(k.el)) && empty))) {
+            // 段の数を書いた段組みは、中身を段に釣り合わせて分けるので、中身の大きさを段の数で割った大きさを目安にする (Multicol 1 §7.1)
+            const count = parseInt(kcs('column-count'), 10);
+            const own = this.verticalBlockSize(k.el, undefined, true) / (count > 1 ? count : 1);
             const specified = fixedW ? len(kc('width'), W) : undefined;
             const cap = specified !== undefined ? specified + (kc('box-sizing') === 'border-box' ? 0 : outer(k) - margins) : Infinity;
             return { floor: Math.min(own, cap) + margins };
@@ -2831,7 +2936,7 @@ class HtmlImporter {
         };
         /** 項目の幅の基準 (w: flex-basis、無ければ width。分からなければ undefined)・伸び縮みの比と下限・上限。strut は collapse の項目の本来の幅 */
         /** hypo: 縮める前の幅 (仮の主軸の大きさ。外側の幅)・mins: 縮める下限の求め方 (組版エンジンに測らせるとき。LFlexItemColumn) */
-        type Info = { el: Item; /** 行に分けるときの幅 (仮の主軸の大きさ。w より広いときだけ) */ lineW?: number; fromBasis?: boolean; prefOuter?: number; w: number | undefined; hypo?: number; grow: number; shrink: number; base: number; floor: number; mins?: { minAuto?: boolean; minCap?: number; minCapIsWidth?: boolean; replacedMin?: LFlexItemColumn['replacedMin'] }; cap?: number; capPct?: LFlexItemColumn['capPct']; pct?: LTableColumn['percentWidth']; orig?: Info };
+        type Info = { el: Item; /** 行に分けるときの幅 (仮の主軸の大きさ。w より広いときだけ) */ lineW?: number; fromBasis?: boolean; prefOuter?: number; /** 基準の大きさを width で決めた項目 (flex-basis が auto) の、width の外側の幅 */ widthPref?: number; w: number | undefined; hypo?: number; grow: number; shrink: number; base: number; floor: number; mins?: { minAuto?: boolean; minCap?: number; minCapIsWidth?: boolean; replacedMin?: LFlexItemColumn['replacedMin'] }; cap?: number; capPct?: LFlexItemColumn['capPct']; pct?: LTableColumn['percentWidth']; orig?: Info };
         const info = items.map((k): Info => {
           const kc = ics(k);
           // flex-basis: auto は width を使う (Flexbox 1 §7.2.3)。width が内容による大きさの語 (CSS Sizing 3 §3.2) なら、その語を基準にする
@@ -2892,6 +2997,8 @@ class HtmlImporter {
             floor: mins.floor,
             mins,
             // 基準の大きさを flex-basis の長さで決めた項目 (width でない)。中身の幅を測るときの寄与は、縮められれば中身の幅 (LFlexItemColumn.fromBasis)
+            // 基準の大きさを width で決めた項目 (flex-basis が auto): 中身の幅を測る組版での寄与は、書いた幅を下回らない (Flexbox 1 §9.9.3。折り返す行の列の flexWrapPref)
+            ...((!b || b === 'auto') && fixedW && inner !== undefined && !/%/.test(kc('width')) && !(!k.anon && !k.ps && this.src.isPercent?.(k.el, 'width')) ? { widthPref: inner + outer(k) } : {}),
             ...(b && b !== 'auto' && !/content$/.test(b) && inner !== undefined ? (fixedW && len(kc('width'), W) !== undefined ? { prefOuter: len(kc('width'), W)! + (kc('box-sizing') === 'border-box' ? (cssLen(kc('margin-left')) ?? 0) + (cssLen(kc('margin-right')) ?? 0) : outer(k)) } : { fromBasis: true }) : {}),
             // 伸ばす上限 (外側の幅。max-width が無ければ無し)
             cap: max !== undefined ? max + outer(k) : undefined,
@@ -2971,6 +3078,10 @@ class HtmlImporter {
          * 当たるかどうかは、読み込みのときの容器の幅 W で判定する
          */
         const resolveLine = (g: Info[], hidden: (it: Info) => boolean): number => {
+          // 伸びない項目 (flex-grow 0) の、最小の主軸の大きさ (自動の最小の大きさ・min-width。Info.floor) より狭い基準の大きさは、下限まで広げる
+          // (Flexbox 1 §9.7 の 2: 伸ばさない項目は、仮の主軸の大きさ = 基準の大きさを最小・最大の主軸の大きさで抑えたもので固定する)。Chromium と同じ。
+          // 前は基準の大きさ (flex: 0 1 40px の 40px) のままで、中身の長い語がはみ出した (1 行の容器は、組版エンジンが同じに抑える)
+          if (c('flex-wrap') !== 'nowrap') for (const it of g) if (it.grow <= 0 && it.w !== undefined && !it.mins?.replacedMin && it.floor > it.w + 0.01) it.w = it.floor;
           // 間の空き (column-gap) は、collapse でない項目の間にだけ置く
           const gaps = colGap * Math.max(g.filter((it) => !hidden(it)).length - 1, 0);
           let over = g.reduce((a, it) => a + (it.w ?? 0), 0) + gaps - W;
@@ -3093,9 +3204,11 @@ class HtmlImporter {
             const w = engineShrinks && it.hypo !== undefined ? Math.max(it.w ?? 0, it.hypo) : (it.w ?? 0);
             // 組むときの容器の幅で縮め直す (late) のは、1 行の容器 (nowrap) だけ。折り返す容器は、行に分けたのが見積もりの幅 W なので、
             // 狭い所で縮めて 1 行に詰めると、折り返すべき項目が詰まる (Flexbox 1 §9.3)。折り返しは W のまま (組むときの幅で分け直さない)
-            const late = !this.src.rect && c('flex-wrap') === 'nowrap';
-            const pref = !engineShrinks && !late ? flexOf(it).prefOuter : undefined;
-            line.push({ el: it.el, w, ...(stars[k] ? { star: stars[k] } : {}), ...(engineShrinks ? { flex: flexOf(it) } : late ? { late: flexOf(it) } : {}), ...(it.pct && !stars[k] && (engineShrinks || late) ? { pct: it.pct } : {}), ...(pref !== undefined ? { wrapPref: pref } : {}) });
+            // (項目が 1 つだけの行は、折り返しを詰める心配が無いので、折り返す容器でも組むときの幅で縮める: 行より大きい項目は、その行の中で
+            // flex-shrink で縮む。Flexbox 1 §9.3・§9.7。前は縮めず、縦書きの容器の中の flex-basis の大きい項目が、容器の大きさを超えた)
+            const late = !this.src.rect && (c('flex-wrap') === 'nowrap' || g.filter((x) => !x.el.collapse).length === 1);
+            const pref = !engineShrinks && !late ? (flexOf(it).prefOuter ?? (it.grow <= 0 ? it.widthPref : undefined)) : undefined;
+            line.push({ el: it.el, w, ...(stars[k] ? { star: stars[k] } : {}), ...(engineShrinks ? { flex: flexOf(it) } : late ? { late: flexOf(it) } : {}), ...(it.pct && !stars[k] && (engineShrinks || late) ? { pct: it.pct } : {}), ...(pref !== undefined ? { wrapPref: pref } : {}), ...(!engineShrinks && !late && pref === undefined && it.fromBasis && it.shrink > 0 && it.grow <= 0 ? { wrapBasis: it.floor } : {}) });
             if (autoSpacers && autoM[k].r) line.push({ w: 0, star: 1 });
           });
           if (trail) line.push({ w: 0, star: trail });
@@ -3107,7 +3220,13 @@ class HtmlImporter {
       // 高さの決まった容器の行が 1 つなら、行の高さは容器の内側の高さ (1 行の容器 (nowrap) と、align-content: normal・stretch で
       // 伸ばした行。Flexbox 1 §9.4 の 15・§9.6 の 9)。項目の揃え・stretch・上下の margin: auto は、容器の高さの中で効く
       const pb = (n: string) => cssLen(c(n)) ?? 0;
-      const innerH = fixed && cssLen(c('height')) !== undefined ? cssLen(c('height'))! - (c('box-sizing') === 'border-box' ? pb('padding-top') + pb('padding-bottom') + pb('border-top-width') + pb('border-bottom-width') : 0) : undefined;
+      // 横に並べる (横書きの row の) flex の中の、伸びる縦書きの容器: 交差軸の大きさ (書いた幅) は、外の flex が伸ばした主軸の大きさに
+      // 置き換わる (Flexbox 1 §9.7・§9.8) ので、行の高さを書いた幅に決めない (組版エンジンが、伸ばした大きさまで行を伸ばす。前は書いた幅のまま、
+      // 伸ばす項目が容器の幅いっぱいにならなかった)
+      const pe = el.parentElement;
+      const flexedCross =
+        vert && !!pe && /flex$/.test(this.display(pe)) && !/^(vertical|sideways)/.test(this.cs(pe)('writing-mode')) && /^row/.test(this.cs(pe)('flex-direction') || 'row') && parseFloat(c0('flex-grow') || '0') > 0;
+      const innerH = fixed && !flexedCross && cssLen(c('height')) !== undefined ? cssLen(c('height'))! - (c('box-sizing') === 'border-box' ? pb('padding-top') + pb('padding-bottom') + pb('border-top-width') + pb('border-bottom-width') : 0) : undefined;
       const ac0 = alignKeyword(c('align-content'));
       // WeasyPrint の組み方 (flexSingleLineFullWp): 折り返しの容器の 1 つだけの行も、align-content に関わらず容器の高さにする
       const fullLine = lines.length === 1 && innerH !== undefined && innerH > 0 && (c('flex-wrap') === 'nowrap' || ac0 === 'normal' || ac0 === 'stretch' || !!this.opts.flexSingleLineFullWp);
@@ -3186,6 +3305,7 @@ class HtmlImporter {
           ...(cell.late ? { flexLate: cell.late } : {}),
           ...(cell.pct ? { percentWidth: cell.pct } : {}),
           ...(cell.wrapPref !== undefined ? { flexWrapPref: cell.wrapPref } : {}),
+          ...(cell.wrapBasis !== undefined ? { flexWrapBasis: cell.wrapBasis } : {}),
         }));
         const cells: LTableCell[] = line.map((cell) => {
           if (!cell.el) return { type: 'table-cell', children: [] };
@@ -3206,7 +3326,7 @@ class HtmlImporter {
         const jcv = c('justify-content');
         const mainStartRight = rowReverse !== rtl;
         const overflowLeft = (mainStartRight && /^(normal|flex-start|space-between|stretch)$/.test(jcv)) || (!mainStartRight && jcv === 'flex-end') || (jcv === 'end' && !rtl) || (jcv === 'start' && rtl);
-        const lineTable = { type: 'table', columns, flexLine: true, ...(!vert && overflowLeft ? { flexOverflowStart: true } : {}), ...(!vert && c('justify-content') === 'center' ? { flexOverflowCenter: true } : {}), ...(stretchLines ? { flexGrow: 1 } : {}), ...(k > 0 && rowGap > 0 ? { margin: { top: rowGap } } : {}), body: { type: 'table-body', rows: [{ type: 'table-row', ...(fullLine ? { minHeight: innerH, ...(c('flex-wrap') === 'nowrap' && !this.src.rect ? { maxHeight: innerH } : {}) } : {}), cells }] } } as LTable;
+        const lineTable = { type: 'table', columns, flexLine: true, ...(c('flex-wrap') !== 'nowrap' ? { flexWrapLine: true } : {}), ...(!vert && overflowLeft ? { flexOverflowStart: true } : {}), ...(!vert && c('justify-content') === 'center' ? { flexOverflowCenter: true } : {}), ...(stretchLines ? { flexGrow: 1 } : {}), ...(k > 0 && rowGap > 0 ? { margin: { top: rowGap } } : {}), body: { type: 'table-body', rows: [{ type: 'table-row', ...(fullLine ? { minHeight: innerH, ...(c('flex-wrap') === 'nowrap' && !this.src.rect ? { maxHeight: innerH } : {}) } : {}), cells }] } } as LTable;
         this.flexLineBreaks(lineTable, cells.filter((_, j) => !!line[j].el && !line[j].strut));
         children.push(lineTable);
       });
@@ -3232,6 +3352,17 @@ class HtmlImporter {
       // flex・grid の容器は、新しい整形文脈を作る (Flexbox 1 §3・CSS Grid 1 §5.1・CSS Display 3 §2.6 の independent formatting context):
       // 外の float に重ならず、その横の幅に縮む (CSS 2.1 §9.5。前は float の下に重ねて組んでいた)
       if (!fixed) out.bfc = true;
+      // 縦に並べる flex の容器の、伸ばさない項目の、幅が auto の折り返す容器: 幅は fit-content = min(max-content, max(min-content, 使える幅))
+      // (CSS Sizing 3 §5.1・Flexbox 1 §9.4 の 11)。折り返す容器の max-content は、項目の寄与の和 (Flexbox 1 §9.9.1) なので、行に折り返したなら
+      // (和が使える幅 W を超えた)、幅は使える幅。読み込みが分けた行の、いちばん長い行の幅に縮めない (Chromium と同じ。前は縮めて、行の中の
+      // 項目の位置がずれた)
+      if (!vert && colFit && c('flex-wrap') !== 'nowrap' && lines.length > 1 && autoOf(el, 'width') !== false && (out as { width?: unknown }).width === undefined) {
+        // (縦に並べる容器は、伸ばさない項目の幅の指定を外して fit-content で組むので、幅でなく最小の幅にする: fit-content は、それを下回らない)
+        (out as { minInlineSize?: number }).minInlineSize = W;
+      }
+      // 縦書きの根の fit-content で行の長さを抑えた容器も同じ: 容器の行の向きの大きさは、項目の寄与の和 (根の fit-content)。
+      // 行のいちばん長い行 (1 行でも、縮めた項目の行) に縮めない (Flexbox 1 §9.9.1。前は縮め、根の大きさが Chromium より小さかった)
+      if (rootFit) (out as { minInlineSize?: number }).minInlineSize = W;
       this.flexContainerBreaks(out, children);
       return out;
     };
@@ -3879,10 +4010,20 @@ class HtmlImporter {
     const lh = cssLen(c('line-height')) ?? fs * 1.2;
     let sum = 0;
     let run = '';
+    let items = 0;
+    // 隣り合うブロックの block の向きの margin は畳む (CSS 2.1 §8.3.1。flex・grid の項目は畳まない)。前のブロックの終わりの側の margin
+    // (縦書きの block の向きは横: vertical-rl は左、ほかは右が終わり)
+    const collapse = !/^(inline-)?(flex|grid)$/.test(this.display(el));
+    const rl = c('writing-mode') === 'vertical-rl';
+    let prevEnd: number | undefined;
+    /** 子のブロックの大きさ (grid の行に並べ直すとき) */
+    const blocks: number[] = [];
     const flush = () => {
       const t = run.replace(CSS_WS, ' ').trim();
       run = '';
       if (!t) return;
+      prevEnd = undefined;
+      items++;
       if (inline === undefined || inline <= 0) {
         sum += lh;
         return;
@@ -3916,12 +4057,42 @@ class HtmlImporter {
         if (d === 'none' || /^(absolute|fixed)$/.test(this.cs(e)('position'))) continue;
         if (this.isBlock(d, e)) {
           flush();
+          items++;
           const ec = this.cs(e);
-          sum += this.verticalBlockSize(e, inline) + (cssLen(ec('margin-left')) ?? 0) + (cssLen(ec('margin-right')) ?? 0);
+          const ms = cssLen(ec(rl ? 'margin-right' : 'margin-left')) ?? 0;
+          const me = cssLen(ec(rl ? 'margin-left' : 'margin-right')) ?? 0;
+          const shared = collapse && prevEnd !== undefined && prevEnd > 0 && ms > 0 ? Math.min(prevEnd, ms) : 0;
+          const size = this.verticalBlockSize(e, inline) + ms + me - shared;
+          sum += size;
+          blocks.push(size);
+          prevEnd = me;
         } else run += e.textContent ?? '';
       }
     }
     flush();
+    // 1 列の grid の容器 (grid-template-columns が none): 縦書きでは、項目の行が block の向き (横) に並ぶので、行の間の間隔 (row-gap) を足す
+    // (CSS Grid 1 §10.1。前は足さず、縦書きの grid の項目の幅の見積もりが狭く、折り返す flex の行の分け方が Chromium と違った)
+    if (/^(inline-)?grid$/.test(this.display(el)) && (c('grid-template-columns') || 'none').trim() === 'none' && items > 1) {
+      const rg = c('row-gap');
+      sum += (!rg || rg === 'normal' ? 0 : (cssLen(rg) ?? 0)) * (items - 1);
+    }
+    // 列を書いた grid の容器 (repeat を使わない、長さ・fr の並び): 縦書きでは、列は行の向き (縦) に並ぶので、項目は列の数ずつ同じ行に入り、
+    // block の向きの大きさは、行ごとのいちばん大きい項目の和 (と row-gap) (CSS Grid 1 §7.2・§11。前は項目をすべて足し、縦書きの grid の
+    // 幅の見積もりが広すぎて、折り返す flex の行の分け方が Chromium と違った)
+    else if (/^(inline-)?grid$/.test(this.display(el)) && blocks.length === items && items > 1) {
+      const cols = (c('grid-template-columns') || 'none').trim();
+      const n = /^[^()]+$/.test(cols) && cols !== 'none' ? cols.split(/\s+/).length : 0;
+      if (n > 1) {
+        let rows = 0;
+        let nr = 0;
+        for (let k = 0; k < blocks.length; k += n) {
+          rows += Math.max(...blocks.slice(k, k + n));
+          nr++;
+        }
+        const rg = c('row-gap');
+        sum = rows + (!rg || rg === 'normal' ? 0 : (cssLen(rg) ?? 0)) * (nr - 1);
+      }
+    }
     return sum + pad;
   }
 
@@ -3967,7 +4138,16 @@ class HtmlImporter {
     const p = (n: string) => cssLen(c(n)) ?? 0;
     const pad = p('padding-left') + p('padding-right') + p('border-left-width') + p('border-right-width');
     if (ownWidth && this.isAutoA(el, 'width') === false && cssLen(c('width')) !== undefined) return cssLen(c('width'))! + (c('box-sizing') === 'border-box' ? 0 : pad);
-    if (el.localName === 'img' || /^(inline-)?table$/.test(this.display(el))) return ownWidth ? this.maxContentWidth(el) : pad;
+    if (el.localName === 'img') return ownWidth ? this.maxContentWidth(el) : pad;
+    // 表: 列ごとにセルの min-content のいちばん広いものを足した幅 (CSS 2.1 §17.5.2.2。表の枠と間隔を含む)。自分の幅の指定を見るとき (ownWidth) は、
+    // これまでどおり max-content と同じに数える (近似)。前は中身を数えず 0 で、flex の項目の表の自動の最小の大きさ (Flexbox 1 §4.5) が 0 になり、
+    // 折り返す行の分け方 (§9.3) が Chromium と違った
+    if (/^(inline-)?table$/.test(this.display(el))) return ownWidth ? this.maxContentWidth(el) : this.tableMaxContentWidth(el, true);
+    // grid の容器: 列の大きさの決め方 (CSS Grid 1 §11) を、min-content の制約で解いた列の幅の和 (§12.1)
+    if (/^(inline-)?grid$/.test(this.display(el))) {
+      const g = this.gridMaxContentWidth(el, 'min');
+      if (g !== undefined) return g + pad;
+    }
     // 横に並べる 1 行の flex の容器 (nowrap): 項目の min-content の寄与 (外側の余白を含む) と間隔の和 (CSS Flexbox 1 §9.9.1)。
     // 折り返す容器は、いちばん大きい寄与 (ブロックと同じ)
     if (/^(inline-)?flex$/.test(this.display(el)) && !/^column/.test(c('flex-direction')) && c('flex-wrap') === 'nowrap' && !/^(vertical|sideways|tb)/.test(c('writing-mode'))) {
@@ -4162,29 +4342,56 @@ class HtmlImporter {
    * (行の向きに順に埋める: 項目 k は k mod 列の数の列。CSS Grid 1 §8.5) だけ数える。ほかの配置・縦の向きの埋め方・列の指定が無い grid は
    * undefined (呼び手は、ブロックと同じに、いちばん広い項目の幅にする)
    */
-  private gridMaxContentWidth(el: Element): number | undefined {
+  private gridMaxContentWidth(el: Element, mode: 'min' | 'max' = 'max'): number | undefined {
     const c = this.csA(el);
-    const cols = (c('grid-template-columns') || 'none').trim();
-    if (cols === 'none' || /subgrid|masonry/.test(cols) || /column/.test(c('grid-auto-flow') || 'row')) return undefined;
+    const cols0 = (c('grid-template-columns') || 'none').trim();
+    if (/subgrid|masonry/.test(cols0) || /column|dense/.test(c('grid-auto-flow') || 'row')) return undefined;
     const gapV = c('column-gap');
     const gap = !gapV || gapV === 'normal' ? 0 : (cssLen(gapV) ?? 0);
-    const plan = gridTrackPlan(cols, 0, gap, undefined, undefined, { indefinite: 'max' });
-    if (!plan || !plan.fns.length) return undefined;
-    const n = plan.fns.length;
-    const items: Array<{ a: number; b: number; minimum: number; minc: number; maxc: number }> = [];
-    let k = 0;
-    for (const e of Array.from(el.children)) {
+    // 項目 (続く文字の無名の項目も。CSS Grid 1 §6.1) と、列をまたぐ数 (grid-column の span N だけ。ほかの線の指定は見積もらない)
+    const srcs: Array<{ maxc: number; minc: number; span: number }> = [];
+    for (const x of this.flexItemSources(el)) {
+      if (x.ps) return undefined;
+      if (x.text !== undefined) {
+        const t = x.text.replace(CSS_WS, ' ').trim();
+        if (!t) continue;
+        srcs.push({ maxc: this.textWidth(t, x.el), minc: this.minTextWidth(t, x.el), span: 1 });
+        continue;
+      }
+      const e = x.el;
       const ec = this.csA(e);
-      if (this.display(e) === 'none' || /^(absolute|fixed)$/.test(ec('position'))) continue;
-      // (span 1 は、自動の配置で 1 列を占めるのと同じ)
-      if (['grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end'].some((p) => !/^(auto|span 1)$/.test((ec(p) || 'auto').trim()))) return undefined;
+      if (/^(absolute|fixed)$/.test(ec('position'))) continue;
+      const gs = (ec('grid-column-start') || 'auto').trim();
+      const ge = (ec('grid-column-end') || 'auto').trim();
+      if (['grid-row-start', 'grid-row-end'].some((p) => !/^(auto|span 1)$/.test((ec(p) || 'auto').trim()))) return undefined;
+      const sp = /^span (\d+)$/.exec(gs) ?? /^span (\d+)$/.exec(ge);
+      if (!(sp || gs === 'auto') || !(sp || ge === 'auto') || (/^span/.test(gs) && /^span/.test(ge))) return undefined;
+      const span = sp ? Math.max(1, Math.min(parseInt(sp[1], 10), 1000)) : 1;
       const m = (cssLen(ec('margin-left')) ?? 0) + (cssLen(ec('margin-right')) ?? 0);
       const maxc = this.maxContentWidth(e) + m;
-      const minc = Math.min(this.minContentWidth(e, false) + m, maxc);
-      const col = k++ % n;
-      items.push({ a: col, b: col + 1, minimum: minc, minc, maxc });
+      // (min-content の寄与は、書いた幅も見る: 幅を書いた項目は、その幅。CSS Sizing 3 §5.1・CSS Grid 1 §11.5)
+      srcs.push({ maxc, minc: Math.min(this.minContentWidth(e) + m, maxc), span });
     }
-    const tracks = gridTracks(cols, 0, gap, undefined, undefined, { indefinite: 'max', items });
+    // 列の並び: grid-template-columns が none なら、暗黙の列 (grid-auto-columns。§7.6) を、いちばん広い span の数だけ (§8.5 の自動の配置で、
+    // 列をまたぐ項目の分だけ暗黙の列ができる)
+    const maxSpan = srcs.reduce((a, it) => Math.max(a, it.span), 1);
+    const auto = (c('grid-auto-columns') || 'auto').trim();
+    const cols = cols0 === 'none' ? Array.from({ length: maxSpan }, () => auto).join(' ') : cols0;
+    const plan = gridTrackPlan(cols, 0, gap, undefined, undefined, { indefinite: mode });
+    if (!plan || !plan.fns.length) return undefined;
+    const n = plan.fns.length;
+    if (maxSpan > n) return undefined;
+    // 自動の配置 (§8.5 の sparse・行の向き): 入らなければ次の行の頭から
+    const items: Array<{ a: number; b: number; minimum: number; minc: number; maxc: number }> = [];
+    let col = 0;
+    for (const it of srcs) {
+      if (col + it.span > n) col = 0;
+      items.push({ a: col, b: col + it.span, minimum: it.minc, minc: it.minc, maxc: it.maxc });
+      col += it.span;
+      if (col >= n) col = 0;
+    }
+    // (mode が min なら、min-content の大きさ: 容器を min-content の制約で組んだ列の和。§12.1)
+    const tracks = gridTracks(cols, 0, gap, undefined, undefined, { indefinite: mode, items });
     return tracks.reduce((t, v) => t + v, 0) + gap * Math.max(tracks.length - 1, 0);
   }
 
@@ -4194,7 +4401,7 @@ class HtmlImporter {
    * border-collapse: collapse では、セルの左右の枠は隣と分け合うので半分ずつ数え、表の枠と内側の余白は数えない。
    * 見出し (caption) は、それより広ければその幅
    */
-  private tableMaxContentWidth(el: Element): number {
+  private tableMaxContentWidth(el: Element, min = false): number {
     const c = this.csA(el);
     const p = (n: string) => cssLen(c(n)) ?? 0;
     const collapse = c('border-collapse') === 'collapse';
@@ -4217,7 +4424,8 @@ class HtmlImporter {
         if (this.display(cell) !== 'table-cell') continue;
         while ((taken[col] ?? 0) > 0) col++;
         const kc = this.csA(cell);
-        let w = this.maxContentWidth(cell);
+        // (min なら、セルの min-content。表の min-content は、列ごとのいちばん広いものの和: CSS 2.1 §17.5.2.2・CSS Tables 3 §3.9.2)
+        let w = min ? this.minContentWidth(cell) : this.maxContentWidth(cell);
         if (collapse) w -= ((cssLen(kc('border-left-width')) ?? 0) + (cssLen(kc('border-right-width')) ?? 0)) / 2;
         const span = capSpan(Math.max(1, parseInt(cell.getAttribute('colspan') ?? '1', 10) || 1));
         const rs = Math.min(MAX_ROW_SPAN, Math.max(1, parseInt(cell.getAttribute('rowspan') ?? '1', 10) || 1));
@@ -4759,7 +4967,9 @@ class HtmlImporter {
     if (!p || p === this.bodyEl) return undefined;
     if (this.plainInline(p)) return /^(relative|sticky)$/.test(this.cs(p)('position')) ? p : undefined;
     for (; p && p !== this.bodyEl && p.localName !== 'html'; p = p.parentElement) {
-      if (this.display(p) === 'inline-block') return this.makesCb(p) && !/vertical|sideways/.test(this.cs(p)('writing-mode')) && (this.cs(p)('float') || 'none') === 'none' ? p : undefined;
+      // (縦書きの inline-block も基準にする (行を置く箱と直交するものも)。組版の placeInlineAbs が、縦書きの行の箱と、行の中の箱の物理の矩形を扱う。
+      // 前は除き、縦書きの位置を指定した inline-block の中の箱が、本文の領域を基準にして、中身の流れの捨てる置き場に置かれて無くなった)
+      if (this.display(p) === 'inline-block') return this.makesCb(p) && (this.cs(p)('float') || 'none') === 'none' ? p : undefined;
       if (this.positionedBox(p) || this.paintEffectOf(p)?.transform || this.paintEffectOf(p)?.perspectiveRoot || !this.plainBlock(p)) return undefined;
     }
     return undefined;
@@ -5005,6 +5215,9 @@ class HtmlImporter {
       if (left !== undefined) cont.left = lenOf('left', left)! - pad('left');
       else if (staticI) cont.left = staticI;
       if (right !== undefined && (left === undefined || cont.width === undefined || cont.autoMargins)) cont.right = lenOf('right', right)! - pad('right');
+      // 左右とも auto で、基準の箱が vertical-rl: block の向きの始めは右なので、静的な位置は基準の箱の右の端 (CSS 2.1 §10.3.7・CSS Writing Modes 3 §7。
+      // 前は左の端に置いた)
+      else if (left === undefined && right === undefined && !staticI && ic('writing-mode') === 'vertical-rl') cont.right = 0;
       if (top !== undefined) cont.top = top - pad('top');
       if (bottom !== undefined && (top === undefined || cont.height === undefined)) cont.bottom = bottom - pad('bottom');
       this.setCbPercent(cont, pctLR, pad('top') + pad('bottom'), pad('left') + pad('right'));
@@ -7078,7 +7291,12 @@ class HtmlImporter {
     const orthoItem = (b.type === 'block' || b.type === 'block-container') && /^(vertical|sideways)/.test(itemWm) !== vert;
     if (al && orthoItem && autoOf(e, 'width') !== false && ec('margin-left') !== 'auto' && ec('margin-right') !== 'auto') {
       extra.autoMargins = crossMargins(al);
-      extra.alignUnsafe = true;
+      // 高さの決まらない折り返す容器 (wrap-reverse を除く) で、align-content が normal・stretch・start のとき: 項目は列 (行) の中にあり、列の幅は
+      // 項目の幅まで広がって容器の交差軸の始めから並ぶ (Flexbox 1 §9.4 の 8・§8.4) ので、容器より広い項目は始めの端に置く (寄せてはみ出さない。
+      // Chromium と同じ。前は容器の中で寄せ、始めの側へもはみ出した)
+      const ac = c('align-content');
+      const inLine = H === undefined && c('flex-wrap') === 'wrap' && /^(normal|stretch|start|flex-start)$/.test(ac || 'normal');
+      if (!inLine) extra.alignUnsafe = true;
     } else if (al && (b.type === 'block' || (b.type === 'block-container' && !this.src.rect)) && autoOf(e, 'width') !== false) {
       // (高さを書いた flex・grid の項目 (block-container) も同じ: 交差軸の大きさは fit-content。Flexbox 1 §9.4 の 11。前は容器の幅いっぱいにした)
       if (this.src.rect) {
@@ -7111,6 +7329,13 @@ class HtmlImporter {
         if (this.display(k) === 'none' || /^(absolute|fixed)$/.test(this.cs(k)('position'))) continue;
         const kc = this.cs(k);
         const w = autoOf(k, 'width') === false && !/%/.test(kc('width')) ? cssLen(kc('width')) : undefined;
+        // 幅が auto の直交する項目 (縦書きの項目): 交差軸の大きさ (物理の幅) は中身のブロックの向きの大きさ (CSS Writing Modes 3 §7.3)。
+        // その見積もり (verticalBlockSize。枠・内側の余白を含む) を、列の幅の候補にする (前は数えず、中身で容器より広くなる縦書きの項目の
+        // ある列の、ほかの項目が容器の幅のままだった)
+        if (w === undefined && /^(vertical|sideways)/.test(kc('writing-mode')) && this.display(k) === 'block') {
+          widest = Math.max(widest, this.verticalBlockSize(k, undefined) + len(kc('margin-left')) + len(kc('margin-right')));
+          continue;
+        }
         if (w === undefined) continue;
         widest = Math.max(widest, w + (kc('box-sizing') === 'border-box' ? 0 : hpad(kc)) + len(kc('margin-left')) + len(kc('margin-right')));
       }
