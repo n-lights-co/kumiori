@@ -12,6 +12,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_FONTS, typesetFo, typesetHtml, type FontSpec } from '../src/index';
 import { ensureFonts, fontDir } from './helpers';
+import { DOMParser } from '@xmldom/xmldom';
+import { cascadeStyles, HTML_UA_CSS } from '../src/cssCascade';
 
 const fileOf = (spec: FontSpec) => path.join(fontDir, path.basename(spec.urls.find((u) => !/^https:/.test(u)) ?? spec.urls[0]));
 /** 書体を手元の置き場から読む (ネットワークを使わない) */
@@ -493,6 +495,17 @@ describe('text-align: justify-all (CSS Text 3 §6.1)', () => {
     // 子のブロックは、受け継いだ text-align-last で最後の行をそろえる (この試験の p は、作成者の CSS の text-align: left で auto に戻る)
     expect(lastEnd(await lay(`<div style="text-align-last: right">${P('')}</div>`))).toBeLessThan(100);
     expect(lastEnd(await lay(`<div style="text-align-last: right"><div style="width: 100pt">ああああ いいいい うう ええええ おお</div></div>`))).toBe(100);
+  });
+  it('li の既定の text-align: match-parent は、text-align-last も親の値に解く (親が auto なら auto。start にしない)', async () => {
+    const cssOf = (html: string) => {
+      const d = new DOMParser().parseFromString(html, 'text/html') as never;
+      const c = cascadeStyles(d, '', { uaCss: HTML_UA_CSS, viewport: { width: 600, height: 800 } });
+      return (sel: string) => c.style((d as unknown as Document).getElementById(sel)!).getPropertyValue('text-align-last');
+    };
+    expect(cssOf('<ul><li id="a">x</li></ul>')('a')).toBe('auto');
+    expect(cssOf('<ul style="text-align-last: center"><li id="a">x</li></ul>')('a')).toBe('center');
+    expect(cssOf('<ul style="text-align-last: start"><li id="a">x</li></ul>')('a')).toBe('left');
+    expect(cssOf('<ul style="text-align-last: start; direction: rtl"><li id="a">x</li></ul>')('a')).toBe('right');
   });
 });
 

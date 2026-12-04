@@ -5770,6 +5770,8 @@ class HtmlImporter {
     // box-decoration-break: clone (CSS Fragmentation 3 §5.4): ページ・段で分かれた断片のそれぞれを、罫線と内側の余白で包み直す
     // (初期値 slice は、切れ目に罫線も余白も入れない)。余白 (margin) は、ブロックの箱では切れ目で 0 に切り詰める (§5.4 の注)
     if (c('box-decoration-break') === 'clone') o.edgeRetain = { borderBefore: true, paddingBefore: true, borderAfter: true, paddingAfter: true };
+    // slice (初期値) の箱で、背景の画像・グラデーションか罫線の画像があれば、分かれた断片をつないだ 1 つの箱に描いて切り分ける (§5.4)
+    else if (o.backgroundImage || o.borderImage) o.decorationSlice = true;
     // 改ページ (break-before / after。left・right・recto・verso は偶数・奇数ページ。column は段組の文脈の中だけ。forcedBreak)
     const bb = this.forcedBreak(c('break-before') || c('page-break-before'), el);
     const ba = this.forcedBreak(c('break-after') || c('page-break-after'), el);

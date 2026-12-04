@@ -1046,6 +1046,8 @@ interface BlockCtx {
   refLines: boolean | undefined;
   outerBlocked: boolean;
   blockAt: object | undefined;
+  /** box-decoration-break: slice の背景の画像・罫線の画像のある箱 (断片を集め、閉じたら断片をつないだ箱を書く) */
+  sliced?: true;
 }
 
 /** 行を置く所 (layoutInlineRun の後半) に要る、前半で決めた値 */
@@ -2095,12 +2097,15 @@ class Flow {
   private cbBlock?: number;
   stack: Frame[] = [];
   /**
-   * 開いている箱に、閉じるときに断片を書き換える箱 (Frame.frags を集める箱: 中の絶対配置の箱の基準の箱・position: relative でずらす箱) があるか。
+   * 開いている箱に、閉じるときに断片を書き換える箱 (Frame.frags を集める箱: 中の絶対配置の箱の基準の箱・position: relative でずらす箱・
+   * box-decoration-break: slice の背景の画像・罫線の画像のある箱) があるか。
    * その箱の断片のあるページは、箱を閉じるまで決まらない (組みながらページを渡すときは、閉じるまで渡さない。LayoutEngine.emitPages)
    */
   holdsFragments(): boolean {
-    return this.stack.some((f) => !!f.frags);
+    return this.pendingSlices > 0 || this.stack.some((f) => !!f.frags);
   }
+  /** 回り込みの横の行を 1 行ずつ置く経路で、行で分かれた slice の枠の断片の長さを、まだ書いていない段落の数 (layoutInlineRunFloating) */
+  private pendingSlices = 0;
   readonly markerSink: PendingMarker[];
   private foot?: FootnoteCtx;
   private side?: FlowInit['sideNotes'];
@@ -4891,7 +4896,11 @@ class Flow {
     // 中の絶対配置の箱の基準になる箱 (CSS の position が static でない箱)・position: relative でずらす箱は、断片を集める
     const outerCb = this.cbAbs;
     const cb = node.containingBlock ? (this.cbAbs = { frame, items: [] }) : undefined;
-    if (cb || node.relativeOffset) frame.frags = frame.opened ? [frame.node] : [];
+    // box-decoration-break: slice の背景の画像・罫線の画像のある箱 (LBlock.decorationSlice) も、断片を集める (閉じたら、断片をつないだ箱を断片に書く)。
+    // 組みながらページを渡すときは、断片を集める箱が開いている間、ページを渡さない (holdsFragments) ので、断片の全体の大きさが決まってから描く。
+    // そのほかの箱では、断片を集めないので、ページを組むたびに渡す流れのまま
+    const sliced = !!node.decorationSlice && (!!desc.bgImage || !!desc.borderImage) && this.paginating && !this.measureOnly;
+    if (cb || node.relativeOffset || sliced) frame.frags = frame.opened ? [frame.node] : [];
     // 行グリッド (アンテナハウスの baseline-grid): new はこの箱の字の大きさと line-height、root は根元の書式で作る。none は解除。
     // baseline-block-snap は扱わない
     if (node.baselineGrid === 'none') frame.grid = null;
@@ -4926,7 +4935,7 @@ class Flow {
     }
     // 百分率の text-indent: 基準は、この箱の内容の幅 (CSS Text 3 §8.1。測る組版で、その幅が測る幅によるときは 0。CSS Sizing 3 §5.2.1)
     const ti = node.percent?.textIndent;
-    return { node, cst: ti ? { ...st, textIndent: ti.pct * (frame.indefI ? 0 : frame.contentI) + ti.len } : st, desc, frame, cb, outerCb, floatsBefore, fence, outerRef, refLines, outerBlocked, blockAt: this.blockAt };
+    return { node, cst: ti ? { ...st, textIndent: ti.pct * (frame.indefI ? 0 : frame.contentI) + ti.len } : st, desc, frame, cb, outerCb, floatsBefore, fence, outerRef, refLines, outerBlocked, blockAt: this.blockAt, ...(sliced ? { sliced: true } : {}) };
   }
 
   /** ブロックの後半: 中身を組み、箱を閉じる (続きから組むときは、写した値 (BlockCtx) から入る) */
@@ -4980,6 +4989,7 @@ class Flow {
       this.cbAbs = outerCb;
       this.placeCbAbs(cb);
     }
+    if (ctx.sliced) sliceFragments(frame.frags ?? [], desc.borderP);
     // position: relative: 組んだ箱 (断片) を動かす。前後の配置は変えない (CSS 2.1 §9.4.3)
     if (node.relativeOffset)
       for (const n of frame.frags ?? []) {
@@ -5907,7 +5917,7 @@ class Flow {
     pl: PositionedLine,
     lm: LineMetrics,
     st: ResolvedStyle,
-    o: { cut: number; firstOnPage: boolean; last: boolean; width: number; shift: number; refs: LFootnote[]; useFoot: boolean; holdFoot: boolean; slices?: Map<number, { before: number; after: number }> },
+    o: { cut: number; firstOnPage: boolean; last: boolean; width: number; shift: number; refs: LFootnote[]; useFoot: boolean; holdFoot: boolean; slices?: Map<number, { before: number; after: number }>; sliceSink?: (id: number, slice: NonNullable<LNode['slice']>) => void },
   ): LNode {
     const extra0 = this.rubyRoom(lm, st, this.adjacent) - o.cut;
     const gem = this.inGrid() ? this.gridEmOf(pl, st) : undefined;
@@ -5921,7 +5931,7 @@ class Flow {
       gd = this.gridDelta(this.cursor + extra0 - gridTop, lm, st, undefined, gemArg) - gridTop;
       shifted = true;
     }
-    const node = buildLineNode(pl, lm, extra0 + gd, this.wm, o.width, o.slices);
+    const node = buildLineNode(pl, lm, extra0 + gd, this.wm, o.width, o.slices, o.sliceSink);
     if (o.holdFoot && o.refs.length) node.fns = o.refs;
     if (st.lineNumber?.mode === 'show' || st.lineNumber?.mode === 'hide') node.lnum = st.lineNumber;
     this.alignByPage(node, pl, st);
@@ -6090,6 +6100,43 @@ class Flow {
     const useFoot = !!this.foot && !!this.pages && this.ownFoot && !this.measureOnly;
     const holdFoot = this.holdsFootnotes(useFoot);
     const reserve = () => this.stack.reduce((a, f) => a + f.desc.bpEnd, 0);
+    // 行で分かれる box-decoration-break: slice の枠 (背景の画像か罫線の画像のあるもの) があれば、置いた行ごとに、その行の枠の仮の箱を集め、
+    // 段落の行を置き終えてから、断片の長さ (frameSlices) を書く (回り込みの無い経路は、行を置く前に全部の行を組むので、そこで書く)。
+    // 書き終えるまで、組みながらページを渡すのを待つ (holdsFragments)
+    const sliced = atoms.some((a) => a.frames?.some((f) => f.box && !f.clone && (f.bgImage || f.borderImage)));
+    const sliceLines: Array<{ pl: PositionedLine; boxes: Array<[number, NonNullable<LNode['slice']>]> }> = [];
+    if (sliced) this.pendingSlices++;
+    try {
+      this.floatingLines(atoms, st, first, n, useFoot, holdFoot, reserve, sliced ? sliceLines : undefined);
+    } finally {
+      if (sliced) {
+        this.pendingSlices--;
+        // 置いた行の枠の断片の長さ (前と後の断片の長さ) を書く
+        const lens = frameSlices(sliceLines.map((l) => l.pl));
+        sliceLines.forEach((l, k) => {
+          for (const [id, sl] of l.boxes) {
+            const v = lens[k].get(id);
+            if (v) {
+              sl.before = v.before;
+              sl.after = v.after;
+            }
+          }
+        });
+      }
+    }
+  }
+
+  /** layoutInlineRunFloating の行を置く所。sliceLines があれば、置いた行と、その行の slice の枠の仮の箱を集める */
+  private floatingLines(
+    atoms: ReturnType<typeof flattenInline>,
+    st: ResolvedStyle,
+    first: boolean,
+    n: number,
+    useFoot: boolean,
+    holdFoot: boolean,
+    reserve: () => number,
+    sliceLines: Array<{ pl: PositionedLine; boxes: Array<[number, NonNullable<LNode['slice']>]> }> | undefined,
+  ) {
     let start = 0;
     let firstLine = first;
     // このページに置いた、この段落の行 (widows で次のページへ送り直すため)
@@ -6152,6 +6199,7 @@ class Flow {
           if (k > 0) {
             const back = placedHere[placedHere.length - k];
             hyRun = back.hyRun;
+            sliceLines?.splice(sliceLines.length - k, k);
             const kids = this.containerNode().children;
             for (let j = 0; j < k; j++) kids.splice(kids.lastIndexOf(placedHere[placedHere.length - 1 - j].node), 1);
             this.cursor = back.cursor;
@@ -6176,7 +6224,9 @@ class Flow {
       this.flush();
       this.commitMarkers();
       // 行を置く (回り込みの無い経路と共通)。幅は回り込みを避けた range の幅、始端は range.shift
-      const node = this.placeLine(pl, lm, st, { cut, firstOnPage: !placedHere.length, last: next >= n, width: range.width, shift: range.shift, refs, useFoot, holdFoot });
+      const boxes: Array<[number, NonNullable<LNode['slice']>]> = [];
+      const node = this.placeLine(pl, lm, st, { cut, firstOnPage: !placedHere.length, last: next >= n, width: range.width, shift: range.shift, refs, useFoot, holdFoot, ...(sliceLines ? { sliceSink: (id: number, sl: NonNullable<LNode['slice']>) => void boxes.push([id, sl]) } : {}) });
+      sliceLines?.push({ pl, boxes });
       if (below) for (const f of below) if (f.fb) this.anchorFloat(f.fb);
         else this.placeFloat(f.node, f.st);
       placedHere.push({ node, start, first: firstLine, cursor: before.cursor, adjacent: before.adjacent, fns: refs.length > 0, lm, hyRun });
@@ -11522,6 +11572,21 @@ export function applyFlip(root: LNode, f: import('./types').WritingFlip) {
   if (f.block) flipBlock(root);
 }
 
+/**
+ * box-decoration-break: slice (CSS Fragmentation 3 §5.4) の箱の、ページ・段で分かれた断片 (frags。順に並ぶブロックの箱) に、断片をつないだ
+ * 仮の箱 (LNode.slice。block の向きに、前と後の断片の長さ) を書く。背景の画像・グラデーションと罫線の画像は、その箱に描いてから断片で切り分ける
+ * (toArea・paint.ts の sliceWhole)。border は切れ目の無い箱の罫線。断片が 1 つなら書かない
+ */
+function sliceFragments(frags: LNode[], border: LNode['border']) {
+  if (frags.length < 2) return;
+  const total = frags.reduce((a, n) => a + n.bsize, 0);
+  let before = 0;
+  for (const n of frags) {
+    n.slice = { before, after: total - before - n.bsize, rtl: false, border, axis: 'block' };
+    before += n.bsize;
+  }
+}
+
 export function toArea(n: LNode, parentWm: WritingMode, PW: number): Area {
   const { width, height } = physSize(n.isize, n.bsize, n.wm);
   const rot = n.rot ?? 0;
@@ -11532,11 +11597,15 @@ export function toArea(n: LNode, parentWm: WritingMode, PW: number): Area {
   const contentPW = width - n.padding.left - n.padding.right - bw.left - bw.right;
   // 断片をつないだ仮の箱 (box-decoration-break: slice。CSS Fragmentation 3 §5.4): 行の進む向きに前と後の断片の長さを足した箱。
   // 背景のグラデーション・百分率の大きさと、罫線の画像のグラデーションは、この箱の大きさで作る
+  // axis が block (ページ・段で分かれたブロックの断片) なら、block の向き (横書きは下へ、vertical-rl は左へ、vertical-lr は右へ) に足す
   const sl = n.slice;
+  const alongX = sl ? (sl.axis === 'block' ? n.wm !== 'horizontal-tb' : n.wm === 'horizontal-tb') : false;
+  // 前の断片が、x の小さい側 (左) か上にあるか (行内: 左から右へ進む行。ブロック: 横書きと vertical-lr)
+  const beforeFirst = sl ? (sl.axis === 'block' ? n.wm !== 'vertical-rl' : !sl.rtl) : true;
   const slice = sl
-    ? n.wm === 'horizontal-tb'
-      ? { x: -(sl.rtl ? sl.after : sl.before), y: 0, width: width + sl.before + sl.after, height, border: sl.border }
-      : { x: 0, y: -(sl.rtl ? sl.after : sl.before), width, height: height + sl.before + sl.after, border: sl.border }
+    ? alongX
+      ? { x: -(beforeFirst ? sl.before : sl.after), y: 0, width: width + sl.before + sl.after, height, border: sl.border }
+      : { x: 0, y: -(beforeFirst ? sl.before : sl.after), width, height: height + sl.before + sl.after, border: sl.border }
     : undefined;
   const sbw = slice ? borderWidths(slice.border) : bw;
   const base = {
