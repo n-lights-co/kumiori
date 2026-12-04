@@ -7,15 +7,16 @@
  * (Kumiori の既定は Arimo。比べるスクリプトは Chromium にも同じ Arimo のファイルを渡す)、字の大きさ 16px・行の高さ 20px。
  * Kumiori の本の既定のスタイル (表の罫線・余白など) と Chromium の既定の違いを入れないように、見本の css で、比べる性質を書く。
  * relative の見本は、位置を最初の色の最初の箱からの位置で比べる
- * inline の見本は、インラインの span の背景の箱を、横の位置と幅だけで比べる (縦の位置と高さは、フォントの内容の高さの取り方で Chromium と違う)
+ * inline の見本は、インラインの span の背景の箱を、横の位置と幅だけで比べる (縦の位置と高さは、フォントの内容の高さの取り方で Chromium と違う)。
+ * inline が 'vertical' の見本 (縦書き) は、縦の位置と高さだけで比べる
  */
 
 import zlib from 'node:zlib';
 
 export const W = 480;
 
-/** 幅 w・高さ h (px) の灰色の PNG の data: URL (画像の大きさを確かめる見本の画像。ファイルを置かずに見本の中に書く) */
-function png(w, h) {
+/** PNG のファイルの data: URL (ih は IHDR の中身、raw は行ごとに先頭のフィルターの種類の 1 バイトを付けた画素) */
+function pngFile(ih, raw) {
   const table = Array.from({ length: 256 }, (_, n) => {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
@@ -34,6 +35,11 @@ function png(w, h) {
     c.writeUInt32BE(crc(td));
     return Buffer.concat([l, td, c]);
   };
+  return `data:image/png;base64,${Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ih), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64')}`;
+}
+
+/** 幅 w・高さ h (px) の灰色の PNG の data: URL (画像の大きさを確かめる見本の画像。ファイルを置かずに見本の中に書く) */
+function png(w, h) {
   const ih = Buffer.alloc(13);
   ih.writeUInt32BE(w, 0);
   ih.writeUInt32BE(h, 4);
@@ -41,7 +47,19 @@ function png(w, h) {
   ih[9] = 0;
   const raw = Buffer.alloc((w + 1) * h, 0x80);
   for (let y = 0; y < h; y++) raw[y * (w + 1)] = 0;
-  return `data:image/png;base64,${Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ih), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64')}`;
+  return pngFile(ih, raw);
+}
+
+/** 幅 w・高さ h (px) の、不透明度を alpha(x, y) (0〜255) で決めた黒の PNG の data: URL (回り込みの形の画像) */
+export function pngAlpha(w, h, alpha) {
+  const ih = Buffer.alloc(13);
+  ih.writeUInt32BE(w, 0);
+  ih.writeUInt32BE(h, 4);
+  ih[8] = 8;
+  ih[9] = 6;
+  const raw = Buffer.alloc((w * 4 + 1) * h, 0);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw[y * (w * 4 + 1) + 1 + x * 4 + 3] = alpha(x, y);
+  return pngFile(ih, raw);
 }
 /** 背景の色 c の画像 (本来の大きさ w × h px) */
 const img = (c, w, h, style = '') => `<img src="${png(w, h)}" style="background:${c};${style}">`;
@@ -214,5 +232,111 @@ SAMPLES.push(
     css: '',
     inline: true,
     body: `<div style="width:400px">${words(0x70, ['plain'])} <span style="font-size-adjust:0.7">${words(0x78, ['adjusted', 'text'])}</span> <span style="font-size-adjust:ex-height 0.4">${words(0x7c, ['small'])}</span></div>`,
+  },
+);
+
+// 回り込みの形 (CSS Shapes 1 §6)。float の横の行の、語ごとの span の背景の箱の横の位置と幅で比べる
+const SHAPE_TEXT = 'Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua Ut enim ad minim veniam quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur'.split(' ');
+/** 語ごとに背景の色を変えた span の並び (色は #a0XXYY。語の番号で変える) */
+const shapeWords = (n = SHAPE_TEXT.length) =>
+  SHAPE_TEXT.slice(0, n)
+    .map((w, k) => `<span style="background:#a0${(k * 3).toString(16).padStart(2, '0')}${(255 - k).toString(16).padStart(2, '0')}">${w}</span>`)
+    .join(' ');
+SAMPLES.push(
+  {
+    name: 'shape-outside: circle() (左の float の円に沿って行を始める)',
+    css: '',
+    inline: true,
+    body: `<div style="width:420px;text-align:left"><div style="float:left;width:160px;height:160px;shape-outside:circle(50%)"></div>${shapeWords()}</div>`,
+  },
+  {
+    name: 'shape-outside: polygon() (右の float の三角に沿って行を終える)',
+    css: '',
+    inline: true,
+    body: `<div style="width:420px;text-align:left"><div style="float:right;width:180px;height:200px;shape-outside:polygon(100% 0, 100% 100%, 0 100%)"></div>${shapeWords()}</div>`,
+  },
+  {
+    name: 'shape-outside: ellipse() と shape-margin・margin・content-box',
+    css: '',
+    inline: true,
+    body: `<div style="width:420px;text-align:left"><div style="float:left;width:120px;height:160px;margin:10px 20px 10px 6px;padding:8px;shape-outside:ellipse(45% 50%) content-box;shape-margin:12px"></div>${shapeWords()}</div>`,
+  },
+  {
+    name: 'shape-outside: inset() の round と border-box',
+    css: '',
+    inline: true,
+    body: `<div style="width:420px;text-align:left"><div style="float:left;width:150px;height:150px;border:10px solid #888;margin:0 10px 10px 0;shape-outside:inset(20px 30px 10px 0 round 0 60px 60px 0) border-box"></div>${shapeWords()}</div>`,
+  },
+  {
+    name: 'shape-outside: margin-box と border-radius (角丸の箱に沿う)',
+    css: '',
+    inline: true,
+    body: `<div style="width:420px;text-align:left"><div style="float:left;width:140px;height:140px;margin:12px 0 0 12px;border-radius:0 0 140px 0;shape-outside:margin-box"></div>${shapeWords()}</div>`,
+  },
+  {
+    name: 'shape-outside: 画像の不透明な所 (PNG のアルファ) と shape-image-threshold',
+    css: '',
+    inline: true,
+    body: `<div style="width:420px;text-align:left"><img style="float:left;width:160px;height:160px;shape-outside:url(${pngAlpha(40, 40, (x, y) => Math.max(0, Math.min(255, Math.round(255 * (1 - (x + y) / 40)))))});shape-image-threshold:0.4" src="${pngAlpha(40, 40, () => 0)}">${shapeWords()}</div>`,
+  },
+  {
+    name: 'shape-outside: グラデーションの不透明な所と shape-image-threshold',
+    css: '',
+    inline: true,
+    body: `<div style="width:420px;text-align:left"><div style="float:left;width:200px;height:120px;shape-outside:linear-gradient(to bottom right, black, transparent);shape-image-threshold:0.4"></div>${shapeWords()}</div>`,
+  },
+  {
+    name: 'shape-outside: 縦書きの float の円 (行は上から、形は物理の座標)',
+    css: '',
+    inline: 'vertical',
+    body: `<div style="writing-mode:vertical-rl;height:300px;text-align:left"><div style="float:left;width:120px;height:120px;shape-outside:circle(50% at 50% 50%)"></div>${shapeWords(30)}</div>`,
+  },
+);
+
+// flex・grid・回り込み・段組の中の絶対配置の箱 (CSS Flexbox 1 §4.1・CSS Grid 2 §9・CSS Position 3 §2.1・CSS Multi-column 1)
+SAMPLES.push(
+  {
+    name: '絶対配置: flex の容器の中の静的な位置 (唯一の項目として justify-content・align-items で揃える)',
+    body: '<div style="position:relative;display:flex;justify-content:center;align-items:flex-end;width:300px;height:120px;padding:10px;background:#c0c0c0"><div style="width:40px;height:30px;background:#c00000"></div><div style="position:absolute;width:50px;height:20px;background:#00c000"></div></div><div style="background:#0000c0">after</div>',
+  },
+  {
+    name: '絶対配置: flex の容器を基準にした位置 (right・bottom) と、縦並びの flex の静的な位置',
+    body: '<div style="position:relative;display:flex;flex-direction:column;justify-content:center;width:300px;height:120px;background:#c0c0c0"><div style="position:absolute;right:10px;bottom:5px;width:30px;height:30px;background:#c00000"></div><div style="position:absolute;width:60px;height:20px;background:#00c000"></div><div style="width:100px;height:20px;background:#0000c0"></div></div>',
+  },
+  {
+    name: '絶対配置: grid の容器の中の静的な位置 (唯一の項目として justify-self・align-self で揃える)',
+    body: '<div style="position:relative;display:grid;grid-template-columns:100px 100px;justify-items:end;align-items:center;width:300px;height:100px;background:#c0c0c0"><div style="background:#0000c0">a</div><div style="position:absolute;width:50px;height:20px;background:#c00000"></div></div>',
+  },
+  {
+    name: '絶対配置: grid の容器を基準にした、grid-column・grid-row の領域 (CSS Grid 2 §9.1)',
+    body: '<div style="position:relative;display:grid;grid-template-columns:100px 150px;grid-template-rows:40px 60px;column-gap:8px;row-gap:6px;padding:10px 12px;width:300px;background:#c0c0c0"><div style="background:#0000c0">a</div><div style="position:absolute;grid-column:2;grid-row:2;top:5px;left:10px;right:20px;bottom:5px;background:#c00000"></div><div style="position:absolute;grid-column:1 / 3;grid-row:1;inset:0;background:#00c000"></div><div style="position:absolute;grid-column:2 / auto;grid-row:auto / 2;top:0;right:0;width:30px;height:20px;background:#c0c000"></div></div>',
+  },
+  {
+    name: '絶対配置: 高さの決まった grid の容器の領域と、justify-content の余り (CSS Grid 2 §9.1)',
+    body: '<div style="position:relative;display:grid;grid-template-columns:80px 80px;grid-template-rows:30px 50px;justify-content:center;height:150px;width:300px;background:#c0c0c0"><div style="background:#0000c0">a</div><div style="position:absolute;grid-column:2;grid-row:2;inset:4px;background:#c00000"></div><div style="position:absolute;grid-area:1 / 1 / 3 / 2;left:0;bottom:0;width:20px;height:20px;background:#00c000"></div></div>',
+  },
+  {
+    name: 'subgrid: 両方の軸の subgrid の中の項目は、親の列・行に置き、subgrid の padding・border を端の項目の余白にする (CSS Grid 2 §9)',
+    body: '<div style="display:grid;grid-template-columns:80px 1fr 60px;grid-template-rows:30px auto;gap:6px;width:300px;background:#c0c0c0"><div style="background:#0000c0">a</div><div style="grid-column:2 / 4;grid-row:1 / 3;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;padding:4px 8px;border:2px solid #000;background:#c0c000"><div style="background:#c00000;height:20px"></div><div style="background:#00c000;grid-row:2;grid-column:1 / 3;height:40px"></div><div style="background:#00c0c0;height:10px"></div></div><div style="background:#c000c0;grid-column:1;grid-row:2;height:25px"></div></div>',
+  },
+  {
+    name: 'subgrid: 行だけの subgrid (カードの見出し・本文・足を、隣のカードと同じ行の高さにそろえる)',
+    body: '<div style="display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto;grid-auto-rows:auto;column-gap:10px;width:300px;background:#c0c0c0"><div style="grid-row:span 3;display:grid;grid-template-rows:subgrid;row-gap:0;background:#c0c000;padding:3px"><div style="background:#c00000;height:15px"></div><div style="background:#00c000;height:50px"></div><div style="background:#0000c0;height:10px"></div></div><div style="grid-row:span 3;display:grid;grid-template-rows:subgrid;background:#c0c0c1;padding:3px"><div style="background:#c00001;height:30px"></div><div style="background:#00c001;height:20px"></div><div style="background:#0000c1;height:12px"></div></div></div>',
+  },
+  {
+    name: 'subgrid: 入れ子の subgrid と、subgrid の線の名前',
+    body: '<div style="display:grid;grid-template-columns:repeat(4, 50px);grid-template-rows:20px 20px 20px;width:300px;background:#c0c0c0"><div style="grid-column:1 / 5;grid-row:1 / 4;display:grid;grid-template-columns:subgrid [a] [b] [c] [d] [e];grid-template-rows:subgrid;background:#c0c000"><div style="grid-column:b / d;background:#c00000"></div><div style="grid-column:2 / 5;grid-row:2 / 4;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;padding-left:5px;background:#00c0c0"><div style="grid-column:2;grid-row:2;background:#00c000"></div><div style="background:#0000c0"></div></div></div></div>',
+  },
+  {
+    name: '絶対配置: 位置を指定した回り込みを基準にする (CSS Position 3 §2.1)',
+    body: '<div style="width:400px"><div style="float:left;position:relative;width:150px;height:80px;margin:5px;background:#c0c0c0"><div style="position:absolute;right:5px;bottom:5px;width:30px;height:20px;background:#c00000"></div></div><div style="background:#0000c0">text beside the float</div></div>',
+  },
+  {
+    name: '絶対配置: 位置を指定した段組の容器を基準にする (静的な位置は、見つけた段の中)',
+    body: '<div style="position:relative;column-count:2;column-gap:20px;width:300px;background:#c0c0c0"><div style="background:#0000c0">aaa</div><div style="background:#00c000">bbb</div><div style="position:absolute;top:0;right:0;width:20px;height:20px;background:#c00000"></div><div style="position:absolute;width:20px;height:20px;background:#c0c000"></div></div>',
+  },
+  {
+    name: '絶対配置: 縦書きの flex の容器を基準にする',
+    body: '<div style="height:50px"></div><div style="position:relative;writing-mode:vertical-rl;display:flex;width:200px;height:100px;margin-left:40px;background:#c0c0c0"><div style="position:absolute;bottom:10px;left:10px;width:30px;height:20px;background:#c00000"></div><div style="position:absolute;top:5px;right:15px;width:20px;height:20px;background:#00c000"></div></div>',
   },
 );

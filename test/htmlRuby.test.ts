@@ -117,20 +117,39 @@ describe('HTML: ルビの配置 (CSS Ruby 1 §4・§5.1)', () => {
       expect(kana[0].y).toBeGreaterThanOrEqual(r.base[0].y + r.base[0].height - 1e-6);
       expect(latin[0].y + latin[0].height).toBeLessThanOrEqual(r.base[0].y + 1e-6);
     });
-    it('2 段とも同じ側 (外へ重ねる) は未対応: 逆の側に置いて、知らせる', () => {
+    it('2 段とも同じ側: 2 段目を 1 段目の外 (親文字から遠い側) に重ねる (§4.1)', () => {
       const r = imp('<p><ruby>東<rt>とう</rt>京<rt>きょう</rt><rtc style="ruby-position: over">Tokyo</rtc></ruby></p>');
-      expect(r.report.unsupported).toMatchObject({ 'ruby-position (同じ側の 2 段)': 1 });
-      // alternate を含めば、1 段目の逆の側 (知らせない)
-      expect(imp('<p><ruby>東<rt>とう</rt>京<rt>きょう</rt><rtc style="ruby-position: alternate over">Tokyo</rtc></ruby></p>').report.unsupported).toEqual({});
+      expect(r.report.unsupported).toEqual({});
+      expect(rubiesOf('<p><ruby>東<rt>とう</rt>京<rt>きょう</rt><rtc style="ruby-position: over">Tokyo</rtc></ruby></p>')[0]).toMatchObject({ rubyText: 'とうきょう', rubyTextUnder: 'Tokyo', rubySameSide: true });
+      // alternate を含めば、1 段目の逆の側
+      expect(rubiesOf('<p><ruby>東<rt>とう</rt>京<rt>きょう</rt><rtc style="ruby-position: alternate over">Tokyo</rtc></ruby></p>')[0].rubySameSide).toBeUndefined();
+      // 上側: 仮名 (1 段目) は親文字のすぐ上、欧字 (2 段目) はその上
+      const [o] = laid('<p><ruby>東<rt>とう</rt>京<rt>きょう</rt><rtc style="ruby-position: over">Tokyo</rtc></ruby></p>');
+      const kana = o.ruby.filter((g) => /[ぁ-ん]/.test(g.text));
+      const latin = o.ruby.filter((g) => /[A-Za-z]/.test(g.text));
+      expect(kana[0].y + kana[0].height).toBeCloseTo(o.base[0].y, 5);
+      expect(latin[0].y + latin[0].height).toBeCloseTo(kana[0].y, 5);
+      // 下側: 仮名は親文字のすぐ下、欧字はその下
+      const [u] = laid('<p><ruby style="ruby-position: under">東<rt>とう</rt>京<rt>きょう</rt><rtc style="ruby-position: under">Tokyo</rtc></ruby></p>');
+      const uk = u.ruby.filter((g) => /[ぁ-ん]/.test(g.text));
+      const ul = u.ruby.filter((g) => /[A-Za-z]/.test(g.text));
+      expect(uk[0].y).toBeCloseTo(u.base[0].y + u.base[0].height, 5);
+      expect(ul[0].y).toBeCloseTo(uk[0].y + uk[0].height, 5);
     });
-    it('inter-character: 縦書きでは over と同じ。横書きでは未対応 (over として組み、知らせる)', () => {
-      const h = imp('<p><ruby style="ruby-position: inter-character">漢<rt>かん</rt></ruby></p>');
-      expect(h.report.unsupported).toEqual({ 'ruby-position: inter-character (横書き)': 1 });
-      const v = imp('<div style="writing-mode: vertical-rl"><p><ruby style="ruby-position: inter-character">漢<rt>かん</rt></ruby></p></div>');
-      expect(v.report.unsupported).toEqual({});
+    it('inter-character: 縦書きでは over と同じ。横書きでは注釈を親文字の右に縦に並べる (注音符号の声調の記号は列の右)', () => {
       const st = 'ruby-position: inter-character';
-      expect(rubiesOf(`<p><ruby style="${st}">漢<rt>かん</rt></ruby></p>`)).toEqual([{ type: 'ruby', baseText: '漢', rubyText: 'かん' }]);
+      expect(imp(`<p><ruby style="${st}">漢<rt>かん</rt></ruby></p>`).report.unsupported).toEqual({});
+      expect(rubiesOf(`<p><ruby style="${st}">漢<rt>かん</rt></ruby></p>`)).toEqual([{ type: 'ruby', baseText: '漢', rubyText: 'かん', rubyInterCharacter: true }]);
       expect(rubiesOf(`<div style="writing-mode: vertical-rl"><p><ruby style="${st}">漢<rt>かん</rt></ruby></p></div>`)).toEqual([{ type: 'ruby', baseText: '漢', rubyText: 'かん' }]);
+      const [r] = laid(`<p><ruby style="${st}">漢<rt>ㄏㄢˋ</rt></ruby></p>`);
+      const sym = r.ruby.filter((g) => /[\u3105-\u312F]/.test(g.text));
+      const tone = r.ruby.find((g) => g.text === '\u02CB')!;
+      // 記号は親文字の右に、上から下へ
+      expect(sym[0].x).toBeGreaterThanOrEqual(r.base[0].x + r.base[0].width - 1e-6);
+      expect(sym[1].y).toBeGreaterThan(sym[0].y);
+      expect(Math.abs(sym[1].x - sym[0].x)).toBeLessThan(1);
+      // 声調の記号は記号の列の右
+      expect(tone.x).toBeGreaterThan(sym[0].x);
     });
   });
 

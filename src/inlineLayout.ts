@@ -2991,6 +2991,9 @@ function addDecorations(inline: LNode, st: ResolvedStyle, lm: LineMetrics, span:
   }
 }
 
+/** 回した行 (sideways-lr) の中の箱の、元の回転 (buildLineNode が向きを戻すときに、組み直しで重ねないため) */
+const boxRot0 = new WeakMap<LNode, number>();
+
 export function buildLineNode(
   pl: PositionedLine,
   lm: LineMetrics,
@@ -3015,6 +3018,9 @@ export function buildLineNode(
     ...(pl.raw.indent !== 0 ? { lineIndent: pl.raw.indent } : {}),
     baseline: emTop + lm.above,
   });
+  // writing-mode: sideways-lr (Writing Modes 4 §3.2): 行を 180° 回して描く (vertical-lr の横倒しの字の行を、下から上へ進む行にする)
+  const reverse = pl.raw.items.some((a) => a.st.inlineReverse);
+  if (reverse) line.rot = 180;
   // 改訂バー: この行の文字に付いたもの (同じ指定は 1 本)
   const revs = new Set(pl.raw.items.map((a) => a.st.revisionBar).filter((r) => r !== undefined));
   // 変更バー (fo:change-bar-begin。入れ子・重なりで、1 つの字にいくつも付く)
@@ -3076,6 +3082,14 @@ export function buildLineNode(
       } else if (a.kind === 'box' && a.box) {
         a.box.node.i = off - gStart;
         a.box.node.b = bOff - (a.shift ?? 0);
+        // 回した行の中の画像・行内のブロックは、向きを戻す (行の 180° に、もう 180° を重ねる)。元の回転を覚えて、組み直しで重ねない
+        if (reverse) {
+          const r0 = boxRot0.get(a.box.node) ?? a.box.node.rot ?? 0;
+          boxRot0.set(a.box.node, r0);
+          const r = ((r0 + 180) % 360) as 0 | 90 | 180 | 270;
+          if (r) a.box.node.rot = r;
+          else delete a.box.node.rot;
+        }
         // 箱の atom に付いた id (中身の無い inline・先頭が画像の inline など) も、置いたページで記録する
         if (a.src && !a.box.node.src) a.box.node.src = a.src;
         inline.children.push(a.box.node);
@@ -3106,22 +3120,68 @@ export function buildLineNode(
           if (a.rubyRefs?.base !== undefined) gn.ref = a.rubyRefs.base;
           rn.children.push(gn);
         });
+        if (r.interCharacter) {
+          // 横書きの inter-character (CSS Ruby 1 §4.1): 親文字は始めから詰めて置き (上の baseOff を使わない)、注釈は親文字の右の列に、
+          // 親文字の字面の中央にそろえて縦に並べる。注音符号の声調の記号 (ˊ ˇ ˋ) は列の右の、最後の記号の高さに、軽声の記号 (˙) は列の上に置く
+          let bx = 0;
+          r.baseGlyphs.forEach((g, idx) => {
+            (rn.children[idx] as LNode).i = bx;
+            bx += g.advance;
+          });
+          const rs = r.rubySize;
+          const fs = a.st.fontSize;
+          const isTone = (ch: string) => /^[\u02CA\u02C7\u02CB]$/.test(ch);
+          const isLight = (ch: string) => ch === '\u02D9';
+          const symbols = r.rubyGlyphs.filter((g) => !isTone(g.ch) && !isLight(g.ch));
+          const top = (fs - symbols.length * rs) / 2;
+          let k = 0;
+          r.rubyGlyphs.forEach((g) => {
+            const gn = glyphNode(g, rubyGlyphStyle(a, g), wm, g.ch, rs, a.rubyColors?.[0] ?? a.st.color);
+            if (isTone(g.ch)) {
+              gn.i = r.baseAdvance + rs * 0.6;
+              gn.b = r.rubyExtent + top + Math.max(symbols.length - 1, 0) * rs - rs * 0.15;
+            } else if (isLight(g.ch)) {
+              gn.i = r.baseAdvance;
+              gn.b = r.rubyExtent + top - rs * 0.6;
+            } else {
+              gn.i = r.baseAdvance + (rs - g.advance) / 2;
+              gn.b = r.rubyExtent + top + k++ * rs;
+            }
+            if (a.rubyRefs?.text !== undefined) gn.ref = a.rubyRefs.text;
+            rn.children.push(gn);
+          });
+          inline.children.push(rn);
+          continue;
+        }
         // 熟語ルビの組 (placeJukugo) は、決めた位置からベタ組
         const rubyOff = a.rubyAt !== undefined ? solidOffsets(r.rubyGlyphs, a.rubyAt) : rubyOffsets(r.rubyGlyphs, r.advance, a.rubyAligns?.[0]);
+        // 上側のルビ (1 段目): 親文字のすぐ上。同じ側に重ねる 2 段目 (outerGlyphs) が上にあれば、その下 (親文字に近い側)
+        const overOuter = r.outerGlyphs && !r.outerUnder ? r.rubySize : 0;
         r.rubyGlyphs.forEach((g, idx) => {
           const gn = glyphNode(g, rubyGlyphStyle(a, g), wm, g.ch, r.rubySize, a.rubyColors?.[0] ?? a.st.color);
           gn.i = rubyOff[idx];
-          gn.b = 0;
+          gn.b = overOuter;
           if (a.rubyRefs?.text !== undefined) gn.ref = a.rubyRefs.text;
           rn.children.push(gn);
         });
         // 下側のルビ (2 段目): 親文字の下に置く
         if (r.underGlyphs) {
-          const underOff = rubyOffsets(r.underGlyphs, r.advance, a.rubyAligns?.[1]);
+          const underOff = rubyOffsets(r.underGlyphs, r.advance, a.rubyAligns?.[r.outerGlyphs ? 0 : 1]);
           r.underGlyphs.forEach((g, idx) => {
-            const gn = glyphNode(g, rubyGlyphStyle(a, g), wm, g.ch, r.rubySize, a.rubyColors?.[1] ?? a.st.color);
+            const gn = glyphNode(g, rubyGlyphStyle(a, g), wm, g.ch, r.rubySize, a.rubyColors?.[r.outerGlyphs ? 0 : 1] ?? a.st.color);
             gn.i = underOff[idx];
             gn.b = r.rubyExtent + a.st.fontSize;
+            if (a.rubyRefs?.text !== undefined) gn.ref = a.rubyRefs.text;
+            rn.children.push(gn);
+          });
+        }
+        // 同じ側に重ねる 2 段目 (CSS Ruby 1 §4.1): 上側なら 1 段目の上 (ルビの箱の上端)、下側なら 1 段目の下
+        if (r.outerGlyphs) {
+          const outerOff = rubyOffsets(r.outerGlyphs, r.advance, a.rubyAligns?.[1]);
+          r.outerGlyphs.forEach((g, idx) => {
+            const gn = glyphNode(g, rubyGlyphStyle(a, g), wm, g.ch, r.rubySize, a.rubyColors?.[1] ?? a.st.color);
+            gn.i = outerOff[idx];
+            gn.b = r.outerUnder ? r.rubyExtent + a.st.fontSize + r.rubySize : 0;
             if (a.rubyRefs?.text !== undefined) gn.ref = a.rubyRefs.text;
             rn.children.push(gn);
           });

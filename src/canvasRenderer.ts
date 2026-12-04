@@ -5,6 +5,7 @@
 import { featureMap } from './featureValues';
 import { exifToOrientation, type ImageOrientation } from './exifOrientation';
 import { limits } from './limits';
+import { PERSPECTIVE_DPI, projectedForPainter } from './pageRaster';
 import type { FontManager } from './fontManager';
 import { uprightPositions } from './areaResources';
 import { toCss } from './color';
@@ -34,6 +35,8 @@ export { exifSwapsAxes };
 export interface CanvasRenderOptions {
   /** 1pt あたりの CSS px (既定 1.3333 = 96dpi) */
   scale?: number;
+  /** 透視の入る変換の箱を画像にする解像度 (dpi。既定 300。TypesetOptions.perspectiveDpi) */
+  perspectiveDpi?: number;
   devicePixelRatio?: number;
   /** 仕上がり・塗り足しのガイド線(画面確認用。印刷物には出ない) */
   guides?: boolean;
@@ -598,6 +601,21 @@ class CanvasPainter implements Painter {
     this.ctx.transform(...m);
     draw();
     this.ctx.restore();
+  }
+  /** 透視の入る変換の箱の解像度 (CanvasRenderOptions.perspectiveDpi) と、1 回の描画の勘定 */
+  perspectiveDpi = PERSPECTIVE_DPI;
+  private perspectiveBudget = { used: 0, limit: limits().perspectivePagePixels };
+  /** 透視の入る変換の箱 (Painter.projected): 画素にして射影した画像を、別の板に写してから描く */
+  projected(a: Area, x: number, y: number, h: readonly number[]): boolean {
+    if (typeof ImageData === 'undefined') return false;
+    const r = projectedForPainter(a, x, y, h, this.fonts, { dpi: this.perspectiveDpi, ...(this.assets ? { assets: this.assets } : {}), ...(this.parseXml ? { parseXml: this.parseXml } : {}), ...(this.warn ? { warn: this.warn } : {}), budget: this.perspectiveBudget });
+    if (!r) return false;
+    const off = scratchCanvas(r.px.width, r.px.height);
+    const octx = off?.getContext('2d') as CanvasRenderingContext2D | null | undefined;
+    if (!off || !octx) return false;
+    octx.putImageData(new ImageData(new Uint8ClampedArray(r.px.rgba.buffer as ArrayBuffer, r.px.rgba.byteOffset, r.px.rgba.length), r.px.width, r.px.height), 0, 0);
+    this.ctx.drawImage(off, r.x, r.y, r.width, r.height);
+    return true;
   }
   /**
    * 不透明度の付いた箱 (CSS の opacity): 中身を同じ大きさの別の canvas に描いてから、不透明度を掛けて重ねる
@@ -1188,5 +1206,6 @@ export function renderSheetToCanvas(sheet: SheetArea, canvas: RenderCanvas, font
   const painter = new CanvasPainter(ctx, fonts, opts.assets, !!opts.glyphOutlines, opts.parseXml, opts.warn);
   if (opts.svgRasterBudget !== undefined) painter.svgBudget = opts.svgRasterBudget;
   painter.deferredImage = opts.deferredImage;
+  if (opts.perspectiveDpi) painter.perspectiveDpi = opts.perspectiveDpi;
   paintSheet(sheet, painter, { guides: opts.guides });
 }

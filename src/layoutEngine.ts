@@ -131,10 +131,12 @@ import {
 } from './inlineLayout';
 import { atomAboveBelow } from './lineMetrics';
 import { kernablePair, kernScript, lastBaseOfUnit } from './orthographicSyllable';
-import { fontFeaturesBetweenUnits } from './inlineFlatten';
+import { fontBaselineRatio, fontFeaturesBetweenUnits } from './inlineFlatten';
 import { CONTEXT_MARK, CONTEXT_SEP } from './fontkitShaping';
 import { mm } from './units';
 import type { AssetStore } from './assets';
+import type { XmlNode } from './svg';
+import { shapeRows, shapeSize, type ShapeRows } from './shapeOutside';
 import { resolveRef } from './resources';
 import { FootnoteCtx, footUnits, splitEntry, withLabel, type FootEntry, type FootnoteMark } from './footnotes';
 import { breakEdgeBorder, collapsedOuterHalves, collapseTableBorders, firstRowBorderWidths, placeCells } from './tableBorders';
@@ -251,6 +253,8 @@ export interface LayoutOptions {
   ignoreDiagnostics?: ReadonlySet<string>;
   /** 画像 (fo:external-graphic) の登録所。自然なサイズの取得に使う */
   assets?: AssetStore;
+  /** XML のパーサ (回り込みの形 (shape-outside) の SVG の画像・グラデーションを画素にするとき。無ければ、それらの形は使わない) */
+  parseXml?: (xml: string) => XmlNode;
   defaultFontFamily?: string;
   defaultFontSize?: number;
   defaultLineHeight?: number;
@@ -1181,6 +1185,8 @@ interface Frame {
 interface CbAbs {
   frame: Frame;
   items: CbItem[];
+  /** 基準の箱が grid の容器なら、その行の表の値 (絶対配置の子の grid の領域を求める: gridAreaRect) */
+  grid?: GridTemplate;
 }
 
 /**
@@ -1207,6 +1213,8 @@ interface FlowHost {
   /** 行グリッドの root の書式 (いま組んでいる並びの、流れの根元の書式) */
   gridRootStyle?: ResolvedStyle;
   assets?: AssetStore;
+  /** XML のパーサ (LayoutOptions.parseXml) */
+  parseXml?: (xml: string) => XmlNode;
   hyphenate?: LayoutOptions['hyphenate'];
   kernAh?: boolean;
   /** 行がページ (段) に入るかの判定の許容 (pt。LayoutOptions.lineFitToleranceAh)。無ければ EPS */
@@ -1541,6 +1549,11 @@ interface PlacedFloat {
   b0: number;
   b1: number;
   size: number;
+  /**
+   * 回り込みの形 (shape-outside。CSS Shapes 1 §3.1): b0 からの帯 (step pt ごと) の、region の端からの占有量 (size と同じ向き)。
+   * 形の無い帯は NaN。行の幅 (lineRange の lines) だけが使い、後の float の置き方・ブロック整形文脈の箱は size (margin box) を使う
+   */
+  shape?: { step: number; size: Float32Array };
 }
 
 /** 置いた float の索引 (Flow.floatIndex) */
@@ -1570,6 +1583,8 @@ interface FloatBox {
   edge?: { off: number; width: number };
   /** CSS の clear: その側の先の float の下に置く */
   clear?: 'start' | 'end' | 'both';
+  /** 回り込みの形 (shape-outside) の帯の表 (margin box の始端から。shapeOutside.ts の shapeRows) */
+  shape?: ShapeRows;
   /**
    * 前方 float: 内容の末尾の余白 (最後のブロックの space-after)。box と outerB には含めない。前方 float の領域の中で、続く前方 float
    * との間に空ける (XSL 1.1 §4.3.1: 余白は、参照領域の境・枠・パディングの無い所で隣の余白と解決する。float の領域は参照領域ではない
@@ -1813,9 +1828,12 @@ interface FlowInit {
   collectAbs?: boolean;
   /** 祖先のブロックコンテナを基準にする絶対配置の箱 (positionInContainer) を集める所と、その内容の箱の大きさ */
   localAbs?: {
-    list: Array<{ n: LNode; node: LBlockContainer }>;
+    /** sy・col: 見つけた所 (流れの block 方向の位置と、段組の段の番号。段組の容器を基準にする箱の静的な位置に使う) */
+    list: Array<{ n: LNode; node: LBlockContainer; sy?: number; col?: number }>;
     w: number;
     h: number | undefined;
+    /** 縦書きのコンテナ (w・h は物理の幅と高さ。置いた箱は、物理の位置 phys のまま子にする) */
+    vertical?: boolean;
     /** 百分率の top・bottom・height (cbPercent) のある箱で、コンテナの高さが中身で決まるもの: コンテナを組み終えてから組む */
     late?: Array<{ node: LBlockContainer; st: ResolvedStyle }>;
   };
@@ -2590,7 +2608,7 @@ class Flow {
    * block 区間 [y0, y1) の行が使える inline 範囲。
    * 重なる float があれば、start 側は float の占有量だけ始端を進め、end 側はその分だけ終端を縮める。
    */
-  private lineRange(y0: number, y1: number) {
+  private lineRange(y0: number, y1: number, lines = true) {
     const off = this.contentIOffset();
     let left = off;
     let right = off + this.contentI();
@@ -2598,10 +2616,18 @@ class Flow {
     let intruded = false;
     for (const f of this.floats) {
       if (f.b1 <= y0 + EPS || f.b0 >= y1 - EPS) continue;
+      let size = f.size;
+      if (lines && f.shape) {
+        // 回り込みの形 (CSS Shapes 1 §3.1): 行の block 方向の範囲に重なる帯の、いちばん食い込む量。形の無い範囲の行は、float を避けない
+        const sz = shapeSize(f.shape, y0 - f.b0, y1 - f.b0);
+        if (sz === undefined) continue;
+        size = sz.size;
+        // 狭くて行を送るときは、食い込みの減る次の帯まで (float の下端まで送らない)
+        clearTo = Math.max(clearTo, Math.min(f.b1, f.b0 + sz.next));
+      } else clearTo = Math.max(clearTo, f.b1);
       intruded = true;
-      clearTo = Math.max(clearTo, f.b1);
-      if (f.side === 'start') left = Math.max(left, f.size);
-      else right = Math.min(right, this.rootI - f.size);
+      if (f.side === 'start') left = Math.max(left, size);
+      else right = Math.min(right, this.rootI - size);
     }
     return { shift: left - off, width: Math.max(right - left, 0), intruded, clearTo };
   }
@@ -2792,6 +2818,11 @@ class Flow {
       ...(!node.cssPlacement && (node.float === 'start' || node.float === 'end') ? { edge: { off: this.contentIOffset(), width: this.contentI() } } : {}),
       ...(node.cssPlacement && node.clear ? { clear: node.clear } : {}),
     };
+    // 回り込みの形 (shape-outside。CSS Shapes 1 §6): margin box の大きさから帯の表を作る (CSS の左右の float だけ。直交する書字方向の箱も、親の向きで)
+    if (original.shapeOutside && node.cssPlacement && (node.float === 'start' || node.float === 'end') && !il) {
+      const rows = this.shapeOf(original.shapeOutside, fb, desc, node, box);
+      if (rows) fb.shape = rows;
+    }
     if (fits && !il && !fits(fb.outerI)) return fb;
     this.anchorFloat(fb);
     if (il) {
@@ -3111,7 +3142,7 @@ class Flow {
       this.root.children.push(f.box);
       this.noteIds(f.box);
       this.placeHeldFootnotes(f.box);
-      this.floats.push({ seq: ++this.floatSeq, side: f.side, b0: y, b1: y + f.outerB, size: f.side === 'start' ? x0 + f.outerI : this.rootI - x0 });
+      this.floats.push({ seq: ++this.floatSeq, side: f.side, b0: y, b1: y + f.outerB, size: f.side === 'start' ? x0 + f.outerI : this.rootI - x0, ...this.placedShape(f, x0) });
       return;
     }
     // start / end: 同じ側の float と重ならないよう、直前の float の下へ積む
@@ -3131,7 +3162,43 @@ class Flow {
     this.root.children.push(f.box);
     this.noteIds(f.box);
     this.placeHeldFootnotes(f.box);
-    this.floats.push({ seq: ++this.floatSeq, side: f.side, b0: y, b1: y + f.outerB, size: f.side === 'start' ? e0 + f.outerI : this.rootI - e1 + f.outerI });
+    this.floats.push({ seq: ++this.floatSeq, side: f.side, b0: y, b1: y + f.outerB, size: f.side === 'start' ? e0 + f.outerI : this.rootI - e1 + f.outerI, ...this.placedShape(f, f.side === 'start' ? e0 : e1 - f.outerI) });
+  }
+
+  /** 置いた float の形の帯の表を、region の端からの占有量にする (x0 は margin box の inline 始端。region の始端から) */
+  private placedShape(f: FloatBox, x0: number): { shape?: PlacedFloat['shape'] } {
+    const t = f.shape;
+    if (!t || (f.side !== 'start' && f.side !== 'end')) return {};
+    const size = new Float32Array(t.lo.length);
+    for (let k = 0; k < size.length; k++) size[k] = f.side === 'start' ? x0 + t.hi[k] : this.rootI - x0 - t.lo[k];
+    return { shape: { step: t.step, size } };
+  }
+
+  /** float の形 (shape-outside) の帯の表 (shapeOutside.ts の shapeRows)。形が無ければ undefined */
+  private shapeOf(spec: NonNullable<LFloat['shapeOutside']>, fb: FloatBox, desc: BoxDesc, node: LFloat, box: LNode): ShapeRows | undefined {
+    const assets = this.host.assets;
+    void box;
+    return shapeRows(
+      spec,
+      {
+        wm: this.wm,
+        outerI: fb.outerI,
+        outerB: fb.outerB,
+        margin: desc.marginP,
+        border: borderWidths(desc.borderP),
+        padding: desc.paddingP,
+        ...(node.borderRadius ? { radius: node.borderRadius } : {}),
+        cbInline: this.contentI(),
+      },
+      {
+        bytes: (src) => {
+          const a = assets?.get(src);
+          return a?.bytes ? { bytes: a.bytes, mime: a.mime } : undefined;
+        },
+        ...(this.host.parseXml ? { parseXml: this.host.parseXml } : {}),
+        warn: (t, src) => this.host.warn(withSource(diag('image/partial', msg(t.ja, t.en), { src, detail: 'shape-outside' }), node)),
+      },
+    );
   }
 
   /** ページ先頭に float を積むため、置き済みの本文 (と回り込み・開いている Frame) を block 方向へ h だけずらす */
@@ -5145,7 +5212,7 @@ class Flow {
     // 上端の高さで float の横に入れば、その幅に縮めて横に置く。入らなければ float の下へ下げる
     if (node.bfc && !this.host.xslSpace && this.floats.length && this.wm === 'horizontal-tb') {
       const y0 = this.cursor + Math.max(this.pendingValue(), desc.m.bs);
-      const r = this.lineRange(y0, y0 + 1);
+      const r = this.lineRange(y0, y0 + 1, false);
       if (r.intruded) {
         const cI = this.contentI();
         const need = desc.isizeExplicit != null ? desc.isizeExplicit + desc.bpI : Math.min(st.fontSize * 2, cI);
@@ -5199,7 +5266,7 @@ class Flow {
     }
     // 中の絶対配置の箱の基準になる箱 (CSS の position が static でない箱)・position: relative でずらす箱は、断片を集める
     const outerCb = this.cbAbs;
-    const cb = node.containingBlock ? (this.cbAbs = { frame, items: [] }) : undefined;
+    const cb = node.containingBlock ? (this.cbAbs = { frame, items: [], ...gridOfContainer(node) }) : undefined;
     // box-decoration-break: slice の背景の画像・罫線の画像・影のある箱 (LBlock.decorationSlice) も、断片を集める (閉じたら、断片をつないだ箱を断片に書く)。
     // 組みながらページを渡すときは、断片を集める箱が開いている間、ページを渡さない (holdsFragments) ので、断片の全体の大きさが決まってから描く。
     // そのほかの箱では、断片を集めないので、ページを組むたびに渡す流れのまま
@@ -5218,7 +5285,10 @@ class Flow {
       };
     }
     // overflow: hidden は、padding の外端で切り抜く
-    if (node.overflow === 'hidden') frame.node.clip = true;
+    if (node.overflow === 'hidden') {
+      frame.node.clip = true;
+      if (node.clipEdge) frame.node.clipEdge = node.clipEdge;
+    }
     // 新しいブロック整形文脈: 外の余白をここで確定し、箱を開く (中の最初の子の余白は箱の中に置く)
     const floatsBefore = this.floatSeq;
     if (node.bfc) this.flush();
@@ -5314,7 +5384,7 @@ class Flow {
    * top があれば最初の断片、bottom があれば最後の断片、どちらも無ければ見つけた所 (static position) の断片の子にする
    */
   private placeCbAbs(cb: CbAbs) {
-    this.placeAbsIn(cb.frame.frags ?? [], cb.items, true);
+    this.placeAbsIn(cb.frame.frags ?? [], cb.items, true, cb.grid);
   }
 
   /**
@@ -5323,7 +5393,7 @@ class Flow {
    * 位置は物理の向き (left・top・right・bottom) なので、縦書きの基準の箱では、内容の箱の左上からの物理の位置 (LNode.phys) で置く。
    * note: 置いた箱の id を、いまのページのものとして控える (セルの中に置くときは、行を置くときに控えるので false)
    */
-  private placeAbsIn(frags: LNode[], items: CbItem[], note: boolean) {
+  private placeAbsIn(frags: LNode[], items: CbItem[], note: boolean, grid?: GridTemplate) {
     if (!frags.length) return;
     const done = new Set<LBlockContainer>();
     for (const it of items) {
@@ -5352,14 +5422,34 @@ class Flow {
       const size = physSize(f.isize, f.bsize, f.wm);
       const w = Math.max(size.width - f.padding.left - f.padding.right - bw('left') - bw('right'), 0);
       const h = Math.max(size.height - f.padding.top - f.padding.bottom - bw('top') - bw('bottom'), 0);
+      // grid の容器の子で、配置の性質の線のあるもの (CSS Grid 2 §9.1): 線で囲む領域を基準の矩形にする
+      const area = node.gridArea && grid && f.wm === 'horizontal-tb' ? gridAreaRect(f.children, grid, node.gridArea, w, h, f.padding) : undefined;
+      if (area) {
+        const an = this.buildContainer(withCbPercent(node, area.h, area.w), it.st, area.w, area.h);
+        const aat = an.phys ?? { x: 0, y: 0 };
+        delete an.phys;
+        an.i = area.x + aat.x;
+        an.b = area.y + aat.y;
+        if (!this.host.xslSpace) an.outOfFlow = true;
+        f.children.push(an);
+        if (note) this.noteIds(an);
+        continue;
+      }
       const n = this.buildContainer(withCbPercent(node, h, w, f.wm !== 'horizontal-tb'), it.st, w, h);
       const at = n.phys ?? { x: 0, y: 0 };
       delete n.phys;
       const staticB = sy + (node.staticOffset ?? 0);
+      // flex・grid の容器の子の静的な位置 (staticAlign。CSS Flexbox 1 §4.1・CSS Grid 2 §9.2): 内容の箱の中で、箱の大きさを引いた残りに割合を掛ける
+      const sa = node.staticAlign;
+      const sb = sa ? bboxOf(n) : undefined;
       if (f.wm === 'horizontal-tb') {
         // 左右の位置の指定が無ければ、見つけた流れの行の頭 (static position。CSS 2.1 §10.3.7)
-        n.i = node.left == null && node.right == null ? at.x + sx : at.x;
-        n.b = node.top == null && node.bottom == null ? staticB : at.y;
+        n.i = node.left == null && node.right == null ? (sa?.x !== undefined ? at.x + sa.x * (w - sb!.width) : at.x + sx) : at.x;
+        n.b = node.top == null && node.bottom == null ? (sa?.y !== undefined ? at.y + sa.y * (h - sb!.height) : staticB) : at.y;
+      } else if (sa) {
+        const x = node.left == null && node.right == null ? at.x + (sa.x ?? (f.wm === 'vertical-rl' ? 1 : 0)) * (w - sb!.width) : at.x;
+        const y = node.top == null && node.bottom == null ? at.y + (sa.y ?? 0) * (h - sb!.height) : at.y;
+        n.phys = { x, y };
       } else {
         // 縦書きの基準の箱: static position は、block 方向 (横) が見つけた所、行の向き (縦) が行の頭
         const nb = bboxOf(n);
@@ -6213,6 +6303,68 @@ class Flow {
   }
 
   /**
+   * text-overflow (CSS Overflow 3 §5.1・Overflow 4): 行の中身が行の箱 (長さ L) の右の端 (縦書きは下の端) か左の端 (上の端) からはみ出すとき、
+   * その端の値が ellipsis か文字列なら、はみ出す字 (atom の単位: 書記素・行内の箱) と、記号を置く分の字を省き、記号を端の内側に置く。
+   * 記号は段落の書式 (ブロックの最初に使える書体) の字。記号も入らないほど狭ければ、記号を端から置いて、はみ出す分は切り抜きに任せる (§5.1)。
+   * clip の端は何もしない (ブロックの切り抜きで切れる)
+   */
+  private truncateLine(pl: PositionedLine, st: ResolvedStyle, L: number): PositionedLine {
+    const t = st.textOverflow!;
+    const n = pl.raw.items.length;
+    if (!n) return pl;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let k = 0; k < n; k++) {
+      lo = Math.min(lo, pl.offsets[k]);
+      hi = Math.max(hi, pl.offsets[k] + pl.widths[k]);
+    }
+    const overR = hi > L + EPS && t.right !== 'clip';
+    const overL = lo < -EPS && t.left !== 'clip';
+    if (!overR && !overL) return pl;
+    const m = this.host.measurer;
+    // 記号の字の書体は、文の中の同じ字と同じに選ぶ (段落の書式の書体の並びで、その字を持つ最初の書体)
+    const rs = runStyleOf(st);
+    const runId = pl.raw.items[n - 1].runId;
+    const pr = fontBaselineRatio(st, m, this.wm);
+    const marks = (v: 'clip' | 'ellipsis' | { text: string }): Atom[] =>
+      [...(v === 'ellipsis' ? '\u2026' : v === 'clip' ? '' : v.text)].map((ch) => {
+        const g = m.glyph(ch, rs, this.wm);
+        return { kind: 'glyph', first: ch, last: ch, advance: g.advance, isSpace: false, runId, st, bg: undefined, g, ...(pr !== undefined ? { primaryRatio: pr } : {}) } as Atom;
+      });
+    const right = overR ? marks(t.right) : [];
+    const left = overL ? marks(t.left) : [];
+    const wr = right.reduce((a, x) => a + x.advance, 0);
+    const wl = left.reduce((a, x) => a + x.advance, 0);
+    // 残す字: 記号の分を空けた範囲 [wl, L − wr] に収まるもの (はみ出さない側の端は、行の箱の端)
+    const minX = overL ? wl : -Infinity;
+    const maxX = overR ? L - wr : Infinity;
+    const keep: number[] = [];
+    for (let k = 0; k < n; k++) if (pl.offsets[k] >= minX - EPS && pl.offsets[k] + pl.widths[k] <= maxX + EPS) keep.push(k);
+    // 記号は、残した字のすぐ外に置く (残す字が無ければ、行の箱の端から)
+    let kr = -Infinity;
+    let kl = Infinity;
+    for (const k of keep) {
+      kl = Math.min(kl, pl.offsets[k]);
+      kr = Math.max(kr, pl.offsets[k] + pl.widths[k]);
+    }
+    const items: Atom[] = keep.map((k) => pl.raw.items[k]);
+    const offsets = keep.map((k) => pl.offsets[k]);
+    const widths = keep.map((k) => pl.widths[k]);
+    const pick = <T,>(a: Array<T> | undefined) => (a ? [...keep.map((k) => a[k]), ...right.map(() => undefined), ...left.map(() => undefined)] : undefined);
+    let x = Number.isFinite(kr) ? kr : overL ? wl : 0;
+    for (const a of right) (items.push(a), offsets.push(x), widths.push(a.advance), (x += a.advance));
+    x = (Number.isFinite(kl) ? kl : overR ? L - wr : L) - wl;
+    for (const a of left) (items.push(a), offsets.push(x), widths.push(a.advance), (x += a.advance));
+    const overhang = pick(pl.overhang) as PositionedLine['overhang'];
+    const shrinkDx = pick(pl.shrinkDx) as PositionedLine['shrinkDx'];
+    const { hang: _h, breakSpace: _b, ...raw } = pl.raw;
+    void [_h, _b];
+    let end = 0;
+    for (let k = 0; k < items.length; k++) end = Math.max(end, offsets[k] + widths[k]);
+    return { ...pl, raw: { ...raw, items }, offsets, widths, contentLength: Math.min(end, L), hangOffset: undefined, ...(overhang ? { overhang } : {}), ...(shrinkDx ? { shrinkDx: shrinkDx as number[] } : {}) };
+  }
+
+  /**
    * 組んだ 1 行を、このページ (段) の今の位置に置く。回り込みの無い経路 (layoutInlineRun) と回り込みの経路 (layoutInlineRunFloating) で共通。
    * 呼ぶ側は、入るかの判定と flush・commitMarkers を済ませておく。
    *  - cut: 同じページの前の行との半行間の重ね合わせ (precedenceCut)、またはページ (参照領域) の先頭の行の、端の半行間の捨て (discardTopLeading)
@@ -6240,6 +6392,8 @@ class Flow {
       gd = this.gridDelta(this.cursor + extra0 - gridTop, lm, st, undefined, gemArg) - gridTop;
       shifted = true;
     }
+    // text-overflow (CSS Overflow 3 §5.1): 行の箱の端からはみ出す字を省き、省略記号 (か文字列) を端に置く
+    if (st.textOverflow) pl = this.truncateLine(pl, st, o.width);
     const node = buildLineNode(pl, lm, extra0 + gd, this.wm, o.width, o.slices, o.sliceSink);
     if (o.holdFoot && o.refs.length) node.fns = o.refs;
     if (st.lineNumber?.mode === 'show' || st.lineNumber?.mode === 'hide') node.lnum = st.lineNumber;
@@ -7425,12 +7579,13 @@ class Flow {
       // 祖先のブロックコンテナの内容の箱を基準に置く (位置はコンテナを組み終えてから、コンテナの子にする)
       const la = this.localAbs;
       // 百分率の top・bottom・height で、コンテナの高さが中身で決まる: 高さが決まってから組む (CSS 2.1 §10.5)
-      if (la.h == null && cbPercentB(node)) {
+      // grid の線で囲む領域が基準の箱 (CSS Grid 2 §9.1) も、行の位置が決まってから組む
+      if ((la.h == null && cbPercentB(node)) || (node.gridArea && !la.vertical)) {
         (la.late ??= []).push({ node, st });
         return;
       }
-      const n = this.buildContainer(withCbPercent(node, la.h ?? page.height, la.w), st, la.w, la.h ?? page.height);
-      la.list.push({ n, node });
+      const n = this.buildContainer(withCbPercent(node, la.h ?? page.height, la.w, la.vertical), st, la.w, la.h ?? page.height);
+      la.list.push({ n, node, sy: Math.max(this.cursor + this.pendingValue(), 0), col: this.pages?.columnIndex?.() ?? 0 });
       this.noteIds(n);
       return;
     }
@@ -8113,8 +8268,9 @@ class Flow {
       if (contentB == null && !node.aspectRatio && node.maxBlockSize != null && horizontal) this.columnRoom = Math.min(this.columnRoom ?? this.columnRoomBound(wmC) ?? Infinity, node.maxBlockSize);
       ({ used, kids } = this.layoutBoxColumns(node, st, Math.max(isize - desc.bpI, 0), contentB));
     } else {
-      // 中の絶対配置の箱 (positionInContainer) は、このコンテナの内容の箱を基準にする (横書きのコンテナだけ)
-      const localAbs: FlowInit['localAbs'] = horizontal && !rot ? { list: [], w: Math.max(isize - desc.bpI, 0), h: contentB } : undefined;
+      // 中の絶対配置の箱 (positionInContainer) は、このコンテナの内容の箱を基準にする。縦書きのコンテナは、block の向きの大きさ (幅) が
+      // 決まっているときだけ (w・h は物理の幅と高さ)
+      const localAbs: FlowInit['localAbs'] = horizontal && !rot ? { list: [], w: Math.max(isize - desc.bpI, 0), h: contentB } : !rot && contentB != null ? { list: [], w: contentB, h: Math.max(isize - desc.bpI, 0), vertical: true } : undefined;
       const sub = new Flow(this.host, {
         wm: wmC,
         markerSink: this.markerSink,
@@ -8185,17 +8341,50 @@ class Flow {
       }
       // 内容の箱の中の位置 (buildContainer が phys に入れた値) を、子の位置にする
       for (const { n: a, node: an } of localAbs?.list ?? []) {
+        if (localAbs!.vertical) {
+          // 縦書きのコンテナ: 物理の位置 (内容の箱の左上から) のまま置く。静的な位置の揃え (staticAlign) は、その向きに位置の指定が無いとき
+          const at = a.phys ?? { x: 0, y: 0 };
+          const sa = an.staticAlign;
+          const bb = bboxOf(a);
+          a.phys = {
+            x: an.left == null && an.right == null ? (sa?.x !== undefined ? sa.x * (localAbs!.w - bb.width) : localAbs!.w - bb.width) : at.x,
+            y: an.top == null && an.bottom == null && sa?.y !== undefined ? sa.y * (localAbs!.h! - bb.height) : at.y,
+          };
+          kids.push(a);
+          absKids.add(a);
+          continue;
+        }
         const at = a.phys ?? { x: 0, y: 0 };
         delete a.phys;
         a.i = at.x;
         // 高さの指定の無いコンテナの中で下端から置く箱は、組み終えた内容の高さの下端から
         a.b = localAbs!.h == null && an.top == null && an.bottom != null ? used - an.bottom - bboxOf(a).height : at.y;
+        // flex・grid の容器の子の静的な位置 (staticAlign。CSS Flexbox 1 §4.1・CSS Grid 2 §9.2): 内容の箱の中で、箱の大きさを引いた残りに割合を掛ける
+        const sa = an.staticAlign;
+        if (sa) {
+          const bb = bboxOf(a);
+          if (sa.x !== undefined && an.left == null && an.right == null) a.i = at.x + sa.x * (localAbs!.w - bb.width);
+          if (sa.y !== undefined && an.top == null && an.bottom == null) a.b = at.y + sa.y * ((localAbs!.h ?? used) - bb.height);
+        }
         kids.push(a);
         absKids.add(a);
       }
       // 百分率の top・bottom・height の箱: 組み終えた内容の高さ (+ padding = padding の箱の高さ) を基準に組んで置く
+      const lateGrid = localAbs?.late?.length ? gridOfContainer(node).grid : undefined;
       for (const { node: an, st: ast } of localAbs?.late ?? []) {
-        const a = this.buildContainer(withCbPercent(an, used, localAbs!.w), ast, localAbs!.w, used);
+        const area = an.gridArea && lateGrid ? gridAreaRect(kids, lateGrid, an.gridArea, localAbs!.w, localAbs!.h ?? used, desc.paddingP) : undefined;
+        if (area) {
+          const a = this.buildContainer(withCbPercent(an, area.h, area.w), ast, area.w, area.h);
+          const at = a.phys ?? { x: 0, y: 0 };
+          delete a.phys;
+          a.i = area.x + at.x;
+          a.b = area.y + at.y;
+          kids.push(a);
+          absKids.add(a);
+          continue;
+        }
+        const ah = an.gridArea ? (localAbs!.h ?? used) : used;
+        const a = this.buildContainer(withCbPercent(an, ah, localAbs!.w), ast, localAbs!.w, ah);
         const at = a.phys ?? { x: 0, y: 0 };
         delete a.phys;
         a.i = at.x;
@@ -8355,6 +8544,7 @@ class Flow {
         const each = (contentB - used) / slots;
         let shift = 0;
         for (const k of [...kids].sort((a, b) => a.b - b.b)) {
+          if (absKids.has(k)) continue;
           const m = k.ref !== undefined ? autoM.get(k.ref) : undefined;
           if (m?.before) shift += each;
           k.b += shift;
@@ -8385,8 +8575,8 @@ class Flow {
     if (node.blockAlign && node.blockAlign !== 'start' && contentB != null && used < contentB) {
       if (node.blockAlign === 'space-between' || node.blockAlign === 'space-around' || node.blockAlign === 'space-evenly') {
         // 子の間に余りを分ける (CSS の align-content・縦並びの flex の justify-content): space-between は子の間だけ (最初の子は上端、
-        // 最後の子は下端)、space-around は子の前後に半分ずつ、space-evenly は前後と間に同じ量
-        const order = [...kids].sort((a, b) => a.b - b.b);
+        // 最後の子は下端)、space-around は子の前後に半分ずつ、space-evenly は前後と間に同じ量。中の絶対配置の箱は動かさない (位置は包含ブロックで決まる)
+        const order = [...kids].filter((k) => !absKids.has(k)).sort((a, b) => a.b - b.b);
         const free = contentB - used;
         const m = order.length;
         if (node.blockAlign === 'space-between') {
@@ -8395,7 +8585,9 @@ class Flow {
         else order.forEach((c, k) => (c.b += (free * (k + 1)) / (m + 1)));
       } else {
         const off = node.blockAlign === 'center' ? (contentB - used) / 2 : contentB - used;
-        for (const c of kids) c.b += off;
+        // CSS の中の絶対配置の箱は動かさない (位置は包含ブロックで決まる)。XSL-FO の absolute-position の箱は、AH Formatter の見本と同じく、
+        // display-align で内容といっしょに動かす (前からの組み方)
+        for (const c of kids) if (!absKids.has(c) || this.host.xslSpace) c.b += off;
       }
     }
     const bsize = (contentB ?? used) + desc.bpStart + desc.bpEnd;
@@ -8424,7 +8616,10 @@ class Flow {
       applyFlip(out, node.writingFlip);
     }
     // overflow="hidden" は、固定寸法からはみ出した内容を切り抜く
-    if (node.overflow === 'hidden') out.clip = true;
+    if (node.overflow === 'hidden') {
+      out.clip = true;
+      if (node.clipEdge) out.clipEdge = node.clipEdge;
+    }
     // 絶対配置の座標決定
     if (node.absolutePosition && pageW != null && pageH != null) {
       const s = bboxOf(out);
@@ -8502,6 +8697,9 @@ class Flow {
       return { used: contentB ?? y, kids };
     }
     const colI = Math.max((innerI - gap * (n - 1)) / n, 1);
+    // 位置を指定した段組の容器 (基準の箱): 中の絶対配置の箱 (positionInContainer) を、段の流れの中で集めて、段組の容器の内容の箱を基準に置く
+    // (CSS Multi-column 1: 段の箱は包含ブロックを作らない。CSS Position 3 §2.1)。静的な位置は、見つけた段の中の位置
+    const colAbs: FlowInit['localAbs'] = (node as { containingBlock?: boolean }).containingBlock && wm === 'horizontal-tb' ? { list: [], w: innerI, h: contentB } : undefined;
     const run = (limit: number, final: boolean) => {
       const roots: LNode[] = [newNode('block', wm, { isize: colI })];
       const used: number[] = [];
@@ -8531,6 +8729,7 @@ class Flow {
           },
         },
         abs: final ? this.abs : this.trialAbs,
+        ...(final && colAbs ? { localAbs: colAbs } : {}),
         pageSize: this.pageSize,
         footnotes: this.foot,
         holdFootnotes: true,
@@ -8668,6 +8867,16 @@ class Flow {
     const colAt = (k: number) => (rtl ? innerI - colI - k * (colI + gap) : k * (colI + gap));
     for (let k = 0; k < Math.min(n, roots.length); k++) {
       kids.push(newNode('block', wm, { i: colAt(k), b: 0, isize: colI, bsize: used[k] ?? 0, children: roots[k].children }));
+    }
+    // 段組の容器を基準にする絶対配置の箱 (colAbs): 位置の指定のある向きは容器の内容の箱から、無い向きは見つけた段の中の位置 (静的な位置)
+    for (const { n: a, node: an, sy, col } of colAbs?.list ?? []) {
+      const at = a.phys ?? { x: 0, y: 0 };
+      delete a.phys;
+      const bb = bboxOf(a);
+      a.i = an.left == null && an.right == null ? colAt(Math.min(col ?? 0, n - 1)) : at.x;
+      a.b = an.top == null && an.bottom == null ? (sy ?? 0) : contentB == null && an.top == null && an.bottom != null ? height - an.bottom - bb.height : at.y;
+      if (!this.host.xslSpace) a.outOfFlow = true;
+      kids.push(a);
     }
     // 段間罫: 既定 (gap) は内容のある段の間だけ、all は空の段との間にも引く。end (アンテナハウスの拡張) は内容のある段それぞれの
     // 終わり側 (段間の中央。最後の段は、その外の段間の幅の中央) に引く
@@ -9320,6 +9529,7 @@ class Flow {
       else if (jc === 'space-evenly') ((extra = free / (live + 1)), (lead = extra));
     }
     const gapE = gap + extra;
+    if (!measuring) gridGeom.set(g, { tracks, gapE, lead });
     return {
       columns: node.columns.map((c): LTableColumn => {
         if (c.gridGap) return { ...c, width: gapE };
@@ -10206,7 +10416,7 @@ class Flow {
     // その幅、幅が auto の表は字の 2 つ分で見る)。続きのページから組む表は、もう置き場所が決まっている
     if (!resuming && !this.host.xslSpace && this.floats.length && this.wm === 'horizontal-tb') {
       const y0 = this.cursor + Math.max(this.pendingValue(), desc.m.bs);
-      const r = this.lineRange(y0, y0 + 1);
+      const r = this.lineRange(y0, y0 + 1, false);
       if (r.intruded) {
         const cI = this.contentI();
         const need = desc.isizeExplicit != null ? desc.isizeExplicit + desc.bpI : Math.min(st.fontSize * 2, cI);
@@ -11025,6 +11235,8 @@ class Flow {
     const out: LNode[] = [];
     for (let k = 0; k < n; k++) {
       const rn = newNode('row', this.wm, { isize: total, src: row.id, ref: sourceRef(row), ...(row.paintEffect ? { fx: row.paintEffect } : {}) });
+      const gr = row.gridRow;
+      if (gr !== undefined) gridRowOfNode.set(rn, gr);
       let h = 0;
       for (const c of cells) {
         const content = c.roots[k]?.children ?? [];
@@ -11146,7 +11358,12 @@ class Flow {
     const total = sizes.reduce((a, b) => a + b, 0) + si * (sizes.length + 1);
     const nCols = sizes.length;
     const placed: RowGroupPlaced[] = [];
-    const rowNodes = rows.map((r) => newNode('row', this.wm, { isize: total, src: r.id, ref: sourceRef(r), ...(r.paintEffect ? { fx: r.paintEffect } : {}) }));
+    const rowNodes = rows.map((r) => {
+      const rn = newNode('row', this.wm, { isize: total, src: r.id, ref: sourceRef(r), ...(r.paintEffect ? { fx: r.paintEffect } : {}) });
+      const gr = r.gridRow;
+      if (gr !== undefined) gridRowOfNode.set(rn, gr);
+      return rn;
+    });
     const rowStyles = rows.map((row) => resolveStyle(st, row));
     // グリッドへの割り付け (placeCells): 上の行から伸びてきたセルが占める列は飛ばす。rowSpan はこの行グループの末尾で切る
     // 列の始めの位置 (前の列の幅を、左から順に足したもの)。セルごとに足し直すと、セルの数 × 列の数の手間になる
@@ -11437,6 +11654,73 @@ function inlineBoxRect(host: LNode, k: number, end: number): { i0: number; b0: n
  * 断片 frags の木の中から節 target を探し、断片の番号 k と、target の内容の箱の頭の、断片の内容の箱の頭からの位置
  * (行の向き i・block 方向 b。途中の箱の罫線・余白を足す) を返す。無ければ undefined
  */
+type GridTemplate = NonNullable<LTable['gridTemplate']>;
+
+/** 組む組版で求めた grid の列の幅・間隔 (justify-content の余りを足したもの)・列の前の余り (gridLineColumns が控える) */
+const gridGeom = new WeakMap<GridTemplate, { tracks: number[]; gapE: number; lead: number }>();
+/** grid の帯の表の行の箱 → grid の行の番号 (LTableRow.gridRow) */
+const gridRowOfNode = new WeakMap<LNode, number>();
+
+/** grid の容器 (読み込みが行の表にした箱) の、行の表の値 */
+function gridOfContainer(node: { children?: readonly unknown[] }): { grid?: GridTemplate } {
+  for (const c of node.children ?? []) {
+    const t = c as LTable;
+    if (t && typeof t === 'object' && t.type === 'table' && t.gridTemplate) return { grid: t.gridTemplate };
+  }
+  return {};
+}
+
+/**
+ * 絶対配置の grid の子の基準の矩形 (CSS Grid 2 §9.1): 配置の性質の線 (area。線の番号は暗黙の grid の始めを 0) で囲む領域を、
+ * 容器の内容の箱の左上からの位置 (横書き) で返す。列の線は、組んだ列の幅と間隔から、行の線は、組んだ帯の表の行の箱の位置から求める。
+ * auto の線 (undefined) は、容器の padding の端 (§9.1 の 2)。行の箱が見つからない線 (中身の無い行を畳んだもの) も padding の端にする
+ */
+function gridAreaRect(kids: readonly LNode[], grid: GridTemplate, area: NonNullable<LBlockContainer['gridArea']>, w: number, h: number, pad: { top: number; right: number; bottom: number; left: number }): { x: number; y: number; w: number; h: number } | undefined {
+  const geo = gridGeom.get(grid);
+  if (!geo) return undefined;
+  const rtl = !!grid.lines?.rtl;
+  const colLine = (c: number, end: boolean) => {
+    let x = geo.lead + geo.gapE * Math.max(end ? c - 1 : c, 0);
+    for (let t = 0; t < c && t < geo.tracks.length; t++) x += geo.tracks[t];
+    // 右から左へ書く容器は、列を右から並べる
+    return rtl ? w - x : x;
+  };
+  const found = new Map<number, { top: number; bottom: number }>();
+  const walk = (ns: readonly LNode[], b: number) => {
+    for (const c of ns) {
+      if (c.kind === 'glyph' || c.kind === 'image' || c.kind === 'line' || c.phys) continue;
+      const r = gridRowOfNode.get(c);
+      if (r !== undefined) {
+        const top = b + c.b;
+        const prev = found.get(r);
+        found.set(r, { top: prev ? Math.min(prev.top, top) : top, bottom: Math.max(prev?.bottom ?? -Infinity, top + c.bsize) });
+        continue;
+      }
+      walk(c.children, b + c.b + logicalEdges(c).bs);
+    }
+  };
+  walk(kids, 0);
+  // 行の線: 組んだ行の箱の上端・下端。項目の無い行 (空きに畳んだ行) は、前の行の下端から、間隔と決まった高さで続ける
+  const sizes = grid.lines?.rowSizes ?? [];
+  const gapR = grid.lines?.rowGap ?? 0;
+  const need = Math.max(area.r0 !== undefined ? area.r0 + 1 : 0, area.r1 ?? 0);
+  const rows: Array<{ top: number; bottom: number }> = [];
+  for (let r = 0; r < need && r < sizes.length; r++) {
+    const f = found.get(r);
+    if (f) rows.push(f);
+    else {
+      const top = r > 0 ? rows[r - 1].bottom + gapR : 0;
+      rows.push({ top, bottom: top + sizes[r] });
+    }
+  }
+  let x0 = area.c0 !== undefined ? colLine(area.c0, false) : rtl ? w + pad.right : -pad.left;
+  let x1 = area.c1 !== undefined ? colLine(area.c1, true) : rtl ? -pad.left : w + pad.right;
+  if (x1 < x0) [x0, x1] = [x1, x0];
+  const y0 = (area.r0 !== undefined ? rows[area.r0]?.top : undefined) ?? -pad.top;
+  const y1 = (area.r1 !== undefined ? rows[area.r1 - 1]?.bottom : undefined) ?? h + pad.bottom;
+  return { x: x0, y: y0, w: Math.max(x1 - x0, 0), h: Math.max(y1 - y0, 0) };
+}
+
 function locateNode(frags: readonly LNode[], target: LNode): { k: number; i: number; b: number } | undefined {
   const find = (n: LNode, i: number, b: number): { i: number; b: number } | undefined => {
     for (const c of n.children) {
@@ -12320,6 +12604,7 @@ export function toArea(n: LNode, parentWm: WritingMode, PW: number): Area {
     ...(n.ref !== undefined ? { sourceRef: n.ref } : {}),
     ...(rot ? { orientation: rot } : {}),
     ...(n.clip ? { clip: true } : {}),
+    ...(n.clip && n.clipEdge ? { clipEdge: n.clipEdge } : {}),
     ...(n.float ? { float: true } : {}),
     ...(n.radius ? { borderRadius: n.radius } : {}),
     ...(n.diag ? { diagonals: n.diag } : {}),
@@ -14889,6 +15174,7 @@ export class LayoutEngine {
       ...(doc.idLinesSeparateMargins ? { idLinesSeparateMargins: true } : {}),
       ...(doc.spaceResolution === 'xsl' || this.options.fixedColumnBordersAh ? { fixedColumnBorders: true } : {}),
       assets: this.options.assets,
+      ...(this.options.parseXml ? { parseXml: this.options.parseXml } : {}),
       hyphenate: this.options.hyphenate,
       ...(this.options.kernAh ? { kernAh: true } : {}),
       ...(this.options.lineFitToleranceAh ? { lineFitTolerance: LINE_FIT_TOLERANCE_AH } : {}),

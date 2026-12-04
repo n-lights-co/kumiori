@@ -424,7 +424,7 @@ test('画面: 読み込みの警告を左の欄に出す (落としたリンク�
   await expect(page.locator('#warnings li')).toHaveAttribute('data-page', '1');
   // 多いときは畳む (見出しに件数。開けば読める)
   const deep = '<div>'.repeat(300) + '<p>深い</p>' + '</div>'.repeat(300);
-  await drop(`<!doctype html><style>p { shape-margin: 1em; colr: red }</style><p><a href="javascript:alert(1)">危ないリンク</a></p>${deep}`, 'many.html');
+  await drop(`<!doctype html><style>p { font: caption; colr: red }</style><p><a href="javascript:alert(1)">危ないリンク</a></p>${deep}`, 'many.html');
   await expect(page.locator('#status')).toContainText('many.html');
   await expect(page.locator('#status')).toContainText('警告 4 件');
   await expect(page.locator('#warnings summary')).toHaveText('⚠ 警告 4 件');
@@ -435,7 +435,7 @@ test('画面: 読み込みの警告を左の欄に出す (落としたリンク�
   await expect(page.locator('#warnings li').first()).toBeVisible();
   const text = (await page.locator('#warnings').textContent()) ?? '';
   expect(text).toContain('javascript:');
-  expect(text).toContain('未対応の CSS を無視しました: shape-margin');
+  expect(text).toContain('未対応の CSS を無視しました: font: caption');
   expect(text).toContain('知らない CSS のプロパティを無視しました (スペルミスか未対応): colr');
   expect(text).toContain('入れ子が深すぎます');
   // 読み込みが上限に当たったことの診断 (タグ付き PDF の表の構造の上限): 列を 1000 またぐセル 1 つと 20 行の表。
@@ -929,8 +929,8 @@ test('見本: 印刷プレビュー (examples/preview) で、編集すると組�
   await expect.poll(pageWidth, { timeout: 30_000 }).toBeCloseTo((a5 * 210) / 148, 0);
   // 対応していないプロパティを書くと、組んだページの上に警告が出る
   await expect(page.locator('#warnings')).toBeEmpty();
-  await page.locator('#css').fill(`${css}\np { shape-margin: 1em }`);
-  await expect(page.locator('#warnings')).toContainText('shape-margin', { timeout: 30_000 });
+  await page.locator('#css').fill(`${css}\np { font: caption }`);
+  await expect(page.locator('#warnings')).toContainText('font: caption', { timeout: 30_000 });
   expect(errors).toEqual([]);
 });
 

@@ -200,6 +200,8 @@ export interface KumioriLimits {
   pngRasterWork?: number;
   /** PNG を描画する間に同時に持つオフスクリーンのバッファーのピクセルの数の絶対の上限 (広がるバッファーは、実際に広げた大きさで数える)。上げ下げできる */
   pngLayerPixels?: number;
+  /** 透視の入る変換の箱 (perspective) を画像にするとき、1 ページで画素にするピクセルの数の合計。上げ下げできる (1 つの箱は 1,600 万ピクセルまで) */
+  perspectivePagePixels?: number;
   /** 画面 (renderPage) で SVG の画像をラスタライズするときのピクセルの数。上げ下げできる */
   canvasSvgPixels?: number;
   /** 画面 (renderPage) で SVG の画像 1 つをラスタライズする計算量 (1 回の描画の合計は、その 4 倍)。上げ下げできる */
@@ -290,6 +292,7 @@ export const LIMIT_DEFS = {
   pngImageCachePixels: { def: 0, kind: 'size', ceiling: PIXELS_CEILING, ja: 'PNG に書き出すときにキャッシュする画像のピクセルの合計 (既定は imagePixels と同じ)', en: 'total pixels of the images kept when writing PNG (default: same as imagePixels)' },
   pngPageImagePixels: { def: 400_000_000, kind: 'size', ja: 'PNG の 1 ページでラスタライズする画像の合計', en: 'total image pixels decoded for one PNG page' },
   pngRasterWork: { def: 128, kind: 'size', ja: 'PNG の 1 ページをラスタライズする計算量 (1 ピクセルあたり。基本の 6,400 万も同じ比で動かす)', en: 'work for rasterizing one PNG page (per pixel; the base 64 million scales by the same ratio)' },
+  perspectivePagePixels: { def: 64_000_000, kind: 'size', ceiling: 2 ** 30, ja: '透視の入る変換の箱 (perspective) を画像にするとき、1 ページで画素にするピクセルの数の合計 (超えた箱は、透視の無い 2D の変換で近似して描画する)', en: 'total pixels rasterized in one page for boxes with perspective transforms (boxes beyond it are drawn with an approximating 2D transform without perspective)' },
   pngLayerPixels: { def: 64_000_000, kind: 'size', ceiling: 2 ** 28, ja: 'PNG を描画する間に同時に持つオフスクリーンのバッファーのピクセルの数の絶対の上限 (広がるバッファーは、実際に広げた大きさで数える)', en: 'absolute limit on the pixels of layers held at once while drawing PNG (growing layers are counted by the size they grow to)' },
   canvasSvgPixels: { def: 16_000_000, kind: 'size', ceiling: 2 ** 28, ja: '画面 (renderPage) で SVG の画像をラスタライズするときのピクセルの数', en: 'pixels when rasterizing an SVG image for renderPage' },
   canvasSvgWork: { def: 8_000_000_000, kind: 'size', ja: '画面 (renderPage) で SVG の画像 1 つをラスタライズする計算量 (1 回の描画の合計は、その 4 倍)', en: 'work for rasterizing one SVG image for renderPage (four times this per drawing)' },

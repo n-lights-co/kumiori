@@ -16,7 +16,7 @@ beforeAll(async () => {
 const TOL = 0.6;
 const data = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'layout-chromium.json'), 'utf8')) as {
   width: number;
-  samples: Array<{ name: string; body: string; css?: string; relative?: boolean; inline?: boolean; boxes: Record<string, number[][]> }>;
+  samples: Array<{ name: string; body: string; css?: string; relative?: boolean; inline?: boolean | 'vertical'; boxes: Record<string, number[][]> }>;
 };
 
 /** 見本の文書 (scripts/layout-chromium-samples.mjs の sampleHtml と同じ) */

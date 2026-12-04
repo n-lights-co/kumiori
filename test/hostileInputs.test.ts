@@ -57,11 +57,13 @@ describe('直した悪い入力', () => {
   }, 300_000);
 
   // HTM-202 の一部 (直した): 入れ子の表 (リストも表で組む) で、外の段の行をページで分けるたびに、中の段の行を測る組みをやり直し、段 k の表を k 回組んだ。
-  // 直す前の main で、32 段の入れ子のリストの中の <p> 1000 個は、入れ子の無い <p> 1000 個の 2.7 倍 (0.97 秒と 0.36 秒)。
-  // 分けると決まる行では、前に測った高さを使って測る組みを省く直しで 1.3 倍。ページの残りが無く分けられない深い段の手間 (閉じない <li> を並べたもの) は、上の HTM-204 のもの
-  it('入れ子のリストの中の長い中身も、入れ子の無い同じ中身の 2 倍までで組む (HTM-202 の一部)', async () => {
+  // 手間は入れ子の深さ × 中身。直す前 (30aa759 の前) は、<p> 1000 個を入れ子のリストに入れると、深さ 16 で 1.0〜1.3 秒、深さ 64 で 3.0 秒 (比 2.4〜3.0)。
+  // 分けると決まる行では、前に測った高さを使って測る組みを省く直しで、深さ 16 と 64 は 0.4〜0.5 秒でほぼ同じ (比 1.1〜1.3)。
+  // 前は、入れ子の無い同じ中身との時間の比 (上限 2) で見ていたが、並列で走らせると CPU の取り合いで比が 2.0〜2.2 に揺れて落ちたので、
+  // 同じ形の文書の深さの伸び方で見る (CPU の取り合いは両方に掛かる)。ページの残りが無く分けられない深い段の手間 (閉じない <li> を並べたもの) は、上の HTM-204 のもの
+  it('入れ子のリストの中の長い中身の手間は、入れ子の深さにほとんどよらない (HTM-202 の一部)', async () => {
     const body = '<p>y</p>'.repeat(1000);
-    await expectRatio(2, () => html(H('<ul><li>x'.repeat(32) + body)), () => html(H(body)), { label: '32 段の入れ子のリスト' });
+    await expectGrowth(1.8, (d) => html(H('<ul><li>x'.repeat(d) + body)), 16, { label: '入れ子のリストの深さ' });
   }, 300_000);
 
   // HTM-201 (直した): 後続の兄弟の結合子 (A ~ B) の照合が、規則 × 要素 × 前の兄弟の手間。.cN ~ * の規則 4,500 個と <p> 400 個で 52 秒 (直す前の main。CPU)。
@@ -308,6 +310,69 @@ describe('字の影・下線の抜き・フォントの機能・名前空間の�
   }, 300_000);
 });
 
+describe('回り込みの形・配置・はみ出しの悪い入力 (0.9.0 の束 S2)', () => {
+  const TEXT = '<p style="text-align:left">' + 'lorem ipsum dolor sit amet '.repeat(200) + '</p>';
+  // 点の多い polygon() の shape-outside: 辺を帯に割り付ける手間は、上限 (shapeOutside.ts の SHAPE_WORK) を超えると帯を太くするので、点の数にほぼ比例する
+  it('点の多い polygon() の回り込みの形の手間は、点の数にほぼ比例する', async () => {
+    const poly = (n: number) => Array.from({ length: n }, (_, k) => `${k % 2 ? 0 : 100}% ${((k / n) * 100).toFixed(4)}%`).join(',');
+    await expectGrowth(8, (n) => html(H(`<div style="float:left;width:200px;height:600px;shape-outside:polygon(${poly(n)})"></div>${TEXT}`)), 5000, { label: '点の多い polygon()' });
+  }, 300_000);
+  // 大きな画像の shape-image-threshold: 画像を 1 度だけ画素に戻し (画像ごとに覚える)、画素の行ごとの範囲を 1 度だけ作る。手間は画素の数にほぼ比例する
+  it('大きな画像の回り込みの形の手間は、画像の画素の数にほぼ比例する', async () => {
+    const url = (n: number) => `data:image/png;base64,${Buffer.from(alphaPng(n, n)).toString('base64')}`;
+    await expectGrowth(8, (n) => html(H(`<div style="float:left;width:300px;height:300px;shape-outside:url(${url(Math.round(Math.sqrt(n)))});shape-image-threshold:0.3"></div>${TEXT}`)), 400 * 400, { label: '大きな画像の形' });
+  }, 300_000);
+  // 回り込みの形の float の多い文書: float ごとの帯の表は、形の高さの帯の数 (上限 SHAPE_MAX_ROWS) までなので、float の数に比例する
+  it('回り込みの形の float の多い文書の手間は、float の数にほぼ比例する', async () => {
+    const one = '<div style="float:left;width:40px;height:40px;shape-outside:circle(50%);shape-margin:5px"></div><p>x y z w</p>';
+    await expectGrowth(8, (n) => html(H(one.repeat(n))), 200, { label: '形の float の数' });
+  }, 300_000);
+  // とても大きな shape-margin: 広げる手間は、帯を太くして上限 (SHAPE_WORK) の内に収める
+  it('とても大きな shape-margin も、shape-margin の無い形の数倍で組む', async () => {
+    const f = (m: string) => html(H(`<div style="float:left;width:300px;height:2000px;shape-outside:circle(10%);shape-margin:${m}"></div>${TEXT}`));
+    await expectRatio(4, () => f('100000px'), () => f('0'), { label: '大きな shape-margin' });
+  }, 300_000);
+  // 深く入れ子にした subgrid: subgrid ごとに中の項目を 1 度だけ置き、親の grid の項目にする。入れ子の項目は同じ領域に重なるので、重ねる層の数も
+  // 深さに比例する
+  it('深く入れ子にした subgrid の手間は、深さにほぼ比例する', async () => {
+    const lvl = '<div style="display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;grid-column:1 / -1;grid-row:1 / -1;padding:1px">';
+    await expectGrowth(8, (d) => html(H(`<div style="display:grid;grid-template-columns:50px 1fr;grid-template-rows:auto auto">${lvl.repeat(d)}<div>x</div><div>y</div>${'</div>'.repeat(d)}</div>`)), 60, { label: '入れ子の subgrid の深さ' });
+  }, 300_000);
+  // とても大きな透視の箱: 1 つの箱の画像は 1,600 万ピクセルまで (超えるときは解像度を下げて警告する)。描く手間はその画素の数で止まる
+  it('とても大きな透視の箱は、解像度を下げて 1 つの箱の上限の内で描き、警告を出す', async () => {
+    const r = await html(H('<div style="perspective:800px"><div style="width:6000px;height:6000px;transform:rotateY(20deg);background:linear-gradient(red, blue)">x</div></div>', '@page { size: 5000px 6100px; margin: 0 } body { margin: 0 }'));
+    const t0 = Date.now();
+    await r.toPdf();
+    expect(Date.now() - t0).toBeLessThan(60_000);
+    const d = r.diagnostics.find((x) => x.code === 'image/perspective-resolution');
+    expect(d?.args?.dpi).toBeLessThan(300);
+  }, 300_000);
+  // 視点の後ろにかかる透視 (箱の一部が w ≦ 0 に写る): 写る先の矩形は元の範囲の数倍までに抑え、後ろの所は描かない
+  it('視点の後ろにかかる透視の箱も、限りのある大きさの画像で描く', async () => {
+    const r = await html(H('<div style="perspective:20px"><div style="width:400px;height:300px;transform:rotateY(80deg);background:#c00">x</div></div>'));
+    const t0 = Date.now();
+    await r.toPdf();
+    expect(Date.now() - t0).toBeLessThan(30_000);
+  }, 300_000);
+  // 透視の箱の多いページ: 1 ページで画像にする画素の合計 (limits.perspectivePagePixels) を超えた箱は、2D の変換で近似する。手間は箱の数にほぼ比例する
+  it('透視の箱の多い文書の手間は、箱の数にほぼ比例する', async () => {
+    const one = '<div style="perspective:200px;margin:2px"><div style="height:20px;transform:rotateX(30deg);background:#36c">a</div></div>';
+    await expectGrowth(8, async (n) => (await html(H(one.repeat(n)))).toPdf(), 100, { label: '透視の箱の数' });
+  }, 300_000);
+  // 項目の多い subgrid: 中の項目を置く手間は、項目の数にほぼ比例する
+  it('項目の多い subgrid の手間は、項目の数にほぼ比例する', async () => {
+    await expectGrowth(8, (n) => html(H(`<div style="display:grid;grid-template-columns:repeat(4, 1fr)"><div style="display:grid;grid-column:1 / -1;grid-row:span ${n / 4};grid-template-columns:subgrid;grid-template-rows:subgrid">${'<div>x</div>'.repeat(n)}</div></div>`)), 400, { label: 'subgrid の項目の数' });
+  }, 300_000);
+});
+
+/** n × n の、斜めに薄くなる不透明度の黒の PNG (色の種類 6) */
+function alphaPng(w: number, h: number): Uint8Array {
+  const stride = w * 4 + 1;
+  const raw = new Uint8Array(stride * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw[y * stride + 1 + x * 4 + 3] = Math.max(0, 255 - Math.round((255 * (x + y)) / (w + h)));
+  return pngOf(w, h, 6, 8, raw);
+}
+
 /** 白紙の CCITT G4 の TIFF (行ごとに V0 の 1 ビット。side は 8 の倍数) */
 function blankG4(w: number, h: number): Uint8Array {
   const data = new Uint8Array(h / 8 + 3).fill(0xff);
@@ -338,6 +403,11 @@ function whitePng1(w: number, h: number): Uint8Array {
   const stride = Math.ceil(w / 8) + 1;
   const raw = new Uint8Array(stride * h).fill(0xff);
   for (let y = 0; y < h; y++) raw[y * stride] = 0;
+  return pngOf(w, h, 0, 1, raw);
+}
+
+/** PNG のファイル (color は色の種類、depth はビットの深さ、raw は行ごとに先頭のフィルターの 1 バイトを付けた画素) */
+function pngOf(w: number, h: number, color: number, depth: number, raw: Uint8Array): Uint8Array {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
@@ -360,7 +430,7 @@ function whitePng1(w: number, h: number): Uint8Array {
   const ihdr = new Uint8Array(13);
   new DataView(ihdr.buffer).setUint32(0, w);
   new DataView(ihdr.buffer).setUint32(4, h);
-  ihdr.set([1, 0, 0, 0, 0], 8);
+  ihdr.set([depth, color, 0, 0, 0], 8);
   const parts = [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', new Uint8Array(deflateSync(raw))), chunk('IEND', new Uint8Array(0))];
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let o = 0;

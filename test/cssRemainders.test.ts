@@ -3,7 +3,7 @@
  *  - NC-10 @page の bleed: auto は、marks に crop があれば 6pt、無ければ 0 (CSS Paged Media 3 §7.3)
  *  - NC-16 text-spacing-trim の trim-all・space-first と、位置ごとの語の組 (CSS Text 4 §8.5)
  *  - NC-18 (7) 色の none の成分 (CSS Color 4 §4.4) と light-dark() (CSS Color 5 §7・CSS Color Adjust 1 §2)
- *  - 読まずに捨てていた指定を「未対応」の警告に出す: shape-outside
+ *  - 読まずに捨てていた指定を「未対応」の警告に出す (shape-outside は 0.9.0 で読むようにした)
  *    (page-orientation・@page :nth()・target-counters()・@namespace・hanging-punctuation: last は読むので、警告に出さない)
  */
 import { describe, expect, it } from 'vitest';
@@ -149,8 +149,8 @@ describe('未対応の指定を警告に出す', () => {
     const r = rep('p { hanging-punctuation: first allow-end last } q { hanging-punctuation: first }', '<html><body><p style="hanging-punctuation: last">x</p></body></html>');
     expect(r.unsupported).toEqual({});
   });
-  it('shape-outside・shape-margin・shape-image-threshold は未対応 (知らないプロパティではない。CSS Shapes 1 §6)', () => {
-    expect(rep('.f { float: left; shape-outside: circle(50%); shape-margin: 1em; shape-image-threshold: 0.5 }')).toEqual({ unsupported: { 'shape-outside': 1, 'shape-margin': 1, 'shape-image-threshold': 1 }, unknown: {}, invalid: {} });
+  it('shape-outside・shape-margin・shape-image-threshold (CSS Shapes 1 §6) も読むので数えない', () => {
+    expect(rep('.f { float: left; shape-outside: circle(50%); shape-margin: 1em; shape-image-threshold: 0.5 }')).toEqual({ unsupported: {}, unknown: {}, invalid: {} });
   });
   it('typeset の warnings に「未対応」として出る', async () => {
     await ensureFonts(DEFAULT_FONTS.base);
@@ -159,10 +159,10 @@ describe('未対応の指定を警告に出す', () => {
       const b = fs.readFileSync(fileOf(spec));
       return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
     };
-    const css = '@namespace x url(urn:x); @page :nth(2) { margin: 1in } @page { page-orientation: rotate-left } p { shape-outside: circle(); hanging-punctuation: last }';
+    const css = '@namespace x url(urn:x); @page :nth(2) { margin: 1in } @page { page-orientation: rotate-left } p { font: caption; hanging-punctuation: last }';
     const r = await typesetHtml(`<!DOCTYPE html><html><head><title>t</title><style>${css}</style></head><body><p>x</p></body></html>`, { name: 't.html', loadFont });
     const miss = r.warnings.find((w) => w.startsWith('未対応の CSS を無視しました: '));
-    expect(miss).toBe('未対応の CSS を無視しました: shape-outside');
+    expect(miss).toBe('未対応の CSS を無視しました: font: caption');
     expect(r.warnings.some((w) => /知らない CSS/.test(w))).toBe(false);
   });
 });

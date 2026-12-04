@@ -14,7 +14,7 @@ import { type PDFContext, PDFHexString, type PDFRawStream, type PDFRef } from '.
 import { type PDFDocument } from './pdfDocument';
 import { decodeJpeg } from './jpeg';
 import { decodePngForPdf, pngFilterBytesOk, pngWithinLimits, type PngPixelsForPdf } from './pixels';
-import { imageDeflater, inflateZlib, type ImageDeflate } from './imageDeflate';
+import { deflateSyncAny, imageDeflater, inflateZlib, type ImageDeflate } from './imageDeflate';
 import { msg } from './messages';
 import { rejoin, thisCall } from './callContext';
 import { maxPixels } from './imageLimits';
@@ -274,6 +274,32 @@ async function decodePngPixels(png: Uint8Array): Promise<PngPixelsForPdf> {
  * 展開した RGB と α を、圧縮してから埋め込む。辞書は pdf-lib の PngEmbedder (embedIntoContext・embedAlphaChannel) の作るものと同じ
  * (α は DeviceGray・Decode [0 1] の SMask)。圧縮は deflate
  */
+/**
+ * RGBA 8 ビットの画素を、RGB の画像と α の SMask (全部 255 なら付けない) として用意する (同期版。圧縮は pako の deflate)。
+ * 描画の途中の、待てない所 (透視の入る変換の箱の画像) で使う
+ */
+export function prepareRgbaSync(width: number, height: number, rgba: Uint8Array): PreparedImage {
+  const n = width * height;
+  const rgb = new Uint8Array(n * 3);
+  const a = new Uint8Array(n);
+  let opaque = true;
+  for (let i = 0; i < n; i++) {
+    rgb[i * 3] = rgba[i * 4];
+    rgb[i * 3 + 1] = rgba[i * 4 + 1];
+    rgb[i * 3 + 2] = rgba[i * 4 + 2];
+    a[i] = rgba[i * 4 + 3];
+    if (a[i] !== 255) opaque = false;
+  }
+  const zrgb = deflateSyncAny(rgb);
+  const zalpha = opaque ? undefined : deflateSyncAny(a);
+  return { width, height, make: (context) => {
+    const smask = zalpha
+      ? context.register(context.stream(zalpha, { Type: 'XObject', Subtype: 'Image', Height: height, Width: width, BitsPerComponent: 8, ColorSpace: 'DeviceGray', Decode: [0, 1], Filter: 'FlateDecode' }))
+      : undefined;
+    return context.stream(zrgb, { Type: 'XObject', Subtype: 'Image', BitsPerComponent: 8, Width: width, Height: height, ColorSpace: 'DeviceRGB', ...(smask ? { SMask: smask } : {}), Filter: 'FlateDecode' });
+  } };
+}
+
 async function prepareRgbAlpha(px: PngPixelsForPdf, deflate: ImageDeflate): Promise<PreparedImage> {
   const { width, height } = px;
   const rgb = rejoin(thisCall(), await deflate(px.rgb));

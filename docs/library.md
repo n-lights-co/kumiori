@@ -122,6 +122,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `systemFonts` | 読み込んだどのフォントにも字形の無い文字を、OS のフォントで組むコンポーネント。既定は使わない。Node では `kumiori/node` の `createSystemFonts()` を渡す ([Node のモジュール](#node-のモジュール-kumiorinode))。既定のフォント・記号と絵文字のフォントのどれにも無い文字だけを、その文字に限って OS のフォントで組み (ほかの文字のフォントは変わらない)、組むのに使ったフォントを、そのフォントで組んだ文字と一緒に `font/system-fallback` で通知する (組んだ後に、使ったフォントごとに 1 件)。明朝の文脈 (指定の書体が明朝・セリフ体) の文字は明朝の OS のフォント、ゴシックの文脈の文字はゴシックの OS のフォントを先に使い (書体の種類は OS/2 の PANOSE・sFamilyClass と名前で決める。種類の分からない指定の書体は明朝の側)、種類の合うフォントが無い文字は、種類の分からないフォント・ほかの種類のフォントで補う。読み込むのは、文書で要る種類のフォントだけ (明朝の文脈にしか無い文字に、ゴシックのフォントを読まない)。文書の `font-family` からは OS のフォントを名前で指定できない。組んだ結果が組む機械のフォントで変わり、組んだ PDF から機械に入っているフォントが分かるので、他人の書いた文書を組むときは渡さない。`createTypesetter` の設定 (`SystemFontSource` を自分で作る受け口は実験的) | `--system-fonts` |
 | `loadFont` | 既定のフォントの読み方。省略すれば Google Fonts から取得する (`https:` の URL だけを試す) | |
 | `svgLanguages` | SVG の `systemLanguage` を照合する言語タグの配列 | `--svg-lang` |
+| `perspectiveDpi` | (実験的) 透視の入る変換のボックス (perspective) を画像にする解像度 (dpi。既定 300。PNG の書き出しでは PNG の解像度と大きい方) | — |
 
 ### PDF の作り
 
@@ -810,6 +811,7 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 | `pngImageCachePixels` | (説明のとおり) | 上げ下げ | PNG に書き出すときにキャッシュする画像のピクセルの合計 (既定は imagePixels と同じ) |
 | `pngPageImagePixels` | 400,000,000 | 上げ下げ | PNG の 1 ページでラスタライズする画像の合計 |
 | `pngRasterWork` | 128 | 上げ下げ | PNG の 1 ページをラスタライズする計算量 (1 ピクセルあたり。基本の 6,400 万も同じ比で動かす) |
+| `perspectivePagePixels` | 64,000,000 | 上げ下げ | 透視の入る変換の箱 (perspective) を画像にするとき、1 ページで画素にするピクセルの数の合計 (超えた箱は、透視の無い 2D の変換で近似して描画する。1 つの箱は 1,600 万ピクセルまでで、超えるときは解像度を下げる) |
 | `pngLayerPixels` | 64,000,000 | 上げ下げ | PNG を描画する間に同時に持つオフスクリーンのバッファーの大きさ (ピクセルの数) の絶対の上限 (広がるバッファーは、実際に広げた大きさで数える) |
 | `canvasSvgPixels` | 16,000,000 | 上げ下げ | 画面 (renderPage) で SVG の画像をラスタライズするときのピクセルの数 |
 | `canvasSvgWork` | 8,000,000,000 | 上げ下げ | 画面 (renderPage) で SVG の画像 1 つをラスタライズする計算量 (1 回の描画の合計は、その 4 倍) |
@@ -1257,6 +1259,7 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 | `SystemFontSource`・`SystemFontRequest`・`SystemFontMatch`・`SystemFontKind` | OS のフォントを探す受け口を自分で作るとき (`createSystemFonts()` を渡す使い方は安定) |
 | `RenderPageSvgOptions.pageHref` | ページの SVG の、別のページへのリンクの書き先 (リンクの書き方も) |
 | `TypesetterCacheDetail.styles` | Typesetter のメモリの内訳の、前の文書の HTML のカスケードの結果 (`releaseCaches({ styles: true })` で手放す種類の名前も) |
+| `TypesetOptions.perspectiveDpi` | 透視の入る変換のボックス (perspective) を画像にする解像度 (既定 300 dpi。PNG の書き出しでは PNG の解像度と大きい方) |
 | `PdfOptions.spacingActualText` | 広げた字の間の空きに、元の字の並び (ActualText) を書き添えるか ([PDF にする](#pdf-にする-topdf)) |
 | `KumioriLimits.svgFilterWorkTotal` | SVG の filter をピクセルで計算する計算量の、文書の全体の上限 ([入力の上限](#入力の上限-limits)) |
 | `AreaTree.structure`・`AreaStructure`・`StructNode`・`ArtifactKind` | タグ付き PDF の構造の木 |

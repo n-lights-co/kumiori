@@ -140,6 +140,18 @@ export interface RubyMetrics {
   /** 下側のルビの長さ (下側のルビがあるときだけ) */
   underAdvance?: number;
   /**
+   * 同じ側に重ねる 2 段目のルビ (LRuby.rubySameSide): 1 段目の外 (親文字から遠い側) に置く字。outerUnder なら下側 (後ろの側) の外。
+   * その厚さは、rubyExtent (上側) か underExtent (下側) に含める
+   */
+  outerGlyphs?: GlyphMetrics[];
+  outerAdvance?: number;
+  outerUnder?: boolean;
+  /**
+   * 横書きの ruby-position: inter-character (LRuby.rubyInterCharacter): 注釈 (rubyGlyphs) を、親文字の右に縦に並べる。
+   * advance は親文字と注釈の列の長さの和。rubyExtent は 0 (行の上に張り出さない)
+   */
+  interCharacter?: boolean;
+  /**
    * 上側と下側のルビの厚さの合計。これがあるとき、下側のルビも行の高さに数えず (親文字の下の張り出しに入れない)、
    * 行間がこの厚さより小さいときだけ、足りない分を行の上に足す (CSS Ruby 1 §3.6。ruby-position: under のルビ)
    */
@@ -883,7 +895,7 @@ export class Measurer {
    *   advance  = max(baseAdvance, rubyAdvance)
    *   rubyExtent = ルビ文字サイズ (block 方向に張り出す厚さ)
    */
-  ruby(baseText: string, rubyText: string, style: RunStyle, wm: WritingMode, rubyScale = 0.5, underText?: string, rubyFeatures?: string[]): RubyMetrics {
+  ruby(baseText: string, rubyText: string, style: RunStyle, wm: WritingMode, rubyScale = 0.5, underText?: string, rubyFeatures?: string[], extra?: { outerText?: string; outerUnder?: boolean; interCharacter?: boolean }): RubyMetrics {
     const rubySize = style.fontSize * rubyScale;
     let rubyStyle: RunStyle = { ...style, fontSize: rubySize, ...(style.fontFamily ? { fontFamily: withOpticalSize(style.fontFamily, rubySize, style.opticalSizeUnit) } : {}) };
     let rubyGlyphs: GlyphMetrics[] | undefined;
@@ -903,6 +915,30 @@ export class Measurer {
     const rubyAdvance = rubyGlyphs.reduce((a, g) => a + g.advance, 0);
     const underGlyphs = underText ? this.glyphs(underText, rubyStyle, wm) : undefined;
     const underAdvance = underGlyphs ? underGlyphs.reduce((a, g) => a + g.advance, 0) : 0;
+    if (extra?.interCharacter && rubyText && wm === 'horizontal-tb') {
+      // 注釈の列: 親文字の右に、注釈の字の大きさの幅で縦に並べる (CSS Ruby 1 §4.1 の inter-character)
+      return { baseAdvance, rubyAdvance, advance: baseAdvance + rubySize, rubyExtent: 0, rubySize, baseGlyphs, rubyGlyphs, interCharacter: true };
+    }
+    const outerGlyphs = extra?.outerText ? this.glyphs(extra.outerText, rubyStyle, wm) : undefined;
+    const outerAdvance = outerGlyphs ? outerGlyphs.reduce((a, g) => a + g.advance, 0) : 0;
+    if (outerGlyphs) {
+      // 同じ側に重ねる 2 段目: その側の厚さを 2 段分にする
+      const under = !!extra?.outerUnder;
+      return {
+        baseAdvance,
+        rubyAdvance,
+        advance: Math.max(baseAdvance, rubyAdvance, underAdvance, outerAdvance),
+        rubyExtent: (rubyText ? rubySize : 0) + (under ? 0 : rubySize),
+        rubySize,
+        baseGlyphs,
+        rubyGlyphs,
+        ...(underGlyphs ? { underGlyphs, underAdvance } : {}),
+        ...(underGlyphs || under ? { underExtent: (underGlyphs ? rubySize : 0) + (under ? rubySize : 0) } : {}),
+        outerGlyphs,
+        outerAdvance,
+        ...(under ? { outerUnder: true } : {}),
+      };
+    }
     return {
       baseAdvance,
       rubyAdvance,

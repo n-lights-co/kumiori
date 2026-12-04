@@ -128,6 +128,7 @@ PDF のオブジェクトの形と描画の命令 (`src/pdfObjects.ts`・`src/pd
 | `src/geometry.ts`, `src/lnode.ts` | 論理座標(inline/block) ↔ 物理座標の変換、レイアウト中間ツリー |
 | `src/inlineLayout.ts`, `src/inlineFlatten.ts`, `src/lineMetrics.ts` | 行分割 (禁則・ぶら下げ・追い出し)、行内配置、ルビ/縦中横の行ノード生成、inline の木 → 文字の並び (Atom)、行の高さ (CSS・XSL・互換の 3 モデル) |
 | `src/warichu.ts` | 割注 (JLREQ §3.4): 行を分ける前の送りの見積もり、行ごとの部分の 2 行への割り振りと括弧 |
+| `src/shapeOutside.ts` | 回り込みの形 (`shape-outside`・`shape-margin`・`shape-image-threshold`): 値の読み取りと、行の高さの帯ごとの形の範囲の表 (基本図形・参照の箱・画像の不透明度) |
 | `src/layoutEngine.ts` | ブロック/ページネーション/表/絶対配置、論理→物理 (Area Tree) 変換 |
 | `src/footnotes.ts`, `src/tableBorders.ts`, `src/lineBreak.ts`, `src/bidi.ts`, `src/hyphenation.ts`, `src/counterStyle.ts` | 脚注、表の罫線の結合、改行の機会 (UAX #14)、双方向 (UAX #9)、ハイフネーション、CSS の counter-style |
 | `src/paint.ts` | Area Tree 走査 + トンボ幾何 (Canvas / PDF 共通) |

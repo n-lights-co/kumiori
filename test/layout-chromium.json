@@ -1398,6 +1398,1469 @@
      [122.16, 4.5, 21.2, 10.5]
     ]
    }
+  },
+  {
+   "name": "shape-outside: circle() (左の float の円に沿って行を始める)",
+   "body": "<div style=\"width:420px;text-align:left\"><div style=\"float:left;width:160px;height:160px;shape-outside:circle(50%)\"></div><span style=\"background:#a000ff\">Lorem</span> <span style=\"background:#a003fe\">ipsum</span> <span style=\"background:#a006fd\">dolor</span> <span style=\"background:#a009fc\">sit</span> <span style=\"background:#a00cfb\">amet</span> <span style=\"background:#a00ffa\">consectetur</span> <span style=\"background:#a012f9\">adipiscing</span> <span style=\"background:#a015f8\">elit</span> <span style=\"background:#a018f7\">sed</span> <span style=\"background:#a01bf6\">do</span> <span style=\"background:#a01ef5\">eiusmod</span> <span style=\"background:#a021f4\">tempor</span> <span style=\"background:#a024f3\">incididunt</span> <span style=\"background:#a027f2\">ut</span> <span style=\"background:#a02af1\">labore</span> <span style=\"background:#a02df0\">et</span> <span style=\"background:#a030ef\">dolore</span> <span style=\"background:#a033ee\">magna</span> <span style=\"background:#a036ed\">aliqua</span> <span style=\"background:#a039ec\">Ut</span> <span style=\"background:#a03ceb\">enim</span> <span style=\"background:#a03fea\">ad</span> <span style=\"background:#a042e9\">minim</span> <span style=\"background:#a045e8\">veniam</span> <span style=\"background:#a048e7\">quis</span> <span style=\"background:#a04be6\">nostrud</span> <span style=\"background:#a04ee5\">exercitation</span> <span style=\"background:#a051e4\">ullamco</span> <span style=\"background:#a054e3\">laboris</span> <span style=\"background:#a057e2\">nisi</span> <span style=\"background:#a05ae1\">ut</span> <span style=\"background:#a05de0\">aliquip</span> <span style=\"background:#a060df\">ex</span> <span style=\"background:#a063de\">ea</span> <span style=\"background:#a066dd\">commodo</span> <span style=\"background:#a069dc\">consequat</span> <span style=\"background:#a06cdb\">Duis</span> <span style=\"background:#a06fda\">aute</span> <span style=\"background:#a072d9\">irure</span> <span style=\"background:#a075d8\">dolor</span> <span style=\"background:#a078d7\">in</span> <span style=\"background:#a07bd6\">reprehenderit</span> <span style=\"background:#a07ed5\">in</span> <span style=\"background:#a081d4\">voluptate</span> <span style=\"background:#a084d3\">velit</span> <span style=\"background:#a087d2\">esse</span> <span style=\"background:#a08ad1\">cillum</span> <span style=\"background:#a08dd0\">dolore</span> <span style=\"background:#a090cf\">eu</span> <span style=\"background:#a093ce\">fugiat</span> <span style=\"background:#a096cd\">nulla</span> <span style=\"background:#a099cc\">pariatur</span></div>",
+   "inline": true,
+   "boxes": {
+    "#a000ff": [
+     [99.68, 0.75, 34.02, 12.75]
+    ],
+    "#a003fe": [
+     [137.04, 0.75, 32.02, 12.75]
+    ],
+    "#a006fd": [
+     [172.39, 0.75, 26.68, 12.75]
+    ],
+    "#a009fc": [
+     [202.42, 0.75, 12, 12.75]
+    ],
+    "#a00cfb": [
+     [217.76, 0.75, 26.68, 12.75]
+    ],
+    "#a00ffa": [
+     [247.78, 0.75, 62.04, 12.75]
+    ],
+    "#a012f9": [
+     [111.96, 15.75, 53.37, 12.75]
+    ],
+    "#a015f8": [
+     [168.67, 15.75, 15.34, 12.75]
+    ],
+    "#a018f7": [
+     [187.35, 15.75, 19.35, 12.75]
+    ],
+    "#a01bf6": [
+     [210.04, 15.75, 13.35, 12.75]
+    ],
+    "#a01ef5": [
+     [226.72, 15.75, 45.36, 12.75]
+    ],
+    "#a021f4": [
+     [275.43, 15.75, 37.35, 12.75]
+    ],
+    "#a024f3": [
+     [118.09, 30.75, 50.71, 12.75]
+    ],
+    "#a027f2": [
+     [172.14, 30.75, 10.01, 12.75]
+    ],
+    "#a02af1": [
+     [185.48, 30.75, 33.36, 12.75]
+    ],
+    "#a02df0": [
+     [222.19, 30.75, 10.01, 12.75]
+    ],
+    "#a030ef": [
+     [235.54, 30.75, 33.36, 12.75]
+    ],
+    "#a033ee": [
+     [272.24, 30.75, 36.69, 12.75]
+    ],
+    "#a036ed": [
+     [120, 45.75, 32.03, 12.75]
+    ],
+    "#a039ec": [
+     [155.37, 45.75, 12, 12.75]
+    ],
+    "#a03ceb": [
+     [170.71, 45.75, 26.02, 12.75]
+    ],
+    "#a03fea": [
+     [200.06, 45.75, 13.35, 12.75]
+    ],
+    "#a042e9": [
+     [216.75, 45.75, 32, 12.75]
+    ],
+    "#a045e8": [
+     [252.09, 45.75, 38.68, 12.75]
+    ],
+    "#a048e7": [
+     [120, 60.75, 22.02, 12.75]
+    ],
+    "#a04be6": [
+     [145.36, 60.75, 40.03, 12.75]
+    ],
+    "#a04ee5": [
+     [188.73, 60.75, 61.37, 12.75]
+    ],
+    "#a051e4": [
+     [253.44, 60.75, 41.36, 12.75]
+    ],
+    "#a054e3": [
+     [118.09, 75.75, 35.36, 12.75]
+    ],
+    "#a057e2": [
+     [156.79, 75.75, 18.01, 12.75]
+    ],
+    "#a05ae1": [
+     [178.14, 75.75, 10.01, 12.75]
+    ],
+    "#a05de0": [
+     [191.48, 75.75, 34.7, 12.75]
+    ],
+    "#a060df": [
+     [229.52, 75.75, 12.68, 12.75]
+    ],
+    "#a063de": [
+     [245.54, 75.75, 13.35, 12.75]
+    ],
+    "#a066dd": [
+     [262.23, 75.75, 52.69, 12.75]
+    ],
+    "#a069dc": [
+     [111.96, 90.75, 55.38, 12.75]
+    ],
+    "#a06cdb": [
+     [170.68, 90.75, 24.01, 12.75]
+    ],
+    "#a06fda": [
+     [198.04, 90.75, 23.36, 12.75]
+    ],
+    "#a072d9": [
+     [224.73, 90.75, 24.01, 12.75]
+    ],
+    "#a075d8": [
+     [252.08, 90.75, 26.68, 12.75]
+    ],
+    "#a078d7": [
+     [282.11, 90.75, 9.34, 12.75]
+    ],
+    "#a07bd6": [
+     [99.68, 105.75, 71.38, 12.75]
+    ],
+    "#a07ed5": [
+     [174.4, 105.75, 9.34, 12.75]
+    ],
+    "#a081d4": [
+     [187.08, 105.75, 48.7, 12.75]
+    ],
+    "#a084d3": [
+     [239.12, 105.75, 21.34, 12.75]
+    ],
+    "#a087d2": [
+     [263.8, 105.75, 25.35, 12.75]
+    ],
+    "#a08ad1": [
+     [0, 120.75, 30.67, 12.75]
+    ],
+    "#a08dd0": [
+     [34.01, 120.75, 33.36, 12.75]
+    ],
+    "#a090cf": [
+     [70.71, 120.75, 13.35, 12.75]
+    ],
+    "#a093ce": [
+     [87.4, 120.75, 29.36, 12.75]
+    ],
+    "#a096cd": [
+     [120.09, 120.75, 25.36, 12.75]
+    ],
+    "#a099cc": [
+     [148.79, 120.75, 40.69, 12.75]
+    ]
+   }
+  },
+  {
+   "name": "shape-outside: polygon() (右の float の三角に沿って行を終える)",
+   "body": "<div style=\"width:420px;text-align:left\"><div style=\"float:right;width:180px;height:200px;shape-outside:polygon(100% 0, 100% 100%, 0 100%)\"></div><span style=\"background:#a000ff\">Lorem</span> <span style=\"background:#a003fe\">ipsum</span> <span style=\"background:#a006fd\">dolor</span> <span style=\"background:#a009fc\">sit</span> <span style=\"background:#a00cfb\">amet</span> <span style=\"background:#a00ffa\">consectetur</span> <span style=\"background:#a012f9\">adipiscing</span> <span style=\"background:#a015f8\">elit</span> <span style=\"background:#a018f7\">sed</span> <span style=\"background:#a01bf6\">do</span> <span style=\"background:#a01ef5\">eiusmod</span> <span style=\"background:#a021f4\">tempor</span> <span style=\"background:#a024f3\">incididunt</span> <span style=\"background:#a027f2\">ut</span> <span style=\"background:#a02af1\">labore</span> <span style=\"background:#a02df0\">et</span> <span style=\"background:#a030ef\">dolore</span> <span style=\"background:#a033ee\">magna</span> <span style=\"background:#a036ed\">aliqua</span> <span style=\"background:#a039ec\">Ut</span> <span style=\"background:#a03ceb\">enim</span> <span style=\"background:#a03fea\">ad</span> <span style=\"background:#a042e9\">minim</span> <span style=\"background:#a045e8\">veniam</span> <span style=\"background:#a048e7\">quis</span> <span style=\"background:#a04be6\">nostrud</span> <span style=\"background:#a04ee5\">exercitation</span> <span style=\"background:#a051e4\">ullamco</span> <span style=\"background:#a054e3\">laboris</span> <span style=\"background:#a057e2\">nisi</span> <span style=\"background:#a05ae1\">ut</span> <span style=\"background:#a05de0\">aliquip</span> <span style=\"background:#a060df\">ex</span> <span style=\"background:#a063de\">ea</span> <span style=\"background:#a066dd\">commodo</span> <span style=\"background:#a069dc\">consequat</span> <span style=\"background:#a06cdb\">Duis</span> <span style=\"background:#a06fda\">aute</span> <span style=\"background:#a072d9\">irure</span> <span style=\"background:#a075d8\">dolor</span> <span style=\"background:#a078d7\">in</span> <span style=\"background:#a07bd6\">reprehenderit</span> <span style=\"background:#a07ed5\">in</span> <span style=\"background:#a081d4\">voluptate</span> <span style=\"background:#a084d3\">velit</span> <span style=\"background:#a087d2\">esse</span> <span style=\"background:#a08ad1\">cillum</span> <span style=\"background:#a08dd0\">dolore</span> <span style=\"background:#a090cf\">eu</span> <span style=\"background:#a093ce\">fugiat</span> <span style=\"background:#a096cd\">nulla</span> <span style=\"background:#a099cc\">pariatur</span></div>",
+   "inline": true,
+   "boxes": {
+    "#a000ff": [
+     [0, 0.75, 34.02, 12.75]
+    ],
+    "#a003fe": [
+     [37.36, 0.75, 32.02, 12.75]
+    ],
+    "#a006fd": [
+     [72.71, 0.75, 26.68, 12.75]
+    ],
+    "#a009fc": [
+     [102.74, 0.75, 12, 12.75]
+    ],
+    "#a00cfb": [
+     [118.08, 0.75, 26.68, 12.75]
+    ],
+    "#a00ffa": [
+     [148.1, 0.75, 62.04, 12.75]
+    ],
+    "#a012f9": [
+     [213.48, 0.75, 53.37, 12.75]
+    ],
+    "#a015f8": [
+     [270.19, 0.75, 15.34, 12.75]
+    ],
+    "#a018f7": [
+     [0, 15.75, 19.35, 12.75]
+    ],
+    "#a01bf6": [
+     [22.69, 15.75, 13.35, 12.75]
+    ],
+    "#a01ef5": [
+     [39.38, 15.75, 45.36, 12.75]
+    ],
+    "#a021f4": [
+     [88.08, 15.75, 37.35, 12.75]
+    ],
+    "#a024f3": [
+     [128.77, 15.75, 50.71, 12.75]
+    ],
+    "#a027f2": [
+     [182.81, 15.75, 10.01, 12.75]
+    ],
+    "#a02af1": [
+     [196.16, 15.75, 33.36, 12.75]
+    ],
+    "#a02df0": [
+     [232.86, 15.75, 10.01, 12.75]
+    ],
+    "#a030ef": [
+     [246.21, 15.75, 33.36, 12.75]
+    ],
+    "#a033ee": [
+     [0, 30.75, 36.69, 12.75]
+    ],
+    "#a036ed": [
+     [40.03, 30.75, 32.03, 12.75]
+    ],
+    "#a039ec": [
+     [75.4, 30.75, 12, 12.75]
+    ],
+    "#a03ceb": [
+     [90.74, 30.75, 26.02, 12.75]
+    ],
+    "#a03fea": [
+     [120.09, 30.75, 13.35, 12.75]
+    ],
+    "#a042e9": [
+     [136.78, 30.75, 32, 12.75]
+    ],
+    "#a045e8": [
+     [172.13, 30.75, 38.68, 12.75]
+    ],
+    "#a048e7": [
+     [214.15, 30.75, 22.02, 12.75]
+    ],
+    "#a04be6": [
+     [0, 45.75, 40.03, 12.75]
+    ],
+    "#a04ee5": [
+     [43.37, 45.75, 61.37, 12.75]
+    ],
+    "#a051e4": [
+     [108.08, 45.75, 41.36, 12.75]
+    ],
+    "#a054e3": [
+     [152.78, 45.75, 35.36, 12.75]
+    ],
+    "#a057e2": [
+     [191.47, 45.75, 18.01, 12.75]
+    ],
+    "#a05ae1": [
+     [212.82, 45.75, 10.01, 12.75]
+    ],
+    "#a05de0": [
+     [226.17, 45.75, 34.7, 12.75]
+    ],
+    "#a060df": [
+     [0, 60.75, 12.68, 12.75]
+    ],
+    "#a063de": [
+     [16.02, 60.75, 13.35, 12.75]
+    ],
+    "#a066dd": [
+     [32.71, 60.75, 52.69, 12.75]
+    ],
+    "#a069dc": [
+     [88.73, 60.75, 55.38, 12.75]
+    ],
+    "#a06cdb": [
+     [147.46, 60.75, 24.01, 12.75]
+    ],
+    "#a06fda": [
+     [174.81, 60.75, 23.36, 12.75]
+    ],
+    "#a072d9": [
+     [201.5, 60.75, 24.01, 12.75]
+    ],
+    "#a075d8": [
+     [0, 75.75, 26.68, 12.75]
+    ],
+    "#a078d7": [
+     [30.02, 75.75, 9.34, 12.75]
+    ],
+    "#a07bd6": [
+     [42.7, 75.75, 71.38, 12.75]
+    ],
+    "#a07ed5": [
+     [117.42, 75.75, 9.34, 12.75]
+    ],
+    "#a081d4": [
+     [130.1, 75.75, 48.7, 12.75]
+    ],
+    "#a084d3": [
+     [182.14, 75.75, 21.34, 12.75]
+    ],
+    "#a087d2": [
+     [206.82, 75.75, 25.35, 12.75]
+    ],
+    "#a08ad1": [
+     [0, 90.75, 30.67, 12.75]
+    ],
+    "#a08dd0": [
+     [34.01, 90.75, 33.36, 12.75]
+    ],
+    "#a090cf": [
+     [70.71, 90.75, 13.35, 12.75]
+    ],
+    "#a093ce": [
+     [87.4, 90.75, 29.36, 12.75]
+    ],
+    "#a096cd": [
+     [120.09, 90.75, 25.36, 12.75]
+    ],
+    "#a099cc": [
+     [148.79, 90.75, 40.69, 12.75]
+    ]
+   }
+  },
+  {
+   "name": "shape-outside: ellipse() と shape-margin・margin・content-box",
+   "body": "<div style=\"width:420px;text-align:left\"><div style=\"float:left;width:120px;height:160px;margin:10px 20px 10px 6px;padding:8px;shape-outside:ellipse(45% 50%) content-box;shape-margin:12px\"></div><span style=\"background:#a000ff\">Lorem</span> <span style=\"background:#a003fe\">ipsum</span> <span style=\"background:#a006fd\">dolor</span> <span style=\"background:#a009fc\">sit</span> <span style=\"background:#a00cfb\">amet</span> <span style=\"background:#a00ffa\">consectetur</span> <span style=\"background:#a012f9\">adipiscing</span> <span style=\"background:#a015f8\">elit</span> <span style=\"background:#a018f7\">sed</span> <span style=\"background:#a01bf6\">do</span> <span style=\"background:#a01ef5\">eiusmod</span> <span style=\"background:#a021f4\">tempor</span> <span style=\"background:#a024f3\">incididunt</span> <span style=\"background:#a027f2\">ut</span> <span style=\"background:#a02af1\">labore</span> <span style=\"background:#a02df0\">et</span> <span style=\"background:#a030ef\">dolore</span> <span style=\"background:#a033ee\">magna</span> <span style=\"background:#a036ed\">aliqua</span> <span style=\"background:#a039ec\">Ut</span> <span style=\"background:#a03ceb\">enim</span> <span style=\"background:#a03fea\">ad</span> <span style=\"background:#a042e9\">minim</span> <span style=\"background:#a045e8\">veniam</span> <span style=\"background:#a048e7\">quis</span> <span style=\"background:#a04be6\">nostrud</span> <span style=\"background:#a04ee5\">exercitation</span> <span style=\"background:#a051e4\">ullamco</span> <span style=\"background:#a054e3\">laboris</span> <span style=\"background:#a057e2\">nisi</span> <span style=\"background:#a05ae1\">ut</span> <span style=\"background:#a05de0\">aliquip</span> <span style=\"background:#a060df\">ex</span> <span style=\"background:#a063de\">ea</span> <span style=\"background:#a066dd\">commodo</span> <span style=\"background:#a069dc\">consequat</span> <span style=\"background:#a06cdb\">Duis</span> <span style=\"background:#a06fda\">aute</span> <span style=\"background:#a072d9\">irure</span> <span style=\"background:#a075d8\">dolor</span> <span style=\"background:#a078d7\">in</span> <span style=\"background:#a07bd6\">reprehenderit</span> <span style=\"background:#a07ed5\">in</span> <span style=\"background:#a081d4\">voluptate</span> <span style=\"background:#a084d3\">velit</span> <span style=\"background:#a087d2\">esse</span> <span style=\"background:#a08ad1\">cillum</span> <span style=\"background:#a08dd0\">dolore</span> <span style=\"background:#a090cf\">eu</span> <span style=\"background:#a093ce\">fugiat</span> <span style=\"background:#a096cd\">nulla</span> <span style=\"background:#a099cc\">pariatur</span></div>",
+   "inline": true,
+   "boxes": {
+    "#a000ff": [
+     [81.74, 0.75, 34.02, 12.75]
+    ],
+    "#a003fe": [
+     [119.1, 0.75, 32.02, 12.75]
+    ],
+    "#a006fd": [
+     [154.45, 0.75, 26.68, 12.75]
+    ],
+    "#a009fc": [
+     [184.48, 0.75, 12, 12.75]
+    ],
+    "#a00cfb": [
+     [199.82, 0.75, 26.68, 12.75]
+    ],
+    "#a00ffa": [
+     [229.84, 0.75, 62.04, 12.75]
+    ],
+    "#a012f9": [
+     [93.91, 15.75, 53.37, 12.75]
+    ],
+    "#a015f8": [
+     [150.62, 15.75, 15.34, 12.75]
+    ],
+    "#a018f7": [
+     [169.3, 15.75, 19.35, 12.75]
+    ],
+    "#a01bf6": [
+     [191.99, 15.75, 13.35, 12.75]
+    ],
+    "#a01ef5": [
+     [208.68, 15.75, 45.36, 12.75]
+    ],
+    "#a021f4": [
+     [257.38, 15.75, 37.35, 12.75]
+    ],
+    "#a024f3": [
+     [100.57, 30.75, 50.71, 12.75]
+    ],
+    "#a027f2": [
+     [154.62, 30.75, 10.01, 12.75]
+    ],
+    "#a02af1": [
+     [167.96, 30.75, 33.36, 12.75]
+    ],
+    "#a02df0": [
+     [204.67, 30.75, 10.01, 12.75]
+    ],
+    "#a030ef": [
+     [218.02, 30.75, 33.36, 12.75]
+    ],
+    "#a033ee": [
+     [254.72, 30.75, 36.69, 12.75]
+    ],
+    "#a036ed": [
+     [104.04, 45.75, 32.03, 12.75]
+    ],
+    "#a039ec": [
+     [139.41, 45.75, 12, 12.75]
+    ],
+    "#a03ceb": [
+     [154.75, 45.75, 26.02, 12.75]
+    ],
+    "#a03fea": [
+     [184.1, 45.75, 13.35, 12.75]
+    ],
+    "#a042e9": [
+     [200.79, 45.75, 32, 12.75]
+    ],
+    "#a045e8": [
+     [236.13, 45.75, 38.68, 12.75]
+    ],
+    "#a048e7": [
+     [278.16, 45.75, 22.02, 12.75]
+    ],
+    "#a04be6": [
+     [105, 60.75, 40.03, 12.75]
+    ],
+    "#a04ee5": [
+     [148.37, 60.75, 61.37, 12.75]
+    ],
+    "#a051e4": [
+     [213.08, 60.75, 41.36, 12.75]
+    ],
+    "#a054e3": [
+     [257.78, 60.75, 35.36, 12.75]
+    ],
+    "#a057e2": [
+     [296.47, 60.75, 18.01, 12.75]
+    ],
+    "#a05ae1": [
+     [104.99, 75.75, 10.01, 12.75]
+    ],
+    "#a05de0": [
+     [118.34, 75.75, 34.7, 12.75]
+    ],
+    "#a060df": [
+     [156.38, 75.75, 12.68, 12.75]
+    ],
+    "#a063de": [
+     [172.39, 75.75, 13.35, 12.75]
+    ],
+    "#a066dd": [
+     [189.08, 75.75, 52.69, 12.75]
+    ],
+    "#a069dc": [
+     [245.11, 75.75, 55.38, 12.75]
+    ],
+    "#a06cdb": [
+     [103.56, 90.75, 24.01, 12.75]
+    ],
+    "#a06fda": [
+     [130.91, 90.75, 23.36, 12.75]
+    ],
+    "#a072d9": [
+     [157.61, 90.75, 24.01, 12.75]
+    ],
+    "#a075d8": [
+     [184.96, 90.75, 26.68, 12.75]
+    ],
+    "#a078d7": [
+     [214.98, 90.75, 9.34, 12.75]
+    ],
+    "#a07bd6": [
+     [227.66, 90.75, 71.38, 12.75]
+    ],
+    "#a07ed5": [
+     [302.38, 90.75, 9.34, 12.75]
+    ],
+    "#a081d4": [
+     [99.54, 105.75, 48.7, 12.75]
+    ],
+    "#a084d3": [
+     [151.58, 105.75, 21.34, 12.75]
+    ],
+    "#a087d2": [
+     [176.26, 105.75, 25.35, 12.75]
+    ],
+    "#a08ad1": [
+     [204.95, 105.75, 30.67, 12.75]
+    ],
+    "#a08dd0": [
+     [238.96, 105.75, 33.36, 12.75]
+    ],
+    "#a090cf": [
+     [275.66, 105.75, 13.35, 12.75]
+    ],
+    "#a093ce": [
+     [92.06, 120.75, 29.36, 12.75]
+    ],
+    "#a096cd": [
+     [124.76, 120.75, 25.36, 12.75]
+    ],
+    "#a099cc": [
+     [153.46, 120.75, 40.69, 12.75]
+    ]
+   }
+  },
+  {
+   "name": "shape-outside: inset() の round と border-box",
+   "body": "<div style=\"width:420px;text-align:left\"><div style=\"float:left;width:150px;height:150px;border:10px solid #888;margin:0 10px 10px 0;shape-outside:inset(20px 30px 10px 0 round 0 60px 60px 0) border-box\"></div><span style=\"background:#a000ff\">Lorem</span> <span style=\"background:#a003fe\">ipsum</span> <span style=\"background:#a006fd\">dolor</span> <span style=\"background:#a009fc\">sit</span> <span style=\"background:#a00cfb\">amet</span> <span style=\"background:#a00ffa\">consectetur</span> <span style=\"background:#a012f9\">adipiscing</span> <span style=\"background:#a015f8\">elit</span> <span style=\"background:#a018f7\">sed</span> <span style=\"background:#a01bf6\">do</span> <span style=\"background:#a01ef5\">eiusmod</span> <span style=\"background:#a021f4\">tempor</span> <span style=\"background:#a024f3\">incididunt</span> <span style=\"background:#a027f2\">ut</span> <span style=\"background:#a02af1\">labore</span> <span style=\"background:#a02df0\">et</span> <span style=\"background:#a030ef\">dolore</span> <span style=\"background:#a033ee\">magna</span> <span style=\"background:#a036ed\">aliqua</span> <span style=\"background:#a039ec\">Ut</span> <span style=\"background:#a03ceb\">enim</span> <span style=\"background:#a03fea\">ad</span> <span style=\"background:#a042e9\">minim</span> <span style=\"background:#a045e8\">veniam</span> <span style=\"background:#a048e7\">quis</span> <span style=\"background:#a04be6\">nostrud</span> <span style=\"background:#a04ee5\">exercitation</span> <span style=\"background:#a051e4\">ullamco</span> <span style=\"background:#a054e3\">laboris</span> <span style=\"background:#a057e2\">nisi</span> <span style=\"background:#a05ae1\">ut</span> <span style=\"background:#a05de0\">aliquip</span> <span style=\"background:#a060df\">ex</span> <span style=\"background:#a063de\">ea</span> <span style=\"background:#a066dd\">commodo</span> <span style=\"background:#a069dc\">consequat</span> <span style=\"background:#a06cdb\">Duis</span> <span style=\"background:#a06fda\">aute</span> <span style=\"background:#a072d9\">irure</span> <span style=\"background:#a075d8\">dolor</span> <span style=\"background:#a078d7\">in</span> <span style=\"background:#a07bd6\">reprehenderit</span> <span style=\"background:#a07ed5\">in</span> <span style=\"background:#a081d4\">voluptate</span> <span style=\"background:#a084d3\">velit</span> <span style=\"background:#a087d2\">esse</span> <span style=\"background:#a08ad1\">cillum</span> <span style=\"background:#a08dd0\">dolore</span> <span style=\"background:#a090cf\">eu</span> <span style=\"background:#a093ce\">fugiat</span> <span style=\"background:#a096cd\">nulla</span> <span style=\"background:#a099cc\">pariatur</span></div>",
+   "inline": true,
+   "boxes": {
+    "#a000ff": [
+     [0, 0.75, 34.02, 12.75]
+    ],
+    "#a003fe": [
+     [37.36, 0.75, 32.02, 12.75]
+    ],
+    "#a006fd": [
+     [72.71, 0.75, 26.68, 12.75]
+    ],
+    "#a009fc": [
+     [102.74, 0.75, 12, 12.75]
+    ],
+    "#a00cfb": [
+     [118.08, 0.75, 26.68, 12.75]
+    ],
+    "#a00ffa": [
+     [148.1, 0.75, 62.04, 12.75]
+    ],
+    "#a012f9": [
+     [213.48, 0.75, 53.37, 12.75]
+    ],
+    "#a015f8": [
+     [270.19, 0.75, 15.34, 12.75]
+    ],
+    "#a018f7": [
+     [288.87, 0.75, 19.35, 12.75]
+    ],
+    "#a01bf6": [
+     [93.54, 15.75, 13.35, 12.75]
+    ],
+    "#a01ef5": [
+     [110.23, 15.75, 45.36, 12.75]
+    ],
+    "#a021f4": [
+     [158.93, 15.75, 37.35, 12.75]
+    ],
+    "#a024f3": [
+     [199.62, 15.75, 50.71, 12.75]
+    ],
+    "#a027f2": [
+     [253.66, 15.75, 10.01, 12.75]
+    ],
+    "#a02af1": [
+     [267.01, 15.75, 33.36, 12.75]
+    ],
+    "#a02df0": [
+     [303.71, 15.75, 10.01, 12.75]
+    ],
+    "#a030ef": [
+     [102.42, 30.75, 33.36, 12.75]
+    ],
+    "#a033ee": [
+     [139.13, 30.75, 36.69, 12.75]
+    ],
+    "#a036ed": [
+     [179.16, 30.75, 32.03, 12.75]
+    ],
+    "#a039ec": [
+     [214.52, 30.75, 12, 12.75]
+    ],
+    "#a03ceb": [
+     [229.86, 30.75, 26.02, 12.75]
+    ],
+    "#a03fea": [
+     [259.22, 30.75, 13.35, 12.75]
+    ],
+    "#a042e9": [
+     [275.91, 30.75, 32, 12.75]
+    ],
+    "#a045e8": [
+     [105, 45.75, 38.68, 12.75]
+    ],
+    "#a048e7": [
+     [147.02, 45.75, 22.02, 12.75]
+    ],
+    "#a04be6": [
+     [172.38, 45.75, 40.03, 12.75]
+    ],
+    "#a04ee5": [
+     [215.75, 45.75, 61.37, 12.75]
+    ],
+    "#a051e4": [
+     [105, 60.75, 41.36, 12.75]
+    ],
+    "#a054e3": [
+     [149.7, 60.75, 35.36, 12.75]
+    ],
+    "#a057e2": [
+     [188.39, 60.75, 18.01, 12.75]
+    ],
+    "#a05ae1": [
+     [209.74, 60.75, 10.01, 12.75]
+    ],
+    "#a05de0": [
+     [223.09, 60.75, 34.7, 12.75]
+    ],
+    "#a060df": [
+     [261.13, 60.75, 12.68, 12.75]
+    ],
+    "#a063de": [
+     [277.15, 60.75, 13.35, 12.75]
+    ],
+    "#a066dd": [
+     [105, 75.75, 52.69, 12.75]
+    ],
+    "#a069dc": [
+     [161.03, 75.75, 55.38, 12.75]
+    ],
+    "#a06cdb": [
+     [219.75, 75.75, 24.01, 12.75]
+    ],
+    "#a06fda": [
+     [247.1, 75.75, 23.36, 12.75]
+    ],
+    "#a072d9": [
+     [273.8, 75.75, 24.01, 12.75]
+    ],
+    "#a075d8": [
+     [102.42, 90.75, 26.68, 12.75]
+    ],
+    "#a078d7": [
+     [132.45, 90.75, 9.34, 12.75]
+    ],
+    "#a07bd6": [
+     [145.13, 90.75, 71.38, 12.75]
+    ],
+    "#a07ed5": [
+     [219.84, 90.75, 9.34, 12.75]
+    ],
+    "#a081d4": [
+     [232.52, 90.75, 48.7, 12.75]
+    ],
+    "#a084d3": [
+     [284.57, 90.75, 21.34, 12.75]
+    ],
+    "#a087d2": [
+     [93.54, 105.75, 25.35, 12.75]
+    ],
+    "#a08ad1": [
+     [122.23, 105.75, 30.67, 12.75]
+    ],
+    "#a08dd0": [
+     [156.23, 105.75, 33.36, 12.75]
+    ],
+    "#a090cf": [
+     [192.94, 105.75, 13.35, 12.75]
+    ],
+    "#a093ce": [
+     [209.63, 105.75, 29.36, 12.75]
+    ],
+    "#a096cd": [
+     [242.32, 105.75, 25.36, 12.75]
+    ],
+    "#a099cc": [
+     [271.02, 105.75, 40.69, 12.75]
+    ]
+   }
+  },
+  {
+   "name": "shape-outside: margin-box と border-radius (角丸の箱に沿う)",
+   "body": "<div style=\"width:420px;text-align:left\"><div style=\"float:left;width:140px;height:140px;margin:12px 0 0 12px;border-radius:0 0 140px 0;shape-outside:margin-box\"></div><span style=\"background:#a000ff\">Lorem</span> <span style=\"background:#a003fe\">ipsum</span> <span style=\"background:#a006fd\">dolor</span> <span style=\"background:#a009fc\">sit</span> <span style=\"background:#a00cfb\">amet</span> <span style=\"background:#a00ffa\">consectetur</span> <span style=\"background:#a012f9\">adipiscing</span> <span style=\"background:#a015f8\">elit</span> <span style=\"background:#a018f7\">sed</span> <span style=\"background:#a01bf6\">do</span> <span style=\"background:#a01ef5\">eiusmod</span> <span style=\"background:#a021f4\">tempor</span> <span style=\"background:#a024f3\">incididunt</span> <span style=\"background:#a027f2\">ut</span> <span style=\"background:#a02af1\">labore</span> <span style=\"background:#a02df0\">et</span> <span style=\"background:#a030ef\">dolore</span> <span style=\"background:#a033ee\">magna</span> <span style=\"background:#a036ed\">aliqua</span> <span style=\"background:#a039ec\">Ut</span> <span style=\"background:#a03ceb\">enim</span> <span style=\"background:#a03fea\">ad</span> <span style=\"background:#a042e9\">minim</span> <span style=\"background:#a045e8\">veniam</span> <span style=\"background:#a048e7\">quis</span> <span style=\"background:#a04be6\">nostrud</span> <span style=\"background:#a04ee5\">exercitation</span> <span style=\"background:#a051e4\">ullamco</span> <span style=\"background:#a054e3\">laboris</span> <span style=\"background:#a057e2\">nisi</span> <span style=\"background:#a05ae1\">ut</span> <span style=\"background:#a05de0\">aliquip</span> <span style=\"background:#a060df\">ex</span> <span style=\"background:#a063de\">ea</span> <span style=\"background:#a066dd\">commodo</span> <span style=\"background:#a069dc\">consequat</span> <span style=\"background:#a06cdb\">Duis</span> <span style=\"background:#a06fda\">aute</span> <span style=\"background:#a072d9\">irure</span> <span style=\"background:#a075d8\">dolor</span> <span style=\"background:#a078d7\">in</span> <span style=\"background:#a07bd6\">reprehenderit</span> <span style=\"background:#a07ed5\">in</span> <span style=\"background:#a081d4\">voluptate</span> <span style=\"background:#a084d3\">velit</span> <span style=\"background:#a087d2\">esse</span> <span style=\"background:#a08ad1\">cillum</span> <span style=\"background:#a08dd0\">dolore</span> <span style=\"background:#a090cf\">eu</span> <span style=\"background:#a093ce\">fugiat</span> <span style=\"background:#a096cd\">nulla</span> <span style=\"background:#a099cc\">pariatur</span></div>",
+   "inline": true,
+   "boxes": {
+    "#a000ff": [
+     [114, 0.75, 34.02, 12.75]
+    ],
+    "#a003fe": [
+     [151.36, 0.75, 32.02, 12.75]
+    ],
+    "#a006fd": [
+     [186.71, 0.75, 26.68, 12.75]
+    ],
+    "#a009fc": [
+     [216.74, 0.75, 12, 12.75]
+    ],
+    "#a00cfb": [
+     [232.08, 0.75, 26.68, 12.75]
+    ],
+    "#a00ffa": [
+     [113.82, 15.75, 62.04, 12.75]
+    ],
+    "#a012f9": [
+     [179.2, 15.75, 53.37, 12.75]
+    ],
+    "#a015f8": [
+     [235.91, 15.75, 15.34, 12.75]
+    ],
+    "#a018f7": [
+     [254.59, 15.75, 19.35, 12.75]
+    ],
+    "#a01bf6": [
+     [277.28, 15.75, 13.35, 12.75]
+    ],
+    "#a01ef5": [
+     [111.87, 30.75, 45.36, 12.75]
+    ],
+    "#a021f4": [
+     [160.57, 30.75, 37.35, 12.75]
+    ],
+    "#a024f3": [
+     [201.26, 30.75, 50.71, 12.75]
+    ],
+    "#a027f2": [
+     [255.3, 30.75, 10.01, 12.75]
+    ],
+    "#a02af1": [
+     [268.65, 30.75, 33.36, 12.75]
+    ],
+    "#a02df0": [
+     [107.63, 45.75, 10.01, 12.75]
+    ],
+    "#a030ef": [
+     [120.97, 45.75, 33.36, 12.75]
+    ],
+    "#a033ee": [
+     [157.68, 45.75, 36.69, 12.75]
+    ],
+    "#a036ed": [
+     [197.71, 45.75, 32.03, 12.75]
+    ],
+    "#a039ec": [
+     [233.07, 45.75, 12, 12.75]
+    ],
+    "#a03ceb": [
+     [248.41, 45.75, 26.02, 12.75]
+    ],
+    "#a03fea": [
+     [277.77, 45.75, 13.35, 12.75]
+    ],
+    "#a042e9": [
+     [100.78, 60.75, 32, 12.75]
+    ],
+    "#a045e8": [
+     [136.13, 60.75, 38.68, 12.75]
+    ],
+    "#a048e7": [
+     [178.15, 60.75, 22.02, 12.75]
+    ],
+    "#a04be6": [
+     [203.51, 60.75, 40.03, 12.75]
+    ],
+    "#a04ee5": [
+     [246.88, 60.75, 61.37, 12.75]
+    ],
+    "#a051e4": [
+     [90.66, 75.75, 41.36, 12.75]
+    ],
+    "#a054e3": [
+     [135.35, 75.75, 35.36, 12.75]
+    ],
+    "#a057e2": [
+     [174.05, 75.75, 18.01, 12.75]
+    ],
+    "#a05ae1": [
+     [195.4, 75.75, 10.01, 12.75]
+    ],
+    "#a05de0": [
+     [208.75, 75.75, 34.7, 12.75]
+    ],
+    "#a060df": [
+     [246.79, 75.75, 12.68, 12.75]
+    ],
+    "#a063de": [
+     [262.8, 75.75, 13.35, 12.75]
+    ],
+    "#a066dd": [
+     [75.81, 90.75, 52.69, 12.75]
+    ],
+    "#a069dc": [
+     [131.84, 90.75, 55.38, 12.75]
+    ],
+    "#a06cdb": [
+     [190.56, 90.75, 24.01, 12.75]
+    ],
+    "#a06fda": [
+     [217.91, 90.75, 23.36, 12.75]
+    ],
+    "#a072d9": [
+     [244.61, 90.75, 24.01, 12.75]
+    ],
+    "#a075d8": [
+     [271.96, 90.75, 26.68, 12.75]
+    ],
+    "#a078d7": [
+     [301.98, 90.75, 9.34, 12.75]
+    ],
+    "#a07bd6": [
+     [51.53, 105.75, 71.38, 12.75]
+    ],
+    "#a07ed5": [
+     [126.25, 105.75, 9.34, 12.75]
+    ],
+    "#a081d4": [
+     [138.93, 105.75, 48.7, 12.75]
+    ],
+    "#a084d3": [
+     [190.97, 105.75, 21.34, 12.75]
+    ],
+    "#a087d2": [
+     [215.65, 105.75, 25.35, 12.75]
+    ],
+    "#a08ad1": [
+     [244.34, 105.75, 30.67, 12.75]
+    ],
+    "#a08dd0": [
+     [278.34, 105.75, 33.36, 12.75]
+    ],
+    "#a090cf": [
+     [0, 120.75, 13.35, 12.75]
+    ],
+    "#a093ce": [
+     [16.69, 120.75, 29.36, 12.75]
+    ],
+    "#a096cd": [
+     [49.38, 120.75, 25.36, 12.75]
+    ],
+    "#a099cc": [
+     [78.08, 120.75, 40.69, 12.75]
+    ]
+   }
+  },
+  {
+   "name": "shape-outside: 画像の不透明な所 (PNG のアルファ) と shape-image-threshold",
+   "body": "<div style=\"width:420px;text-align:left\"><img style=\"float:left;width:160px;height:160px;shape-outside:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAAAv0lEQVR4nM3OkVoDABSA0UNZFGVRFkXZKIuibBTNRlkUzaIoi2ZRlEVRFmVRNIvqPsb/Auc78Idf7PCDb3zhEx94xxte8YJnbPGERzzgHhvc4Xa8G6zHW413jeV4V7jExXjnWIx3Nt4pTsY7xtF4h+MdYH+8PfWcek49p55Tz6nn1HPqOfWcek49p55Tz6nn1HPqOfWcek49p55Tz6nn1HPqOfWcek49p55Tz6nn1HPqOfWcek49p55Tz6nn1HP/HhQd+foM1TgAAAAASUVORK5CYII=);shape-image-threshold:0.4\" src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAAAHElEQVR4nO3BAQEAAACCIP+vbkhAAQAAAAAAfBoZKAABYJ0ZdgAAAABJRU5ErkJggg==\"><span style=\"background:#a000ff\">Lorem</span> <span style=\"background:#a003fe\">ipsum</span> <span style=\"background:#a006fd\">dolor</span> <span style=\"background:#a009fc\">sit</span> <span style=\"background:#a00cfb\">amet</span> <span style=\"background:#a00ffa\">consectetur</span> <span style=\"background:#a012f9\">adipiscing</span> <span style=\"background:#a015f8\">elit</span> <span style=\"background:#a018f7\">sed</span> <span style=\"background:#a01bf6\">do</span> <span style=\"background:#a01ef5\">eiusmod</span> <span style=\"background:#a021f4\">tempor</span> <span style=\"background:#a024f3\">incididunt</span> <span style=\"background:#a027f2\">ut</span> <span style=\"background:#a02af1\">labore</span> <span style=\"background:#a02df0\">et</span> <span style=\"background:#a030ef\">dolore</span> <span style=\"background:#a033ee\">magna</span> <span style=\"background:#a036ed\">aliqua</span> <span style=\"background:#a039ec\">Ut</span> <span style=\"background:#a03ceb\">enim</span> <span style=\"background:#a03fea\">ad</span> <span style=\"background:#a042e9\">minim</span> <span style=\"background:#a045e8\">veniam</span> <span style=\"background:#a048e7\">quis</span> <span style=\"background:#a04be6\">nostrud</span> <span style=\"background:#a04ee5\">exercitation</span> <span style=\"background:#a051e4\">ullamco</span> <span style=\"background:#a054e3\">laboris</span> <span style=\"background:#a057e2\">nisi</span> <span style=\"background:#a05ae1\">ut</span> <span style=\"background:#a05de0\">aliquip</span> <span style=\"background:#a060df\">ex</span> <span style=\"background:#a063de\">ea</span> <span style=\"background:#a066dd\">commodo</span> <span style=\"background:#a069dc\">consequat</span> <span style=\"background:#a06cdb\">Duis</span> <span style=\"background:#a06fda\">aute</span> <span style=\"background:#a072d9\">irure</span> <span style=\"background:#a075d8\">dolor</span> <span style=\"background:#a078d7\">in</span> <span style=\"background:#a07bd6\">reprehenderit</span> <span style=\"background:#a07ed5\">in</span> <span style=\"background:#a081d4\">voluptate</span> <span style=\"background:#a084d3\">velit</span> <span style=\"background:#a087d2\">esse</span> <span style=\"background:#a08ad1\">cillum</span> <span style=\"background:#a08dd0\">dolore</span> <span style=\"background:#a090cf\">eu</span> <span style=\"background:#a093ce\">fugiat</span> <span style=\"background:#a096cd\">nulla</span> <span style=\"background:#a099cc\">pariatur</span></div>",
+   "inline": true,
+   "boxes": {
+    "#a000ff": [
+     [72, 0.75, 34.02, 12.75]
+    ],
+    "#a003fe": [
+     [109.36, 0.75, 32.02, 12.75]
+    ],
+    "#a006fd": [
+     [144.71, 0.75, 26.68, 12.75]
+    ],
+    "#a009fc": [
+     [174.74, 0.75, 12, 12.75]
+    ],
+    "#a00cfb": [
+     [190.08, 0.75, 26.68, 12.75]
+    ],
+    "#a00ffa": [
+     [220.1, 0.75, 62.04, 12.75]
+    ],
+    "#a012f9": [
+     [57, 15.75, 53.37, 12.75]
+    ],
+    "#a015f8": [
+     [113.71, 15.75, 15.34, 12.75]
+    ],
+    "#a018f7": [
+     [132.39, 15.75, 19.35, 12.75]
+    ],
+    "#a01bf6": [
+     [155.07, 15.75, 13.35, 12.75]
+    ],
+    "#a01ef5": [
+     [171.76, 15.75, 45.36, 12.75]
+    ],
+    "#a021f4": [
+     [220.46, 15.75, 37.35, 12.75]
+    ],
+    "#a024f3": [
+     [261.15, 15.75, 50.71, 12.75]
+    ],
+    "#a027f2": [
+     [42, 30.75, 10.01, 12.75]
+    ],
+    "#a02af1": [
+     [55.35, 30.75, 33.36, 12.75]
+    ],
+    "#a02df0": [
+     [92.05, 30.75, 10.01, 12.75]
+    ],
+    "#a030ef": [
+     [105.4, 30.75, 33.36, 12.75]
+    ],
+    "#a033ee": [
+     [142.1, 30.75, 36.69, 12.75]
+    ],
+    "#a036ed": [
+     [182.13, 30.75, 32.03, 12.75]
+    ],
+    "#a039ec": [
+     [217.5, 30.75, 12, 12.75]
+    ],
+    "#a03ceb": [
+     [232.84, 30.75, 26.02, 12.75]
+    ],
+    "#a03fea": [
+     [262.2, 30.75, 13.35, 12.75]
+    ],
+    "#a042e9": [
+     [278.88, 30.75, 32, 12.75]
+    ],
+    "#a045e8": [
+     [27, 45.75, 38.68, 12.75]
+    ],
+    "#a048e7": [
+     [69.02, 45.75, 22.02, 12.75]
+    ],
+    "#a04be6": [
+     [94.38, 45.75, 40.03, 12.75]
+    ],
+    "#a04ee5": [
+     [137.75, 45.75, 61.37, 12.75]
+    ],
+    "#a051e4": [
+     [202.46, 45.75, 41.36, 12.75]
+    ],
+    "#a054e3": [
+     [247.16, 45.75, 35.36, 12.75]
+    ],
+    "#a057e2": [
+     [285.86, 45.75, 18.01, 12.75]
+    ],
+    "#a05ae1": [
+     [12, 60.75, 10.01, 12.75]
+    ],
+    "#a05de0": [
+     [25.35, 60.75, 34.7, 12.75]
+    ],
+    "#a060df": [
+     [63.39, 60.75, 12.68, 12.75]
+    ],
+    "#a063de": [
+     [79.41, 60.75, 13.35, 12.75]
+    ],
+    "#a066dd": [
+     [96.09, 60.75, 52.69, 12.75]
+    ],
+    "#a069dc": [
+     [152.12, 60.75, 55.38, 12.75]
+    ],
+    "#a06cdb": [
+     [210.84, 60.75, 24.01, 12.75]
+    ],
+    "#a06fda": [
+     [238.2, 60.75, 23.36, 12.75]
+    ],
+    "#a072d9": [
+     [264.89, 60.75, 24.01, 12.75]
+    ],
+    "#a075d8": [
+     [0, 75.75, 26.68, 12.75]
+    ],
+    "#a078d7": [
+     [30.02, 75.75, 9.34, 12.75]
+    ],
+    "#a07bd6": [
+     [42.7, 75.75, 71.38, 12.75]
+    ],
+    "#a07ed5": [
+     [117.42, 75.75, 9.34, 12.75]
+    ],
+    "#a081d4": [
+     [130.1, 75.75, 48.7, 12.75]
+    ],
+    "#a084d3": [
+     [182.14, 75.75, 21.34, 12.75]
+    ],
+    "#a087d2": [
+     [206.82, 75.75, 25.35, 12.75]
+    ],
+    "#a08ad1": [
+     [235.51, 75.75, 30.67, 12.75]
+    ],
+    "#a08dd0": [
+     [269.52, 75.75, 33.36, 12.75]
+    ],
+    "#a090cf": [
+     [0, 90.75, 13.35, 12.75]
+    ],
+    "#a093ce": [
+     [16.69, 90.75, 29.36, 12.75]
+    ],
+    "#a096cd": [
+     [49.38, 90.75, 25.36, 12.75]
+    ],
+    "#a099cc": [
+     [78.08, 90.75, 40.69, 12.75]
+    ]
+   }
+  },
+  {
+   "name": "shape-outside: グラデーションの不透明な所と shape-image-threshold",
+   "body": "<div style=\"width:420px;text-align:left\"><div style=\"float:left;width:200px;height:120px;shape-outside:linear-gradient(to bottom right, black, transparent);shape-image-threshold:0.4\"></div><span style=\"background:#a000ff\">Lorem</span> <span style=\"background:#a003fe\">ipsum</span> <span style=\"background:#a006fd\">dolor</span> <span style=\"background:#a009fc\">sit</span> <span style=\"background:#a00cfb\">amet</span> <span style=\"background:#a00ffa\">consectetur</span> <span style=\"background:#a012f9\">adipiscing</span> <span style=\"background:#a015f8\">elit</span> <span style=\"background:#a018f7\">sed</span> <span style=\"background:#a01bf6\">do</span> <span style=\"background:#a01ef5\">eiusmod</span> <span style=\"background:#a021f4\">tempor</span> <span style=\"background:#a024f3\">incididunt</span> <span style=\"background:#a027f2\">ut</span> <span style=\"background:#a02af1\">labore</span> <span style=\"background:#a02df0\">et</span> <span style=\"background:#a030ef\">dolore</span> <span style=\"background:#a033ee\">magna</span> <span style=\"background:#a036ed\">aliqua</span> <span style=\"background:#a039ec\">Ut</span> <span style=\"background:#a03ceb\">enim</span> <span style=\"background:#a03fea\">ad</span> <span style=\"background:#a042e9\">minim</span> <span style=\"background:#a045e8\">veniam</span> <span style=\"background:#a048e7\">quis</span> <span style=\"background:#a04be6\">nostrud</span> <span style=\"background:#a04ee5\">exercitation</span> <span style=\"background:#a051e4\">ullamco</span> <span style=\"background:#a054e3\">laboris</span> <span style=\"background:#a057e2\">nisi</span> <span style=\"background:#a05ae1\">ut</span> <span style=\"background:#a05de0\">aliquip</span> <span style=\"background:#a060df\">ex</span> <span style=\"background:#a063de\">ea</span> <span style=\"background:#a066dd\">commodo</span> <span style=\"background:#a069dc\">consequat</span> <span style=\"background:#a06cdb\">Duis</span> <span style=\"background:#a06fda\">aute</span> <span style=\"background:#a072d9\">irure</span> <span style=\"background:#a075d8\">dolor</span> <span style=\"background:#a078d7\">in</span> <span style=\"background:#a07bd6\">reprehenderit</span> <span style=\"background:#a07ed5\">in</span> <span style=\"background:#a081d4\">voluptate</span> <span style=\"background:#a084d3\">velit</span> <span style=\"background:#a087d2\">esse</span> <span style=\"background:#a08ad1\">cillum</span> <span style=\"background:#a08dd0\">dolore</span> <span style=\"background:#a090cf\">eu</span> <span style=\"background:#a093ce\">fugiat</span> <span style=\"background:#a096cd\">nulla</span> <span style=\"background:#a099cc\">pariatur</span></div>",
+   "inline": true,
+   "boxes": {
+    "#a000ff": [
+     [150, 0.75, 34.02, 12.75]
+    ],
+    "#a003fe": [
+     [187.36, 0.75, 32.02, 12.75]
+    ],
+    "#a006fd": [
+     [222.71, 0.75, 26.68, 12.75]
+    ],
+    "#a009fc": [
+     [252.74, 0.75, 12, 12.75]
+    ],
+    "#a00cfb": [
+     [268.08, 0.75, 26.68, 12.75]
+    ],
+    "#a00ffa": [
+     [150, 15.75, 62.04, 12.75]
+    ],
+    "#a012f9": [
+     [215.38, 15.75, 53.37, 12.75]
+    ],
+    "#a015f8": [
+     [272.09, 15.75, 15.34, 12.75]
+    ],
+    "#a018f7": [
+     [290.77, 15.75, 19.35, 12.75]
+    ],
+    "#a01bf6": [
+     [129, 30.75, 13.35, 12.75]
+    ],
+    "#a01ef5": [
+     [145.69, 30.75, 45.36, 12.75]
+    ],
+    "#a021f4": [
+     [194.39, 30.75, 37.35, 12.75]
+    ],
+    "#a024f3": [
+     [235.08, 30.75, 50.71, 12.75]
+    ],
+    "#a027f2": [
+     [289.13, 30.75, 10.01, 12.75]
+    ],
+    "#a02af1": [
+     [103.5, 45.75, 33.36, 12.75]
+    ],
+    "#a02df0": [
+     [140.2, 45.75, 10.01, 12.75]
+    ],
+    "#a030ef": [
+     [153.55, 45.75, 33.36, 12.75]
+    ],
+    "#a033ee": [
+     [190.25, 45.75, 36.69, 12.75]
+    ],
+    "#a036ed": [
+     [230.29, 45.75, 32.03, 12.75]
+    ],
+    "#a039ec": [
+     [265.65, 45.75, 12, 12.75]
+    ],
+    "#a03ceb": [
+     [280.99, 45.75, 26.02, 12.75]
+    ],
+    "#a03fea": [
+     [78.75, 60.75, 13.35, 12.75]
+    ],
+    "#a042e9": [
+     [95.44, 60.75, 32, 12.75]
+    ],
+    "#a045e8": [
+     [130.78, 60.75, 38.68, 12.75]
+    ],
+    "#a048e7": [
+     [172.8, 60.75, 22.02, 12.75]
+    ],
+    "#a04be6": [
+     [198.16, 60.75, 40.03, 12.75]
+    ],
+    "#a04ee5": [
+     [241.54, 60.75, 61.37, 12.75]
+    ],
+    "#a051e4": [
+     [54, 75.75, 41.36, 12.75]
+    ],
+    "#a054e3": [
+     [98.7, 75.75, 35.36, 12.75]
+    ],
+    "#a057e2": [
+     [137.39, 75.75, 18.01, 12.75]
+    ],
+    "#a05ae1": [
+     [158.74, 75.75, 10.01, 12.75]
+    ],
+    "#a05de0": [
+     [172.09, 75.75, 34.7, 12.75]
+    ],
+    "#a060df": [
+     [210.13, 75.75, 12.68, 12.75]
+    ],
+    "#a063de": [
+     [226.15, 75.75, 13.35, 12.75]
+    ],
+    "#a066dd": [
+     [242.84, 75.75, 52.69, 12.75]
+    ],
+    "#a069dc": [
+     [0, 90.75, 55.38, 12.75]
+    ],
+    "#a06cdb": [
+     [58.72, 90.75, 24.01, 12.75]
+    ],
+    "#a06fda": [
+     [86.07, 90.75, 23.36, 12.75]
+    ],
+    "#a072d9": [
+     [112.77, 90.75, 24.01, 12.75]
+    ],
+    "#a075d8": [
+     [140.12, 90.75, 26.68, 12.75]
+    ],
+    "#a078d7": [
+     [170.14, 90.75, 9.34, 12.75]
+    ],
+    "#a07bd6": [
+     [182.82, 90.75, 71.38, 12.75]
+    ],
+    "#a07ed5": [
+     [257.54, 90.75, 9.34, 12.75]
+    ],
+    "#a081d4": [
+     [0, 105.75, 48.7, 12.75]
+    ],
+    "#a084d3": [
+     [52.04, 105.75, 21.34, 12.75]
+    ],
+    "#a087d2": [
+     [76.72, 105.75, 25.35, 12.75]
+    ],
+    "#a08ad1": [
+     [105.41, 105.75, 30.67, 12.75]
+    ],
+    "#a08dd0": [
+     [139.42, 105.75, 33.36, 12.75]
+    ],
+    "#a090cf": [
+     [176.12, 105.75, 13.35, 12.75]
+    ],
+    "#a093ce": [
+     [192.81, 105.75, 29.36, 12.75]
+    ],
+    "#a096cd": [
+     [225.5, 105.75, 25.36, 12.75]
+    ],
+    "#a099cc": [
+     [254.2, 105.75, 40.69, 12.75]
+    ]
+   }
+  },
+  {
+   "name": "shape-outside: 縦書きの float の円 (行は上から、形は物理の座標)",
+   "body": "<div style=\"writing-mode:vertical-rl;height:300px;text-align:left\"><div style=\"float:left;width:120px;height:120px;shape-outside:circle(50% at 50% 50%)\"></div><span style=\"background:#a000ff\">Lorem</span> <span style=\"background:#a003fe\">ipsum</span> <span style=\"background:#a006fd\">dolor</span> <span style=\"background:#a009fc\">sit</span> <span style=\"background:#a00cfb\">amet</span> <span style=\"background:#a00ffa\">consectetur</span> <span style=\"background:#a012f9\">adipiscing</span> <span style=\"background:#a015f8\">elit</span> <span style=\"background:#a018f7\">sed</span> <span style=\"background:#a01bf6\">do</span> <span style=\"background:#a01ef5\">eiusmod</span> <span style=\"background:#a021f4\">tempor</span> <span style=\"background:#a024f3\">incididunt</span> <span style=\"background:#a027f2\">ut</span> <span style=\"background:#a02af1\">labore</span> <span style=\"background:#a02df0\">et</span> <span style=\"background:#a030ef\">dolore</span> <span style=\"background:#a033ee\">magna</span> <span style=\"background:#a036ed\">aliqua</span> <span style=\"background:#a039ec\">Ut</span> <span style=\"background:#a03ceb\">enim</span> <span style=\"background:#a03fea\">ad</span> <span style=\"background:#a042e9\">minim</span> <span style=\"background:#a045e8\">veniam</span> <span style=\"background:#a048e7\">quis</span> <span style=\"background:#a04be6\">nostrud</span> <span style=\"background:#a04ee5\">exercitation</span> <span style=\"background:#a051e4\">ullamco</span> <span style=\"background:#a054e3\">laboris</span> <span style=\"background:#a057e2\">nisi</span></div>",
+   "inline": "vertical",
+   "boxes": {
+    "#a000ff": [
+     [91.5, 78.54, 12.75, 34.02]
+    ],
+    "#a003fe": [
+     [91.5, 115.9, 12.75, 32.02]
+    ],
+    "#a006fd": [
+     [91.5, 151.25, 12.75, 26.68]
+    ],
+    "#a009fc": [
+     [91.5, 181.28, 12.75, 12]
+    ],
+    "#a00cfb": [
+     [91.5, 196.62, 12.75, 26.68]
+    ],
+    "#a00ffa": [
+     [76.5, 87.42, 12.75, 62.04]
+    ],
+    "#a012f9": [
+     [76.5, 152.8, 12.75, 53.37]
+    ],
+    "#a015f8": [
+     [76.5, 209.51, 12.75, 15.34]
+    ],
+    "#a018f7": [
+     [61.5, 90, 12.75, 19.35]
+    ],
+    "#a01bf6": [
+     [61.5, 112.69, 12.75, 13.35]
+    ],
+    "#a01ef5": [
+     [61.5, 129.38, 12.75, 45.36]
+    ],
+    "#a021f4": [
+     [61.5, 178.08, 12.75, 37.35]
+    ],
+    "#a024f3": [
+     [46.5, 90, 12.75, 50.71]
+    ],
+    "#a027f2": [
+     [46.5, 144.05, 12.75, 10.01]
+    ],
+    "#a02af1": [
+     [46.5, 157.39, 12.75, 33.36]
+    ],
+    "#a02df0": [
+     [46.5, 194.1, 12.75, 10.01]
+    ],
+    "#a030ef": [
+     [31.5, 87.42, 12.75, 33.36]
+    ],
+    "#a033ee": [
+     [31.5, 124.13, 12.75, 36.69]
+    ],
+    "#a036ed": [
+     [31.5, 164.16, 12.75, 32.03]
+    ],
+    "#a039ec": [
+     [31.5, 199.52, 12.75, 12]
+    ],
+    "#a03ceb": [
+     [16.5, 78.54, 12.75, 26.02]
+    ],
+    "#a03fea": [
+     [16.5, 107.89, 12.75, 13.35]
+    ],
+    "#a042e9": [
+     [16.5, 124.58, 12.75, 32]
+    ],
+    "#a045e8": [
+     [16.5, 159.93, 12.75, 38.68]
+    ],
+    "#a048e7": [
+     [16.5, 201.95, 12.75, 22.02]
+    ],
+    "#a04be6": [
+     [1.5, 0, 12.75, 40.03]
+    ],
+    "#a04ee5": [
+     [1.5, 43.37, 12.75, 61.37]
+    ],
+    "#a051e4": [
+     [1.5, 108.08, 12.75, 41.36]
+    ],
+    "#a054e3": [
+     [1.5, 152.78, 12.75, 35.36]
+    ],
+    "#a057e2": [
+     [1.5, 191.47, 12.75, 18.01]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置: flex の容器の中の静的な位置 (唯一の項目として justify-content・align-items で揃える)",
+   "body": "<div style=\"position:relative;display:flex;justify-content:center;align-items:flex-end;width:300px;height:120px;padding:10px;background:#c0c0c0\"><div style=\"width:40px;height:30px;background:#c00000\"></div><div style=\"position:absolute;width:50px;height:20px;background:#00c000\"></div></div><div style=\"background:#0000c0\">after</div>",
+   "boxes": {
+    "#c0c0c0": [
+     [0, 0, 240, 105]
+    ],
+    "#c00000": [
+     [105, 75, 30, 22.5]
+    ],
+    "#00c000": [
+     [101.25, 82.5, 37.5, 15]
+    ],
+    "#0000c0": [
+     [0, 105, 360, 15]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置: flex の容器を基準にした位置 (right・bottom) と、縦並びの flex の静的な位置",
+   "body": "<div style=\"position:relative;display:flex;flex-direction:column;justify-content:center;width:300px;height:120px;background:#c0c0c0\"><div style=\"position:absolute;right:10px;bottom:5px;width:30px;height:30px;background:#c00000\"></div><div style=\"position:absolute;width:60px;height:20px;background:#00c000\"></div><div style=\"width:100px;height:20px;background:#0000c0\"></div></div>",
+   "boxes": {
+    "#c0c0c0": [
+     [0, 0, 225, 90]
+    ],
+    "#c00000": [
+     [195, 63.75, 22.5, 22.5]
+    ],
+    "#00c000": [
+     [0, 37.5, 45, 15]
+    ],
+    "#0000c0": [
+     [0, 37.5, 75, 15]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置: grid の容器の中の静的な位置 (唯一の項目として justify-self・align-self で揃える)",
+   "body": "<div style=\"position:relative;display:grid;grid-template-columns:100px 100px;justify-items:end;align-items:center;width:300px;height:100px;background:#c0c0c0\"><div style=\"background:#0000c0\">a</div><div style=\"position:absolute;width:50px;height:20px;background:#c00000\"></div></div>",
+   "boxes": {
+    "#c0c0c0": [
+     [0, 0, 225, 75]
+    ],
+    "#0000c0": [
+     [68.32, 30, 6.68, 15]
+    ],
+    "#c00000": [
+     [187.5, 30, 37.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置: grid の容器を基準にした、grid-column・grid-row の領域 (CSS Grid 2 §9.1)",
+   "body": "<div style=\"position:relative;display:grid;grid-template-columns:100px 150px;grid-template-rows:40px 60px;column-gap:8px;row-gap:6px;padding:10px 12px;width:300px;background:#c0c0c0\"><div style=\"background:#0000c0\">a</div><div style=\"position:absolute;grid-column:2;grid-row:2;top:5px;left:10px;right:20px;bottom:5px;background:#c00000\"></div><div style=\"position:absolute;grid-column:1 / 3;grid-row:1;inset:0;background:#00c000\"></div><div style=\"position:absolute;grid-column:2 / auto;grid-row:auto / 2;top:0;right:0;width:30px;height:20px;background:#c0c000\"></div></div>",
+   "boxes": {
+    "#c0c0c0": [
+     [0, 0, 243, 94.5]
+    ],
+    "#0000c0": [
+     [9, 7.5, 75, 30]
+    ],
+    "#c00000": [
+     [97.5, 45.75, 130.5, 45]
+    ],
+    "#00c000": [
+     [9, 7.5, 193.5, 87]
+    ],
+    "#c0c000": [
+     [220.5, 0, 22.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置: 高さの決まった grid の容器の領域と、justify-content の余り (CSS Grid 2 §9.1)",
+   "body": "<div style=\"position:relative;display:grid;grid-template-columns:80px 80px;grid-template-rows:30px 50px;justify-content:center;height:150px;width:300px;background:#c0c0c0\"><div style=\"background:#0000c0\">a</div><div style=\"position:absolute;grid-column:2;grid-row:2;inset:4px;background:#c00000\"></div><div style=\"position:absolute;grid-area:1 / 1 / 3 / 2;left:0;bottom:0;width:20px;height:20px;background:#00c000\"></div></div>",
+   "boxes": {
+    "#c0c0c0": [
+     [0, 0, 225, 112.5]
+    ],
+    "#0000c0": [
+     [52.5, 0, 60, 22.5]
+    ],
+    "#c00000": [
+     [115.5, 25.5, 106.5, 84]
+    ],
+    "#00c000": [
+     [52.5, 45, 15, 15]
+    ]
+   }
+  },
+  {
+   "name": "subgrid: 両方の軸の subgrid の中の項目は、親の列・行に置き、subgrid の padding・border を端の項目の余白にする (CSS Grid 2 §9)",
+   "body": "<div style=\"display:grid;grid-template-columns:80px 1fr 60px;grid-template-rows:30px auto;gap:6px;width:300px;background:#c0c0c0\"><div style=\"background:#0000c0\">a</div><div style=\"grid-column:2 / 4;grid-row:1 / 3;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;padding:4px 8px;border:2px solid #000;background:#c0c000\"><div style=\"background:#c00000;height:20px\"></div><div style=\"background:#00c000;grid-row:2;grid-column:1 / 3;height:40px\"></div><div style=\"background:#00c0c0;height:10px\"></div></div><div style=\"background:#c000c0;grid-column:1;grid-row:2;height:25px\"></div></div>",
+   "boxes": {
+    "#c0c0c0": [
+     [0, 0, 225, 61.5]
+    ],
+    "#0000c0": [
+     [0, 0, 60, 22.5]
+    ],
+    "#c0c000": [
+     [64.5, 0, 160.5, 61.5]
+    ],
+    "#c00000": [
+     [72, 4.5, 103.5, 15]
+    ],
+    "#00c000": [
+     [72, 27, 145.5, 30]
+    ],
+    "#00c0c0": [
+     [180, 4.5, 37.5, 7.5]
+    ],
+    "#c000c0": [
+     [0, 27, 60, 18.75]
+    ]
+   }
+  },
+  {
+   "name": "subgrid: 行だけの subgrid (カードの見出し・本文・足を、隣のカードと同じ行の高さにそろえる)",
+   "body": "<div style=\"display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto;grid-auto-rows:auto;column-gap:10px;width:300px;background:#c0c0c0\"><div style=\"grid-row:span 3;display:grid;grid-template-rows:subgrid;row-gap:0;background:#c0c000;padding:3px\"><div style=\"background:#c00000;height:15px\"></div><div style=\"background:#00c000;height:50px\"></div><div style=\"background:#0000c0;height:10px\"></div></div><div style=\"grid-row:span 3;display:grid;grid-template-rows:subgrid;background:#c0c0c1;padding:3px\"><div style=\"background:#c00001;height:30px\"></div><div style=\"background:#00c001;height:20px\"></div><div style=\"background:#0000c1;height:12px\"></div></div></div>",
+   "boxes": {
+    "#c0c0c0": [
+     [0, 0, 225, 73.5]
+    ],
+    "#c0c000": [
+     [0, 0, 108.75, 73.5]
+    ],
+    "#c00000": [
+     [2.25, 2.25, 104.25, 11.25]
+    ],
+    "#00c000": [
+     [2.25, 24.75, 104.25, 37.5]
+    ],
+    "#0000c0": [
+     [2.25, 62.25, 104.25, 7.5]
+    ],
+    "#c0c0c1": [
+     [116.25, 0, 108.75, 73.5]
+    ],
+    "#c00001": [
+     [118.5, 2.25, 104.25, 22.5]
+    ],
+    "#00c001": [
+     [118.5, 24.75, 104.25, 15]
+    ],
+    "#0000c1": [
+     [118.5, 62.25, 104.25, 9]
+    ]
+   }
+  },
+  {
+   "name": "subgrid: 入れ子の subgrid と、subgrid の線の名前",
+   "body": "<div style=\"display:grid;grid-template-columns:repeat(4, 50px);grid-template-rows:20px 20px 20px;width:300px;background:#c0c0c0\"><div style=\"grid-column:1 / 5;grid-row:1 / 4;display:grid;grid-template-columns:subgrid [a] [b] [c] [d] [e];grid-template-rows:subgrid;background:#c0c000\"><div style=\"grid-column:b / d;background:#c00000\"></div><div style=\"grid-column:2 / 5;grid-row:2 / 4;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;padding-left:5px;background:#00c0c0\"><div style=\"grid-column:2;grid-row:2;background:#00c000\"></div><div style=\"background:#0000c0\"></div></div></div></div>",
+   "boxes": {
+    "#c0c0c0": [
+     [0, 0, 225, 45]
+    ],
+    "#c0c000": [
+     [0, 0, 150, 45]
+    ],
+    "#c00000": [
+     [37.5, 0, 75, 15]
+    ],
+    "#00c0c0": [
+     [37.5, 15, 112.5, 30]
+    ],
+    "#00c000": [
+     [75, 30, 37.5, 15]
+    ],
+    "#0000c0": [
+     [41.25, 15, 33.75, 15]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置: 位置を指定した回り込みを基準にする (CSS Position 3 §2.1)",
+   "body": "<div style=\"width:400px\"><div style=\"float:left;position:relative;width:150px;height:80px;margin:5px;background:#c0c0c0\"><div style=\"position:absolute;right:5px;bottom:5px;width:30px;height:20px;background:#c00000\"></div></div><div style=\"background:#0000c0\">text beside the float</div></div>",
+   "boxes": {
+    "#c0c0c0": [
+     [3.75, 3.75, 112.5, 60]
+    ],
+    "#c00000": [
+     [90, 45, 22.5, 15]
+    ],
+    "#0000c0": [
+     [0, 0, 300, 15]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置: 位置を指定した段組の容器を基準にする (静的な位置は、見つけた段の中)",
+   "body": "<div style=\"position:relative;column-count:2;column-gap:20px;width:300px;background:#c0c0c0\"><div style=\"background:#0000c0\">aaa</div><div style=\"background:#00c000\">bbb</div><div style=\"position:absolute;top:0;right:0;width:20px;height:20px;background:#c00000\"></div><div style=\"position:absolute;width:20px;height:20px;background:#c0c000\"></div></div>",
+   "boxes": {
+    "#c0c0c0": [
+     [0, 0, 225, 15]
+    ],
+    "#0000c0": [
+     [0, 0, 105, 15]
+    ],
+    "#00c000": [
+     [120, 0, 105, 15]
+    ],
+    "#c00000": [
+     [210, 0, 15, 15]
+    ],
+    "#c0c000": [
+     [120, 15, 15, 15]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置: 縦書きの flex の容器を基準にする",
+   "body": "<div style=\"height:50px\"></div><div style=\"position:relative;writing-mode:vertical-rl;display:flex;width:200px;height:100px;margin-left:40px;background:#c0c0c0\"><div style=\"position:absolute;bottom:10px;left:10px;width:30px;height:20px;background:#c00000\"></div><div style=\"position:absolute;top:5px;right:15px;width:20px;height:20px;background:#00c000\"></div></div>",
+   "boxes": {
+    "#c0c0c0": [
+     [30, 37.5, 150, 75]
+    ],
+    "#c00000": [
+     [37.5, 90, 22.5, 15]
+    ],
+    "#00c000": [
+     [153.75, 41.25, 15, 15]
+    ]
+   }
   }
  ]
 }

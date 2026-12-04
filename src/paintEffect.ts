@@ -70,7 +70,7 @@ export function collectPaintEffects(nodes: readonly object[]): PaintEffectEntry[
   const open: PaintEffectEntry[] = [];
   nodes.forEach((n, k) => {
     const fx = (n as { paintEffect?: PaintEffect }).paintEffect;
-    if (!fx || (!fx.transform && fx.opacity === undefined && !fx.outline && !fx.clip)) return;
+    if (!fx || (!fx.transform && fx.opacity === undefined && !fx.outline && !fx.clip && !fx.perspectiveRoot)) return;
     while (open.length && open[open.length - 1].end <= k) open.pop();
     const e: PaintEffectEntry = { k, end: lastRefIn(n, k) + 1, fx, parent: open[open.length - 1] };
     open.push(e);
@@ -89,7 +89,7 @@ export function transformMatrix(t: NonNullable<PaintEffect['transform']>, bx: nu
   const len = (v: TransformLength, room: number) => (typeof v === 'number' ? v : (parseFloat(v) * room) / 100);
   const ox = bx + len(t.origin?.[0] ?? '50%', bw);
   const oy = by + len(t.origin?.[1] ?? '50%', bh);
-  if (t.functions.some((f) => f.fn === 'rotate3d' || f.fn === 'matrix3d' || ((f.fn === 'translate' || f.fn === 'scale') && f.z !== undefined))) return flatTransform(t.functions, ox, oy, len, bw, bh);
+  if (t.functions.some((f) => f.fn === 'rotate3d' || f.fn === 'matrix3d' || f.fn === 'perspective' || ((f.fn === 'translate' || f.fn === 'scale') && f.z !== undefined))) return flatTransform(t.functions, ox, oy, len, bw, bh);
   let m: Matrix = [1, 0, 0, 1, ox, oy];
   for (const f of t.functions) {
     let k: Matrix;
@@ -139,6 +139,12 @@ const mul4 = (a: Mat4, b: Mat4): Mat4 => {
  * 関数の行列は §12 (rotate3d は、単位ベクトルにした軸のまわりの回転の式。y は下向きなので、z の軸のまわりは時計回り)
  */
 function flatTransform(fns: NonNullable<PaintEffect['transform']>['functions'], ox: number, oy: number, len: (v: TransformLength, room: number) => number, bw: number, bh: number): Matrix {
+  const m = transform4(fns, ox, oy, len, bw, bh);
+  return ([m[0], m[4], m[1], m[5], m[3], m[7]] as Matrix).map((v) => (Math.abs(v) < 1e-12 ? 0 : v)) as Matrix;
+}
+
+/** 変換の関数の並びの 4 × 4 の行列 (行ごとの順)。原点 (ox, oy) を移して左から掛け、原点の分を戻す (CSS Transforms 2 §6) */
+function transform4(fns: NonNullable<PaintEffect['transform']>['functions'], ox: number, oy: number, len: (v: TransformLength, room: number) => number, bw: number, bh: number): Mat4 {
   const tr = (x: number, y: number, z: number): Mat4 => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1];
   let m = tr(ox, oy, 0);
   for (const f of fns) {
@@ -180,11 +186,57 @@ function flatTransform(fns: NonNullable<PaintEffect['transform']>['functions'], 
         // 列ごとの順 (matrix3d() の書き方) を、行ごとの順にする
         k = Array.from({ length: 16 }, (_v, i) => f.m[(i % 4) * 4 + Math.floor(i / 4)]);
         break;
+      case 'perspective':
+        // perspective(d) (Transforms 2 §12.1): 4 行 3 列が −1/d。d が無い (none・0) なら単位行列
+        k = perspective4(f.d);
+        break;
     }
     m = mul4(m, k);
   }
-  m = mul4(m, tr(-ox, -oy, 0));
-  return ([m[0], m[4], m[1], m[5], m[3], m[7]] as Matrix).map((v) => (Math.abs(v) < 1e-12 ? 0 : v)) as Matrix;
+  return mul4(m, tr(-ox, -oy, 0));
+}
+
+/** 透視の行列 (4 行 3 列が −1/d) */
+const perspective4 = (d: number | undefined): Mat4 => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, d ? -1 / d : 0, 1];
+const translate4 = (x: number, y: number): Mat4 => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, 0, 0, 0, 0, 1];
+
+/**
+ * 4 × 4 の行列を、平らな箱 (z = 0) の点の射影 (3 × 3 の行列。行ごとの順: x' = (h0·x + h1·y + h2) / (h6·x + h7·y + h8)) にする
+ * (CSS Transforms 2 §6 の後、透視で割る)
+ */
+function projectOf(m: Mat4): number[] {
+  return [m[0], m[1], m[3], m[4], m[5], m[7], m[12], m[13], m[15]];
+}
+
+/** 射影が 2D の変換 (アフィン) か。そうなら 2D の行列、そうでなければ undefined */
+function affineOf(h: number[]): Matrix | undefined {
+  const w = h[8];
+  if (!(Math.abs(w) > 1e-12) || Math.abs(h[6]) > 1e-9 * Math.abs(w) || Math.abs(h[7]) > 1e-9 * Math.abs(w)) return undefined;
+  return ([h[0] / w, h[3] / w, h[1] / w, h[4] / w, h[2] / w, h[5] / w] as Matrix).map((v) => (Math.abs(v) < 1e-12 ? 0 : v)) as Matrix;
+}
+
+/** 変換に透視が入りうるか (perspective()・透視の成分を持つ matrix3d()・親の perspective) */
+function hasPerspective(t: NonNullable<PaintEffect['transform']>): boolean {
+  return !!t.parentPerspective || t.functions.some((f) => (f.fn === 'perspective' && !!f.d) || (f.fn === 'matrix3d' && (f.m[3] !== 0 || f.m[7] !== 0 || f.m[11] !== 0 || f.m[15] !== 1)));
+}
+
+/** Area a を基準の箱にする 4 × 4 の行列 (areaMatrix の 4 × 4 の版) */
+function areaMatrix4(a: Area, t: NonNullable<PaintEffect['transform']>, dx = 0, dy = 0): Mat4 {
+  const len = (v: TransformLength, room: number) => (typeof v === 'number' ? v : (parseFloat(v) * room) / 100);
+  const turned = a.orientation === 90 || a.orientation === 270;
+  let w = turned ? a.height : a.width;
+  let h = turned ? a.width : a.height;
+  let bx = dx;
+  let by = dy;
+  if (t.box === 'content-box' && !a.orientation) {
+    const l = (a.border.left?.width ?? 0) + a.padding.left;
+    const tp = (a.border.top?.width ?? 0) + a.padding.top;
+    bx += l;
+    by += tp;
+    w = Math.max(w - l - (a.border.right?.width ?? 0) - a.padding.right, 0);
+    h = Math.max(h - tp - (a.border.bottom?.width ?? 0) - a.padding.bottom, 0);
+  }
+  return transform4(t.functions, bx + len(t.origin?.[0] ?? '50%', w), by + len(t.origin?.[1] ?? '50%', h), len, w, h);
 }
 
 /** Area a を基準の箱にする行列。座標の原点は、a の左上から (dx, dy) だけ戻った点 (a を含む Area の左上) */
@@ -334,7 +386,8 @@ export function applyPaintEffects(sheets: readonly SheetArea[], entries: readonl
    */
   const set = (c: Area, e: PaintEffectEntry) => {
     if (fades(e)) c.opacity = Math.max(e.fx.opacity!, 0) * (c.opacity ?? 1);
-    const box = (e.fx.transform || e.fx.outline || e.fx.clip) && findBox(c, e);
+    const box = (e.fx.transform || e.fx.outline || e.fx.clip || e.fx.perspectiveRoot) && findBox(c, e);
+    if (box && e.fx.perspectiveRoot) roots.push({ a: box.a, root: e.fx.perspectiveRoot });
     if (box && e.fx.outline) box.a.outline = e.fx.outline;
     if (box && e.fx.clip) {
       // 切り抜きの矩形 (CSS 2.1 §11.1.2): auto の辺は、罫線の箱のその辺 (top・left は 0、right は箱の幅、bottom は箱の高さ)。
@@ -346,13 +399,22 @@ export function applyPaintEffects(sheets: readonly SheetArea[], entries: readonl
       const b = k.bottom ?? box.a.height;
       box.a.clipRect = { x: l, y: t, width: Math.max(r - l, 0), height: Math.max(b - t, 0) };
     }
-    if (box && e.fx.transform) {
+    if (box && e.fx.transform && hasPerspective(e.fx.transform)) {
+      // 透視の入る変換 (CSS Transforms 2 §6): 4 × 4 の行列のまま持ち、射影にする。親の perspective は、親の箱の位置が分かってから
+      // (下の perspectiveOf) 掛ける。2D の変換にできれば、ふつうの変換にする
+      const m4 = areaMatrix4(box.a, e.fx.transform, box.x, box.y);
+      if (e.fx.transform.parentPerspective) pending.set(c, { m4, root: e.fx.transform.parentPerspective });
+      setProjective(c, projectOf(m4));
+    } else if (box && e.fx.transform) {
       const m = areaMatrix(box.a, e.fx.transform!, box.x, box.y);
       const cur = c.transform ? mul(m, c.transform) : m;
       if (isIdentity(cur)) delete c.transform;
       else c.transform = cur;
     }
   };
+  /** 親の perspective の箱 (その perspective の性質の値) と、親の perspective を掛ける変換の Area */
+  const roots: Array<{ a: Area; root: NonNullable<PaintEffect['perspectiveRoot']> }> = [];
+  const pending = new Map<Area, { m4: Mat4; root: NonNullable<PaintEffect['perspectiveRoot']> }>();
   const done = new WeakSet<object>();
   const settled = new WeakSet<object>();
   const stack: Array<{ a: Area | SheetArea; active: Active }> = sheets.map((s) => ({ a: s, active: [] }));
@@ -466,5 +528,51 @@ export function applyPaintEffects(sheets: readonly SheetArea[], entries: readonl
         // (子の持ち方は areaTree.ts の childrenOf と同じ)
         a.children = list(a.children, active, a.type === 'line' || a.type === 'inline');
     }
+  }
+  if (pending.size) for (const r of roots) perspectiveOf(r.a, r.root, pending);
+}
+
+/** 射影 h を Area c に付ける: 2D の変換にできれば transform、できなければ projective (transform は外す) */
+function setProjective(c: Area, h: number[]) {
+  const aff = affineOf(h);
+  if (aff) {
+    delete c.projective;
+    if (isIdentity(aff)) delete c.transform;
+    else c.transform = aff;
+  } else {
+    delete c.transform;
+    c.projective = h.map((v) => (Math.abs(v) < 1e-12 ? 0 : v));
+  }
+}
+
+/**
+ * 親の perspective (CSS Transforms 2 §6.1・§7.1): 箱 root の中の、親の perspective を掛ける変換の Area に、透視の行列 (perspective-origin を
+ * 原点に移した perspective(d)) を、変換の前に掛ける。透視の原点は root の border の箱の左上から。変換の Area の座標は、その Area の左上が原点
+ * なので、root の中の位置 p だけ移して掛ける: T(o − p)・P(d)・T(p − o)・M
+ */
+function perspectiveOf(root: Area, pr: NonNullable<PaintEffect['perspectiveRoot']>, pending: Map<Area, { m4: Mat4; root: NonNullable<PaintEffect['perspectiveRoot']> }>) {
+  const len = (v: TransformLength, room: number) => (typeof v === 'number' ? v : (parseFloat(v) * room) / 100);
+  const ox = len(pr.origin[0], root.width);
+  const oy = len(pr.origin[1], root.height);
+  const stack: Array<{ a: Area; x: number; y: number; depth: number }> = [];
+  const push = (a: Area, x: number, y: number, depth: number) => {
+    const kids = kidsOf(a);
+    if (!kids || depth > 64) return;
+    const cx = x + (a.border.left?.width ?? 0) + a.padding.left;
+    const cy = y + (a.border.top?.width ?? 0) + a.padding.top;
+    for (const k of kids) stack.push({ a: k, x: cx + k.x, y: cy + k.y, depth: depth + 1 });
+  };
+  push(root, 0, 0, 0);
+  while (stack.length) {
+    const { a, x, y, depth } = stack.pop()!;
+    const p = pending.get(a);
+    if (p && p.root === pr) {
+      pending.delete(a);
+      const m = mul4(mul4(translate4(ox - x, oy - y), perspective4(pr.d)), mul4(translate4(x - ox, y - oy), p.m4));
+      setProjective(a, projectOf(m));
+      // 透視を掛けた箱の中の変換には、この perspective を掛けない (transform-style: flat。§6.1)
+      continue;
+    }
+    push(a, x, y, depth);
   }
 }

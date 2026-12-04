@@ -608,3 +608,17 @@ describe('NC-28 (3) リストの項目・表のセルの position: relative の�
     expect(b('U').x).toBeCloseTo(a('U').x, 3);
   });
 });
+
+describe('position: sticky (CSS Position 3 §3.4): 印刷ではスクロールしないので、ずらしは 0。relative と同じく中の絶対配置の箱の基準', () => {
+  it('top を指定しても動かず、中の絶対配置の箱は sticky の箱を基準にする', () => {
+    const page = (pos: string) => boxes(`<p>p</p><div style="position: ${pos}; margin-left: 40pt; height: 50pt">S<div class="abs" style="right: 0; bottom: 0">X</div></div>`);
+    const st = page('sticky; top: 30pt');
+    const s = find(st, 'SX');
+    const x = find(st, 'X');
+    // ずらさない: ずらしの無い relative の箱と同じ位置
+    const plain = find(page('relative'), 'SX');
+    expect(s.y).toBeCloseTo(plain.y, 3);
+    expect(x.x + x.w).toBeCloseTo(s.pad.x1, 3);
+    expect(x.y + x.h).toBeCloseTo(s.pad.y1, 3);
+  });
+});

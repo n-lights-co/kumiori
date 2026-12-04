@@ -46,17 +46,38 @@ describe('3D の変換を平らにする', () => {
     near(t.m, [1, 0, 0, 1, 7.5, 0]);
     expect(t.warnings).toEqual([]);
   });
-  it('透視 (perspective()・透視の成分を持つ matrix3d()) は未対応として知らせ、変換しない', async () => {
-    const p = await matrixOf('transform: perspective(100px) rotateY(30deg)');
-    expect(p.m).toBeUndefined();
-    expect(p.warnings.join('\n')).toMatch(/未対応の CSS を無視しました: transform: perspective/);
-    const m = await matrixOf('transform: matrix3d(1,0,0,0.01, 0,1,0,0, 0,0,1,0, 0,0,0,1)');
-    expect(m.m).toBeUndefined();
+  it('透視 (perspective()・透視の成分を持つ matrix3d()) は、2D の変換にせず、射影 (Area.projective) にする (描くときに画像にする)', async () => {
+    const proj = async (style: string) => {
+      const r = await typesetHtml(page(style), { name: 't.html', loadFont });
+      let h: number[] | undefined;
+      walkAreaTree(r.areaTree, (a) => void ((a as Area).projective && !h && (h = (a as Area).projective)));
+      return { h, warnings: r.warnings };
+    };
+    const p = await proj('transform: perspective(100px) rotateY(30deg)');
+    expect(p.h).toHaveLength(9);
+    // 透視で割る成分 (x の係数) がある
+    expect(Math.abs(p.h![6])).toBeGreaterThan(1e-4);
+    expect(p.warnings).toEqual([]);
+    const m = await proj('transform: matrix3d(1,0,0,0.01, 0,1,0,0, 0,0,1,0, 0,0,0,1)');
+    expect(m.h).toHaveLength(9);
+    // 射影は原点 (箱の中央) を動かさない: 中央の点はそのまま写る
+    const at = (h: number[], x: number, y: number) => [(h[0] * x + h[1] * y + h[2]) / (h[6] * x + h[7] * y + h[8]), (h[3] * x + h[4] * y + h[5]) / (h[6] * x + h[7] * y + h[8])];
+    near(at(p.h!, 50, 20), [50, 20]);
   });
-  it('@supports: 平らにできる 3D の変換は対応、透視は対応していない', () => {
+  it('親の perspective (perspective-origin を原点に移した透視) を、子の 3D の変換の前に掛ける (CSS Transforms 2 §6.1)', async () => {
+    const r = await typesetHtml('<!doctype html><html><head><style>@page { size: 300pt 200pt; margin: 0 } body { margin: 0 }</style></head><body><div style="perspective: 200px; perspective-origin: 0 0; width: 200px"><div style="height: 40px; transform: rotateY(30deg); background: #00f"></div></div></body></html>', { name: 't.html', loadFont });
+    let h: number[] | undefined;
+    walkAreaTree(r.areaTree, (a) => void ((a as Area).projective && !h && (h = (a as Area).projective)));
+    expect(h).toHaveLength(9);
+    expect(r.warnings).toEqual([]);
+  });
+  it('@supports: 平らにできる 3D の変換も、透視も対応', () => {
     expect(supportsCssDeclaration('transform', 'rotateX(10deg)')).toBe(true);
     expect(supportsCssDeclaration('rotate', 'y 10deg')).toBe(true);
     expect(supportsCssDeclaration('translate', '1px 2px 3px')).toBe(true);
-    expect(supportsCssDeclaration('transform', 'perspective(10px)')).toBe(false);
+    expect(supportsCssDeclaration('transform', 'perspective(10px)')).toBe(true);
+    expect(supportsCssDeclaration('perspective', '100px')).toBe(true);
+    expect(supportsCssDeclaration('perspective-origin', 'left 10px')).toBe(true);
+    expect(supportsCssDeclaration('perspective', '-1px')).toBe(false);
   });
 });

@@ -33,11 +33,11 @@ describe('未対応の CSS の数え上げ (cssUnsupported)', () => {
   });
   it('未対応のプロパティ・値・知らないプロパティを数える (対応しているもの・接頭辞付き・カスタム プロパティは数えない)', () => {
     const css = parseCss(
-      '.g { display: grid; marker-side: match-parent; grid-template-columns: 1fr 1fr } .s { position: sticky; top: 0 } .t { writing-mode: sideways-lr }' +
-        ' p { hyphens: auto; overflow-block: clip; -webkit-line-clamp: 2; --gap: 1em; margin-inline: 1em; colr: red; opacity: .5; transform: rotate(5deg) } h1 { shape-margin: 1em; overflow-block: auto !important }',
+      '.g { display: grid; font: caption; grid-template-columns: 1fr 1fr } .s { position: relative; top: 0 } .t { hyphenate-limit-last: page }' +
+        ' p { hyphens: auto; font-size: math; -webkit-line-clamp: 2; --gap: 1em; margin-inline: 1em; colr: red; opacity: .5; transform: rotate(5deg) } h1 { shape-margin: 1em; font-size: math !important }',
     );
     const r = unsupportedCssReport(css);
-    expect(r.unsupported).toEqual({ 'marker-side': 1, 'position: sticky': 1, 'writing-mode: sideways-lr': 1, 'overflow-block': 2, 'shape-margin': 1 });
+    expect(r.unsupported).toEqual({ 'font: caption': 1, 'hyphenate-limit-last: page': 1, 'font-size: math': 2 });
     expect(r.unknown).toEqual({ colr: 1 });
   });
   it('一覧は対応仕様説明書 16 章の「対応していないプロパティ」と同じ', () => {
@@ -81,23 +81,22 @@ describe('未対応の CSS の数え上げ (cssUnsupported)', () => {
 describe('typeset の warnings', () => {
   it('HTML: 未対応の CSS と知らないプロパティを 1 行ずつ知らせる (style 属性も数える)。無ければ出さない', async () => {
     const html =
-      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>t</title><style>.g { display: grid; marker-side: match-parent } .s { position: sticky }</style></head>' +
-      '<body><div class="g"><p>a</p><p>b</p></div><p class="s" style="overflow-block: clip; colr: red">s</p></body></html>';
+      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>t</title><style>.g { display: grid; font: caption } .s { hyphenate-limit-last: page }</style></head>' +
+      '<body><div class="g"><p>a</p><p>b</p></div><p class="s" style="font-size: math; colr: red">s</p></body></html>';
     const r = await typesetHtml(html, { name: 't.html', loadFont });
     const miss = r.warnings.find((w) => w.startsWith('未対応の CSS を無視しました: '));
-    expect(miss).toBe('未対応の CSS を無視しました: marker-side、overflow-block、position: sticky');
+    expect(miss).toBe('未対応の CSS を無視しました: font-size: math、font: caption、hyphenate-limit-last: page');
     const unknown = r.warnings.find((w) => w.startsWith('知らない CSS のプロパティを無視しました'));
     expect(unknown).toBe('知らない CSS のプロパティを無視しました (スペルミスか未対応): colr');
     const clean = await typesetHtml('<!DOCTYPE html><html><head><title>t</title><style>p { margin: 1em; text-indent: 1em; hyphens: auto }</style></head><body><p>x</p></body></html>', { name: 't.html', loadFont });
     expect(clean.warnings.filter((w) => /未対応|知らない/.test(w))).toEqual([]);
   });
-  it('HTML: ルビの配置 (ruby-position・ruby-align・ruby-merge・ruby-overhang) は未対応に数えない (ruby-merge: auto も)。横書きの inter-character は知らせる', async () => {
+  it('HTML: ルビの配置 (ruby-position・ruby-align・ruby-merge・ruby-overhang) は未対応に数えない (ruby-merge: auto・横書きの inter-character も)', async () => {
     const page = (style: string) => `<!DOCTYPE html><html><head><meta charset="utf-8"><title>t</title><style>${style}</style></head><body><p><ruby><rb>無</rb><rb>常</rb><rt>む</rt><rt>じょう</rt></ruby></p></body></html>`;
     const ok = await typesetHtml(page('ruby { ruby-position: under; ruby-align: center; ruby-merge: merge; ruby-overhang: auto }'), { name: 't.html', loadFont });
     expect(ok.warnings.filter((w) => /未対応|知らない/.test(w))).toEqual([]);
     const ng = await typesetHtml(page('ruby { ruby-position: inter-character; ruby-merge: auto }'), { name: 't.html', loadFont });
-    // 熟語ルビ (ruby-merge: auto) は親文字ごとの組で置くので (JLREQ 付録 F)、モノルビと同じく組の数 (2) を数える
-    expect(ng.warnings.find((w) => w.startsWith('未対応の CSS を無視しました: '))).toBe('未対応の CSS を無視しました: ruby-position: inter-character (横書き) (2)');
+    expect(ng.warnings.filter((w) => /未対応|知らない/.test(w))).toEqual([]);
   });
   it('XSL-FO: 読めない要素・プロパティを知らせる', async () => {
     const fo =

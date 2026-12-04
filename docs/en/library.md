@@ -122,6 +122,7 @@ The tables below list all the options. Their types and the finer rules are in th
 | `systemFonts` | A finder that sets characters no loaded font has a glyph for in OS fonts. Not used by default. In Node, pass `createSystemFonts()` from `kumiori/node` ([Node helpers](#node-helpers-kumiorinode)). Only characters that neither the default fonts nor the symbol and emoji fonts have are set in an OS font, limited to those characters (the fonts of other characters do not change), and each OS font used for typesetting is reported with `font/system-fallback`, with the characters set in it (after typesetting, one per font used). Characters in a serif (Mincho) context prefer a serif OS font, and characters in a sans-serif (Gothic) context prefer a sans-serif one (the kind comes from the OS/2 PANOSE and sFamilyClass and from the name; a specified font of unknown kind counts as serif); characters no font of the matching kind has are filled in from fonts of unknown or the other kind. Only the kinds of font the document needs are loaded (a sans-serif font is not loaded for characters that appear only in a serif context). A document's `font-family` cannot name an OS font. The result depends on the fonts of the machine, and the PDF reveals which fonts the machine has, so do not pass it when typesetting documents written by others. A `createTypesetter` option (implementing `SystemFontSource` yourself is experimental) | `--system-fonts` |
 | `loadFont` | How to load the default fonts. If omitted, they are fetched from Google Fonts (only `https:` URLs are tried) | |
 | `svgLanguages` | An array of language tags to match SVG `systemLanguage` against | `--svg-lang` |
+| `perspectiveDpi` | (experimental) The resolution (dpi) at which boxes with perspective transforms are drawn as images (300 by default; when writing PNG, the larger of this and the PNG resolution) | — |
 
 ### PDF
 
@@ -810,6 +811,7 @@ The limits (also printed by `kumiori --list-limits`). A default shown as "(see t
 | `pngImageCachePixels` | (see text) | raise or lower | total pixels of the images kept when writing PNG (default: same as imagePixels) |
 | `pngPageImagePixels` | 400,000,000 | raise or lower | total image pixels decoded for one PNG page |
 | `pngRasterWork` | 128 | raise or lower | work for rasterizing one PNG page (per pixel; the base 64 million scales by the same ratio) |
+| `perspectivePagePixels` | 64,000,000 | raise or lower | total pixels rasterized in one page for boxes with perspective transforms (boxes beyond it are drawn with an approximating 2D transform without perspective; one box is limited to 16,000,000 pixels, with the resolution lowered beyond that) |
 | `pngLayerPixels` | 64,000,000 | raise or lower | absolute limit on the pixels of layers held at once while drawing PNG (growing layers are counted by the size they grow to) |
 | `canvasSvgPixels` | 16,000,000 | raise or lower | pixels when rasterizing an SVG image for renderPage |
 | `canvasSvgWork` | 8,000,000,000 | raise or lower | work for rasterizing one SVG image for renderPage (four times this per drawing) |
@@ -1255,6 +1257,7 @@ These may change incompatibly in a minor version even after 1.0. Such a change i
 | `SystemFontSource`, `SystemFontRequest`, `SystemFontMatch`, `SystemFontKind` | implementing your own finder for OS fonts (passing `createSystemFonts()` is stable) |
 | `RenderPageSvgOptions.pageHref` | where links to other pages go in page SVG (and how the links are written) |
 | `TypesetterCacheDetail.styles` | the HTML cascade result of the previous document in the memory breakdown of a typesetter (and the kind name for `releaseCaches({ styles: true })`) |
+| `TypesetOptions.perspectiveDpi` | the resolution at which boxes with perspective transforms are drawn as images (300 dpi by default; when writing PNG, the larger of this and the PNG resolution) |
 | `PdfOptions.spacingActualText` | whether to add the original text (ActualText) at widened gaps between characters ([PDF](#pdf-topdf)) |
 | `KumioriLimits.svgFilterWorkTotal` | the whole-document limit on the work for computing SVG filters in pixels ([Input limits](#input-limits-limits)) |
 | `AreaTree.structure`, `AreaStructure`, `StructNode`, `ArtifactKind` | the structure tree for tagged PDF |

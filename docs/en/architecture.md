@@ -128,6 +128,7 @@ How to use the comparison tools is in [`docs/en/development.md`](development.md)
 | `src/geometry.ts`, `src/lnode.ts` | Conversion between logical (inline/block) and physical coordinates, intermediate layout tree |
 | `src/inlineLayout.ts`, `src/inlineFlatten.ts`, `src/lineMetrics.ts` | Line breaking (kinsoku, hanging punctuation, pushing out), inline placement, generation of line nodes for ruby/tate-chu-yoko, inline tree → sequence of characters (Atom), line height (three models: CSS, XSL and compatibility) |
 | `src/warichu.ts` | Warichu (inline cutting notes; JLREQ §3.4): estimating advances before line breaking, dividing the part on each line into two lines, and brackets |
+| `src/shapeOutside.ts` | Float shapes (`shape-outside`, `shape-margin`, `shape-image-threshold`): parsing the values, and the table of the extent of the shape for each band of the line height (basic shapes, reference boxes, image opacity) |
 | `src/layoutEngine.ts` | Blocks, pagination, tables, absolute positioning; logical → physical (Area Tree) conversion |
 | `src/footnotes.ts`, `src/tableBorders.ts`, `src/lineBreak.ts`, `src/bidi.ts`, `src/hyphenation.ts`, `src/counterStyle.ts` | Footnotes, collapsing of table borders, line break opportunities (UAX #14), bidirectional text (UAX #9), hyphenation, CSS counter-style |
 | `src/paint.ts` | Area Tree traversal + trim mark geometry (shared by Canvas and PDF) |

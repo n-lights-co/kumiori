@@ -21,8 +21,11 @@ export async function kumioriBoxes(html: string): Promise<Record<string, number[
   return out;
 }
 
-/** 見本の箱を、Chromium で測った箱と比べ、TOL pt を超えて違う箱を返す (relative の見本は、最初の色の最初の箱からの位置で比べる) */
-export function boxDiffs(want: Record<string, number[][]>, got: Record<string, number[][]>, tol: number, relative = false, inlineOnly = false): string[] {
+/**
+ * 見本の箱を、Chromium で測った箱と比べ、TOL pt を超えて違う箱を返す (relative の見本は、最初の色の最初の箱からの位置で比べる)。
+ * inlineOnly は、行の中の箱を行の向きの位置と長さだけで比べる (真なら横書きの x と幅、'vertical' なら縦書きの y と高さ)
+ */
+export function boxDiffs(want: Record<string, number[][]>, got: Record<string, number[][]>, tol: number, relative = false, inlineOnly: boolean | 'vertical' = false): string[] {
   const first = Object.keys(want)[0];
   const shift = (b: number[] | undefined, o: number[] | undefined) => (b && relative && o ? [b[0] - o[0], b[1] - o[1], b[2], b[3]] : b);
   const bad: string[] = [];
@@ -31,7 +34,7 @@ export function boxDiffs(want: Record<string, number[][]>, got: Record<string, n
     want0.forEach((w0, k) => {
       const w = shift(w0, want[first][0])!;
       const b = shift(g[k], got[first]?.[0]);
-      if (!b || b.some((v, i) => (!inlineOnly || i % 2 === 0) && Math.abs(v - w[i]) > tol)) bad.push(`${c}: Chromium ${JSON.stringify(w)} / Kumiori ${JSON.stringify(b)}`);
+      if (!b || b.some((v, i) => (!inlineOnly || i % 2 === (inlineOnly === 'vertical' ? 1 : 0)) && Math.abs(v - w[i]) > tol)) bad.push(`${c}: Chromium ${JSON.stringify(w)} / Kumiori ${JSON.stringify(b)}`);
     });
   }
   return bad;

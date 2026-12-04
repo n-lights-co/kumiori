@@ -6,8 +6,8 @@
  * W3C Working Draft 2021-11-09。同日取得) の §5 (translate・rotate・scale) と §6 (行列の作り方)・§12 (関数の書き方)。
  * 3D の関数 (matrix3d・translate3d・translateZ・scale3d・scaleZ・rotate3d・rotateX・rotateY) と、3D になる translate・rotate・scale の値も読む。
  * 描くときは、4 × 4 の行列を合成してから、z = 0 の面へ正射影して平らにする (paintEffect.ts の transformMatrix。透視の無い 3D の変換は、
- * 平らな箱の点 (z = 0) を x・y へ写す 2D の変換になる。CSS Transforms 2 §6・§16)。透視 (perspective() と、透視の成分を持つ matrix3d()) は
- * 平らにできないので読まない (読めなかった関数の名前を返し、呼び手が未対応の値として知らせる)。
+ * 平らな箱の点 (z = 0) を x・y へ写す 2D の変換になる。CSS Transforms 2 §6・§16)。透視 (perspective() と、透視の成分を持つ matrix3d()、
+ * 親の perspective の性質) は、2D の変換にできないので、ボックスを画素にしてから射影して描く (paintEffect.ts の projective と paint.ts)。
  * 長さは計算値 (絶対の長さ。カスケードが em などを px にしてある) か百分率。calc() に百分率が残る式は読まない
  */
 import { cssLen } from './cssText';
@@ -114,8 +114,8 @@ export function parseTransformList(value: string): TransformFunction[] | Transfo
         const n = a.map(num);
         if (n.length !== 16 || n.some((x) => x === undefined)) return bad;
         const k = n as number[];
-        // 透視の成分 (4 行目。列ごとの順の 4・8・12・16 番目) が 0 0 0 1 でなければ、平らにできない
-        if (k[3] !== 0 || k[7] !== 0 || k[11] !== 0 || k[15] !== 1) return bad;
+        // 透視の成分 (4 行目。列ごとの順の 4・8・12・16 番目) が 0 0 0 1 でないものも読む (描くときは、ボックスを画素にしてから
+        // 射影して描く: paintEffect.ts の projective)
         out.push({ fn: 'matrix3d', m: k.map((x, i) => (i === 12 || i === 13 || i === 14 ? x * PT_PER_PX : x)) });
         break;
       }
@@ -142,6 +142,14 @@ export function parseTransformList(value: string): TransformFunction[] | Transfo
         const n = a.length === 1 ? numPct(a[0]) : undefined;
         if (n === undefined || Number.isNaN(n)) return bad;
         out.push({ fn: 'scale', x: 1, y: 1, z: n });
+        break;
+      }
+      // perspective(none | <length [0,∞]>) (Transforms 2 §12.1)。none と 0 は透視の無い変換 (単位行列)
+      case 'perspective': {
+        const t = a.length === 1 ? a[0].trim().toLowerCase() : undefined;
+        const d = t === 'none' ? undefined : t !== undefined && !/%$/.test(t) ? cssLen(t) : NaN;
+        if (t === undefined || (d !== undefined && !(d >= 0))) return bad;
+        out.push(d ? { fn: 'perspective', d } : { fn: 'perspective' });
         break;
       }
       case 'rotatex':
@@ -241,11 +249,7 @@ export function parseTransformOrigin(value: string): [TransformLength, Transform
  * 平らにできない 3D の変換の値か (読まない値。@supports には、対応していないと答える): transform の perspective() と、
  * 透視の成分を持つ matrix3d()
  */
-export function is3dTransformValue(prop: string, value: string): boolean {
-  const v = value.trim().toLowerCase();
-  if (prop !== 'transform') return false;
-  if (/\bperspective\(/.test(v)) return true;
-  if (!/\bmatrix3d\(/.test(v)) return false;
-  const r = parseTransformList(v);
-  return 'miss' in r && /^matrix3d/.test(r.miss);
+export function is3dTransformValue(_prop: string, _value: string): boolean {
+  // 透視 (perspective()・透視の成分を持つ matrix3d()) も、ボックスを画素にして射影して描くので、読めない 3D の変換は無い
+  return false;
 }
