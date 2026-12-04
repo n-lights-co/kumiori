@@ -286,6 +286,7 @@ export interface ResolvedStyle {
   noSpaceSqueeze?: boolean;
   ambiguousWideBreak?: boolean;
   textJustifyTrim?: TextJustifyTrim;
+  lineAdjust?: 'push-in' | 'push-out';
   wordSqueezeJustifiedOnly?: boolean;
   wordSpaceShrinkLimit?: number;
   wordSpaceStretchLimit?: number | 'none';
@@ -293,6 +294,7 @@ export interface ResolvedStyle {
   hangFirst?: boolean;
   hangLast?: boolean;
   punctuationTrimEnd?: boolean;
+  punctuationSpaceEnd?: boolean;
   punctuationTrimParagraphStart?: boolean;
   punctuationTrimStartExceptFirst?: boolean;
   punctuationTrimEndExceptFullstop?: boolean;
@@ -541,6 +543,7 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     noSpaceSqueeze: n.noSpaceSqueeze ?? parent.noSpaceSqueeze,
     ambiguousWideBreak: n.ambiguousWideBreak ?? parent.ambiguousWideBreak,
     textJustifyTrim: n.textJustifyTrim ?? parent.textJustifyTrim,
+    lineAdjust: n.lineAdjust ?? parent.lineAdjust,
     wordSqueezeJustifiedOnly: n.wordSqueezeJustifiedOnly ?? parent.wordSqueezeJustifiedOnly,
     wordSpaceShrinkLimit: n.wordSpaceShrinkLimit ?? parent.wordSpaceShrinkLimit,
     wordSpaceStretchLimit: n.wordSpaceStretchLimit ?? parent.wordSpaceStretchLimit,
@@ -548,6 +551,7 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     hangFirst: n.hangFirst ?? parent.hangFirst,
     hangLast: n.hangLast ?? parent.hangLast,
     punctuationTrimEnd: n.punctuationTrimEnd ?? parent.punctuationTrimEnd,
+    punctuationSpaceEnd: n.punctuationSpaceEnd ?? parent.punctuationSpaceEnd,
     punctuationTrimParagraphStart: n.punctuationTrimParagraphStart ?? parent.punctuationTrimParagraphStart,
     punctuationTrimStartExceptFirst: n.punctuationTrimStartExceptFirst ?? parent.punctuationTrimStartExceptFirst,
     punctuationTrimEndExceptFullstop: n.punctuationTrimEndExceptFullstop ?? parent.punctuationTrimEndExceptFullstop,

@@ -25,6 +25,7 @@ import { createSelectorMemo, matches, parentDecides, parseSelectorList, type Nam
 import { decodeBmp, decodeGif, encodePngStored } from './pixels';
 import { decodeWebp } from './webp';
 import { resolveRef } from './resources';
+import { msg } from './messages';
 import { lineBreakActions } from './lineBreak';
 import { IDENTITY as ID, invert, mul, transformSegs, type Matrix, type Seg } from './matrix';
 import { defaultSubregion, subregionAttrs, subregionRefs } from './svgFilterSubregion';
@@ -303,6 +304,8 @@ export interface SvgDoc {
   noClip?: boolean;
   /** preserveAspectRatio。align が none なら引き伸ばす。既定 xMidYMid meet */
   aspect?: { align: string; slice: boolean };
+  /** 根の svg の width・height の長さ (利用者座標の単位。パーセント値と、書いていない向きは無い)。SVG の画像の本来の大きさ */
+  size?: { w?: number; h?: number };
   shapes: SvgShape[];
 }
 
@@ -842,6 +845,11 @@ export interface ParseSvgOptions {
    * parseSvg が自分で渡す (呼ぶ側は渡さない)
    */
   nestedImage?: SvgImageNest;
+  /**
+   * image の画像を描かなかった (指す SVG の画像を組めない・SVG の画像の数の上限など) ときに、その href と理由を受け取る (呼ぶ側が警告にする)。
+   * 外の SVG は、その image のほかを描く
+   */
+  onImageError?: (href: string, why: string) => void;
   /**
    * filter を画素で計算する関数 (svgFilterRaster.ts の rasterFilter)。approximateFilters のとき、図形で近似できない filter に使う。
    * 無ければ、その SVG は描けないもの
@@ -1873,9 +1881,13 @@ const len = (v: string | null | undefined) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-/** SVG を解釈する。PDF ベクタにできない内容を含む場合は null (ラスタライズへフォールバック) */
 /** image が指す SVG の画像の中の、さらに SVG の画像をたどる深さの上限 (外の SVG を 0 段目として) */
 export const SVG_IMAGE_NEST = 8;
+/**
+ * 1 つの SVG (と、その中のすべての段) で組む SVG の画像の数の上限。初めて置く SVG の画像は、外の SVG の予算に数えないので、
+ * 綴りの違う参照で同じ SVG を何度も組ませる (4 つの綴りで自分を指す SVG を 8 段: 4 の 8 乗) ことを、数で止める
+ */
+export const SVG_IMAGE_DOCS = 256;
 
 /** image が指す SVG の画像を組むときの、外の SVG から受け継ぐもの (ParseSvgOptions.nestedImage) */
 export interface SvgImageNest {
@@ -1886,6 +1898,13 @@ export interface SvgImageNest {
   chain: readonly string[];
   /** この呼び出しで置いた SVG の画像の参照 (いちばん外の SVG と、その中のすべての段で共有する) */
   placed: Set<string>;
+  /** この呼び出しで組んだ SVG の画像の数 (いちばん外の SVG と、その中のすべての段で共有する。SVG_IMAGE_DOCS まで) */
+  parses: { n: number };
+  /**
+   * 指す SVG の根に大きさも viewBox も無いときの viewport の大きさ (image の枠。SVG 2 §12.3: 本来の大きさの無い SVG の画像は、
+   * image の枠の大きさで組む)
+   */
+  box: [number, number];
   /**
    * 初めて置く SVG の画像か。初めて置く画像は、書かれた要素と線分を 1 度ずつ読む分を数えない (文書に書かれた要素と同じ。
    * 予算は、その SVG の大きさで決める)。2 度目からは、外の SVG の残りの予算で組み、写した線分も外の SVG の予算に数える
@@ -1905,6 +1924,7 @@ function svgDataText(href: string): string | undefined {
   }
 }
 
+/** SVG を解釈する。PDF ベクタにできない内容を含む場合は null (ラスタライズへフォールバック) */
 export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: ParseSvgOptions = {}): SvgDoc | null {
   try {
     // 入れ子の深すぎる SVG は、解析の前に断る (SVG_MAX_NEST の説明)
@@ -1921,9 +1941,16 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       const rootLen = (v: string | null | undefined) => (v && /%\s*$/.test(v) ? len(v) : userLen(v, 0));
       const w = rootLen(root.getAttribute?.('width'));
       const h = rootLen(root.getAttribute?.('height'));
-      if (w <= 0 || h <= 0) return null;
-      viewBox = [0, 0, w, h];
+      // image が指す SVG の画像で、大きさも viewBox も無いもの: image の枠を viewport にする (SVG 2 §12.3)
+      if (w <= 0 || h <= 0) {
+        if (!opts.nestedImage) return null;
+        viewBox = [0, 0, ...opts.nestedImage.box];
+      } else viewBox = [0, 0, w, h];
     }
+    // 本来の大きさ: 根の width・height の、パーセント値でない長さ
+    const natLen = (v: string | null | undefined) => (v && !/%\s*$/.test(v) && !/^\s*auto\s*$/i.test(v) && userLen(v, 0) > 0 ? userLen(v, 0) : undefined);
+    const natW = natLen(root.getAttribute?.('width'));
+    const natH = natLen(root.getAttribute?.('height'));
     const shapes: SvgShape[] = [];
     /** 図形を足す先 (pattern の中身を集めるときは差し替える) */
     let target = shapes;
@@ -1933,6 +1960,8 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     const nestFree = !opts.nestedImage || opts.nestedImage.free;
     /** 置いた SVG の画像の参照 (SvgImageNest.placed。いちばん外の SVG で作り、中の段と共有する) */
     const placedSet = opts.nestedImage?.placed ?? new Set<string>();
+    /** 組んだ SVG の画像の数 (SvgImageNest.parses。いちばん外の SVG で作り、中の段と共有する) */
+    const topParses = { n: 0 };
     let visitsLeft = Math.min(limits().svgElements, opts.nestedImage?.visits ?? Infinity);
     /** n を訪ねる。2 回目からは、属性の字数に応じて余分に数える (VISIT_WEIGHT_CHARS の説明) */
     const visit = (n: XmlNode) => {
@@ -3657,31 +3686,27 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
             kind = 'png';
           }
         } else if (/^data:image\/svg\+xml[;,]/i.test(href)) {
-          svgImage(n, s, mm, o, cl, href, svgDataText(href), true);
+          svgImage(n, s, mm, o, cl, href, () => svgDataText(href), true);
           return;
         } else if (/^data:/i.test(href)) throw new Unsupported('image');
         else {
           const got = href ? opts.image?.(href) : undefined;
           if (!got) {
             // SVG のファイル (呼ぶ側が SVG の場所を基準に引く。use の外のファイルと同じ opts.resource)
-            const t = href ? opts.resource?.(href) : undefined;
-            if (t !== undefined) svgImage(n, s, mm, o, cl, href, t, false);
+            if (href && opts.resource) svgImage(n, s, mm, o, cl, href, () => opts.resource!(href), false);
             return;
           }
           ({ kind, bytes } = got);
         }
-        const a = (k: string, def: string) => n.getAttribute?.(k) ?? def;
-        let ix = ulen(a('x', '0'), vp.w);
-        let iy = ulen(a('y', '0'), vp.h);
-        let iw = ulen(a('width', '0'), vp.w);
-        let ih = ulen(a('height', '0'), vp.h);
+        // 画像の画素の大きさ (本来の大きさ。1 画素 = 利用者座標の 1 単位 (px))。width・height の auto (書かないもの) は、これで決める (imageFrame)
+        const nat = imagePixelSize(bytes, kind);
+        let { x: ix, y: iy, w: iw, h: ih } = imageFrame(n, nat ? { w: nat.w, h: nat.h } : {});
         if (!(iw > 0 && ih > 0)) return;
         // preserveAspectRatio (SVG 1.1 §7.8。既定は xMidYMid meet): 画像の縦横比を保って枠に収め、揃えの位置に置く。
         // slice は、枠を覆う大きさにして、はみ出しを枠で切る
         const par = (n.getAttribute?.('preserveAspectRatio') ?? 'xMidYMid meet').trim().split(/\s+/);
         let icl = cl;
         if (par[0] !== 'none') {
-          const nat = imagePixelSize(bytes, kind);
           if (!nat) throw new Unsupported('image');
           const slice = par[1] === 'slice';
           if (slice) {
@@ -3758,40 +3783,93 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
      * 場所が無いので、外の SVG と同じ所を基準にする。画像をたどる深さは SVG_IMAGE_NEST 段まで、たどってきた画像を指す (循環する) image は
      * 描かない。指す SVG で使う要素の数と線分の数は、外の SVG の予算から引く (入れ子で上限を逃れない)
      */
-    const svgImage = (n: XmlNode, s: Style, mm: M, o: number, cl: SvgClip[], href: string, sub: string | undefined, data: boolean) => {
+    /**
+     * image の枠 (x・y・width・height)。width・height の auto (書かないものも) は、画像の本来の大きさで決める (SVG 2 §12.3・§12.3.1: image の
+     * width・height の auto は、参照する画像の本来の大きさ)。決め方は CSS Images 3 §5.3 の既定の大きさの決め方: 両方 auto なら、本来の幅と
+     * 高さ。片方だけあれば、もう一方は縦横比から (比も無ければ既定の大きさ)。本来の大きさが無く比だけあれば、既定の大きさ (いまの viewport) に
+     * 収める (contain)。どれも無ければ既定の大きさ。片方を書いたときは、もう一方を縦横比から (比が無ければ本来の大きさ、それも無ければ既定の大きさ)。
+     * nat の w・h は利用者座標の単位 (ラスター画像は画素 = px)、ratio は 高さ / 幅
+     */
+    const imageFrame = (n: XmlNode, nat: { w?: number; h?: number; ratio?: number }): { x: number; y: number; w: number; h: number } => {
+      const raw = (k: string) => {
+        const v = n.getAttribute?.(k);
+        return v == null || !v.trim() || /^\s*auto\s*$/i.test(v) ? undefined : v;
+      };
+      const x = ulen(raw('x') ?? '0', vp.w);
+      const y = ulen(raw('y') ?? '0', vp.h);
+      const sw = raw('width');
+      const sh = raw('height');
+      const r = nat.ratio ?? (nat.w && nat.h ? nat.h / nat.w : undefined);
+      let w: number;
+      let h: number;
+      if (sw !== undefined && sh !== undefined) [w, h] = [ulen(sw, vp.w), ulen(sh, vp.h)];
+      else if (sw !== undefined) {
+        w = ulen(sw, vp.w);
+        h = r !== undefined ? w * r : (nat.h ?? vp.h);
+      } else if (sh !== undefined) {
+        h = ulen(sh, vp.h);
+        w = r !== undefined ? h / r : (nat.w ?? vp.w);
+      } else if (nat.w !== undefined && nat.h !== undefined) [w, h] = [nat.w, nat.h];
+      else if (nat.w !== undefined) [w, h] = [nat.w, r !== undefined ? nat.w * r : vp.h];
+      else if (nat.h !== undefined) [w, h] = [r !== undefined ? nat.h / r : vp.w, nat.h];
+      else if (r !== undefined) [w, h] = vp.h / vp.w > r ? [vp.w, vp.w * r] : [vp.h / r, vp.h];
+      else [w, h] = [vp.w, vp.h];
+      return { x, y, w, h };
+    };
+    const svgImage = (n: XmlNode, s: Style, mm: M, o: number, cl: SvgClip[], href: string, getText: () => string | undefined, data: boolean) => {
       if (s.hidden) return;
       const chain = opts.nestedImage?.chain ?? [];
-      const key = data ? href : resolveRef(href, chain[chain.length - 1]);
-      if (sub === undefined || chain.length >= SVG_IMAGE_NEST || chain.includes(key)) return;
-      const a = (k: string, def: string) => n.getAttribute?.(k) ?? def;
-      const ix = ulen(a('x', '0'), vp.w);
-      const iy = ulen(a('y', '0'), vp.h);
-      const iw = ulen(a('width', '0'), vp.w);
-      const ih = ulen(a('height', '0'), vp.h);
-      if (!(iw > 0 && ih > 0)) return;
+      // 循環と、初めて置くかの鍵は、指すファイル (? の後ろの問い合わせと # の後ろを除いた、外の SVG の場所を基準にした参照)。
+      // 綴りの違う参照 (a.svg?1・a.svg#x) で同じファイルを指しても、同じ鍵になる
+      const key = data ? href : resolveRef(href.replace(/[?#].*$/s, ''), chain[chain.length - 1]);
+      // 循環・深さを確かめてから、中身を引く (たどらない参照は読まない)
+      if (chain.length >= SVG_IMAGE_NEST || chain.includes(key)) return;
+      const sub = getText();
+      if (sub === undefined) return;
+      const parses = opts.nestedImage?.parses ?? topParses;
+      if (parses.n >= SVG_IMAGE_DOCS) {
+        opts.onImageError?.(href, msg(`SVG の画像の数が上限 (${SVG_IMAGE_DOCS}) を超えました`, `too many SVG images (more than ${SVG_IMAGE_DOCS})`));
+        return;
+      }
+      // 枠を決める前に組む: 本来の大きさは、指す SVG の根の width・height・viewBox で決まる。大きさも viewBox も無い SVG は、
+      // 仮の枠 (書いた width・height か、いまの viewport の大きさ) を viewport にする (本来の大きさの無い画像の枠は、その大きさになる)
+      const prov = imageFrame(n, {});
+      // 書いた width・height が 0 (や負) の image は描かない (組まない)
+      if (!(prov.w > 0 && prov.h > 0)) return;
+      parses.n++;
       // 指す SVG の中の参照は、その SVG の場所 (外の SVG の場所を基準にした href) を基準に直して、外の SVG の引き方で引く
       const rel = (h: string) => (data || /^data:/i.test(h) ? h : resolveRef(h, href));
       const free = !placedSet.has(key);
       placedSet.add(key);
-      const nest: SvgImageNest = { visits: visitsLeft, segs: segsLeft, chain: [...chain, key], placed: placedSet, free };
+      const nest: SvgImageNest = { visits: visitsLeft, segs: segsLeft, chain: [...chain, key], placed: placedSet, parses, free, box: [prov.w > 0 ? prov.w : vp.w, prov.h > 0 ? prov.h : vp.h] };
       const { foreignShapes: _f, collectForeign: _c, onUnsupported: _u, ...rest } = opts;
+      let why = '';
       const doc = parseSvg(sub, parse, {
         ...rest,
         ...(opts.image ? { image: (h: string) => opts.image!(rel(h)) } : {}),
         ...(opts.resource ? { resource: (h: string) => opts.resource!(rel(h)) } : {}),
+        // 中の段の描けない画像は、いちばん外の SVG の参照の名前で知らせる
+        ...(opts.onImageError ? { onImageError: (_h: string, w: string) => opts.onImageError!(href, w) } : {}),
+        onUnsupported: (w) => (why = w),
         nestedImage: nest,
       });
       visitsLeft = Math.min(visitsLeft, nest.visits);
       if (!free) segsLeft = Math.min(segsLeft, nest.segs);
-      // 組めない SVG の画像 (読めない・扱えない機能): 外の SVG の、扱えない画像と同じに、外の SVG を図形にできないものにする
-      if (!doc) throw new Unsupported('image');
+      // 組めない SVG の画像 (読めない XML・扱えない機能・上限): その image だけを描かずに知らせる (外の SVG のほかは描く)
+      if (!doc) {
+        opts.onImageError?.(href, why || 'parse');
+        return;
+      }
+      const vbr = doc.viewBox[3] / doc.viewBox[2];
+      const { x: ix, y: iy, w: iw, h: ih } = imageFrame(n, { w: doc.size?.w, h: doc.size?.h, ratio: Number.isFinite(vbr) && vbr > 0 ? vbr : undefined });
+      if (!(iw > 0 && ih > 0)) return;
       const [vx, vy, vw, vh] = doc.viewBox;
       const par = (n.getAttribute?.('preserveAspectRatio') ?? 'xMidYMid meet').trim().split(/\s+/);
       let t: M;
       if (par[0] === 'none') t = [iw / vw, 0, 0, ih / vh, ix - (vx * iw) / vw, iy - (vy * ih) / vh];
       else {
-        const al = /^x(Min|Mid|Max)Y(Min|Mid|Max)$/.exec(par[0]);
-        if (!al) throw new Unsupported('image');
+        // 読めない値は、初期値 xMidYMid meet とする (SVG 2 §8.6・CSS の読めない値と同じに、指定が無いものとして扱う)
+        const al = /^x(Min|Mid|Max)Y(Min|Mid|Max)$/.exec(par[0]) ?? [par[0], 'Mid', 'Mid'];
         const k = par[1] === 'slice' ? Math.max(iw / vw, ih / vh) : Math.min(iw / vw, ih / vh);
         const f = (v: string) => (v === 'Min' ? 0 : v === 'Mid' ? 0.5 : 1);
         t = [k, 0, 0, k, ix + (iw - vw * k) * f(al[1]) - vx * k, iy + (ih - vh * k) * f(al[2]) - vy * k];
@@ -4920,7 +4998,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       opts.nestedImage.visits = visitsLeft;
       if (!nestFree) opts.nestedImage.segs = segsLeft;
     }
-    return { viewBox, shapes, aspect, ...(noClip ? { noClip: true } : {}) };
+    return { viewBox, shapes, aspect, ...(noClip ? { noClip: true } : {}), ...(natW !== undefined || natH !== undefined ? { size: { ...(natW !== undefined ? { w: natW } : {}), ...(natH !== undefined ? { h: natH } : {}) } } : {}) };
   } catch (e) {
     // 上限のエラー (XML の内部実体の展開の上限など。KumioriLimitError) は、その文を理由にする (この画像だけを描画できないものにする)
     opts.onUnsupported?.(e instanceof Unsupported ? e.message : e instanceof KumioriLimitError ? e.message : 'parse');

@@ -16,7 +16,7 @@ import * as fontkit from 'fontkit';
 import { DOMParser } from '@xmldom/xmldom';
 import { DEFAULT_FONTS, typesetFo, typesetHtml } from '../src/index';
 import { defaultFontBuffer, ensureFonts, loadCachedFont } from './helpers';
-import { expectGrowth, expectRatio } from './timing';
+import { cpuMs, expectGrowth, expectRatio, scaled } from './timing';
 import { svgTable, withTables } from './colorFontBuilder';
 import { emfRle } from './metafileExpansionInputs';
 import { colorFontOf, prepareColorFont } from '../src/colorGlyph';
@@ -87,6 +87,14 @@ describe('直した悪い入力', () => {
   }, 60_000);
   // SEC-04 (直した): pre の中のタブの長い並びが、PDF に書くときの字の並びの元の字を調べ直す手間で、タブの数の 2 乗を超えて伸びた
   // (直す前の main で、タブ 10 万個が 1.7 秒、20 万個が 10 秒、40 万個が 80 秒)
+  // D-247 の 3 (直した): SVG の画像の中の image が、自分を綴りの違う参照 (a.svg?1・a.svg#x など) で指すと、どれも別の画像として
+  // 初めて置く扱いになり、外の SVG の予算に数えずに 8 段まで組んだ (4 つの綴りで 4 の 8 乗回の解析)。鍵を、? と # を除いた参照にし、
+  // 1 つの SVG で組む SVG の画像の数にも上限 (SVG_IMAGE_DOCS) を置いた
+  it('自分を綴りの違う参照で指す SVG の画像も、すぐに組み終える', async () => {
+    const self = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="red"/>' + ['a.svg?1', 'a.svg?2', 'a.svg#x', './a.svg'].map((h) => `<image href="${h}" width="5" height="5"/>`).join('') + '</svg>';
+    const { ms } = await cpuMs(async () => (await typesetHtml('<p><img src="a.svg" style="width:100pt"></p><svg width="100" height="100"><image href="a.svg" width="100" height="100"/></svg>', { loadFont: loadCachedFont, files: [{ name: 'a.svg', data: self }] })).toPdf());
+    expect(ms).toBeLessThan(scaled(8000));
+  }, 120_000);
   it('pre の中のタブの長い並びの手間は、タブの数にほぼ比例する', async () => {
     await expectGrowth(8, async (n) => (await html(H(`<pre>${'\t'.repeat(n)}</pre>`))).toPdf(), 50_000, { label: 'pre の中のタブ', reps: 2 });
   }, 300_000);

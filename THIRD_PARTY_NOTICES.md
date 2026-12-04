@@ -3964,7 +3964,7 @@ pdf-lib のパッケージには、Apache License 2.0 の本文は入ってい�
    limitations under the License.
 ```
 
-### 1.6 バンドラーが出力に書き込む手助けのコード (rolldown 1.2.18・vite 8.3.8)
+### 1.6 バンドラーが出力に書き込む手助けのコード (rolldown 1.3.4・vite 8.4.0)
 
 - package.json の license: `MIT` (rolldown・vite とも)
 - 場所: `node_modules/rolldown`・`node_modules/vite`

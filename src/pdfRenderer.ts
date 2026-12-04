@@ -3343,6 +3343,8 @@ async function embedImages(
       const b = opts.assets?.get(src)?.bytes;
       if (b) pending.set(b, (pending.get(b) ?? 0) + 1);
     }
+  /** SVG の画像の中の、描かなかった画像の警告 (svgImageError。同じものは 1 度) */
+  const imageErrorsSeen = new Set<string>();
   const releaseEmbedded = (src: string) => {
     const b = opts.assets?.get(src)?.bytes;
     if (!keepAll && b && !keepBytes.has(b) && !pending.has(b)) opts.assets?.releaseImageBytes([src]);
@@ -3438,6 +3440,7 @@ async function embedImages(
           outline: svgOutliner(fonts, !!opts.svgFontUniqueNames),
           image,
           resource,
+          onImageError: (href: string, w: string) => svgImageError(warn, imageErrorsSeen, src, href, w),
           ...(foreign.length ? { foreignShapes: (i: number) => foreign[i] } : {}),
           ...(lang ? { languages: [svgLanguageTag(lang)] } : opts.svgLanguages?.length ? { languages: opts.svgLanguages.map(svgLanguageTag) } : {}),
           // 近似できない filter は画素で計算する。解像度は、置く大きさの dpi (SVG の 1 単位を、画像の大きさの 1 px とみなす)
@@ -3516,6 +3519,19 @@ async function embedImages(
  * 組む前の確かめ (assets.ts の svgDrawableInPdf) では図形にでき、PDF に描画するときに図形にできなかった SVG の画像の警告。
  * foreignObject の中身を組んだ図形は描画するときにだけ渡すので、それを写して線分の上限を超える SVG などがこうなる。その画像は描画しない
  */
+/**
+ * SVG の画像の中の image で、描かなかった画像 (指す SVG の画像を組めない・SVG の画像の数の上限。parseSvg の onImageError) の警告。
+ * 同じ SVG の同じ参照は 1 度だけ (言語ごと・近似の組み直しで、何度も組むため)。外の SVG のほかの所は描く
+ */
+function svgImageError(warn: (d: Diagnostic) => void, seen: Set<string>, src: string, href: string, why: string) {
+  const shown = src.length > 200 ? src.slice(0, 200) + '…' : src;
+  const h = href.length > 200 ? href.slice(0, 200) + '…' : href;
+  const key = `${shown}\u0000${h}`;
+  if (seen.has(key)) return;
+  seen.add(key);
+  warn(diag('image/partial', msg(`画像 ${shown} の一部を描画できません: 中の画像 ${h} を描画しません (${why})`, `part of image ${shown} cannot be drawn: image ${h} in it is not drawn (${why})`), { src: shown, detail: `${h}: ${why}` }));
+}
+
 function svgUndrawable(warn: (d: Diagnostic) => void, src: string, why: string, asset: ImageAsset | undefined) {
   // 組む前の確かめで図形にできなかった画像は、組むときに警告して仮の枠で描いてある (layoutEngine.ts の image/unsupported)
   if (asset?.drawable === false) return;
@@ -3601,6 +3617,8 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
     return true;
   };
   /** SVG の中の画像の参照を、SVG の場所 (src) を基準に引く (embedImages の toVectors と同じ。数えるのは埋め込むとき) */
+  /** SVG の画像の中の、描かなかった画像の警告 (svgImageError。同じものは 1 度) */
+  const imageErrorsSeen = new Set<string>();
   const svgParts = (src: string, uses: string[]) => {
     const base = /^data:/i.test(src) ? undefined : src;
     const image = (href: string) => {
@@ -3618,12 +3636,14 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
       uses.push(ref);
       return a?.bytes && a.mime === 'image/svg+xml' ? new TextDecoder().decode(a.bytes) : undefined;
     };
-    return { image, resource };
+    const onImageError = (href: string, why: string) => svgImageError(warn, imageErrorsSeen, src, href, why);
+    return { image, resource, onImageError };
   };
-  const parseOptions = (image: ReturnType<typeof svgParts>['image'], resource: ReturnType<typeof svgParts>['resource'], foreign: Array<SvgShape[] | undefined>): ParseSvgOptions => ({
+  const parseOptions = (image: ReturnType<typeof svgParts>['image'], resource: ReturnType<typeof svgParts>['resource'], foreign: Array<SvgShape[] | undefined>, onImageError?: ParseSvgOptions['onImageError']): ParseSvgOptions => ({
     outline: svgOutliner(fonts, !!opts.svgFontUniqueNames),
     image,
     resource,
+    ...(onImageError ? { onImageError } : {}),
     ...(foreign.length ? { foreignShapes: (i: number) => foreign[i] } : {}),
     ...(opts.svgLanguages?.length ? { languages: opts.svgLanguages.map(svgLanguageTag) } : {}),
     ...(opts.svgMarkerOverflowVisible ? { markerOverflowVisible: true } : {}),
@@ -3639,20 +3659,20 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
   const prepareSvg = async (a: ImageAsset): Promise<Prep | false> => {
     const text = new TextDecoder().decode(a.bytes!);
     const uses: string[] = [];
-    const { image, resource } = svgParts(a.key, uses);
+    const { image, resource, onImageError } = svgParts(a.key, uses);
     const foreign: Array<SvgShape[] | undefined> =
       xml && opts.typesetForeign
         ? rejoin(thisCall(), await typesetForeignObjects(text, xml, opts.typesetForeign, fonts, assets, (b) => parseSvg(new TextDecoder().decode(b), xml, { outline: svgOutliner(fonts, !!opts.svgFontUniqueNames), approximateFilters: true, rasterFilter }), warn, { resource, ...(opts.svgLanguages?.length ? { languages: opts.svgLanguages.map(svgLanguageTag) } : {}) }))
         : [];
     rejoin(thisCall(), await registerSvgFonts(fonts, text));
-    let doc = parseSvg(text, xml!, parseOptions(image, resource, foreign));
+    let doc = parseSvg(text, xml!, parseOptions(image, resource, foreign, onImageError));
     // 図形にできない SVG: ブラウザーの画像があれば、置く大きさで PNG に直して入れる (用意できない)。無ければ filter を近似して図形にする
     // (embedImages の toVectors(true))。画素で計算する filter を使うと、置く大きさの解像度で計算するので、用意できない
     if (!doc) {
       if (a.element) return false;
       let raster = false;
       let why = '';
-      doc = parseSvg(text, xml!, { ...parseOptions(image, resource, foreign), approximateFilters: true, rasterFilter: (...args: Parameters<typeof rasterFilter>) => ((raster = true), rasterFilter(...args)), filterResolution: 1, onUnsupported: (w) => (why = w) });
+      doc = parseSvg(text, xml!, { ...parseOptions(image, resource, foreign, onImageError), approximateFilters: true, rasterFilter: (...args: Parameters<typeof rasterFilter>) => ((raster = true), rasterFilter(...args)), filterResolution: 1, onUnsupported: (w) => (why = w) });
       if (raster) return false;
       // 近似しても図形にできない SVG は、警告して描画しない (embedImages と同じ)
       if (!doc) {
@@ -3691,7 +3711,7 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
     const dpi = opts.imageDpi ?? 300;
     const svgText = xml && a.bytes && a.mime === 'image/svg+xml' ? new TextDecoder().decode(a.bytes) : undefined;
     const uses: string[] = [];
-    const { image, resource } = svgParts(src, uses);
+    const { image, resource, onImageError } = svgParts(src, uses);
     const foreign: Array<SvgShape[] | undefined> =
       svgText && opts.typesetForeign
         ? rejoin(thisCall(), await typesetForeignObjects(svgText, xml!, opts.typesetForeign, fonts, assets, (b) => parseSvg(new TextDecoder().decode(b), xml!, { outline: svgOutliner(fonts, !!opts.svgFontUniqueNames), approximateFilters: true, rasterFilter }), warn, { resource, ...(opts.svgLanguages?.length ? { languages: opts.svgLanguages.map(svgLanguageTag) } : {}) }))
@@ -3700,7 +3720,7 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
     const toVectors = async (approximateFilters: boolean): Promise<Prep | undefined> => {
       const parseAt = (lang?: string) =>
         parseSvg(svgText!, xml!, {
-          ...parseOptions(image, resource, foreign),
+          ...parseOptions(image, resource, foreign, onImageError),
           onUnsupported: (w) => (why = w),
           ...(lang ? { languages: [svgLanguageTag(lang)] } : {}),
           ...(approximateFilters ? { approximateFilters: true, rasterFilter, filterResolution: Math.max(1, Math.min(8, ((wPt / 72) * dpi) / Math.max(1, a.width ?? wPt))) } : {}),
@@ -3804,8 +3824,8 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
     const text = new TextDecoder().decode(a.bytes);
     if (/@font-face|foreignObject|systemLanguage/i.test(text)) return undefined;
     const uses: string[] = [];
-    const { image, resource } = svgParts(a.key, uses);
-    const doc = parseSvg(text, xml, parseOptions(image, resource, []));
+    const { image, resource, onImageError } = svgParts(a.key, uses);
+    const doc = parseSvg(text, xml, parseOptions(image, resource, [], onImageError));
     if (!doc || innerOf(doc).length) return undefined;
     return { kind: 'svg', doc, inner: [], uses };
   };

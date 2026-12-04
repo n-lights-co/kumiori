@@ -37,7 +37,7 @@ import { firstImportDifference } from './foImportReuse';
 import { expandInternalEntities as expandXmlEntities, xmlParse } from './xmlParse';
 import { fetchReportedImages, mathOptionsFor, type MathOptions } from './documentResources';
 import type { Font as FkFont } from './fontkitTypes';
-import { checkedCollection, extractFromCollection, faceShapeOf, normalizeFamily, sameUserFace, splitFontFile, userFontShape, type FaceTables, type UserFont } from './fontLoader';
+import { checkedCollection, extractFromCollection, isCollection, faceShapeOf, normalizeFamily, sameUserFace, splitFontFile, userFontShape, type FaceTables, type UserFont } from './fontLoader';
 import type { AreaTree, FontSpec, GlyphArea, LDocument, PdfViewerSettings, SheetArea, SystemFontMatch, SystemFontSource, TypesetInspection, TypesetIssueKind } from './types';
 import { ISSUE_KINDS } from './inspect';
 import { clearAreaTree, estimateAreaTreeBytes, walkAreas, type AreaNode } from './areaTree';
@@ -1536,10 +1536,13 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
     // 解析の分のメモリを使わない。Noto CJK の TTC は書体ごとに 15MB ほどの表を共有し、取り出すと書体の数だけ写していた)
     let sfnt: ArrayBuffer;
     let count: number;
+    let coll: boolean;
     let views: Array<FontkitFace | undefined> | undefined;
     try {
       ({ sfnt, count } = checkedCollection(rejoin(thisCall(), await f.arrayBuffer())));
-      if (count > 1) {
+      // 集まりかどうかは、ファイルの頭 (ttcf) で決める (書体が 1 つだけの TTC も、取り出して登録する)
+      coll = isCollection(sfnt);
+      if (coll) {
         try {
           views = (fontkit.create(new Uint8Array(sfnt)) as unknown as { fonts: FontkitFace[] }).fonts;
         } catch {
@@ -1550,16 +1553,18 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
       baseWarnings.push(noteMessageLang(diag('font/file-unreadable', msg(`${f.name} のフォントを読めません${e instanceof Error && e.message ? ` (${e.message})` : ''}`, `cannot read the font file ${f.name}${e instanceof Error && e.message ? ` (${e.message})` : ''}`), { file: f.name })));
       continue;
     }
+    // 取り出し・読みの失敗は、ファイルごとに 1 度だけ、最初の理由を付けて知らせる (TTC の書体の数だけ並べない)
+    let unreadable: string | undefined;
     for (let index = 0; index < count; index++) {
       let buf: ArrayBuffer;
       let fk: FontkitFace;
       const view = views?.[index];
       try {
-        buf = count > 1 ? extractFromCollection(sfnt, index) : sfnt;
+        buf = coll ? extractFromCollection(sfnt, index) : sfnt;
         // 名前・太さ・傾き・幅は、TTC のまま開いた書体で読む (同じ表なので、取り出した書体と同じ値)
         fk = view ?? (fontkit.create(new Uint8Array(buf)) as unknown as FontkitFace);
-      } catch {
-        baseWarnings.push(noteMessageLang(diag('font/file-unreadable', msg(`${f.name} のフォントを読めません`, `cannot read the font file ${f.name}`), { file: f.name })));
+      } catch (e) {
+        unreadable ??= e instanceof Error ? e.message : String(e);
         continue;
       }
       const shape = faceShapeOf(fk);
@@ -1583,6 +1588,8 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
         fontNames.add('installed', [legacy, ...Object.values(recs?.fontFamily ?? {})], legacy);
       } else fontNames.add('installed', [family, fk.familyName, ...Object.values(recs?.preferredFamily ?? {}), ...Object.values(recs?.fontFamily ?? {})], family);
     }
+    if (unreadable !== undefined)
+      baseWarnings.push(noteMessageLang(diag('font/file-unreadable', msg(`${f.name} のフォントを読めません${unreadable ? ` (${unreadable})` : ''}`, `cannot read the font file ${f.name}${unreadable ? ` (${unreadable})` : ''}`), { file: f.name })));
   }
   // 総称の書体を、指定の書体にする (欧文の書体を先に。和文の書体の組は、そのときの欧文の書体を持つ: setGenericFont)
   for (const generic of GENERIC_FONT_KEYS) {

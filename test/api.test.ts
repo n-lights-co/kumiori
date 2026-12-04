@@ -744,6 +744,34 @@ describe('公開 API: typeset', () => {
     expect(got2).toEqual(['a:Cousine:400', 'b:Cousine:700']);
   });
 
+  it('書体が 1 つだけの TTC も、取り出して登録する (ファイルの頭が ttcf なら集まり)', async () => {
+    const t = await createTypesetter({ loadFont, fonts: [{ name: 'one.ttc', data: makeTtc([fs.readFileSync(path.join(fontDir, 'Cousine-Regular.ttf'))]) }] });
+    const r = await t.typeset('<p style="font-family: Cousine">a</p>', { kind: 'html' });
+    expect(r.diagnostics.filter((d) => d.code === 'font/family-unreadable' || d.code === 'font/file-unreadable')).toEqual([]);
+    const got: string[] = [];
+    walkAreaTree(r.areaTree, (a) => {
+      if (a.type === 'glyph' && (a as GlyphArea).text === 'a') got.push(`${(a as GlyphArea).text}:${(a as GlyphArea).fontFamily}`);
+    });
+    expect(got).toEqual(['a:Cousine']);
+  });
+  it('読めない TTC の知らせは、ファイルごとに 1 つ、理由を付けて出す', async () => {
+    // 書体の目録が 3 つ (中身は 1 つ目だけ正しく、残りの位置はファイルの外) の TTC
+    const ttc = new Uint8Array(makeTtc([fs.readFileSync(path.join(fontDir, 'Cousine-Regular.ttf'))]));
+    const v = new DataView(ttc.buffer);
+    const bad = new Uint8Array(ttc.length + 8);
+    bad.set(ttc.subarray(0, 12));
+    new DataView(bad.buffer).setUint32(8, 3);
+    new DataView(bad.buffer).setUint32(12, v.getUint32(12) + 8);
+    new DataView(bad.buffer).setUint32(16, 0x7ffffff0);
+    new DataView(bad.buffer).setUint32(20, 0x7ffffff0);
+    bad.set(ttc.subarray(16), 24);
+    const t = await createTypesetter({ loadFont, fonts: [{ name: 'bad.ttc', data: bad }] });
+    const r = await t.typeset('<p>a</p>', { kind: 'html' });
+    const notes = r.diagnostics.filter((d) => d.code === 'font/file-unreadable');
+    expect(notes).toHaveLength(1);
+    // 理由 (括弧の中) が付く
+    expect(notes[0].message).toMatch(/bad\.ttc.*\(.+\)/);
+  });
   it('TTC の中の書体は、使うまで取り出さない (遅延の登録)。使った書体だけをメモリに数え、組版の結果は 1 つずつのファイルを渡したときと同じ', async () => {
     // 既定の書体に無いもの (既定の書体と同じ名前・太さの書体を渡すと、既定の書体と置き換わり、見積もりの差が見えない)
     const names = ['Cousine-Regular.ttf', 'Cousine-Bold.ttf', 'NotoSansThai-Regular-v29.ttf', 'NotoSansHebrew-Regular-v50.ttf'];
