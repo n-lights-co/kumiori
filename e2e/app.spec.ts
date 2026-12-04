@@ -1356,13 +1356,36 @@ test('画面: 文書を開く途中に設定を変え、続けて選んだ文書
   await openSettings(page);
   await expect(page.locator('#fospec')).toBeChecked();
   await markShown(page);
-  // a.fo (と画像 40 個) を開く途中に「仕様どおりの既定値で組む」を切り、続けて壊れた EPUB を落とす (a.fo は捨て、EPUB は誤りで終わる)
+  // a.fo (と画像 40 個) を開く途中に「仕様どおりの既定値で組む」を切り、続けて壊れた EPUB を落とす (a.fo は捨て、EPUB は誤りで終わる)。
+  // 「開く途中」を時間に頼らずに作るため、a.fo の画像 i0.png の読み出しを、試験が開けるまで止める (ゲート)。ゲートに着いたら、a.fo は文書として選ばれ、
+  // 画像を登録している途中なので、そこで設定を切り、EPUB を落とす (前は、負荷のあるときに a.fo が先に読み込みを始め、a.fo を組み直していた)
+  await page.evaluate(() => {
+    const w = window as unknown as { __gate: { hit: boolean; release?: () => void; aRead: boolean } };
+    const gate: { hit: boolean; release?: () => void; aRead: boolean } = { hit: false, aRead: false };
+    w.__gate = gate;
+    const opened = new Promise<void>((r) => (gate.release = r));
+    const orig = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = async function (this: Blob) {
+      const name = this instanceof File ? this.name : '';
+      if (name === 'i0.png') {
+        gate.hit = true;
+        await opened;
+      }
+      const r = await orig.call(this);
+      if (name === 'a.fo') gate.aRead = true;
+      return r;
+    };
+  });
   await dropFiles(page, [withImages('a.fo', foDoc('捨てる a'))]);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __gate: { hit: boolean } }).__gate.hit), { timeout: 30_000 }).toBe(true);
   await page.evaluate(() => document.getElementById('fospec')!.click());
   await dropFiles(page, [[['broken.epub', 'これは EPUB ではない', 'application/epub+zip']]]);
   // 見送った設定の変更で、いまの文書 x を組み直す (後から選んだ文書の claim で、見送りを忘れない)
   await expect.poll(() => stillMarked(page), { timeout: 30_000 }).toBe(false);
-  await page.waitForTimeout(1500);
+  // ゲートを開け、捨てた a.fo が文書を読み終える (その後に stale で終わる) のを待ってから、a.fo を出していないことを確かめる
+  await page.evaluate(() => (window as unknown as { __gate: { release: () => void } }).__gate.release());
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __gate: { aRead: boolean } }).__gate.aRead), { timeout: 30_000 }).toBe(true);
+  await page.waitForTimeout(500);
   expect(await shownDoc(page)).toContain('いまの文書 x');
   expect(await shownDoc(page)).not.toContain('捨てる a');
   await page.evaluate(() => document.getElementById('fospec')!.click());
