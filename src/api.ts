@@ -17,7 +17,7 @@ import { LayoutEngine, SharedLineMemo, type LayoutControl, type PageEmitter, typ
 import { areaStructure } from './structure';
 import { encryptIncompatible, renderPdf, renderPdfPages, svgTextWidth, type PdfRenderOptions } from './pdfRenderer';
 import { checkEncryptOptions, type PdfEncryptOptions } from './pdfEncrypt';
-import { checkMeasureArgs, measureDocument, measuredLines, type MeasuredText, type TextStyle } from './textMeasure';
+import { checkMeasureArgs, measureDocument, measuredLines, styleKeyOf, type MeasuredText, type TextStyle } from './textMeasure';
 import { PdfOutputPort, type PdfOutput } from './pdfOutput';
 import { pdfAOf, pdfDocumentDate, pdfStandardOf, type PdfAOptions, type PdfXOptions } from './pdfStandard';
 import { deferredImagesOf, preparedPixelBytes, prepareSvgImagesForCanvas, releaseRenderCaches, renderSheetToCanvas } from './canvasRenderer';
@@ -394,6 +394,9 @@ export interface TypesetterCacheDetail {
   /** フォントのファイルの下ごしらえ (reuse。WOFF・WOFF2 を戻したものなど) */
   fontPrep: number;
 }
+
+/** キャッシュの種類の名前 (TypesetterCacheDetail のキー) */
+const CACHE_KINDS: ReadonlyArray<keyof TypesetterCacheDetail> = ['images', 'lines', 'pages', 'fontPrep'];
 
 /** Typesetter.releaseCaches で手放すキャッシュの種類 (true にしたものだけを手放す。名前は TypesetterCacheDetail と同じ) */
 export type ReleaseCacheKinds = { [K in keyof TypesetterCacheDetail]?: boolean };
@@ -979,7 +982,8 @@ export interface Typesetter {
    * 文字列を、行を分けずに 1 行で組んだときの長さと高さを測る (pt。文書を作らずに、名前や見出しが枠に収まるかを先に知るときなど)。
    * style は CSS のプロパティの一部 (TextStyle)。white-space の改行を残す指定 (pre など) なら、改行で行を分ける。
    * 中では、文字列を 1 つのブロックの文書にして、この Typesetter のフォント・組版の処理で組むので、文書の中で同じ文字列・同じスタイルを組んだ行と同じ長さになる
-   * (1 回あたり、小さな文書を組むのと同じコストがかかる)。測っても、文書をまたぐ再利用 (reuse) のキャッシュは変えない。1.0 までに形を変えることがある
+   * (1 回あたり、小さな文書を組むのと同じコストがかかる)。測っても、文書をまたぐ再利用 (reuse) のキャッシュのうち、前の文書のページと行分けは変えない
+   * (初めて使うフォントで測ると、そのフォントの下ごしらえ (cacheDetail.fontPrep) はキャッシュに入る)。1.0 までに形を変えることがある
    */
   measureText(text: string, style?: TextStyle): Promise<MeasuredText>;
   /**
@@ -1081,6 +1085,13 @@ async function measureWith(run: (text: string, options: DocumentOptions) => Prom
     const r = rejoin(thisCall(), await run(measureDocument(text, style, width), { tagged: false, [MEASURE_ONLY]: true } as DocumentOptions)) as TypesetResult;
     // 測った値は数と文字列だけなので、組んだ結果はすぐ手放す (memoryUsage の数えに残さない)
     try {
+      // CSS として読めない値 (負の大きさ・範囲の外の太さ・知らないキーワードなど) は、宣言ごと捨てられて既定の値で測ることになるので、断る
+      const invalid = r.diagnostics.find((d) => d.code === 'css/invalid-value' || d.code === 'css/unsupported');
+      if (invalid) {
+        const prop = typeof invalid.args?.property === 'string' ? invalid.args.property : /: ([a-z-]+):/.exec(invalid.message)?.[1];
+        const key = prop ? styleKeyOf(prop) : 'style';
+        throw new KumioriOptionError(msg(`オプションのエラー: style の値を読めません (${invalid.message})`, `invalid option: a style value cannot be read (${invalid.message})`), key === 'style' ? key : `style.${key}`);
+      }
       return measuredLines(r.areaTree.sheets, style.writingMode === 'vertical-rl' || style.writingMode === 'vertical-lr', width);
     } finally {
       void r.dispose();
@@ -1305,6 +1316,9 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
     releaseCaches: (kinds?: ReleaseCacheKinds) => {
       if (kinds !== undefined && (typeof kinds !== 'object' || kinds === null)) throw optionError(msg('releaseCaches の引数は、種類の名前を true にしたオブジェクト ({ images: true } など) にしてください', 'the argument of releaseCaches must be an object with kinds set to true (such as { images: true })'), 'kinds');
       const all = kinds === undefined;
+      // 知らない種類の名前 (images を image と書いたなど) は、黙って何も手放さずに済ませない
+      for (const k of all ? [] : Object.keys(kinds))
+        if (!CACHE_KINDS.includes(k as keyof TypesetterCacheDetail)) throw optionError(msg(`releaseCaches の種類の名前 ${k} は使えません (${CACHE_KINDS.join('・')})`, `releaseCaches has no kind named ${k} (${CACHE_KINDS.join(', ')})`), `kinds.${k}`);
       if (all || kinds.images) imageCache?.clear();
       if (all || kinds.lines) sharedLines?.clearLines();
       if (all || kinds.pages) sharedLines?.clearPages();
@@ -2144,7 +2158,9 @@ async function typesetDocumentBody(
     memoryUsage: () => {
       // dispose を呼んでも、走っている呼び出しが終わるまで手放すのを遅らせている間は、まだ持っているので、今の見積もりを返す
       if (released) return { total: 0, images: 0, fonts: 0, layout: 0 };
-      const images = assets.memoryBytes((b) => givenBuffers.has(b.buffer)) + preparedPixelBytes(assets);
+      // 描画のためにデコードした画像は、Typesetter 全体のキャッシュなら Typesetter.memoryUsage が数え、この結果だけのキャッシュ (Typesetter を
+      // 使わない typeset) なら、dispose で手放すので、この結果に数える
+      const images = assets.memoryBytes((b) => givenBuffers.has(b.buffer)) + preparedPixelBytes(assets) + (sharedImages ? 0 : imageCache.memoryBytes());
       // 書体のファイルは、呼ぶ側が渡したものと、Typesetter の下ごしらえのキャッシュが持つものを数えない (手放しても残る)
       const fontBytes = estimateFontBytes(fonts.ownFonts(base), (b) => !givenBuffers.has(b) && !base.prepCache?.holds(b));
       const rt = memoryRuntime();

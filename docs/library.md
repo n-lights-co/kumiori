@@ -301,7 +301,7 @@ if (used() > budget) typesetter.releaseCaches();
   - `images`: 画像のファイルの中身のうち、Kumiori が作って持つもの (data: の URL を戻したもの・ネットワークから取得したもの・SVGZ を展開したもの・Node で GIF などを PNG にしたもの。
     同じ中身でも、参照の URL が違えば別に持ちます)、ブラウザーの画面で SVG・TIFF を描画するためにラスタライズしたもの (幅 × 高さ × 4 バイト)、Web Worker の中で SVG の中の画像を描画するために前もって読んだピクセル。
     `files`・`resolveResource` で渡された画像の中身は、コピーせずにそのまま持つので数えません (0.8.0 から。前はコピーして数えていました)。結果を使う間は、渡した中身を書き換えたり、
-    `postMessage` で transfer したりしないでください。描画のためにデコードした画像 (PNG・JPEG などの `ImageBitmap`) は、Typesetter のキャッシュ (下) に数え、結果には数えません。
+    `postMessage` で transfer したりしないでください。描画のためにデコードした画像 (PNG・JPEG などの `ImageBitmap`) は、Typesetter のキャッシュ (下) に数え、結果には数えません (Typesetter を使わない `typeset` の結果は、画像のキャッシュを結果ごとに持ち、`dispose` で手放すので、結果の `images` に数えます)。
   - `fonts`: その文書で追加したフォント (CSS の `@font-face`・XSL-FO と一緒に渡したフォント) の、読んだ表・グリフのキャッシュ (グリフ 1 つあたり Node で 500 バイト・ブラウザーで 180 バイト) と、その結果だけが持つファイル (WOFF・WOFF2 を戻したものなど)。
   - `layout`: エリアツリー。領域 1 つあたり Node で 340 バイト・ブラウザーで 200 バイト、構造ツリー (タグ付き PDF) の節 1 つあたり 200 バイト・しおりとリンク先。
 - `typesetter.memoryUsage()` (`{ total, fonts, caches, cacheDetail }`): `fonts` は Typesetter が読み込んだフォント (既定のフォントと `fonts`・数式や等幅などのフォント・OS のフォント)、
@@ -511,8 +511,9 @@ lines.lines.map((l) => l.text); // 行ごとの文字
 ```
 
 - 中では、文字列を 1 つのブロック (HTML の `div`) だけの文書にして、同じ Typesetter で組み、できた行を読みます。なので、行分け (禁則・ぶら下げ・ハイフネーション・字間の調整)・フォントの選び方・カーニングは、文書の中で同じ文字列・同じスタイルを、内容の幅が `width` のブロックに組んだときと同じになります。1 回あたり、小さな文書を組むのと同じコストがかかります (数 ms〜十数 ms)。
-- 測っても、Typesetter の再利用 (`reuse`) のキャッシュ (前の文書のページ・行分け・フォントの下ごしらえ) は変えません。
+- 測っても、Typesetter の再利用 (`reuse`) のキャッシュのうち、前の文書のページと行分けは変えません。初めて使うフォント (等幅のフォントなど) で測ると、そのフォントの下ごしらえ (`memoryUsage()` の `cacheDetail.fontPrep`) はキャッシュに入ります (次に同じフォントを使う文書で再利用します。`releaseCaches({ fontPrep: true })` で手放せます)。
 - `measureText` は行を分けずに組みます (`whiteSpace` が `pre`・`pre-wrap`・`break-spaces`・`pre-line` なら、改行でだけ分けます)。`breakLines` は、行の長さ `width` (pt。0 より大きく 14400 以下) で分けます。
+- `style` の値が型の外の値 (`writingMode` の `sideways-rl`・大文字など、`direction` の `ltr`・`rtl` のほか) か、CSS として読めない値 (負の `fontSize`・範囲の外の `fontWeight`・知らないキーワード・閉じない引用符など) なら、既定の値で測らずに `KumioriOptionError` を投げます (`option` は `style.fontSize` など)。`whiteSpace` のキーワードは大文字・小文字を区別しません。`releaseCaches` に知らない種類の名前を渡したときも `KumioriOptionError` です。
 - 指定の無いプロパティは、Kumiori の HTML の既定のスタイルの本文と同じです (10pt・`line-height: 1.75`・serif・`text-align: justify`・`hanging-punctuation: allow-end`)。段落の字下げは付けません (`textIndent` で付けます)。
 
 `style` (型は `TextStyle`。CSS のプロパティを camelCase にした名前。値は CSS の値の文字列で、長さは数でも書けて、数は pt):
