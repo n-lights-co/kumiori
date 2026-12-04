@@ -549,7 +549,8 @@ describe('XSL-FO 変換: font-style / baseline-shift', () => {
     const b = r.document.sequences[0].flow.children[0] as LBlock;
     expect(b.fontStyle).toBe('italic');
     const inl = b.children.filter((c) => typeof c !== 'string') as Array<{ baselineShift?: unknown }>;
-    expect(inl.map((i) => i.baselineShift)).toEqual(['super', -2, 'sub']);
+    // 互換モード (XSL-FO の既定) の super は、親の字の大きさ (10pt) の 1/3
+    expect(inl.map((i) => i.baselineShift)).toEqual([10 / 3, -2, 'sub']);
     expect(Object.keys(r.report.unsupported).join()).not.toMatch(/font-style|baseline-shift/);
   });
 
@@ -1048,7 +1049,8 @@ describe('XSL-FO 変換: リストのラベル間隔・脚注の参照記号の�
       return b.children.find((c) => typeof c !== 'string') as LFootnote;
     };
     const a = fn('<fo:inline baseline-shift="super" font-size="75%">(1)</fo:inline>');
-    expect([a.referenceScale, a.referenceShift]).toEqual([0.75, 'super']);
+    // 互換モード (XSL-FO の既定) の super は、親の字の大きさ (10pt) の 1/3
+    expect([a.referenceScale, a.referenceShift]).toEqual([0.75, 10 / 3]);
     const b = fn('<fo:inline>※</fo:inline>');
     expect([b.referenceScale, b.referenceShift]).toEqual([1, 'none']);
   });
@@ -1139,10 +1141,12 @@ describe('XSL-FO 変換: block-container の中の indent (S-07)', () => {
     // 明示の start-indent=15mm は、内容端から 15mm (包みの 10mm + 差分 5mm)
     expect(((wrap.children[1] as LBlock).margin as { left: number }).left).toBeCloseTo(mm(5), 1);
   });
-  it('互換モード (既定): 従来どおり (外の indent を中へ持ち込まない)', () => {
+  it('互換モード (既定) も、仕様モードと同じに受け継ぐ (アンテナハウスの見本 axf-float-x-alternate-1・axf-baseline-grid-1 などで、中の段落がコンテナの start-indent の分だけ下がる)', () => {
     const b = imp(xml).document.sequences[0].flow.children[0] as LBlock;
     const cont = b.children[0] as LBlockContainer;
-    expect((cont.children[0] as LBlock).margin).toBeUndefined();
+    const bs = imp(xml, { compat: 'spec' }).document.sequences[0].flow.children[0] as LBlock;
+    expect((cont.children[0] as LBlock).margin).toEqual(((bs.children[0] as LBlockContainer).children[0] as LBlock).margin);
+    expect(((cont.children[0] as LBlock).margin as { left: number }).left).toBeCloseTo((10 * 72) / 25.4, 1);
   });
   it('仕様モード: margin-left・margin-right を書いたコンテナの中は、受け継いだ値 + margin + padding + border を受け継ぐ (§5.3.2。FO-19 の残り)', () => {
     const x = fo('<fo:block start-indent="10mm" end-indent="4mm"><fo:block-container margin-left="5mm" margin-right="2mm" padding-left="1mm"><fo:block>a</fo:block></fo:block-container></fo:block>');
@@ -2053,7 +2057,8 @@ describe('脚注の参照記号の書式', () => {
     const s = seq(fo('<fo:block>本文<fo:footnote><fo:inline font-size="70%" baseline-shift="super" font-weight="bold" color="red" font-style="italic">*</fo:inline><fo:footnote-body><fo:block>注</fo:block></fo:footnote-body></fo:footnote></fo:block>'));
     const fn = JSON.parse(JSON.stringify(s.flow.children[0])).children.find((c: { type?: string }) => c.type === 'footnote');
     expect(fn.referenceStyle).toEqual({ fontWeight: 700, color: 'red', fontStyle: 'italic' });
-    expect([fn.referenceScale, fn.referenceShift]).toEqual([0.7, 'super']);
+    // 互換モード (XSL-FO の既定) の super は、親の字の大きさ (10pt) の 1/3
+    expect([fn.referenceScale, fn.referenceShift]).toEqual([0.7, 10 / 3]);
   });
 });
 

@@ -841,6 +841,8 @@ const LIMIT_REACHED_WHAT: Partial<Record<LimitName, readonly [string, string]>> 
   nestedSelectors: ['入れ子の規則を展開したセレクターの数が上限を超える規則を、読みませんでした (CSS Nesting 1 §3.1)', 'nested style rules whose expanded selectors exceed the limit were not read (CSS Nesting 1 §3.1)'],
   styleRefs: ['集める CSS・フォントの参照が上限の数を超えたので、残りを取得しませんでした', 'more stylesheet and font references than the limit were found, so the rest were not fetched'],
   importDepth: ['@import の段が上限より深い CSS を読みませんでした', 'stylesheets nested in @import deeper than the limit were not read'],
+  fetchTotalBytes: ['ネットワークから取って持つ資源 (画像・CSS・フォント) の大きさの合計が上限を超えたので、残りを取得しませんでした (取れなかった資源として組みます)', 'the total size of resources (images, CSS, fonts) fetched from the network reached the limit, so the rest were not fetched (they are treated as unavailable)'],
+  importedCssChars: ['取得する CSS の長さの合計が上限に届いたので、残りの CSS を取得しませんでした', 'the total length of fetched stylesheets reached the limit, so the remaining stylesheets were not fetched'],
   tableColumns: ['表の col の span・セルの colspan を、上限の数までにしました', 'the span of table columns (col) and the colspan of cells were cut to the limit'],
   pdfImageObjects: ['上限を超える PDF の画像を描画しませんでした (オブジェクトの数)', 'PDF images over the limit were not drawn (number of objects)'],
   pdfImagePages: ['上限を超える PDF の画像を描画しませんでした (ページの数)', 'PDF images over the limit were not drawn (number of pages)'],

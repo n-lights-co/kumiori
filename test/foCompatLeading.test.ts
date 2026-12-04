@@ -108,10 +108,57 @@ describe('XSL-FO 互換モードの行送りと基線 (和文と欧文の混じ�
     expect(ls[2].y - ls[1].y).toBeCloseTo(16, 3);
   });
 
+  it('ブロックの字より大きい欧文の字の箱も、ブロックの nominal-font (和文の書体) の基線の位置で、字の大きさを上下に分ける', () => {
+    // 和文の書体の基線の位置を、MS 明朝の値 (0.859375) にして、欧文の書体 (Tinos。0.88) と違えて確かめる
+    const ja = fonts.get(JA, 400);
+    const was = ja.baselineRatio;
+    ja.baselineRatio = 0.859375;
+    try {
+      const ls = run(`<fo:block>和文と <fo:inline font-size="20pt">Big</fo:inline> の行<fo:block/>和文だけの行</fo:block>`, 'antenna');
+      const half = (16 - 10) / 2;
+      expect(fonts.get('Tinos', 400).baselineRatio).not.toBeCloseTo(0.859375, 2);
+      // 1 行目: 上は 20pt の字の箱の上 (和文の書体の基線の位置で分けた上) + 半行間
+      expect(ls[0].y - pt(10)).toBeCloseTo(0.859375 * 20 + half, 3);
+      expect(ls[1].y - ls[0].y).toBeCloseTo((1 - 0.859375) * 20 + half + (16 + JA_DIFF * 10) / 2, 3);
+    } finally {
+      ja.baselineRatio = was;
+    }
+  });
+
+  it('上付き (baseline-shift="super") は親の字の大きさの 1/3 上げ、その行は字の大きさの箱を囲んでブロックの半行間を足す (仕様モードは 0.35・字の書体の上下)', () => {
+    const ja = fonts.get(JA, 400);
+    const was = ja.baselineRatio;
+    ja.baselineRatio = 0.859375;
+    try {
+      const body = `<fo:block>和文<fo:inline baseline-shift="super" font-size="0.8em">(1)</fo:inline>の行<fo:block/>和文だけの行</fo:block>`;
+      const inl = (compat: 'antenna' | 'spec') => {
+        let shift: unknown;
+        const walk = (n: unknown) => {
+          if (!n || typeof n !== 'object') return;
+          if ((n as { type?: string }).type === 'inline' && (n as { baselineShift?: unknown }).baselineShift !== undefined) shift = (n as { baselineShift?: unknown }).baselineShift;
+          for (const v of Object.values(n)) if (v && typeof v === 'object') walk(v);
+        };
+        walk(importXslFo(fo(body), parse, { compat }).document);
+        return shift;
+      };
+      expect(inl('antenna')).toBeCloseTo(10 / 3, 6);
+      expect(inl('spec')).toBe('super');
+      const ls = run(body, 'antenna');
+      const half = (16 - 10) / 2;
+      // 1 行目: 上は、上付きの字 (8pt) の箱の上 (和文の書体の基線の位置で分けた上) + 上げ幅 + 半行間
+      expect(ls[0].y - pt(10)).toBeCloseTo(0.859375 * 8 + 10 / 3 + half, 3);
+      // 下は、ブロックの字の箱の下 + 半行間 (上付きの字は下へ出ない)
+      expect(ls[1].y - ls[0].y).toBeCloseTo((1 - 0.859375) * 10 + half + (16 + JA_DIFF * 10) / 2, 3);
+    } finally {
+      ja.baselineRatio = was;
+    }
+  });
+
   it('欧文の文書 (xml:lang="en") の nominal-font は欧文の書体: 欧文だけの行の基線は欧文の書体の上下で決まり、行送りは 16pt', () => {
     const ls = run(`<fo:block>Latin only<fo:block/>Latin only<fo:block/>Latin と和文<fo:block/>Latin only</fo:block>`, 'antenna', 'en');
     const top = pt(10);
-    expect(ls[0].y - top).toBeCloseTo((16 + tinosDiff * 10) / 2, 3);
+    // 欧文のブロックの nominal-font の上下の差から 0.108 em を引く (アンテナハウスの見本: 欧文のブロックの最初の行の基線が、字の大きさの 0.054 倍だけ上)
+    expect(ls[0].y - top).toBeCloseTo((16 + (tinosDiff - 0.108) * 10) / 2, 3);
     for (let i = 1; i < ls.length; i++) expect(ls[i].y - ls[i - 1].y).toBeCloseTo(16, 3);
   });
 

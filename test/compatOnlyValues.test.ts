@@ -81,22 +81,22 @@ describe('PKG-20 HTML: 接頭辞の無い float に書いたアンテナハウ�
 });
 
 describe('PKG-20 HTML: width の gr・text-align の inside / outside・色の cmyk() / rgb-icc()', () => {
-  it('width: <数>gr は、既定では無効の値で、警告に出る (-ah-float: multicol top の箱は、段の幅いっぱいになる)', () => {
+  it('width: <数>gr は、既定では無効の値で、警告に出る (-ah-float: multicol top の箱は、全部の段をまたぐ)', () => {
     const body = '<div class="m"><p>a</p><div class="f">F</div><p>b</p></div>';
     const css = 'div.m { column-count: 3; column-gap: 10pt; width: 320pt } .f { -ah-float: multicol top; width: 1gr }';
-    /** 段をまたぐ箱 (span: all) の幅 */
-    const widthOf = (json: string) => {
+    /** 段組の領域の角の float の幅 (gr。LFloat.spanGr) */
+    const grOf = (json: string) => {
       let w: number | undefined;
-      JSON.parse(json, (_k, v) => (v && v.span === 'all' && (w = v.width), v));
+      JSON.parse(json, (_k, v) => (v && v.type === 'float' && v.spanGr !== undefined && (w = v.spanGr), v));
       return w;
     };
     const d = html(body, css);
     expect(d.unsupported[`width: <数>gr${COMPAT}`]).toBe(1);
-    expect(d.json).toContain('"span":"all"');
-    expect(widthOf(d.json)).toBeUndefined();
+    // 幅を読まないので、3 段の全部をまたぐ (5gr)
+    expect(grOf(d.json)).toBe(5);
     const a = html(body, css, true);
     expect(Object.keys(a.unsupported).filter((k) => k.startsWith('width'))).toEqual([]);
-    expect(widthOf(a.json)).toBeCloseTo(100, 1);
+    expect(grOf(a.json)).toBe(1);
   });
   it('text-align: inside・outside は、既定では無効の値で警告に出る。-ah-text-align に書けば、どのスタイルでも読む', () => {
     const d = html('<p class="t">a</p>', '.t { text-align: outside }');

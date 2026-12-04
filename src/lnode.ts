@@ -189,6 +189,12 @@ export interface LNode {
   rowSpace?: { before: number; after: number };
   /** セル: 中身の最後の行の下の半行間 (行グリッドの中で、ページに入るかの判定に数えない分) */
   trailLead?: number;
+  /**
+   * セル (CSS。表のセル・flex の項目 (keepEdgeSpace) を除く): 中身の末尾の余白 (リストの項目の本文 (LTableCell.keepTrailingSpace) の最後の子の
+   * 下の margin。li の外へ抜ける余白) を除いた、セルのもとの高さ (行の高さにそろえる前)。末尾の余白は、ページの終わりでは区切りに接する余白として捨てられるので、行がページに入るかは、
+   * 行の高さでなく、この値の最大で確かめる (CSS Fragmentation 3 §5.2。rowEdgeTrail)
+   */
+  edgeNeed?: number;
 }
 
 /**
@@ -255,6 +261,7 @@ export interface ResolvedStyle {
   looseLineStart?: boolean;
   kinsoku?: import('./types').TextStyle['kinsoku'];
   lineBreakAutoAh?: boolean;
+  lineBreakWp?: boolean;
   punctuationSpacing?: number;
   lineStackingStrategy?: 'max-height' | 'line-height' | 'font-height';
   xslLineStacking?: boolean;
@@ -504,6 +511,7 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     // 禁則の文字の 4 つの名前は、それぞれ継承され、書いた名前だけを上書きする
     kinsoku: n.kinsoku ? { ...parent.kinsoku, ...n.kinsoku } : parent.kinsoku,
     lineBreakAutoAh: n.lineBreakAutoAh ?? parent.lineBreakAutoAh,
+    lineBreakWp: n.lineBreakWp ?? parent.lineBreakWp,
     punctuationSpacing: n.punctuationSpacing ?? parent.punctuationSpacing,
     lineStackingStrategy: n.lineStackingStrategy ?? parent.lineStackingStrategy,
     xslLineStacking: n.xslLineStacking ?? parent.xslLineStacking,

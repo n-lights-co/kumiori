@@ -84,10 +84,85 @@ axf-float-x-column-outside-1・axf-float-y-anchor-1・axf-table-float-move-1) �
 
 - 読み込み: 一括指定と個別の指定 (3.1)。`LFloat.atY` (段の角)・`LFloat.ahPlace` (next・skip・margin・offset・min-wrap-x・centering-x)・`LFloat.beforeInColumn`。
 - 組版: `Flow.cornerY` が角の高さを決め、もう本文を置いた高さより上なら送る。送られた先 (`placingDeferred`) と、1 つの箱に組む段組の最後の段 (`FlowPages.lastColumn`) では送らない。
-- 組まないもの (件数に出す) と理由:
+- 続きで作ったもの: float-move の keep・keep-float (アンカーを段落の頭とみなし、入らなければ段落の前で区切る)、段落の途中に書いた横の float を
+  書いた所の行に置く (CSS の float と同じ lineFloats)、float の高さに中身の上下の margin・枠・パディングを数える、block-container の中の要素が
+  コンテナの start-indent を受け継ぐ (互換モードも)。
+
+## 7. 残りを作る設計 (D-147: 送らずに 0.9.0 で作る)
+
+7.2 は案 b (D-187: 空のページを足す。ContinuationGuard に、足すページの数 (1,000 ページまで) を数える)、7.4 は案 a (段落を組む前に、float を置かずに測ったアンカーの行の下端に、float の下端をそろえて先に置く) で作った。7.5 は、空の段・ページにも入らない上端の float を、段・ページを改めてから中身を本文と同じに組む形で作った (Flow.placeFloat の ahBreakY)。7.1 と 7.3 (段の角の float) も作った (`ahLength`・`Flow.cornerY`・`anchorFloat` の min-wrap-y の帯)。7.6 は、1 つの箱に組む段組 (段組のコンテナー) の中を作った
+(`LFloat.spanGr`・`FlowInit.columnGeom`・`Flow.placeSpanFloat`・`Flow.spanBands`。HTM-192 の CSS の float: multicol top も同じ)。ページの段組 (region-body の段) も、段の流れに columnGeom (ページごとの段の数と段間) を渡して作った (帯はページの番号ごと)。
+
+まだ組まないものを、作る順に並べる。どれも件数に出すのをやめるのは、作ったときだけ。
+
+### 7.1 百分率の値 (小)
+
+読み込みでは、float-margin・float-offset・float-min-wrap-x・float-centering-x の百分率を `{ pct }` のまま `LFloat.ahPlace` に持ち、
+組版 (`anchorFloat`) で解く: margin・min-wrap・centering は包含ブロック (段) の行の進む方向の長さ (`rootI`) に対して、
+offset は「包含ブロックの長さ − float の大きさ (`outerI`)」に対して (説明書のとおり)。y の側 (float-offset-y・margin-y) は、段の高さ
+(`limit − footReserve − beforeUsed`) に対して。
+
+### 7.2 float-move のページ番号 (小)
+
+`LFloat.ahPlace.page = n` (論理のページ番号)。`anchorFloat` で、いまのページの番号 (page-sequence の中の番号。`pages.pageNumber`) が n より
+小さければ送り (`deferredFloats`)、送られた先 (新しいページの頭) でも番号が n に届かなければ、また送る。文書の終わりまで届かなければ、
+最後のページに置く (説明書は空のページを足すとするが、足すのは「空のページを足して送る」仕組みが要るので、最後のページに置いて知らせる。
+分かれ目: 下の 8 の 1)。float-y が none のときと、n がアンカーのページより小さいときは auto と同じ (説明書のとおり)。
+
+### 7.3 float-min-wrap-y・float-centering-y (中)
+
+段の角の float (atY) で、float の上か下に残る本文の高さを見る。
+- 下: 段の下端 − float の下端 (margin-y を含む) が min-wrap-y より小さければ、float の下に本文を置かない (回り込みの帯を段の下端まで伸ばす)。
+- 上: float の上端 − いまの位置 (もう本文を置いた所) が min-wrap-y より小さければ、その間に本文を置かない (帯を、いまの位置から始める)。
+- centering-y: 上か下の残りが centering-y (auto なら min-wrap-y) より小さければ、float を段の上下の中央に置く (中央がもう本文を置いた所より上なら、
+  上の規則どおり次の段へ送る)。
+組み直しが要らないのは、本文を置く前に (float を置くときに) 帯を決めるため。アンカーの高さの float (float-y が none) の min-wrap-y は、
+説明書のとおり auto-next・auto-move のときだけ効くので、残りが小さければ次の段へ送る形で作る。
+
+### 7.4 float-move の after-edge (中)
+
+float-y が none のとき、float の下端をアンカーの行の下端にそろえる。組版は置いた行を組み直さないので、float を置くとき
+(アンカーの行の前) に、float の高さの分だけ前の行が残っている所 (同じ段の中で、アンカーより上に float の高さ以上の行がある) なら、
+段落の行を、float の上端から組み直す仕組みが要る。作り: アンカーを含む段落を、float の上端の位置から組み直す (段落の頭の位置を
+覚えておき、`Flow` の「段落を組み直す」口 (行の分け直し。keep の試し組みと同じ写しを使う) で組み直す)。段落の頭より上へは動かさない
+(段落より前の中身は動かさない。それより高い float は、段落の頭に置く)。
+
+### 7.5 float-breaking-y (大)
+
+段の上端・下端の float (float-x が none、float-y が before・after) が段に入らないとき、float の中身をページで分ける。
+前方 float (before) の中身を、表のセルの行の分け方 (`splitRow` と同じ、組んだ箱を高さで分ける) で分け、続きを次のページの頭の前方 float にする。
+centering-y は none とみなす。作る順の最後。
+アンカーの高さの横の float (作った): float の箱と中身を、float の幅のブロックとして段・ページの高さで分けて組み (段組の paginated な流れ)、断片ごとに横の float にする。
+最初の断片はいまの位置 (残りが 1 行に満たなければ次の頭)、続きは前の断片を置いた次の段・ページの頭 (FloatBox.chain)。
+上端の角の横の float (作った): 同じ仕組みで、最初の断片を段の上端の角 (もう本文を置いた段なら次の段・ページの上端) に、続きを次の段・ページの上端の同じ角に置く。
+分けた断片の centering-y は none (説明書の float-breaking-y の項)。中央・下端の角の float は、説明書が float-y の before だけを分けるとしているので、分けない (件数に出す)。
+
+### 7.7 同じ角の float を横に並べる (作った)
+
+説明書は float-float-margin-x を「横に隣り合う float との間」としていて、同じ角の float が横に並ぶことがあると読めるが、並べる条件と向きは書いていない
+(見本にも横に並ぶ例は無い)。CSS の float の並べ方 (CSS 2.1 §9.5.1 の規則 2・3・7) に合わせ、同じ側・同じ角 (上端・中央・下端) の float で、
+箱の高さの範囲が重なるものがあり、その内側の端から float-float-margin-x (auto は float-margin-x。float-margin-x を超えない) を空けて段の幅に入るなら、
+前の float の内側 (start の側なら end の側) に並べる (`Flow.placeBeside`)。もう本文を置いた高さより上に来るとき (置いた行を組み直さない) と、
+段の幅に入らないときは、いままでどおり前の float の下へ積む (cornerY)。アンカーの高さの float は、いままでどおり縦に積む
+(アンカーの高さの float の float-float-margin-x は読まない)。
+
+### 7.6 page・multicol の参照領域の全体の角と gr の単位 (大。HTM-192 と同じ仕組み)
+
+段組のページ・段組のコンテナで、float を段の外 (全段の領域) の角に置き、重なる段のどれでも本文が避ける。
+- 置く所: 全段の領域の上端・中央・下端と、x の側の端。幅の gr は、段と段間を交互に数える単位 (1gr = 1 段、2gr = 1 段 + 段間、
+  3gr = 2 段 + 段間。見本 axf-float-multicol-1 の「3gr で 2 段抜き」「5gr で 3 段抜き」と合う)。
+- 避け方: 段ごとに「段の上端から始まる回り込みの帯」を持たせる (いまの段の Flow の `floats` に、ページを組み始めるときに入れる。
+  段の Flow はページの頭で作り直すので、ページの段組の器 (`layoutColumnPass`) が、ページに置く全段の float を覚え、段を開くたびに帯を渡す)。
+- HTM-192 (CSS の、一部の段をまたぐ float。段ごとに始まりの高さが違う段組) も同じ帯で作れる: またぐ段にだけ、上端の帯を入れる
+  (いまは全段をまたぐブロックに置き換えている)。
+- 段の途中に現れた float は、7.3 と同じく、もう本文を置いた段に重なるなら次のページへ送る。
+
+## 8. 分かれ目 (取りまとめ役に尋ねる。勧めは a)
+
+1. 7.2 の、ページ番号が文書のページの数より大きいとき: (a) 最後のページに置いて知らせる (勧め。空のページを足す仕組みが要らない)、
+   (b) 説明書のとおり空のページを足す。
+2. 7.4 の after-edge: (a) アンカーを含む段落だけを組み直す (勧め)、(b) 組み直さず、アンカーの行の下に置く (近似)。
+
+- 組まないもの (件数に出す) と理由 (7 を作るまで):
   - page・multicol の参照領域の全体の角と、gr の単位の幅: 段の流れの外に置く領域と、複数の段の行が避ける仕組みが要る (段組のページの pageLevel は上端だけ)。
-  - float-move の keep・keep-float (アンカーの前で区切る): アンカーの行を置いた後で区切り直す仕組みが要る。after-edge (下端をアンカーにそろえる): 置いた行の組み直しが要る。
-    ページ番号: 空のページを足して送る仕組みが要る。
-  - float-min-wrap-y・float-centering-y: 前後の本文の高さで float を動かすので、組み直しが要る。float-breaking-y: float の中身をページで分ける仕組みが要る。
-  - float-float-margin: 積んだ float の間は、もう float-margin-y が空く (auto と同じ)。本文との間より狭くする値は組まない。
-  - 百分率の値: 包含ブロックの大きさ (offset は、それから float の大きさを引いた長さ) を、読み込みでは知らない。
+  - float-float-margin: y は作った (同じ側に積む float は、前の float の箱の下端から、この間を空ける)。x は、同じ角に横に並べる float の間 (7.7)。

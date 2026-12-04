@@ -90,6 +90,8 @@ export interface KumioriLimits {
   systemFontFaces?: number;
   /** 文書の画像の取得の全体の時限 (ミリ秒。既定は fetchTimeoutMs の 10 倍)。上げ下げできる */
   imageFetchTotalMs?: number;
+  /** 1 回の呼び出しでネットワークから取って持つ資源 (画像・CSS・フォント) の大きさの合計 (バイト。gzip などを解いた後の大きさで数える)。上げ下げできる */
+  fetchTotalBytes?: number;
   /** 転送 (redirect) をたどる回数。下げるだけ */
   redirects?: number;
   /** 集める CSS・フォントの参照の数。上げ下げできる */
@@ -239,6 +241,7 @@ export const LIMIT_DEFS = {
   fontCollectionBytes: { def: 1024 * MB, kind: 'size', ceiling: BYTES_CEILING, ja: 'フォントの集まり (TTC・OTC) から取り出すフォントの合計 (バイト)', en: 'total size of the fonts taken out of a font collection (TTC/OTC) (bytes)' },
   systemFontFaces: { def: 16, kind: 'size', ceiling: 10_000, ja: '1 つの文書で使う OS のフォントの数 (systemFonts)', en: 'OS fonts used in one document (systemFonts)' },
   imageFetchTotalMs: { def: 0, kind: 'size', ja: '文書の画像の取得の全体の時限 (ミリ秒。既定は fetchTimeoutMs の 10 倍)', en: 'time limit for fetching all images of a document (ms; default: 10 times fetchTimeoutMs)' },
+  fetchTotalBytes: { def: 512 * MB, kind: 'size', ceiling: BYTES_CEILING, ja: '1 回の呼び出しでネットワークから取って持つ資源 (画像・CSS・フォント) の大きさの合計 (バイト。gzip などを解いた後の大きさで数える)', en: 'total size of the resources (images, CSS, fonts) fetched from the network and kept in one call (bytes; counted after gzip and other content encodings are decoded)' },
   redirects: { def: 20, kind: 'depth', ja: '転送 (redirect) をたどる回数', en: 'redirects to follow' },
   styleRefs: { def: 500, kind: 'size', ja: '集める CSS・フォントの参照の数', en: 'CSS and font references to collect' },
   importDepth: { def: 8, kind: 'depth', ja: '取得する CSS の @import の段の数', en: 'levels of @import in fetched CSS' },

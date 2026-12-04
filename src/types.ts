@@ -350,6 +350,13 @@ export interface TextStyle {
    * CSS Text 3 §5.2 は auto の決まりを UA に任せる。見本の PDF (CSS-Print 第 4 版) は、行頭に「ー」「ョ」「ゝ」などを置く
    */
   lineBreakAutoAh?: boolean;
+  /**
+   * WeasyPrint (行分けは Pango 1.52) の改行の規則 (WeasyPrint の組み方):
+   *  - 斜線 (UAX #14 の SY) の後ろの改行の機会を、次の改行の機会までの字の数によらず使う (既定は、次の機会まで 5 字に満たなければ使わない:
+   *    UAX #14 §5.1 の SY の推奨の最小の距離。「Tools/jit/README.md」を「Tools/」で分ける)
+   *  - 語頭のハイフンの後ろでも改行してよい (UAX #14 LB20a を使わない。「py -V」を「py -」で分ける)
+   */
+  lineBreakWp?: boolean;
   /** 欧文の合字 (fi・fl など) を使う (axf:ligature-mode="latin")。書体が合字の字 (U+FB00〜U+FB04) を持てばその字に、無くても書体の合字の表 (OpenType の liga) で 1 つの字形になる並び (fft・ffk など。語をアイコンにする書体の home・arrow_back なども) は合字にする (横書きで letter-spacing の無いとき) */
   latinLigatures?: boolean;
   /**
@@ -1253,6 +1260,16 @@ export interface LDocument extends BaseNode {
    * 省略: CSS 2.1 §9.4.2 のとおり、その行は無いものとして扱い、前後のマージンを相殺する
    */
   idLinesSeparateMargins?: boolean;
+  /**
+   * ページで分ける表の行で、セルの段落が orphans・widows を守れずに次の断片へ移っても、ほかのセルの中身が最初の断片に入れば、行を分ける
+   * (WeasyPrint の組み方。HtmlImportOptions.cellOrphansSplitWp)。省略: セルの最初の断片は守れずに分け、行ごと次のページへ送る (Chromium と同じ)
+   */
+  cellOrphansSplit?: boolean;
+  /**
+   * 下に padding・罫線のある箱の中の段落は、最後の行の後ろの margin-bottom まで、ページに入るときだけ置く (WeasyPrint の組み方。
+   * HtmlImportOptions.marginInPaddedBoxWp)。省略: ページの終わりの margin は捨てる (CSS Fragmentation 3 §5.2)
+   */
+  marginInPaddedBox?: boolean;
   /** 見つからないページ番号の参照 (target-counter()) を空にする (WeasyPrint の組み方。HtmlImportOptions.unresolvedCitationEmptyWp)。省略: 「?」 */
   unresolvedCitationEmpty?: boolean;
   /**
@@ -2130,6 +2147,12 @@ export interface ShapeOutside {
   threshold?: number;
 }
 
+/**
+ * アンテナハウスのフロートの拡張の長さ: pt の数か、百分率 ({ pct })。百分率の基準は組版が決める (offset は包含ブロックの長さ − float の大きさ、
+ * ほかは包含ブロックの長さ。x の側は行の進む方向、y の側はブロックの進む方向)
+ */
+export type AhLength = number | { pct: number };
+
 export interface LFloat extends BaseNode, BoxStyle {
   type: 'float';
   /** 高さの決まった float の中での、内容の block 方向の配置 (アンテナハウスの -ah-display-align。XSL 1.1 §7.14.4)。既定 start */
@@ -2151,13 +2174,58 @@ export interface LFloat extends BaseNode, BoxStyle {
    */
   atY?: 'top' | 'center' | 'bottom';
   /**
+   * 段組の領域の全体を基準にする float の幅 (gr。段と段間を交互に 1 つずつ数える長さ: 1gr = 1 段、3gr = 2 段 + 段間。端数も使える)。
+   * 1 つの箱に組む段組の中で、atY (上端・下端) と一緒に使い、またぐ段のそれぞれで本文が避ける (アンテナハウスの axf:float-reference="multicol"・
+   * CSS の float: multicol)。x の側が start なら最初の段から、end なら最後の段までをまたぐ
+   */
+  spanGr?: number;
+  /**
+   * float を置くページの番号 (アンテナハウスの axf:float-move のページ番号。page-sequence の中の論理のページ番号)。そのページまで送り、
+   * 文書の終わりまでに届かなければ、空のページを足してそのページに置く (足したことは fo/note で知らせる)
+   */
+  ahPage?: number;
+  /**
+   * float が空の段・ページにも入らないとき、中身をページで分ける (アンテナハウスの axf:float-breaking-y="true")。
+   * 段・ページの上端の float (float: before) は、段・ページを改めてから、中身をその頭から本文と同じに組んで分ける。
+   * アンカーの高さの横の float (start・end など。atY の無いもの) は、いまの位置から段・ページの終わりまでを最初の断片にし、続きを次の段・ページの
+   * 頭に、同じ側の横の float として置く (本文は、どの断片も避ける)
+   */
+  ahBreakY?: true;
+  /** spanGr の幅の箱 (無ければ margin box。CSS の float: multicol は box-sizing のとおり content か border) */
+  spanGrBox?: 'content' | 'border';
+  /**
    * アンテナハウスのフロートの拡張の、置き方の細かい指定 (横の回り込みだけ)。next: いつも次の段・ページへ送る (axf:float-move="next")。
+   * keep: 入らなければ、アンカー (段落の頭) の前で段・ページを区切り、アンカーと一緒に次へ送る (axf:float-move="keep"・"keep-float")。
    * skip: float の高さの範囲に本文を置かない (axf:float-wrap="skip")。marginX: 横の本文との間 (axf:float-margin-x の、本文の側の値)。
    * marginB・marginA: 前 (上)・後 (下) の本文との間 (axf:float-margin-y)。offsetX・offsetY: 寄せる端からのずれ (axf:float-offset-x・-y。
    * 内側へ。下端に置く float は上へ)。minWrapX: 横に回り込む本文の幅の下限 (axf:float-min-wrap-x。狭ければ横に本文を置かない)。
    * centerX: 横に回り込む本文の幅がこの値より狭ければ、float を段の中央に置き、横に本文を置かない (axf:float-centering-x)
    */
-  ahPlace?: { next?: true; skip?: true; marginX?: number; marginB?: number; marginA?: number; offsetX?: number; offsetY?: number; minWrapX?: number; centerX?: number };
+  ahPlace?: {
+    next?: true;
+    keep?: true;
+    /** float の下端を、アンカーを含む行の下端にそろえる (axf:float-move="after-edge"。float-y が none のとき。段落の頭より上へは動かさない) */
+    afterEdge?: true;
+    skip?: true;
+    marginX?: AhLength;
+    marginB?: AhLength;
+    marginA?: AhLength;
+    offsetX?: AhLength;
+    offsetY?: AhLength;
+    minWrapX?: AhLength;
+    centerX?: AhLength;
+    /** 段の角の float の上・下に残る本文の高さの下限 (axf:float-min-wrap-y。狭ければ、その間に本文を置かない) */
+    minWrapY?: AhLength;
+    /** 同じ側に積んだ、前 (上) の float との間 (axf:float-float-margin-y。指定が無ければ、前の float の後ろの本文との間 marginA) */
+    floatMarginB?: AhLength;
+    /**
+     * 同じ角に横に並べた、前の float との間 (axf:float-float-margin-x。指定が無ければ marginX。marginX を超えない)。
+     * 段の角の float (atY) だけ
+     */
+    floatMarginI?: AhLength;
+    /** 段の角の float の上・下に残る本文の高さがこの値より狭ければ、float を段の上下の中央に置く (axf:float-centering-y) */
+    centerY?: AhLength;
+  };
   /**
    * 段落の最初の字を大きくして数行に沈める指定 (CSS の initial-letter。CSS Inline 3 §7.3)。float: 'start' と一緒に使い、子は、字を入れた
    * ブロック 1 つ。size は字の大きさ (行の数)、sink は沈める行の数 (1 なら沈めず、上へ突き出す)。align は、まわりの文字のどこに

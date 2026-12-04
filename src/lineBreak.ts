@@ -81,6 +81,11 @@ export interface LineBreakOptions {
    * (UAX #14 §5.1 SY の推奨。最小の距離は実装で決める。指定が無ければ UAX #14 の規則どおり使う)
    */
   symbolBreakMinDistance?: number;
+  /**
+   * 語頭のハイフンの後ろの改行を止める規則 (UAX #14 LB20a。Unicode 15.1 で加わった) を使わない
+   * (WeasyPrint の組み方: WeasyPrint 70.0 の行分けの Pango 1.52 は、この規則を持たない)
+   */
+  noWordInitialHyphenRule?: boolean;
 }
 
 /** 字と字の間: 必ず改行・改行しない・改行してよい */
@@ -261,7 +266,7 @@ export function lineBreakActions(cps: number[], opts: LineBreakOptions | ((i: nu
       // LB20
       if (b === 'CB' || a === 'CB') return '÷';
       // LB20a
-      if (/^(HY|HH)$/.test(a) && ALHL.test(b) && /^(sot|BK|CR|LF|NL|SP|ZW|CB|GL)$/.test(C(k - 2))) return '×';
+      if (/^(HY|HH)$/.test(a) && ALHL.test(b) && /^(sot|BK|CR|LF|NL|SP|ZW|CB|GL)$/.test(C(k - 2)) && !optAt(ea.pos).noWordInitialHyphenRule) return '×';
       // LB21 (loose: ID の後ろの ‐・– の前は改行してよい。CSS Text 3 §5.2)
       // (U+2010 は Unicode 18 で HH、U+2013 は BA)
       if ((b === 'BA' || b === 'HH') && optAt(eb.pos).strictness === 'loose' && a === 'ID' && (eb.cp === 0x2010 || eb.cp === 0x2013)) return '÷';

@@ -2151,6 +2151,19 @@ export function positionXY(ts: string[]): [string, string] {
 /** アンテナハウス互換の罫線の太さの thin・medium・thick (1pt・3pt・5pt を px で) */
 export const AH_BORDER_KEYWORDS = { thin: 4 / 3, medium: 4, thick: 20 / 3 };
 
+/** WeasyPrint の font-size のキーワードの大きさ (px。CascadeOptions.fontSizeKeywordsWp) */
+const WP_FONT_SIZE_KEYWORDS = { __proto__: null, 'xx-small': 9.6, 'x-small': 12, small: 128 / 9, medium: 16, large: 19.2, 'x-large': 24, 'xx-large': 32 } as unknown as Record<string, number>;
+const WP_FONT_SIZE_STEPS = [9.6, 12, 128 / 9, 16, 19.2, 24, 32];
+/** WeasyPrint の smaller (dir −1)・larger (dir 1): 親の大きさより小さい (大きい) 最も近い表の大きさ。表の外なら 0.8 倍・1.2 倍 */
+function wpFontSizeStep(parent: number, dir: 1 | -1): number {
+  if (dir < 0) {
+    for (let i = WP_FONT_SIZE_STEPS.length - 1; i >= 0; i--) if (WP_FONT_SIZE_STEPS[i] < parent) return WP_FONT_SIZE_STEPS[i];
+    return parent * 0.8;
+  }
+  for (const v of WP_FONT_SIZE_STEPS) if (v > parent) return v;
+  return parent * 1.2;
+}
+
 export interface CascadeOptions {
   /** ページの領域の大きさ (px)。vw・vh と、根元の要素の幅の基準 */
   viewport?: { width: number; height: number };
@@ -2183,6 +2196,12 @@ export interface CascadeOptions {
    * 既定のスタイル (kumiori)・WeasyPrint・アンテナハウス互換で使う (border: 0.3pt の枠は 0.3pt の太さで描く。compat.ts の styleCascadeOptions)
    */
   noBorderSnap?: boolean;
+  /**
+   * font-size のキーワードを、WeasyPrint の表で解く (WeasyPrint の既定のスタイル): 絶対のキーワードは medium (16px) の 3/5・3/4・8/9・1・6/5・3/2・2 倍、
+   * smaller・larger は、親の大きさより小さい (大きい) 最も近い表の大きさ (表の外なら 0.8 倍・1.2 倍)。CSS Fonts 4 §2.5 は、どちらも割合を決めていない
+   * (既定は Chrome と同じ表と、1.2 で割る・掛ける)。WeasyPrint 70.0 の css/computed_values.py の FONT_SIZE_KEYWORDS・font_size で確かめた
+   */
+  fontSizeKeywordsWp?: boolean;
   /**
    * 等幅の書体 (font-family が monospace だけ) で、字の大きさが既定の大きさから来ていれば 13/16 にする (Chrome の既定の書体の設定の大きさ。
    * CSS の仕様の決まりではない)。ブラウザの計算値と比べるときに使う。既定は使わない
@@ -3327,10 +3346,12 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     if (fsRaw !== undefined && !/^(inherit|unset)$/i.test(fsRaw)) {
       const k = fsRaw.toLowerCase();
       const KW = { __proto__: null, 'xx-small': 9, 'x-small': 10, small: 13, medium: 16, large: 18, 'x-large': 24, 'xx-large': 32, 'xxx-large': 48 } as unknown as Record<string, number>;
+      const wp = opts.fontSizeKeywordsWp;
       if (k === 'initial') ((fs = 16), (fsKw = true));
+      else if (wp && WP_FONT_SIZE_KEYWORDS[k] !== undefined) ((fs = WP_FONT_SIZE_KEYWORDS[k]), (fsKw = true));
       else if (KW[k] !== undefined) ((fs = KW[k]), (fsKw = true));
-      else if (k === 'smaller') fs = pfs / 1.2;
-      else if (k === 'larger') fs = pfs * 1.2;
+      else if (k === 'smaller') fs = wp ? wpFontSizeStep(pfs, -1) : pfs / 1.2;
+      else if (k === 'larger') fs = wp ? wpFontSizeStep(pfs, 1) : pfs * 1.2;
       else {
         // lh は親の行の高さ、rlh は根元の行の高さ (Values 4 §6.1.1。font-size の中では、自身の行の高さはまだ決まらない)
         const px = lengthPx(fsRaw, { fs: pfs, rootFs: isRoot ? 16 : rootFs, vw, vh, pct: pfs, lh: parent?.lh, rootLh: isRoot ? undefined : cache.get(rootEl)?.lh });

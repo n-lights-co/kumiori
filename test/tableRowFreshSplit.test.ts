@@ -46,7 +46,8 @@ const fo = (body: string) =>
 
 describe('ページの残りに 1 行目も入らない表の行は、次のページの頭から分ける', () => {
   it('HTML: 前がブロックのとき・リストのとき', async () => {
-    for (const before of [P('Q', 12), `<ul><li>${P('Q', 12)}</li></ul>`]) {
+    // (前の中身 13 行の後ろには、上の padding と 1 行目が入らない。切れ目では下の padding を空けないので、12 行なら 1 行目は入る)
+    for (const before of [P('Q', 13), `<ul><li>${P('Q', 13)}</li></ul>`]) {
       const r = await lay(html(`${before}<table><tr><td>${P('T', 20)}</td></tr></table>`), { name: 't.html' });
       expect(at(r.lines, 'T1').page).toBe(1);
       // 次のページに入るだけ置き、残りを 3 ページ目へ

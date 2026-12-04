@@ -410,7 +410,7 @@ function lineBreakOptionsOf(st: ResolvedStyle): LineBreakOptions {
   // アンテナハウス互換の HTML の line-break: auto: 小書きの仮名・長音記号・繰返し記号の前でも改行する (TextStyle.lineBreakAutoAh)
   const autoAh = lb === 'auto' && !!st.lineBreakAutoAh;
   // 斜線の後ろは、次の改行の機会まで 5 字未満なら改行しない (UAX #14 §5.1 SY の推奨。「and/or」「w/o」を分けない)
-  return { strictness, cjk: /^(ja|zh)\b/i.test(st.language ?? ''), looseLineStart: !!st.looseLineStart || autoAh, ...(autoAh ? { looseIterationMarks: true } : {}), ...(st.kinsoku ? { kinsoku: st.kinsoku } : {}), symbolBreakMinDistance: 5 };
+  return { strictness, cjk: /^(ja|zh)\b/i.test(st.language ?? ''), looseLineStart: !!st.looseLineStart || autoAh, ...(autoAh ? { looseIterationMarks: true } : {}), ...(st.kinsoku ? { kinsoku: st.kinsoku } : {}), symbolBreakMinDistance: st.lineBreakWp ? 0 : 5, ...(st.lineBreakWp ? { noWordInitialHyphenRule: true } : {}) };
 }
 
 /**
@@ -1109,8 +1109,53 @@ function fitWithNegativeMargin(atoms: Atom[], k: number, x: number, avail: numbe
 }
 
 export function breakOne(atoms: Atom[], start: number, L: number, indent: number, hangingDefault: boolean, hb?: HyphenBreak): { line: RawLine; next: number } {
-  const r = breakOneAt(atoms, start, L, indent, hangingDefault, hb);
+  let r = breakOneAt(atoms, start, L, indent, hangingDefault, hb);
+  if (atoms[start]?.st.lineBreakWp) r = frameBreakWp(atoms, start, L, indent, hangingDefault, hb, r);
   markBreakSpace(atoms, start, r);
+  return r;
+}
+
+/**
+ * WeasyPrint の組み方 (TextStyle.lineBreakWp): 行内の箱の中の改行の位置は、その行で始まった箱の始端の余白・罫線・margin を数えずに選び、
+ * 選んだ位置で始端を数えるとあふれれば、箱の中では改行せず、箱の前の改行の機会で改行する
+ * (WeasyPrint 70.0 の layout/inline.py の split_inline_box: 子は始端を除いた位置で組んでから始端の分だけずらし、親の側であふれを見つけると、
+ * 前の子の改行の機会 (_break_waiting_children) に戻る)。仕様の組み方 (CSS Text 3 §5) では、始端を数えて収まる、箱の中の手前の機会で改行する
+ */
+function frameBreakWp(atoms: Atom[], start: number, L: number, indent: number, hangingDefault: boolean, hb: HyphenBreak | undefined, r: { line: RawLine; next: number }): { line: RawLine; next: number } {
+  if (r.line.last || r.next >= atoms.length) return r;
+  let e = r.next - 1;
+  while (e > start && atoms[e].isSpace) e--;
+  const frames = atoms[e]?.frames;
+  if (!frames?.length) return r;
+  /** 改行の位置 b で、まだ閉じていない (b より手前で閉じない) 枠か */
+  const openAt = (f: InlineFrame, b: number) => {
+    for (let j = start; j < b; j++) if (atoms[j].frameClose === f) return false;
+    return true;
+  };
+  // この行で始まり、改行の位置で開いている、始端の空きのある枠 (外側から)
+  let outer = -1;
+  let edges = 0;
+  for (const f of frames) {
+    let o = -1;
+    for (let j = e; j >= start; j--) if (atoms[j].frameOpen === f) { o = j; break; }
+    if (o <= start || !(atoms[o].advance > 0) || !openAt(f, r.next)) continue;
+    if (outer < 0) outer = o;
+    edges += atoms[o].advance;
+  }
+  if (outer < 0) return r;
+  const wide = breakOneAt(atoms, start, L + edges, indent, hangingDefault, hb);
+  const f0 = atoms[outer].frameOpen!;
+  if (wide.line.last || wide.next <= r.next || !openAt(f0, wide.next)) return r;
+  // 箱の前の、改行してよい空白まで戻る
+  for (let q = outer; q > start; q--) {
+    const a = atoms[q - 1];
+    if (a.kind === 'glyph' && a.isSpace && !a.glue && !a.st.noWrap) {
+      let s0 = q - 1;
+      while (s0 > start && atoms[s0 - 1].kind === 'glyph' && atoms[s0 - 1].isSpace) s0--;
+      if (s0 <= start) return r;
+      return { line: makeLine(atoms.slice(start, s0), false, indent), next: q };
+    }
+  }
   return r;
 }
 

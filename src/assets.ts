@@ -281,6 +281,11 @@ export class AssetStore {
     this.opts.formats = formats;
   }
 
+  /** 使う画像の形式 (setFormats・作るときの formats。無ければ既定の形式) */
+  formatsInUse(): readonly ImageFormat[] {
+    return this.opts.formats ?? IMAGE_FORMATS;
+  }
+
   /** 画像の登録を除く (完全一致と、同じ画像を指すファイル名の引き) */
   unregister(src: string) {
     const key = normalizeSrc(src);

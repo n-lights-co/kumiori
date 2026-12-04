@@ -201,15 +201,15 @@ describe('M-8: keep-with-next の試し組みの脚注の参照記号', () => {
       ),
     );
     expect(t.sheets.length).toBe(2);
-    // 1 ページ目には filler だけ (これまでは「a…」の 1 行目が残り、keep-with-next のブロックが分かれた)
-    expect(glyphTexts(t.sheets[0].page.regionBody)).toBe('filler');
+    // keep-with-next (CSS の break-after: avoid) は、ブロックの最後の行と次のブロックの最初の行を同じページに置く (ブロックの中では分けてよい:
+    // CSS Fragmentation 3 §4.4)。試し組みが本番と同じ 2 行で数えるので、2 行目 (長いラベルの参照記号の行) を next と一緒に次のページへ送る
+    // (「*」で 1 行と数えると、入るとみなして送らず、next だけが次のページへ行く)
+    expect(glyphTexts(t.sheets[0].page.regionBody)).toContain('filler');
     const p2 = glyphTexts(t.sheets[1].page.regionBody);
-    expect(p2).toContain('a'.repeat(30));
+    // (参照記号のラベルは 1 行目の終わりから 2 行目にかかる)
+    expect(p2).toContain('1]');
     expect(p2).toContain('next');
-    // 本番の参照記号は長いラベルで 2 行になっている
-    let linesOnP2 = 0;
-    walk(t.sheets[1].page.regionBody, (a) => a.type === 'line' && linesOnP2++);
-    expect(linesOnP2).toBeGreaterThanOrEqual(3); // a… の 2 行 + next (+ 脚注本体)
+    expect(glyphTexts(t.sheets[0].page.regionBody)).toContain('a'.repeat(30));
   });
 });
 

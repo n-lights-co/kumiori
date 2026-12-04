@@ -518,7 +518,7 @@ function layoutBoundsMetrics(all: Atom[], sc: LineScan, leading: number, strut: 
  * XSL-FO の入力の行の高さ (互換モードの挙動)。
  *  - boxLineHalfLeading: 画像などの箱のある行も、ブロックの字の矩形 (nominal-requested-line-rectangle。XSL §4.5) を行の高さに含め、
  *    ブロックの半行間を上下に空ける
- *  - blockLeadingMaxHeight: ブロックの字より大きい字のある max-height の行は、字の大きさの箱を囲み、ブロックの半行間を上下に足す
+ *  - blockLeadingMaxHeight: ブロックの字より大きい字・上下にずらした字のある max-height の行は、字の大きさの箱を囲み、ブロックの半行間を上下に足す
  *  - fontLineMetrics (字ごと): 書体の ascent・descent に line-height を割り振る。nominalDiff があれば、ブロックと同じ書体の指定の字は
  *    ブロックの nominal-font の上下で割り振る (和文と欧文の混じる行を広げない。fontLineMetricsOf の説明)
  */
@@ -540,21 +540,29 @@ function lineMetricsAh(pl: PositionedLine, wm: WritingMode, fallback: ResolvedSt
   }
   // blockLeadingMaxHeight だけのブロック (boxLineHalfLeading 無し) は CSS と同じ支柱を持つ
   if (!fallback.boxLineHalfLeading) raiseToStrutForBoxLine(sc, all, wm, fallback, nominalRatio);
-  // ブロックの字より大きい字のある max-height の行は、字の大きさの箱を囲み、ブロックの半行間を上下に足す (§4.5)
+  // ブロックの字より大きい字のある max-height の行と、上下にずらした字 (baseline-shift。脚注の参照の上付きなど) のある行は、
+  // 字の大きさの箱 (ずらした位置) を囲み、ブロックの半行間を上下に足す (§4.5。アンテナハウスの見本 footnote-1 の上付きの行の高さと同じ)
   if (
     fallback.blockLeadingMaxHeight &&
     (fallback.lineStackingStrategy ?? 'max-height') === 'max-height' &&
     wm === 'horizontal-tb' &&
-    atoms.some((a) => a.kind === 'glyph' && !a.isSpace && !a.shift && a.st.fontSize > fallback.fontSize + 0.01)
+    atoms.some((a) => a.kind === 'glyph' && !a.isSpace && (a.shift ? a.st.lineHeightShiftAdjustment !== 'disregard-shifts' : a.st.fontSize > fallback.fontSize + 0.01))
   ) {
     const half = Math.max(lineHeightOf(fallback) - fallback.fontSize, 0) / 2;
     const br = all.find((a) => a.kind === 'glyph' && a.g)?.g?.font.baselineRatio ?? DEFAULT_BASELINE_RATIO;
     let A = br * fallback.fontSize;
     let B = (1 - br) * fallback.fontSize;
+    // ブロックと同じ書体の指定の字の箱は、字形を取った書体 (和文の中の欧文の書体など) でなく、ブロックの nominal-font の基線の位置で
+    // 字の大きさを上下に分ける (アンテナハウスの見本 line-stacking-strategy-1 の、10pt の和文の段落の 20pt の欧文の行と同じ基線)
+    const family = fallback.fontFamilySpec ?? fallback.fontFamily;
     for (const a of all) {
       if (a.kind === 'break' || (a.kind === 'box' && (a.frameOpen || a.frameClose)) || (a.kind === 'glyph' && a.isSpace)) continue;
-      const ab = atomAboveBelow(a, wm);
-      const sh = a.shift ?? 0;
+      const ab =
+        nominalRatio !== undefined && a.kind === 'glyph' && !a.primaryRatio && (a.st.fontFamilySpec ?? a.st.fontFamily) === family
+          ? { above: nominalRatio * a.st.fontSize, below: (1 - nominalRatio) * a.st.fontSize }
+          : atomAboveBelow(a, wm);
+      // line-height-shift-adjustment="disregard-shifts" の字は、ずらす前の位置で行の高さに数える (XSL 1.1 §7.16.6)
+      const sh = a.shift && a.st.lineHeightShiftAdjustment !== 'disregard-shifts' ? a.shift : 0;
       A = Math.max(A, ab.above + sh);
       B = Math.max(B, ab.below - sh);
     }

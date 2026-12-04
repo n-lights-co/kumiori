@@ -9,7 +9,8 @@ import type { AssetStore } from './assets';
 import { readMathFont, type FkFont, type MathFont } from './mathFont';
 import { MATH_SPEC, MATHML_HINT } from './fontMapping';
 import { SERIF } from './sampleData';
-import { fetchGuarded, resolveRef, type FetchedResource } from './resources';
+import { fetchGuarded, releaseFetched, resolveRef, type FetchedResource } from './resources';
+import { looksLikeImage } from './assets';
 import { fetchLimits } from './imageLimits';
 import { hrefOfTag } from './xmlAttr';
 import { rejoin, thisCall } from './callContext';
@@ -102,7 +103,14 @@ async function fetchRemote(assets: AssetStore, remote: readonly string[], allow:
       const k = next++;
       const left = deadline - Date.now();
       if (left <= 0) return;
-      got[k] = rejoin(thisCall(), await fetchGuarded(remote[k], { timeoutMs: timeoutMs ? Math.min(timeoutMs, left) : undefined, maxBytes: fetchLimits.imageBytes, allow }));
+      const g = rejoin(thisCall(), await fetchGuarded(remote[k], { timeoutMs: timeoutMs ? Math.min(timeoutMs, left) : undefined, maxBytes: fetchLimits.imageBytes, allow }));
+      // 画像として読めない中身は、取れた順にすぐ捨てる (全部を取り終えるまで持たない。持っている量の合計 (limits.fetchTotalBytes) からも引く)。
+      // XML (MathML など、中身の印で見分けない画像) は、登録のときに確かめる
+      if (g && !/xml|mathml/i.test(g.type) && !rejoin(thisCall(), await looksLikeImage(g.bytes, assets.formatsInUse()).catch(() => false))) {
+        releaseFetched(g.bytes.length);
+        continue;
+      }
+      got[k] = g;
     }
   };
   rejoin(thisCall(), await Promise.all(Array.from({ length: Math.min(IMAGE_FETCH_PARALLEL, remote.length) }, worker)));
@@ -110,6 +118,7 @@ async function fetchRemote(assets: AssetStore, remote: readonly string[], allow:
     const g = got[k];
     got[k] = undefined;
     // 画像として読めない中身は、取れなかった画像と同じ扱い (assets.addUrl と同じ)
+    // (登録した本体は置き場が持ち続けるので、取得の持っている量の合計 (limits.fetchTotalBytes) から引かない)
     if (g) rejoin(thisCall(), await assets.addBlob(remote[k], new Blob([g.bytes as BlobPart], { type: g.type })).catch(() => undefined));
   }
 }

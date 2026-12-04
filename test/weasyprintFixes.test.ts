@@ -20,6 +20,7 @@ import { paintSheet } from '../src/paint';
 import { breakLines, flattenInline, markLineBreaks } from '../src/inlineLayout';
 import { resolveStyle, type ResolvedStyle } from '../src/lnode';
 import { FAMILY, doc, makeEngine, pt } from './helpers';
+import { WEASYPRINT_HTML_IMPORT_OPTIONS } from '../src/compat';
 import type { ImageArea, LBlock, LBlockContainer, LImage, LInline, LTable } from '../src/types';
 
 let E: Awaited<ReturnType<typeof makeEngine>>;
@@ -27,12 +28,14 @@ beforeAll(async () => {
   E = await makeEngine();
 });
 
-function load(body: string, css = '') {
+function load(body: string, css = '', opts: Record<string, unknown> = {}) {
   const d = new DOMParser().parseFromString(`<html><head><title>t</title></head><body>${body}</body></html>`, 'text/html') as unknown as Document;
-  return importHtml(d, cascadeStyles(d, css, { viewport: { width: 600, height: 800 } }), { css });
+  return importHtml(d, cascadeStyles(d, css, { viewport: { width: 600, height: 800 } }), { css, ...opts });
 }
 /** body の中のブロック (flow の最初の子は body の箱) */
-const flow = (body: string, css = '') => (load(body, css).document.sequences[0].flow.children[0] as LBlock).children as LBlock[];
+const flow = (body: string, css = '', opts: Record<string, unknown> = {}) => (load(body, css, opts).document.sequences[0].flow.children[0] as LBlock).children as LBlock[];
+/** WeasyPrint の既定のスタイル (--style weasyprint) の、HTML の読み込みの互換の設定 */
+const WP = WEASYPRINT_HTML_IMPORT_OPTIONS as Record<string, unknown>;
 /** 木の中の、条件に合う節をすべて集める */
 function find<T>(root: unknown, pred: (n: Record<string, unknown>) => boolean): T[] {
   const out: T[] = [];
@@ -117,10 +120,11 @@ describe('絶対配置の margin・表の幅、行内要素のブロックの ::
     expect(abs.bottom).toBeUndefined();
     expect(abs.staticOffset).toBeCloseTo(16, 3);
   });
-  it('絶対配置の表の width は罫線を含む幅 (border-box) で、中の表はその内側いっぱい (invoice の table#total)', () => {
+  it('WeasyPrint の既定のスタイル: 絶対配置の表の width は罫線を含む幅 (border-box) で、中の表はその内側いっぱい (invoice の table#total)', () => {
     const [footer] = flow(
       '<footer><table id="total"><tr><td>11 月 30 日</td><td>12,345 円</td></tr></table></footer>',
       '#total { position: absolute; bottom: 0; width: 16cm; margin: 0 -2cm; border: solid #ddd; border-width: 1cm 2cm } table { width: 100% }',
+      WP,
     );
     const abs = find<LBlockContainer>(footer, (n) => n.type === 'block-container' && n.absolutePosition === true)[0];
     expect(abs.boxSizing).toBe('border-box');
@@ -353,10 +357,11 @@ describe('report の章扉・invoice の合計の表・font-variant (2 回目の
     expect(top.blockAlign).toBeUndefined();
     expect((top.children[0] as unknown as LTable).body!.rows[0].cells.find((c) => c.children.length)!.stretchContent).toBe(true);
   });
-  it('絶対配置の表は、表として (自動レイアウトで中身の幅の比に列を配り) 組む。罫線・余白は箱だけが持つ', () => {
+  it('WeasyPrint の既定のスタイル: 絶対配置の表は、表として (自動レイアウトで中身の幅の比に列を配り) 組む。罫線・余白は箱だけが持つ', () => {
     const [footer] = flow(
       '<footer><table id="total"><thead><tr><th>期日</th><th>口座</th><th>金額</th></tr></thead><tbody><tr><td>2026 年 11 月 30 日</td><td>0001 2345 6789</td><td>12,345 円</td></tr></tbody></table></footer>',
       '#total { position: absolute; bottom: 0; width: 16cm; margin: 0 -2cm; border: solid #ddd; border-width: 1cm 2cm; font-size: 18pt } table { width: 100%; border-collapse: collapse }',
+      WP,
     );
     const abs = find<LBlockContainer>(footer, (n) => n.type === 'block-container' && n.absolutePosition === true)[0];
     const t = find<LTable>(abs, (n) => n.type === 'table')[0];
@@ -368,6 +373,17 @@ describe('report の章扉・invoice の合計の表・font-variant (2 回目の
     expect(t.border).toBeUndefined();
     expect(t.margin).toBeUndefined();
     expect(abs.border).toBeDefined();
+    // 既定: 罫線・余白は表の箱が持ち、包む箱は持たない (CSS 2.1 §17.4)。幅は表の幅の指定のまま
+    const [f2] = flow(
+      '<footer><table id="total"><tr><td>x</td></tr></table></footer>',
+      '#total { position: absolute; bottom: 0; width: 16cm; margin: 0 -2cm; border: solid #ddd; border-width: 1cm 2cm } table { border-collapse: collapse }',
+    );
+    const abs2 = find<LBlockContainer>(f2, (n) => n.type === 'block-container' && n.absolutePosition === true)[0];
+    const t2 = find<LTable>(abs2, (n) => n.type === 'table')[0];
+    expect(abs2.border).toBeUndefined();
+    expect(t2.border).toBeDefined();
+    expect(t2.margin).toBeUndefined();
+    expect(t2.width).toBeCloseTo((16 * 72) / 2.54, 2);
   });
   it('font-variant-position: super / sub と font-variant-ligatures の discretionary・contextual は OpenType の機能にする', () => {
     const [p] = flow(
