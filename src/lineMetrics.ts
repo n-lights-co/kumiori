@@ -432,7 +432,7 @@ function lineMetricsCss(pl: PositionedLine, wm: WritingMode, fallback: ResolvedS
   const byFont = fontLineMetricsOf(all, wm, sc, leading, strut);
   if (byFont) return byFont;
   // HTML の横書きの行 (fontBaseline): 行内の箱ごとの上下 (A′・D′) を基線でそろえて囲む
-  const byBounds = fallback.fontBaseline && wm === 'horizontal-tb' ? layoutBoundsMetrics(all, sc, leading, strut, nominalRatio) : undefined;
+  const byBounds = fallback.fontBaseline ? layoutBoundsMetrics(all, sc, leading, strut, nominalRatio, wm) : undefined;
   if (byBounds) return byBounds;
   addShiftedExtents(sc, all, wm, leading);
   // 半行間はそのまま使う (負なら負のまま: 字だけの行の行の高さは line-height)
@@ -483,7 +483,8 @@ function lineMetricsCss(pl: PositionedLine, wm: WritingMode, fallback: ResolvedS
  * (leading は、行の中の line-height の最大から字の大きさの箱を引いた量。ルビを行間に収める計算に使う)。
  * どの中身も数えない行 (支柱が無く、中身も無い) は undefined
  */
-function layoutBoundsMetrics(all: Atom[], sc: LineScan, leading: number, strut: { above: number; below: number } | undefined, nominalRatio: number | undefined): LineMetrics | undefined {
+function layoutBoundsMetrics(all: Atom[], sc: LineScan, leading: number, strut: { above: number; below: number } | undefined, nominalRatio: number | undefined, wm: WritingMode = 'horizontal-tb'): LineMetrics | undefined {
+  const vert = wm !== 'horizontal-tb';
   let A = strut?.above ?? -Infinity;
   let D = strut?.below ?? -Infinity;
   const add = (above: number, below: number) => {
@@ -496,9 +497,15 @@ function layoutBoundsMetrics(all: Atom[], sc: LineScan, leading: number, strut: 
     if (a.kind === 'box') {
       if (a.frameOpen || a.frameClose) {
         const fs = a.st.fontSize;
-        const r = a.primaryRatio ?? nominalRatio ?? DEFAULT_BASELINE_RATIO;
+        // 縦書きの行の支柱は、中央の基線を挟んで半分ずつ (CSS Writing Modes 3 §4.2)
+        const r = vert ? 0.5 : (a.primaryRatio ?? nominalRatio ?? DEFAULT_BASELINE_RATIO);
         const half = (lineHeightOf(a.st) - fs) / 2;
         add(r * fs + half, (1 - r) * fs + half);
+      } else if (vert && a.box) {
+        // 縦書きの行の箱: 行の向きの大きさ (cross) を中央の基線を挟んで置く (atomAboveBelow)。ずらした箱は、ずらした位置
+        const ab = atomAboveBelow(a, wm);
+        const sh = a.shift ?? 0;
+        add(ab.above + sh, ab.below - sh);
       } else if (a.box && (a.box.above || a.box.below)) {
         const sh = a.shift ?? 0;
         // 割注の箱 (wariBox) は、まわりの字 1 字と同じく、字の上下 (em の箱) に半行間を足す (warichu.ts)。互換モードの、line-height を 0 と
@@ -508,7 +515,7 @@ function layoutBoundsMetrics(all: Atom[], sc: LineScan, leading: number, strut: 
       }
       continue;
     }
-    const ab = atomAboveBelow(a, 'horizontal-tb');
+    const ab = atomAboveBelow(a, vert ? wm : 'horizontal-tb');
     const half = (lineHeightOf(a.st) - (ab.above + ab.below)) / 2;
     const sh = a.shift && a.st.lineHeightShiftAdjustment !== 'disregard-shifts' ? a.shift : 0;
     add(ab.above + half + sh, ab.below + half - sh);

@@ -1497,10 +1497,27 @@ export interface LBlock extends BaseNode, BoxStyle {
   /** 支柱だけの箱の中に、リンクの飛び先として残す id */
   phantomIds?: string[];
   /**
+   * 高さの決まらない縦に並べる flex の容器の justify-content (Flexbox 1 §9.5)。容器が flex・grid の項目として伸ばされ、高さが決まったときに、
+   * 伸ばした分を項目の前・間に配る (組版エンジンの stretchCellBlock)。高さが中身で決まるうちは、余りが無いので効かない
+   */
+  flexJustifyLate?: 'end' | 'center' | 'space-between' | 'space-around' | 'space-evenly';
+  /**
+   * 高さの決まらない縦に並べる flex の容器の項目の flex-grow (Flexbox 1 §9.7)。容器が flex・grid の項目として伸ばされ、高さが決まったときに、
+   * 伸ばした分をこの比で項目に配る (組版エンジンの stretchCellBlock)
+   */
+  flexGrowLate?: number;
+  /** flexGrowLate の項目の flex-basis が 0 (基準の大きさ 0 から伸ばし、中身の大きさを下回らない) */
+  flexBasisZeroLate?: boolean;
+  /**
    * 新しいブロック整形文脈を作る (CSS の display: flow-root・overflow が visible 以外。CSS 2.1 §9.4.1)。
    * 中の子の余白を箱の余白と畳まず、箱の高さは中の float を含む (§10.6.7)
    */
   bfc?: boolean;
+  /**
+   * flex の項目 (縦並びの容器の、ブロックとして組む項目): 隣の項目の margin とも、自分の上と下の margin どうしとも畳まない
+   * (CSS Flexbox 1 §4.2: 隣り合う flex の項目の margin は畳まない)。HTML の読み込みが付ける
+   */
+  marginApart?: true;
   /**
    * 中の絶対配置の箱 (positionInContainer) の基準になる (CSS の position が static でない箱。CSS 2.1 §10.1)。
    * 中の箱は、この箱を組み終えてから、この箱の内容の箱の左上・右下からの距離 (left・top・right・bottom) で置く。
@@ -2140,8 +2157,11 @@ export interface LInlineContainer extends BaseNode, BoxStyle {
   fieldSize?: number;
   /** 固定の高さ (幅) の中での内容の配置 (display-align)。既定 start */
   blockAlign?: 'start' | 'center' | 'end';
-  /** 行の中での揃え。既定 baseline (中の最初の行の基線を行の基線に)。central は字面の中央、before-edge / after-edge は字面の上端 / 下端 */
-  alignmentBaseline?: 'baseline' | 'central' | 'before-edge' | 'after-edge';
+  /**
+   * 行の中での揃え。既定 baseline (中の最初の行の基線を行の基線に)。central は字面の中央、before-edge / after-edge は字面の上端 / 下端。
+   * middle は、箱の中央を、親の基線から親の x の高さの半分だけ上 (縦書きの行は over の側) に置く (CSS 2.1 §10.8.1 の vertical-align: middle)
+   */
+  alignmentBaseline?: 'baseline' | 'central' | 'middle' | 'before-edge' | 'after-edge';
   /**
    * CSS の vertical-align: top・bottom の箱 (行の中では、字面の上端・下端に揃える: alignmentBaseline の before-edge・after-edge)。
    * 自分の部分木を作るので、囲む top・bottom の行内の要素の部分木に入れない (CSS 2.1 §10.8.1 の aligned subtree)。HTML の読み込みが付ける
@@ -2804,6 +2824,11 @@ export interface LBlockContainer extends BaseNode, BoxStyle {
      * maxCount は column-count (auto なら無し)。gapPct は column-gap のパーセント値 (0.1 = 10%。基準は段組の箱の内容の幅。CSS Box Alignment 3 §8.1))
      */
     byWidth?: { width?: number; maxCount?: number; gapPct?: number };
+    /**
+     * CSS の column-fill: balance (初期値) の段組 (HTML の CSS)。高さ (block の向きの大きさ) を書いた 1 つの箱の段組も、書いた高さの中で
+     * 段を釣り合わせる (CSS Multi-column 1 §7.1)。無ければ、高さを書いた段組は順に埋める (XSL-FO の段組と、column-fill: auto)
+     */
+    balanceFixed?: boolean;
     /**
      * auto: 高さの指定が無くても、ページで分けるときは段を順に埋める (CSS の column-fill: auto。CSS Multi-column 1 §7.1: ページの残りが
      * 段の高さを決める。続く段の組も、ページの高さで順に埋める)。省略は、高さの指定の無い段組の段の高さを釣り合わせる

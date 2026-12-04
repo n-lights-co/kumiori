@@ -335,10 +335,12 @@ function sizeTracks(fns: readonly TrackFn[], W: number, gap: number, items0: rea
   };
   const spanGaps = (it: GridItemSizes) => gap * (it.b - it.a - 1);
   // 項目の最小の寄与 (§11.5 の minimum contribution・§6.6): 書いた最小 (minimum) と、中身による最小 (autoMin。占める列に最小が auto の列が
-  // あるときだけ。占める列がどれも決まった最大の大きさなら、その和 (と間の間隔) で抑える)
+  // あるときだけ。占める列がどれも決まった最大の大きさなら、その和 (と間の間隔) で抑える)。2 つ以上の列を占め、そのどれかが fr の列なら、
+  // 中身による最小は使わない (§6.6: 自動の最小の大きさは 0。Chromium と同じ。前は使い、またぐ項目の幅を fr の列の基準の大きさに足して、
+  // ほかの auto の列が中身の幅まで伸びなかった)
   const minContribution = (it: GridItemSizes) => {
     let auto = 0;
-    if (it.autoMin !== undefined && it.autoMin > 0) {
+    if (it.autoMin !== undefined && it.autoMin > 0 && !(it.b - it.a > 1 && spansFlex(it))) {
       let anyAuto = false;
       let allFixed = true;
       let cap = spanGaps(it);

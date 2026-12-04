@@ -412,14 +412,16 @@ describe('HTML: position (CSS 2.1 §9.3・§10.1・§10.3.7)', () => {
     const words = 'aaa '.repeat(30);
     const cols = (list: string) => {
       const { boxes } = layoutBoxes(`<table style="width: 300pt; font-size: 8pt"><tr><td>${words}</td><td><ul style="${list}"><li>bbb ccc</li></ul></td></tr></table>`);
-      const cells = boxes.filter((b) => b.text.startsWith('aaa') || b.text === 'bbb ccc');
-      return { a: cells.find((b) => b.text.startsWith('aaa'))!, b: cells.filter((b) => b.text === 'bbb ccc').pop()! };
+      // (表の幅が列の max-content の和より狭いので、2 列目も min-content と max-content の間の幅になり、「bbb ccc」は 2 行に分かれる。
+      // CSS Tables 3 §3.9.3。Chromium と同じ)
+      const cells = boxes.filter((b) => b.text.startsWith('aaa') || b.text.startsWith('bbb'));
+      return { a: cells.find((b) => b.text.startsWith('aaa'))!, b: cells.filter((b) => b.text.startsWith('bbb')).pop()! };
     };
     const disc = cols('');
     const none = cols('list-style: none');
     // 記号の有無で列の幅は変わらない (記号は字下げの中に置く)
     expect(disc.b.x).toBeCloseTo(none.b.x, 1);
-    // 1 列目は最小の幅 (1 語ずつの行) まで縮まず、表の幅の大半を取る (2 列目は字下げと「bbb ccc」の幅)
+    // 1 列目は最小の幅 (1 語ずつの行) まで縮まず、表の幅の大半を取る
     expect(disc.a.w).toBeGreaterThan(200);
     expect(disc.b.x + disc.b.w - disc.a.x).toBeLessThan(301);
   });
