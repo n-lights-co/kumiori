@@ -40,6 +40,10 @@ export interface LNode {
   kind: LKind;
   /** 中身の幅を測る組版で、float の横に置いた新しいブロック整形文脈の箱 (max-content に、高さの重なる float の幅を足す) */
   besideFloat?: boolean;
+  /** CSS の絶対配置の箱で、基準の箱の下の端から置いたもの (top が auto で bottom を書いた)。基準の箱が後で伸びたら一緒に下げる */
+  absEndB?: boolean;
+  /** CSS の表の行で、高さを書いたもの (行の height・セルの height)。表の高さの余りを配らない */
+  rowFixed?: boolean;
   wm: WritingMode;
   /** 親 content-box 内での inline-start / block-start オフセット (親の書字方向基準) */
   i: number;

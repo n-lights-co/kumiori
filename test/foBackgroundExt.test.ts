@@ -76,7 +76,7 @@ describe('axf:background-size (どのモードでも)', () => {
       expect(of('auto 10pt').first.backgroundImage).toEqual({ src: 'a.png', height: 10 });
       expect(of('cover').first.backgroundImage).toEqual({ src: 'a.png', size: 'cover' });
       expect(of('contain').first.backgroundImage).toEqual({ src: 'a.png', size: 'contain' });
-      expect(of('50% 25%').first.backgroundImage).toEqual({ src: 'a.png', widthPct: 0.5, heightPct: 0.25 });
+      expect(of('50% 25%').first.backgroundImage).toEqual({ src: 'a.png', widthPct: 0.5, heightPct: 0.25, stretch: true });
       expect(of('50%').first.backgroundImage).toEqual({ src: 'a.png', widthPct: 0.5, pctAuto: 'height' });
       expect(of('auto').first.backgroundImage).toEqual({ src: 'a.png' });
       expect(of('20pt').unsupported).toEqual({});

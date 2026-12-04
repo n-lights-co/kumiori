@@ -32,7 +32,7 @@ export interface Edges {
 /** 入力用: 数値 1 つなら 4 辺共通 */
 export type EdgesInput = number | Partial<Edges>;
 
-/** 百分率と長さの和 (pct は基準に掛ける割合、len は pt)。基準の大きさ b (pt) に対して pct × b + len */
+/** パーセント値と長さの和 (pct は基準に掛ける割合、len は pt)。基準の大きさ b (pt) に対して pct × b + len */
 export interface PercentLength {
   pct: number;
   len: number;
@@ -103,37 +103,37 @@ export interface BorderStyle {
 }
 
 /** 継承されるテキストスタイル */
-/** 分綴の制限 (TextStyle.hyphenLimits)。どれも無ければ既定 */
+/** ハイフネーションの制限 (TextStyle.hyphenLimits)。どれも無ければ既定 */
 export interface HyphenLimits {
-  /** 分綴した行の終わりに出す文字列 (空の文字列なら何も出さない)。無ければ既定の字 (U+002D)。ソフトハイフンで分けた行にも使う */
+  /** ハイフネーションした行の終わりに出す文字列 (空の文字列なら何も出さない)。無ければ既定の字 (U+002D)。ソフトハイフンで分けた行にも使う */
   character?: string;
-  /** 分綴する語の最小の字数 (無ければ 5)。ソフトハイフンには、指定したときだけ効く */
+  /** ハイフネーションする語の最小の字数 (無ければ 5)。ソフトハイフンには、指定したときだけ効く */
   minWord?: number;
   /** 切れ目の前に残す最小の字数 (無ければ 2)。ソフトハイフンには、指定したときだけ効く */
   minBefore?: number;
   /** 切れ目の後 (次の行) に送る最小の字数 (無ければ 2)。ソフトハイフンには、指定したときだけ効く */
   minAfter?: number;
-  /** 続けて分綴してよい行の数の上限 (無ければ上限なし。0 は分綴しない)。段落のブロックの値を使う */
+  /** 続けてハイフネーションしてよい行の数の上限 (無ければ上限なし。0 はハイフネーションしない)。段落のブロックの値を使う */
   maxLines?: number;
-  /** 段落の最後の行の 1 つ前の行 (最後の、行長いっぱいの行) を分綴しない (hyphenate-limit-last: always)。段落のブロックの値を使う */
+  /** 段落の最後の行の 1 つ前の行 (最後の、行長いっぱいの行) をハイフネーションしない (hyphenate-limit-last: always)。段落のブロックの値を使う */
   noLast?: boolean;
   /**
-   * 段・ページを分ける直前の行を分綴しない区切りの種類 (分綴した語の前と後を、同じ段・ページ・見開きに置く)。column: 段とページの区切り、
+   * 段・ページを分ける直前の行をハイフネーションしない区切りの種類 (ハイフネーションした語の前と後を、同じ段・ページ・見開きに置く)。column: 段とページの区切り、
    * page: ページの区切り (同じページの次の段へは分けてよい)、spread: 見開きの区切り (次のページが左ページ (偶数) になる区切り)。
    * XSL-FO の hyphenation-keep (XSL 1.1 §7.16.1) の column・page と、CSS の hyphenate-limit-last (CSS Text 4 §6.3.5) の column・page・spread。
-   * 分けるときに直前の行が分綴した行なら、その行を次の段・ページへ送る (行を分け直さない)。段落のブロックの値を使う
+   * 分けるときに直前の行がハイフネーションした行なら、その行を次の段・ページへ送る (行を分け直さない)。段落のブロックの値を使う
    */
   noBreakAfter?: 'column' | 'page' | 'spread';
-  /** 分綴せずに語を次の行へ送ったときの行末の空きがこの長さ (pt) 以下なら、分綴しない (hyphenate-limit-zone)。段落のブロックの値を使う */
+  /** ハイフネーションせずに語を次の行へ送ったときの行末の空きがこの長さ (pt) 以下なら、ハイフネーションしない (hyphenate-limit-zone)。段落のブロックの値を使う */
   zone?: number;
-  /** zone を行の長さに対する割合 (0〜1) で指定したもの (hyphenate-limit-zone の百分率) */
+  /** zone を行の長さに対する割合 (0〜1) で指定したもの (hyphenate-limit-zone のパーセント値) */
   zoneRatio?: number;
   /**
-   * 大文字の語を分綴しない (アンテナハウスの拡張 axf:hyphenate-caps-word): 'all-caps' はすべての字が大文字の語、'capitalized' は最初の字が
+   * 大文字の語をハイフネーションしない (アンテナハウスの拡張 axf:hyphenate-caps-word): 'all-caps' はすべての字が大文字の語、'capitalized' は最初の字が
    * 大文字の語 (すべて大文字の語を含む)。無ければ分ける
    */
   noCapsWords?: 'all-caps' | 'capitalized';
-  /** ハイフンでつないだ語 (前か後ろがハイフンの語) を分綴しない (アンテナハウスの拡張 axf:hyphenate-hyphenated-word="false")。ハイフンの所では分けてよい */
+  /** ハイフンでつないだ語 (前か後ろがハイフンの語) をハイフネーションしない (アンテナハウスの拡張 axf:hyphenate-hyphenated-word="false")。ハイフンの所では分けてよい */
   noHyphenatedWords?: boolean;
 }
 
@@ -173,12 +173,12 @@ export interface TextStyle {
     /** 線ごとの線の種類 (CSS の text-decoration-style。CSS Text Decoration 3 §2.2)。無ければ実線 */
     styles?: { underline?: TextDecorationStyle; overline?: TextDecorationStyle; lineThrough?: TextDecorationStyle };
     /**
-     * 線ごとの太さ (pt。CSS の text-decoration-thickness の長さ・百分率。CSS Text Decoration 4 §2.4)。'from-font' は書体の下線の太さ
+     * 線ごとの太さ (pt。CSS の text-decoration-thickness の長さ・パーセント値。CSS Text Decoration 4 §2.4)。'from-font' は書体の下線の太さ
      * (書体に無ければ、指定の無いときと同じ)。無ければ字の大きさから決める
      */
     thickness?: { underline?: number | 'from-font'; overline?: number | 'from-font'; lineThrough?: number | 'from-font' };
     /**
-     * 下線を、基線から外 (字から離れる向き) へずらす量 (pt。CSS の text-underline-offset の長さ・百分率。CSS Text Decoration 4 §2.8)。
+     * 下線を、基線から外 (字から離れる向き) へずらす量 (pt。CSS の text-underline-offset の長さ・パーセント値。CSS Text Decoration 4 §2.8)。
      * 線は、その位置から外へ太さの分だけ引く。無ければ字の大きさから決めた位置
      */
     underlineOffset?: number;
@@ -455,12 +455,12 @@ export interface TextStyle {
    * (XSL 1.1 §5.5.7) の上下の高さで割り振る (和文と欧文の混じる行も行送りは line-height のまま。欧文だけの行の基線も和文の行と同じ)
    */
   fontLineMetrics?: boolean;
-  /** 欧文の語を、分綴の位置で行末にハイフンを付けて分ける (fo の hyphenate)。分綴の位置は LayoutOptions.hyphenate で求める */
+  /** 欧文の語を、ハイフネーションの位置で行末にハイフンを付けて分ける (fo の hyphenate)。ハイフネーションの位置は LayoutOptions.hyphenate で求める */
   hyphenate?: boolean;
-  /** 言語 (xml:lang / language。分綴の規則を選ぶ)。例 en, en-US */
+  /** 言語 (xml:lang / language。ハイフネーションの規則を選ぶ)。例 en, en-US */
   language?: string;
   /**
-   * 分綴の制限 (CSS Text 4 §6.3.2〜§6.3.5 の hyphenate-character・hyphenate-limit-*、XSL 1.1 §7.10.5〜§7.10.7・§7.16.2 の
+   * ハイフネーションの制限 (CSS Text 4 §6.3.2〜§6.3.5 の hyphenate-character・hyphenate-limit-*、XSL 1.1 §7.10.5〜§7.10.7・§7.16.2 の
    * hyphenation-character・hyphenation-push/remain-character-count・hyphenation-ladder-count)。継承される (指定した組がまるごと子へ伝わる)。
    * 無ければ既定 (行末の字は U+002D、語は 5 字以上・切れ目の前後は 2 字以上、行の数の上限なし)
    */
@@ -580,7 +580,7 @@ export interface TextStyle {
   lineHeightNormal?: boolean;
   /**
    * 行送りの長さ (pt)。指定すると lineHeight より優先し、子の文字サイズが違っても同じ長さのまま継承される
-   * (XSL 1.1 §7.16.4: 長さ・百分率で指定した line-height は計算済みの長さで継承される)
+   * (XSL 1.1 §7.16.4: 長さ・パーセント値で指定した line-height は計算済みの長さで継承される)
    */
   lineHeightPt?: number;
   color?: string;
@@ -708,7 +708,7 @@ export interface BaseNode extends TextStyle {
   paintEffect?: PaintEffect;
 }
 
-/** 変換の長さ: pt か、基準の箱の幅 (横)・高さ (縦) に対する百分率 */
+/** 変換の長さ: pt か、基準の箱の幅 (横)・高さ (縦) に対するパーセント値 */
 export type TransformLength = number | `${number}%`;
 
 /**
@@ -851,28 +851,28 @@ export interface BackgroundImage {
   imageOrientation?: import('./exifOrientation').ImageOrientation;
   /** 既定 repeat */
   repeat?: 'repeat' | 'no-repeat' | 'repeat-x' | 'repeat-y';
-  /** 位置。キーワード・pt・百分率 ("50%")。既定 0 (左・上) */
+  /** 位置。キーワード・pt・パーセント値 ("50%")。既定 0 (左・上) */
   x?: number | 'left' | 'center' | 'right' | `${number}%`;
   y?: number | 'top' | 'center' | 'bottom' | `${number}%`;
   /** x・y の長さ (pt) を、右の端・下の端から内側への距離とする (CSS の background-position: right 10px bottom 20px) */
   xFromEnd?: boolean;
   yFromEnd?: boolean;
-  /** 百分率の位置 (x・y) に足す長さ (pt。CSS の background-position: calc(50% + 10px) の長さの部分。CSS Values 4 §10.11) */
+  /** パーセント値の位置 (x・y) に足す長さ (pt。CSS の background-position: calc(50% + 10px) の長さの部分。CSS Values 4 §10.11) */
   xOffset?: number;
   yOffset?: number;
   /** 画像の大きさ (pt)。省略は画像本来の大きさ (px × 0.75) */
   width?: number;
   height?: number;
   /**
-   * background-size の百分率 (0〜1 の割合)。背景の配置の領域 (padding box) の幅・高さに対する割合で、組版で箱の大きさが決まってから
+   * background-size のパーセント値 (0〜1 の割合)。背景の配置の領域 (padding box) の幅・高さに対する割合で、組版で箱の大きさが決まってから
    * width・height にする (CSS Backgrounds 3 §2.9)。片方だけのときは、もう片方を画像の縦横比 (aspect = 幅 / 高さ) で決める
    */
   widthPct?: number;
   heightPct?: number;
-  /** 百分率の大きさに足す長さ (pt。CSS の background-size: calc(50% + 10px) の長さの部分) */
+  /** パーセント値の大きさに足す長さ (pt。CSS の background-size: calc(50% + 10px) の長さの部分) */
   widthOffset?: number;
   heightOffset?: number;
-  /** 百分率のとき、auto の (縦横比で決める) ほう */
+  /** パーセント値のとき、auto の (縦横比で決める) ほう */
   pctAuto?: 'width' | 'height';
   aspect?: number;
   /** cover: 箱を覆う最小の大きさ / contain: 箱に収まる最大の大きさ (縦横比を保つ。width / height より優先。CSS の background-size) */
@@ -885,7 +885,7 @@ export interface BackgroundImage {
   /** グラデーションの em の基準 (pt) */
   gradientFontSize?: number;
   /**
-   * 位置の基準の領域 (CSS の background-origin。Backgrounds 3 §2.8)。無ければ padding の箱。位置・百分率の大きさ・繰り返しの始まりを、
+   * 位置の基準の領域 (CSS の background-origin。Backgrounds 3 §2.8)。無ければ padding の箱。位置・パーセント値の大きさ・繰り返しの始まりを、
    * この領域で決める
    */
   origin?: 'border-box' | 'content-box';
@@ -912,14 +912,14 @@ export interface BackgroundImage {
 
 /**
  * 枠の中での画像の位置 (CSS の object-position。<position>)。x・y は、長さ (pt。枠の左・上の端から画像の左・上の端まで) か、
- * 百分率 ((枠の大きさ − 画像の大きさ) に対する割合。50% は中央)。xFromEnd・yFromEnd は、長さを右・下の端からの距離とする
+ * パーセント値 ((枠の大きさ − 画像の大きさ) に対する割合。50% は中央)。xFromEnd・yFromEnd は、長さを右・下の端からの距離とする
  */
 export interface ObjectPosition {
   x: number | `${number}%`;
   y: number | `${number}%`;
   xFromEnd?: boolean;
   yFromEnd?: boolean;
-  /** 百分率の位置に足す長さ (pt。object-position: calc(50% + 10px) の長さの部分) */
+  /** パーセント値の位置に足す長さ (pt。object-position: calc(50% + 10px) の長さの部分) */
   xOffset?: number;
   yOffset?: number;
 }
@@ -930,13 +930,13 @@ export interface BorderRadius {
   ry: number;
   /**
    * 角ごとの半径 (左上・右上・右下・左下の順に [水平, 垂直])。あれば rx・ry より優先する (CSS の border-*-radius)。
-   * 百分率は箱の幅 (水平)・高さ (垂直) に対して。{ pct, len } は百分率と長さの和 (CSS の calc(10% + 5pt))。
+   * パーセント値は箱の幅 (水平)・高さ (垂直) に対して。{ pct, len } はパーセント値と長さの和 (CSS の calc(10% + 5pt))。
    * 隣り合う半径の和が辺より長ければ、すべてを同じ比で縮める
    */
   corners?: Array<[RadiusLength, RadiusLength]>;
 }
 
-/** 角の半径: 長さ (pt)、百分率、百分率 (pct。10% なら 10) と長さ (len。pt) の和 */
+/** 角の半径: 長さ (pt)、パーセント値、パーセント値 (pct。10% なら 10) と長さ (len。pt) の和 */
 export type RadiusLength = number | `${number}%` | { pct: number; len: number };
 
 /** 影 (axf:box-shadow・CSS の box-shadow)。ぼかしは、少しずつ太らせた半透明の形の重ねで表す */
@@ -1010,19 +1010,19 @@ export interface BoxStyle {
   width?: number;
   height?: number;
   /**
-   * width・height のうち、読み込みのときに包含ブロックの大きさの見積もりから長さにしたもの (HTML の百分率の指定と、auto の幅を
+   * width・height のうち、読み込みのときに包含ブロックの大きさの見積もりから長さにしたもの (HTML のパーセント値の指定と、auto の幅を
    * max-width・min-width で抑えたもの)。中身の幅を測る組版 (min-content・max-content) では、その向きの大きさを auto として扱い
    * (CSS Sizing 3 §5.2.1)、max・min (pt。width・height と同じ box-sizing の箱の長さの上限・下限) で抑える (§5.1)。
    * auto は、指定が auto の大きさ (上限・下限で抑えた見積もり): 組むときも、置く場所の大きさを max・min で抑えた大きさにする (CSS 2.1 §10.4)
    */
   estimatedSize?: { width?: { auto?: boolean; max?: number; min?: number }; height?: { auto?: boolean; max?: number; min?: number } };
   /**
-   * 包含ブロックの幅に対する百分率で指定した寸法 (HTML の CSS。百分率と長さの和の calc() も)。読み込みのときは、包含ブロックの幅の
+   * 包含ブロックの幅に対するパーセント値で指定した寸法 (HTML の CSS。パーセント値と長さの和の calc() も)。読み込みのときは、包含ブロックの幅の
    * 見積もりから長さにして width・margin などに入れてあり、組版エンジンは、箱を置くときの実際の包含ブロックの inline の大きさで
    * 解き直して、それに代える (CSS 2.1 §10.2・§10.4・§8.3・§8.4。margin・padding は上下も包含ブロックの inline の大きさが基準:
-   * CSS Writing Modes 4 §7.2)。width・minWidth・maxWidth は、横書きの流れの中の箱の物理の幅 (どれかが百分率なら、長さで書いたものも
+   * CSS Writing Modes 4 §7.2)。width・minWidth・maxWidth は、横書きの流れの中の箱の物理の幅 (どれかがパーセント値なら、長さで書いたものも
    * pct 0 で入れる。width が無ければ auto)。textIndent は、箱の内容の幅が基準 (CSS Text 3 §8.1)。中身の幅を測る組版で、基準が
-   * 測る幅によるときは、幅は auto、上限は none、下限・margin・padding・textIndent は百分率の部分を 0 として解く (CSS Sizing 3 §5.2.1)
+   * 測る幅によるときは、幅は auto、上限は none、下限・margin・padding・textIndent はパーセント値の部分を 0 として解く (CSS Sizing 3 §5.2.1)
    */
   percent?: {
     width?: PercentLength;
@@ -1197,7 +1197,7 @@ export interface PageMaster {
   rootBackground?: { backgroundColor?: string; backgroundImage?: BackgroundImage };
   /**
    * 背景画像の位置の基準の領域 (仕上がりの各辺から内側への幅、mm)。CSS の @page の背景は、塗り足しまでのページの箱の全体に描くが、
-   * 位置・百分率の大きさ・cover / contain・繰り返しの並べ始めは、ページの箱の padding の領域 (余白と罫線の内側) で決める (CSS Paged Media 3 §3.1)。
+   * 位置・パーセント値の大きさ・cover / contain・繰り返しの並べ始めは、ページの箱の padding の領域 (余白と罫線の内側) で決める (CSS Paged Media 3 §3.1)。
    * 無ければ、描く範囲 (塗り足しを含む用紙の全体か、backgroundArea が content なら本文の領域) で決める
    */
   backgroundOrigin?: { top: number; right: number; bottom: number; left: number };
@@ -1886,7 +1886,7 @@ export interface LPageNumberCitation extends BaseNode {
 /**
  * 索引のページ番号の並び (fo:index-page-citation-list 相当。XSL 1.1 §6.10.7)。references の鍵の付いた所 (LDocument.indexEntries) の
  * 置かれたページを集め、重複を除き、続いたページを範囲にまとめて、ページ番号の並びの字に置き換わる。
- * ページは組版してみないと分からないので、ページ番号の参照 (LPageNumberCitation) と同じく、収束するまで組み直す
+ * ページは組版してみないと分からないので、ページ番号の参照 (LPageNumberCitation) と同じく、収束するまで再組版する
  */
 export interface LIndexPageCitationList {
   type: 'index-page-citation-list';
@@ -1958,7 +1958,7 @@ export interface LImage extends BaseNode {
   type: 'image';
   /** AssetStore のキー (相対パス・ファイル名・data URI)。`url('...')` の包みは取り除いておく */
   src: string;
-  /** 角丸 (CSS の border-radius): 画像を角丸で切り抜く (CSS Backgrounds 3 §4.3)。百分率は画像の箱の大きさに対して */
+  /** 角丸 (CSS の border-radius): 画像を角丸で切り抜く (CSS Backgrounds 3 §4.3)。パーセント値は画像の箱の大きさに対して */
   borderRadius?: BorderRadius;
   /**
    * 画像の罫線・内側の余白 (border・padding。BaseNode) のある画像の、罫線の箱の角丸 (外側の半径)。borderRadius は、その内側で画像を
@@ -1968,16 +1968,16 @@ export interface LImage extends BaseNode {
   width?: number;
   height?: number;
   /**
-   * 幅は、百分率の指定 (width: 100% など) を、読み込みのときの包含ブロックの幅の見積もりで長さにしたもの (percentSize で組むときに解き直さない
-   * 置換要素: 行内の svg など)。grid の項目の min-content を測るときは、縮められる置換要素の百分率の幅として 0 にする (CSS Sizing 3 §5.2.2)
+   * 幅は、パーセント値の指定 (width: 100% など) を、読み込みのときの包含ブロックの幅の見積もりで長さにしたもの (percentSize で組むときに解き直さない
+   * 置換要素: 行内の svg など)。grid の項目の min-content を測るときは、縮められる置換要素のパーセント値の幅として 0 にする (CSS Sizing 3 §5.2.2)
    */
   estimatedWidth?: boolean;
   /**
-   * 包含ブロックの幅に対する百分率で指定した幅と、その上限・下限 (HTML の CSS の width・max-width・min-width。長さで書いたものも pct 0 で入れる。
-   * どれかが百分率のときだけ)。width・height は、読み込みのときの見積もりの幅で決めた大きさで、組版エンジンは、行を組むときの
+   * 包含ブロックの幅に対するパーセント値で指定した幅と、その上限・下限 (HTML の CSS の width・max-width・min-width。長さで書いたものも pct 0 で入れる。
+   * どれかがパーセント値のときだけ)。width・height は、読み込みのときの見積もりの幅で決めた大きさで、組版エンジンは、行を組むときの
    * 包含ブロックの内容の幅で、幅を解き直して、上限・下限 (高さの上限・下限 minHeight・maxHeight (pt) も) を縦横比を保って当てる
    * (CSS 2.1 §10.2・§10.3.2・§10.4)。height は、長さで指定した高さ (pt。無ければ auto: 幅と本来の縦横比から決める)。中身の幅を測る組版で、基準が測る幅に
-   * よるときは、min-content を測るときは百分率の部分を 0 として、max-content を測るときは auto (上限は none) として解く (CSS Sizing 3 §5.2.1)。
+   * よるときは、min-content を測るときはパーセント値の部分を 0 として、max-content を測るときは auto (上限は none) として解く (CSS Sizing 3 §5.2.1)。
    * 横書きの行の中の画像だけ
    */
   percentSize?: {
@@ -1996,7 +1996,7 @@ export interface LImage extends BaseNode {
     /** uaFit のときの、属性の高さ / 幅 (width を項目の幅に置き換えても、この比で高さを決める) */
     fitRatio?: number;
   };
-  /** 画像本来の大きさに対する倍率 (fo の content-width / content-height の百分率)。width / height があればそちらを優先 */
+  /** 画像本来の大きさに対する倍率 (fo の content-width / content-height のパーセント値)。width / height があればそちらを優先 */
   widthScale?: number;
   heightScale?: number;
   /**
@@ -2006,7 +2006,7 @@ export interface LImage extends BaseNode {
   resolutionFromImage?: boolean;
   /**
    * 画像本来の大きさを、画像に書かれた解像度 (PNG・JPEG・BMP。無ければ 96dpi) で決める。widthScale / heightScale
-   * (XSL-FO の content-width の百分率など) は、その大きさに掛ける
+   * (XSL-FO の content-width のパーセント値など) は、その大きさに掛ける
    */
   intrinsicFromImage?: boolean;
   /**
@@ -2061,7 +2061,8 @@ export interface LImage extends BaseNode {
  */
 /** PDF のフォームの欄 (アンテナハウスの axf:form-field)。行内の箱 (LInlineContainer.formField) の中に置く */
 export interface FormField {
-  kind: 'text' | 'checkbox' | 'radio' | 'listbox' | 'combobox' | 'button';
+  /** 欄の種類。signature は、まだ署名していない署名の欄 (PDF の FT が Sig。ISO 32000-2 §12.7.5.5) */
+  kind: 'text' | 'checkbox' | 'radio' | 'listbox' | 'combobox' | 'button' | 'signature';
   /** 欄の名前。radio は同じ名前のものが 1 つの組になる */
   name: string;
   description?: string;
@@ -2070,6 +2071,10 @@ export interface FormField {
   checked?: boolean;
   password?: boolean;
   multiline?: boolean;
+  /** 文字の欄の文字の揃え (PDF の欄の Q。ISO 32000-2 §12.7.4.3: 0 は左、1 は中央、2 は右) */
+  textAlign?: 'left' | 'center' | 'right';
+  /** 文字の欄を、欄に入りきらない文字を入れられるように送らない (PDF の欄の旗 DoNotScroll。§12.7.5.3 の表 231) */
+  noScroll?: boolean;
   maxLength?: number;
   required?: boolean;
   readOnly?: boolean;
@@ -2081,6 +2086,15 @@ export interface FormField {
   editable?: boolean;
   /** button の表示 */
   caption?: string;
+  /** button: アイコンの画像 (src。アンテナハウスの axf:field-button-icon) と、押した時のアイコン (axf:field-button-icon-down) */
+  icon?: string;
+  iconDown?: string;
+  /**
+   * button: キャプションとアイコンの並べ方 (axf:field-button-layout。PDF の欄の注釈の MK の TP。ISO 32000-2 §12.5.6.19 の表 192:
+   * caption は 0、icon は 1、caption-below-icon は 2、caption-above-icon は 3、icon-caption (アイコンの右にキャプション) は 4、
+   * caption-icon (左に) は 5、caption-over-icon (重ねる) は 6)
+   */
+  buttonLayout?: 'caption' | 'icon' | 'caption-below-icon' | 'caption-above-icon' | 'icon-caption' | 'caption-icon' | 'caption-over-icon';
   /** button の動作。submit は submitUrl へ送る */
   action?: 'submit' | 'reset';
   submitUrl?: string;
@@ -2184,7 +2198,7 @@ export interface ShapeOutside {
 }
 
 /**
- * アンテナハウスのフロートの拡張の長さ: pt の数か、百分率 ({ pct })。百分率の基準は組版が決める (offset は包含ブロックの長さ − float の大きさ、
+ * アンテナハウスのフロートの拡張の長さ: pt の数か、パーセント値 ({ pct })。パーセント値の基準は組版が決める (offset は包含ブロックの長さ − float の大きさ、
  * ほかは包含ブロックの長さ。x の側は行の進む方向、y の側はブロックの進む方向)
  */
 export type AhLength = number | { pct: number };
@@ -2402,7 +2416,7 @@ export interface FootnoteOptions {
   startNumber?: number;
   /** 番号の書式 (page-number の format と同じ書式。1・i・Ⅰ・①・*1 など)。numberFormat より優先 */
   format?: string;
-  /** page: ページごとに番号を振り直す (組み直して確定する)。既定は page-sequence の通し番号 */
+  /** page: ページごとに番号を振り直す (再組版して確定する)。既定は page-sequence の通し番号 */
   reset?: 'page';
   /** 前の page-sequence の最後の番号に続けて振る (CSS の footnote カウンターは文書全体で 1 つ)。startNumber より優先 */
   continueNumbering?: boolean;
@@ -2501,7 +2515,7 @@ export interface LRetrieveMarker {
 /**
  * fo:retrieve-table-marker 相当 (表の header・footer のセルの中でのみ有効。XSL 1.1 §6.13.7)。
  * その表の断片 (ページ・段ごとの表の箱) の中のマーカー (本体のセル・セルの中のブロック・LTableRow.bodyMarkers) の children を、この位置へ展開する。
- * header・footer は断片ごとに組み直すので、断片ごとに中身と高さが変わりうる
+ * header・footer は断片ごとに再組版するので、断片ごとに中身と高さが変わりうる
  */
 export interface LRetrieveTableMarker {
   type: 'retrieve-table-marker';
@@ -2539,7 +2553,7 @@ export interface LLeader extends BaseNode {
   /** leader-length.minimum / optimum / maximum (pt)。既定 0 / 0 / 無限 */
   length?: { minimum?: number; optimum?: number; maximum?: number };
   /**
-   * leader-length の百分率 (0〜1)。親の領域の内容の inline 方向の寸法に対する割合 (XSL §7.22.4)。組むときに決める。
+   * leader-length のパーセント値 (0〜1)。親の領域の内容の inline 方向の寸法に対する割合 (XSL §7.22.4)。組むときに決める。
    * length の同じ成分より優先する。中身の長さを測るとき (表の自動レイアウト) は決められないので、minimum を使う
    */
   lengthPct?: { minimum?: number; optimum?: number; maximum?: number };
@@ -2602,6 +2616,11 @@ export interface LBlockContainer extends BaseNode, BoxStyle {
   flexWrapColumns?: { gap: number; reverse?: boolean; stretch?: boolean; justify?: 'start' | 'center' | 'end' | 'space-between' | 'space-around' | 'space-evenly' };
   /** 書字方向の裏返し (XSL-FO の bt-lr・lr-bt など。WritingFlip) */
   writingFlip?: WritingFlip;
+  /**
+   * CSS の絶対配置の箱で、元の display がブロックレベルのもの (字の並びの中で見つけた div など)。位置を書かない向きの static position は、
+   * 見つけた行の中の位置でなく、行の頭と行の下端 (CSS 2.1 §10.3.7・§10.6.4: 仮の箱はブロックの箱)
+   */
+  staticBlock?: boolean;
   /** true: 通常フローから切り離し、PageArea 原点 (仕上がり左上) 基準で配置 */
   absolutePosition?: boolean;
   /**
@@ -2656,18 +2675,18 @@ export interface LBlockContainer extends BaseNode, BoxStyle {
    */
   inlineCb?: number;
   /**
-   * CSS の絶対配置の箱 (positionInContainer・inlineCb) の top・bottom・height のうち、百分率で指定したもの (0.5 = 50%)。
+   * CSS の絶対配置の箱 (positionInContainer・inlineCb) の top・bottom・height のうち、パーセント値で指定したもの (0.5 = 50%)。
    * 基準は、包含ブロックの padding の箱の高さ (CSS 2.1 §10.1 の 4・§10.5、CSS Position 3 §3.1)。高さが中身で決まる箱も基準になるので、
-   * 組版が、基準の箱を組み終えてから、top・bottom には足し (top・bottom に入っている長さは、百分率に足す分)、height には入れる。
+   * 組版が、基準の箱を組み終えてから、top・bottom には足し (top・bottom に入っている長さは、パーセント値に足す分)、height には入れる。
    * pad は、組版が求める基準の箱の高さ (内容の箱) に足して、padding の箱の高さにする量 (pt)。
-   * left・right は、百分率の left・right と margin-left・margin-right の割合の和 (基準は包含ブロックの padding の箱の幅。left・right に入っている長さに足す)。
-   * padI は、組版が求める基準の箱の幅 (内容の箱) に足して、padding の箱の幅にする量 (pt。百分率の幅・margin・padding・left・right の基準)
+   * left・right は、パーセント値の left・right と margin-left・margin-right の割合の和 (基準は包含ブロックの padding の箱の幅。left・right に入っている長さに足す)。
+   * padI は、組版が求める基準の箱の幅 (内容の箱) に足して、padding の箱の幅にする量 (pt。パーセント値の幅・margin・padding・left・right の基準)
    */
   cbPercent?: { top?: number; bottom?: number; height?: number; pad: number; left?: number; right?: number; padI?: number };
   /**
    * 基準がページの領域 (初期包含ブロック・固定配置の箱。CSS 2.1 §10.1 の 1・3) の箱の、位置の指定 (ページの領域の端からの距離。pt) と、
-   * 百分率の top・bottom・height (0.5 = 50%。基準は領域の高さ) と left・right (基準は領域の幅)。left・top などには、読み込みのときに見積もったページの領域で、用紙の端からの
-   * 位置に直した値が入っていて、組版エンジンは、箱を置くページの領域 (:first・:left・:right・名前付きのページで違う) で決め直し、百分率の
+   * パーセント値の top・bottom・height (0.5 = 50%。基準は領域の高さ) と left・right (基準は領域の幅)。left・top などには、読み込みのときに見積もったページの領域で、用紙の端からの
+   * 位置に直した値が入っていて、組版エンジンは、箱を置くページの領域 (:first・:left・:right・名前付きのページで違う) で決め直し、パーセント値の
    * 幅・margin・padding (BoxStyle.percent) も、そのページの領域の幅で解く (CSS Paged Media 3 §3)
    */
   pageArea?: {
@@ -2756,9 +2775,9 @@ export interface LBlockContainer extends BaseNode, BoxStyle {
      */
     discardStartMargin?: boolean;
     /**
-     * 段の数を column-width から決めた段組・段の間の百分率 (HTML の CSS)。count・gap は、読み込みのときの見積もりの幅で決めたもので、
+     * 段の数を column-width から決めた段組・段の間のパーセント値 (HTML の CSS)。count・gap は、読み込みのときの見積もりの幅で決めたもので、
      * 組版エンジンは、箱を置くときの実際の内容の幅で決め直す (CSS Multi-column 1 §3.4 の擬似アルゴリズム。width は column-width (pt)、
-     * maxCount は column-count (auto なら無し)。gapPct は column-gap の百分率 (0.1 = 10%。基準は段組の箱の内容の幅。CSS Box Alignment 3 §8.1))
+     * maxCount は column-count (auto なら無し)。gapPct は column-gap のパーセント値 (0.1 = 10%。基準は段組の箱の内容の幅。CSS Box Alignment 3 §8.1))
      */
     byWidth?: { width?: number; maxCount?: number; gapPct?: number };
     /**
@@ -2813,10 +2832,10 @@ export interface LTableColumn {
    */
   flexWrapPref?: number;
   /**
-   * flex の項目の列で、主軸の大きさ (flex-basis か width) が百分率のもの: 外側の幅 = f × 容器の内容の幅 + edge (pt。長さの部分と、余白・枠・内側の余白)。
+   * flex の項目の列で、主軸の大きさ (flex-basis か width) がパーセント値のもの: 外側の幅 = f × 容器の内容の幅 + edge (pt。長さの部分と、余白・枠・内側の余白)。
    * width は読み込みのときの容器の幅の見積もりで解いた幅。組版エンジンは、組むときの表の内容の幅で解き直す。中身の幅を測る組版では、
-   * 循環する百分率なので、中身の幅 (max-content) の列として測る (CSS Sizing 3 §5.2.1)。flexItem か flexLate のある列にだけ付く。
-   * basis は flex-basis の百分率 (width の百分率は、自動の最小の大きさの上限 (指定の大きさ。Flexbox 1 §4.5) にもなる)
+   * 循環するパーセント値なので、中身の幅 (max-content) の列として測る (CSS Sizing 3 §5.2.1)。flexItem か flexLate のある列にだけ付く。
+   * basis は flex-basis のパーセント値 (width のパーセント値は、自動の最小の大きさの上限 (指定の大きさ。Flexbox 1 §4.5) にもなる)
    */
   percentWidth?: { f: number; edge: number; basis?: true };
   /**
@@ -2858,15 +2877,15 @@ export interface LFlexItemColumn {
   minCapIsWidth?: boolean;
   /**
    * 項目が画像そのもの (置換要素) のときの自動の最小の大きさ (Flexbox 1 §4.5): 組むときに測った画像の幅 (指定の幅か本来の幅。セルの max-content) を、
-   * cap (指定の幅・長さの max-width の外側の幅) で抑えたもの。max-width が百分率なら、その比 (maxPct) と外側の幅に足す分 (maxEdge) で、
-   * 組むときの容器の内容の幅で解いて抑える (項目の百分率の基準は flex の容器。中身の幅を測る組版では、基準を 0 とする: CSS Sizing 3 §5.2.2)。
+   * cap (指定の幅・長さの max-width の外側の幅) で抑えたもの。max-width がパーセント値なら、その比 (maxPct) と外側の幅に足す分 (maxEdge) で、
+   * 組むときの容器の内容の幅で解いて抑える (項目のパーセント値の基準は flex の容器。中身の幅を測る組版では、基準を 0 とする: CSS Sizing 3 §5.2.2)。
    * floor は、読み込みのときの見積もり (容器の幅 W で解いた値。画像の本来の大きさが分からなければ 0)
    */
   replacedMin?: { cap?: number; maxPct?: number; maxEdge?: number };
   /** 上限 (外側の幅。max-width) */
   cap?: number;
   /**
-   * 項目が画像そのもので、max-width が百分率 (既定のスタイルの 100% も) のとき: その比 (f) と、外側の幅に足す分 (edge)。cap は読み込みのときの
+   * 項目が画像そのもので、max-width がパーセント値 (既定のスタイルの 100% も) のとき: その比 (f) と、外側の幅に足す分 (edge)。cap は読み込みのときの
    * 見積もりの容器の幅で解いたものなので、組むときに、実際の容器の内容の幅で解いて、項目の幅が上限に当たっているか (既定の max-width が画像を
    * 縮めたか) を見る (CSS 2.1 §10.4。min-width・overflow で自動の最小の大きさを外した、replacedMin の無い項目も)
    */
@@ -3074,12 +3093,12 @@ export interface LTable extends BaseNode, BoxStyle {
    * HTML の grid の容器の行の帯の表 (gridLayout の buildGrid。列は LTableColumn.gridSpan・gridGap。行をまたぐ項目のある行は 1 つの表の行)。
    * 列の幅は、組版エンジンが、表を置くときの内容の幅 (容器の実際の内容の幅) W で gridTracks を呼んで決める (CSS Grid 1 §11 の Track Sizing
    * Algorithm。読み込みのときの幅の見積もりでなく)。tracks は、暗黙の列を含めて repeat() を展開した列の大きさの語の並び (相対の長さは px にしてある)。
-   * gap は列の間隔 (pt)、gapPct は百分率の間隔の比 (W に掛ける)、collapse は auto-fit の項目の無い列 (幅 0。§7.2.3.2)。
+   * gap は列の間隔 (pt)、gapPct はパーセント値の間隔の比 (W に掛ける)、collapse は auto-fit の項目の無い列 (幅 0。§7.2.3.2)。
    * 同じ grid の容器の帯の表は、同じ値 (この物) を持つ。items は、その grid の全部の項目 (GridItemFloor)。列挙しない性質
    * (sourceRef.ts の setGridItems。文書の木を性質を選ばずにたどる所が、帯の表ごとに全部の項目をたどり直さないように。写すときは gridCopies)。組版エンジンは、
    * 項目の min-content・max-content の寄与 (組むときと同じ折り返しで測る) と最小の寄与 (§6.6・§11.5) から、列の大きさを決める (grid 全体で 1 つ。
    * どの帯でも同じ列の幅)。repeat は使わない (前の作りの auto-fill の回数)。
-   * 中身の幅を測る組版では、min-content・max-content の大きさで列を決め (§11.6・§11.7。百分率の列は auto: §7.2.1)、grid 全体の幅を中身の幅にする
+   * 中身の幅を測る組版では、min-content・max-content の大きさで列を決め (§11.6・§11.7。パーセント値の列は auto: §7.2.1)、grid 全体の幅を中身の幅にする
    */
   /**
    * justify: grid の容器の justify-content (CSS Box Alignment 3 §5.1・CSS Grid 1 §10.5)。列の幅の和が容器の内容の幅より狭いとき、余りを
@@ -3411,7 +3430,7 @@ export interface GlyphArea extends AreaBase {
    */
   fontPalette?: { base?: number | 'light' | 'dark'; colors?: Array<[number, string]> };
   /**
-   * 分綴で行末に足した字 (CSS Text 4 §6.3.2 の hyphenate-character・XSL 1.1 §7.10.5 の hyphenation-character。入力の字ではない)。
+   * ハイフネーションで行末に足した字 (CSS Text 4 §6.3.2 の hyphenate-character・XSL 1.1 §7.10.5 の hyphenation-character。入力の字ではない)。
    * タグ付き PDF では、置き換えの文字列 (ActualText) をソフトハイフン (U+00AD) にして、読む字のハイフンにしない (ISO 32000-1 §14.8.2.5・§14.9.4)
    */
   hyphen?: boolean;

@@ -70,10 +70,10 @@ import { flushPdf, patchFontkitSubset, PdfFont, widthOfHex } from './pdfFont';
 import { PdfForm, type FormFont, type RadioGroup, type Widget } from './pdfForm';
 import { shrinkJpeg } from './jpeg';
 import { PdfColorGlyphs, type PdfColorGlyphOptions, type PreparedGlyphImages } from './colorGlyphPdf';
-import { colorFontOf } from './colorGlyph';
+import { areaGlyphs, boxPath, colorFontOf, COMPOSITE, type ColorFill, type ColorOp } from './colorGlyph';
 import { imageDeflater } from './imageDeflate';
 import { apply, invert, mul, transformSegs, type Seg } from './matrix';
-import { shapesOverlap, segsBox, blendNormal, exactBox, flatColorOf, flatCss, FlatPage, flattenPpi, intersect, meets, openPlainGroups, processCmyk, rasterCmyk, shapeBox, shapesBox, shapeUsesAlpha, coveredPolygon, transformBox, union, type Box, type FlatItem } from './pdfFlatten';
+import { shapesOverlap, segsBox, blendNormal, exactBox, flatColorOf, flatCss, FlatPage, flattenPpi, intersect, meets, openPlainGroups, processCmyk, rasterCmyk, shapeBox, shapeColors, shapesBox, shapeUsesAlpha, coveredPolygon, transformBox, union, type Box, type FlatColor, type FlatItem } from './pdfFlatten';
 import { clipRuns, eachSvgShape, flattenGroups, foreignObjectContexts, parseSvg, resolveNonScaling, shapeSegs, systemLanguageKey, transformShape, type SvgClip, type SvgDoc, type SvgGradient, type SvgMask, type SvgPattern, type SvgShape, type TextChars, type TextOutliner, type XmlNode, type ParseSvgOptions } from './svg';
 import { diag, type Diagnostic } from './diagnostics';
 import type { Annotation, Area, AreaTree, BookmarkArea, FormField, GlyphArea, ImageArea, LinkTarget, Rect, SheetArea, TateChuYokoArea } from './types';
@@ -412,6 +412,31 @@ function spotColorSpace(sp: SpotColor, spotPage: SpotPage | undefined): PDFName 
   return name;
 }
 
+/** 画像にした所に足す特色の版の数の上限 (超えた特色は、これまでどおり代わりの CMYK にする) */
+const MAX_RASTER_SPOTS = 8;
+
+/**
+ * C・M・Y・K と特色の版の DeviceN の色空間 (ISO 32000-2 §8.6.6.5): [/DeviceN [/Cyan /Magenta /Yellow /Black /特色…] /DeviceCMYK 濃度の変換]。
+ * 濃度の変換は PostScript の計算の関数 (FunctionType 4。§7.10.5): 版ごとに、プロセスの版の濃度に、特色の濃度 × 特色の代わりの CMYK を足し、1 で止める
+ * (Separation の特色の代わりの色 (濃度に比例) を、重ねたものの近似)
+ */
+function deviceNSpace(ctx: PDFDocument['context'], spots: readonly SpotColor[]): PDFRef {
+  const n = 4 + spots.length;
+  const ops: string[] = [];
+  for (let j = 0; j < 4; j++) {
+    // スタックには入力の n 個と、出した j 個。入力 k は、上から n + j − 1 − k 番目 (index は 0 が一番上)
+    ops.push(`${n + j - 1 - j} index`);
+    spots.forEach((sp, i) => {
+      const c = sp.cmyk[j];
+      if (c > 0) ops.push(`${n + j - (4 + i)} index ${num(c)} mul add`);
+    });
+    ops.push('dup 1 gt {pop 1} if');
+  }
+  ops.push(`${n + 4} 4 roll`, ...Array.from({ length: n }, () => 'pop'));
+  const fn = ctx.register(ctx.stream(`{ ${ops.join(' ')} }`, { FunctionType: 4, Domain: Array.from({ length: n * 2 }, (_, k) => k % 2), Range: [0, 1, 0, 1, 0, 1, 0, 1] }));
+  return ctx.register(ctx.obj([PDFName.of('DeviceN'), ctx.obj([PDFName.of('Cyan'), PDFName.of('Magenta'), PDFName.of('Yellow'), PDFName.of('Black'), ...spots.map((sp) => textName(sp.name))]), PDFName.of('DeviceCMYK'), fn]));
+}
+
 /**
  * 文字の名前 (特色の名前など) の名前オブジェクト。名前のバイト列は UTF-8 (ISO 32000-2 §7.3.5)。
  * PDFName.ofBytes (pdfObjects.ts) は字の UTF-16 の値の下位バイトを書くので、UTF-8 のバイトを 1 字ずつの文字列にしてから渡す
@@ -665,6 +690,8 @@ interface FlatDoc {
   rasters: Array<{ page: number; text: boolean; ppi: number }>;
   /** 画素にした所に掛かった特色の名前 (画像の中では、代わりの CMYK になる) */
   rasterSpots: Set<string>;
+  /** 画像にした所の特色のうち、DeviceN の画像の版にしたもの */
+  deviceNSpots: Set<string>;
   /** 平らにできなかった透明 (文。あれば、描き終えた後に誤りとして投げる) */
   failures: string[];
 }
@@ -1836,17 +1863,23 @@ class PdfPainter implements Painter {
     const fl = this.fl;
     if (fl && !fl.direct) {
       if (this.colorGlyphs?.handles(g)) {
-        // 色つきの字形: 図形で描き直せないので、重なる透明な物は画素にできない
-        const it = this.glyphItem(g, x, y, 1);
+        // 色つきの字形: 絵を図形にできれば (SvgShapePainter.colorGlyph)、ほかの物と同じに画素にできる。絵は 1 色でないので、
+        // 透明なら (グループの不透明度・文字の色の透明度) いつも画素にする (下の色と合成した 1 色では描けない)
+        const drawable = new SvgShapePainter(fl.M, fl.doc.fonts).colorGlyph(g, x, y);
+        const it = this.glyphItem(g, x, y, fl.recording ? 1 : fl.alphaMul);
         if (it) {
-          it.opaqueOnly = msg('色つきの字形に重なる透明な物は、フラット化できません', 'transparent objects overlapping a color glyph cannot be flattened');
+          if (!drawable) it.opaqueOnly = msg('色つきの字形 (扇形のグラデーション・特別な重ね方などを使うもの) に重なる透明な物は、フラット化できません', 'transparent objects overlapping a color glyph (using sweep gradients, special compositing and so on) cannot be flattened');
           if (fl.recording) {
             fl.recording.push({ item: it, alpha: 1 });
             return;
           }
+          if (drawable && (fl.alphaMul < 1 || alphaOf(g.color) < 1)) {
+            this.flatRaster(it);
+            return;
+          }
           fl.page.items.push(it);
         }
-        if (fl.alphaMul < 1 || alphaOf(g.color) < 1) fl.doc.failures.push(msg(`${fl.pageNo} ページ目: 色つきの字形の透明は、フラット化できません`, `page ${fl.pageNo}: transparency of a color glyph cannot be flattened`));
+        if (!drawable && (fl.alphaMul < 1 || alphaOf(g.color) < 1)) fl.doc.failures.push(msg(`${fl.pageNo} ページ目: 色つきの字形 (扇形のグラデーション・特別な重ね方などを使うもの) の透明は、フラット化できません`, `page ${fl.pageNo}: transparency of a color glyph (using sweep gradients, special compositing and so on) cannot be flattened`));
       } else if (this.flatPaint((css, k) => this.glyphItem({ ...g, color: css }, x, y, k), g.color, 1, (css) => this.drawGlyph({ ...g, color: css }, x, y))) return;
     }
     // 色つきの表 (COLR・CBDT・sbix・SVG) を持つ書体の字は、Type 3 書体の字として描く
@@ -2597,23 +2630,53 @@ class PdfPainter implements Painter {
     if (typeof under === 'string') return this.flatFail(under);
     const toCmyk = f.doc.toCmyk;
     let r: ReturnType<typeof rasterCmyk>;
+    const shapes = under.flatMap((u) => u.shapes());
+    // 範囲に掛かる特色: 画像に特色の版を足し、DeviceN の画像にする (ISO 32000-2 §8.6.6.5。PDF/X-1a・X-3 は、代わりの色空間が DeviceCMYK の
+    // DeviceN を使える)。特色を代わりの CMYK にして画像にすると、その所だけ特色の版から抜ける
+    const spots: SpotColor[] = [];
+    const spotAt = new Map<string, number>();
+    if (!this.spots.rgbOnly) {
+      for (const css of shapeColors(shapes)) {
+        let c: FlatColor;
+        try {
+          c = flatColorOf(css, toCmyk);
+        } catch {
+          continue;
+        }
+        if ('spot' in c && !spotAt.has(c.spot.name) && spots.length < MAX_RASTER_SPOTS) {
+          spotAt.set(c.spot.name, spots.length);
+          spots.push(c.spot);
+        }
+      }
+    }
     try {
       r = rasterCmyk(
-        under.flatMap((u) => u.shapes()),
+        shapes,
         box,
         ppi,
         (css) => {
           const c = flatColorOf(css, toCmyk);
-          if ('spot' in c) f.doc.rasterSpots.add(c.spot.name);
-          return processCmyk(c);
+          const out = [0, 0, 0, 0, ...spots.map(() => 0)];
+          if ('spot' in c) {
+            const k = spotAt.get(c.spot.name);
+            if (k !== undefined) {
+              out[4 + k] = c.tint;
+              return out;
+            }
+            f.doc.rasterSpots.add(c.spot.name);
+          }
+          processCmyk(c).forEach((v, k) => (out[k] = v));
+          return out;
         },
         (red, green, blue) => (red === green && green === blue ? [0, 0, 0, 1 - red] : (toCmyk(red, green, blue).map((v) => Math.min(1, Math.max(0, v))) as [number, number, number, number])),
+        4 + spots.length,
       );
     } catch (e) {
       return this.flatFail(msg(`透明な物を画像にできません (${errorText(e)})`, `cannot rasterize a transparent object (${errorText(e)})`));
     }
     const ctx = this.ctx.context;
-    const ref = ctx.register(ctx.flateStream(r.data, { Type: 'XObject', Subtype: 'Image', Width: r.width, Height: r.height, BitsPerComponent: 8, ColorSpace: 'DeviceCMYK' }));
+    const ref = ctx.register(ctx.flateStream(r.data, { Type: 'XObject', Subtype: 'Image', Width: r.width, Height: r.height, BitsPerComponent: 8, ColorSpace: spots.length ? deviceNSpace(ctx, spots) : 'DeviceCMYK' }));
+    if (spots.length) for (const sp of spots) f.doc.deviceNSpots.add(sp.name);
     const name = this.page.node.newXObject('KmF', ref);
     // 画像はページの座標で置く (いまの変換を戻してから。ためている間に変換・切り抜きは変わらない: 変える前に描くので)
     const inv = invert(this.ctm) ?? [1, 0, 0, 1, 0, 0];
@@ -3092,6 +3155,9 @@ function imageScanner() {
     // 罫線の画像 (border-image) も
     const bdi = a.borderImage;
     if (bdi?.src) use(bdi.src, bdi.width ?? 0, bdi.height ?? 0);
+    // フォームのボタンのアイコンも (欄の大きさで)
+    const ff = (a as { formField?: FormField }).formField;
+    if (ff?.icon) use(ff.icon, a.width, a.height);
   };
   const reset = () => {
     sizes.clear();
@@ -3790,6 +3856,9 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
       if (bgi) out.push(bgi.src);
       for (const l of bgi?.under ?? []) out.push(l.src);
       if (a.borderImage?.src) out.push(a.borderImage.src);
+      // フォームのボタンのアイコン (欄の注釈の見た目に使う。imageScanner と同じ)
+      const ff = (a as { formField?: FormField }).formField;
+      if (ff?.icon) out.push(ff.icon);
     });
     return out;
   };
@@ -4183,7 +4252,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
 
   const cmykOf = pdfxConverter(opts, std);
   // 透明を平らにする出力 (PDF/X-1a・X-3。pdfFlatten.ts): 文書ごとのもの
-  const flatDoc: FlatDoc | undefined = flat && cmykOf && std ? { label: std.label, fonts, toCmyk: cmykOf, ...flat, rasters: [], rasterSpots: new Set(), failures: [] } : undefined;
+  const flatDoc: FlatDoc | undefined = flat && cmykOf && std ? { label: std.label, fonts, toCmyk: cmykOf, ...flat, rasters: [], rasterSpots: new Set(), deviceNSpots: new Set(), failures: [] } : undefined;
   if (opts.pdfx?.profile && cmykOf === rgbToCmyk) pdfxWarning(opts, diag('pdfx/icc-fallback', msg('ICC プロファイルの CMYK への表 (BToA) が読めないので、RGB の色は簡単な式で CMYK にします', 'the CMYK table (BToA) of the ICC profile cannot be read, so RGB colors are converted to CMYK with a simple formula')));
   const painters: PdfPainter[] = [];
   // タグ付き PDF の印と構造の木の書き手 (pdfTags.ts)。透明を平らにする出力 (PDF/X-1a・X-3) は、平らにした所を後でまとめて描くので、印を付けられない
@@ -4415,7 +4484,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
       const j = judgeExternalLink(u, links);
       if (j.kind === 'uri' && !j.allowed) countDroppedLink(droppedLinks, j);
       return j.kind !== 'uri' || j.allowed;
-    }, warn, tagger, !!opts.pdfua));
+    }, warn, tagger, !!opts.pdfua, (src) => images.get(src)));
   if (tree.bookmarks?.length) addOutline(pdf, tree.bookmarks, bookmarkAction);
   // 開いたときの表示と印刷の設定 (文書の設定に、PdfOptions.viewer を欄ごとに重ねる)
   const viewer = { ...src.info?.viewer, ...opts.viewer };
@@ -4763,7 +4832,108 @@ class SvgShapePainter implements Painter {
   strokeLine(l: Line, width: number, color = '#000000') {
     this.strokePath([{ op: 'M', x: l.x1, y: l.y1 }, { op: 'L', x: l.x2, y: l.y2 }], width, color);
   }
+  /**
+   * 色つきの字形の字 (COLR・SVG・CBDT・sbix の表の絵のある字) を、絵の図形にする (透明を平らにする出力が、画素にするため)。
+   * 図形にできない命令 (扇形のグラデーション・repeat と reflect の延ばし方・src-over でない重ね方・線のグラデーション) を含む字は false
+   * (図形を足さない)。色つきの表を持たない書体・絵の無い字形だけの字も false
+   */
+  colorGlyph(g: GlyphArea, x: number, y: number): boolean {
+    const font = this.fonts.get(g.fontFamily, g.fontWeight);
+    const cf = font && colorFontOf(font);
+    if (!cf || !PdfColorGlyphs.drawsInColor(this.fonts, g)) return false;
+    const glyphs = areaGlyphs(g, font);
+    const pc = parseColor(g.color);
+    const fg: [number, number, number] = pc.mode === 'rgb' ? [pc.r, pc.g, pc.b] : [(1 - pc.c) * (1 - pc.k), (1 - pc.m) * (1 - pc.k), (1 - pc.y) * (1 - pc.k)];
+    const fgA = alphaOf(g.color);
+    const phi = (-g.rotation * Math.PI) / 180;
+    const cos = Math.cos(phi);
+    const sin = Math.sin(phi);
+    const t = mul(this.m, [g.scaleX * cos, -g.scaleX * sin, -((g.italic ? g.scaleX * cos * ITALIC_SLANT : 0) - sin), (g.italic ? g.scaleX * sin * ITALIC_SLANT : 0) + cos, x + g.baselineX, y + g.baselineY]);
+    const k = g.fontSize / cf.unitsPerEm;
+    const hex = (c: [number, number, number]) => `#${c.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('')}`;
+    const ref = (c: { rgb: [number, number, number] | null; a: number }) => ({ color: hex(c.rgb ?? fg), opacity: c.a * (c.rgb ? 1 : fgA) });
+    const out: SvgShape[] = [];
+    const scaleOf = (m: Matrix) => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
+    const gradient = (fill: ColorFill, m: Matrix): SvgShape['fillPaint'] | null => {
+      if (fill.kind === 'solid' || fill.kind === 'sweep' || fill.extend !== 0) return null;
+      const stops = fill.stops.map((st) => {
+        const r = ref(st.color);
+        return { offset: st.offset, color: r.color, ...(r.opacity < 1 ? { opacity: r.opacity } : {}) };
+      });
+      return fill.kind === 'linear'
+        ? { kind: 'linear', coords: [fill.x0, fill.y0, fill.x1, fill.y1], stops, matrix: m as [number, number, number, number, number, number] }
+        : { kind: 'radial', coords: [fill.x0, fill.y0, fill.r0, fill.x1, fill.y1, fill.r1], stops, matrix: m as [number, number, number, number, number, number] };
+    };
+    /** 塗りの図形を足す (塗りが図形にできなければ false) */
+    const fillShape = (segs: Seg[], fill: ColorFill, m: Matrix, clips: SvgClip[], evenOdd: boolean): boolean => {
+      const sh: SvgShape = { ...this.base(), segs: transformSegs(segs, m), evenOdd, ...(clips.length ? { clips: [...(this.clips ?? []), ...clips] } : {}) };
+      if (fill.kind === 'solid') {
+        const r = ref(fill.color);
+        sh.fill = r.color;
+        sh.fillOpacity = r.opacity;
+      } else {
+        const gp = gradient(fill, m);
+        if (!gp) return false;
+        sh.fillPaint = gp;
+        sh.fill = '#000000';
+      }
+      out.push(sh);
+      return true;
+    };
+    const run = (ops: readonly ColorOp[], m: Matrix, clips: SvgClip[], box: Seg[]): boolean => {
+      for (const op of ops) {
+        switch (op.op) {
+          case 'fill':
+            if (!fillShape(op.path, op.fill, m, clips, !!op.evenOdd)) return false;
+            break;
+          case 'paint':
+            if (!fillShape(box, op.fill, m, clips, false)) return false;
+            break;
+          case 'clip':
+            if (!run(op.ops, m, [...clips, { segs: transformSegs(op.path, m), evenOdd: !!op.evenOdd }], box)) return false;
+            break;
+          case 'transform': {
+            const inv = invert(op.m);
+            if (!inv || !run(op.ops, mul(m, op.m), clips, transformSegs(box, inv))) return false;
+            break;
+          }
+          case 'composite':
+            // src-over だけ (後ろの物の上に、ふつうに重ねる)。ほかの重ね方は、図形の重ね方で表せない
+            if (op.mode !== COMPOSITE.SRC_OVER || !run(op.backdrop, m, clips, box) || !run(op.source, m, clips, box)) return false;
+            break;
+          case 'image':
+            out.push({ ...this.base(), ...(clips.length ? { clips: [...(this.clips ?? []), ...clips] } : {}), segs: [], image: { kind: op.kind === 'png' ? 'png' : 'jpeg', bytes: op.data, matrix: mul(m, [op.w, 0, 0, op.h, op.x, op.y]) as [number, number, number, number, number, number] } });
+            break;
+          case 'stroke': {
+            if (op.fill.kind !== 'solid') return false;
+            const r = ref(op.fill.color);
+            const s = scaleOf(m);
+            out.push({ ...this.base(), ...(clips.length ? { clips: [...(this.clips ?? []), ...clips] } : {}), segs: transformSegs(op.path, m), stroke: r.color, strokeOpacity: r.opacity, strokeWidth: op.width * s, lineCap: op.cap, lineJoin: op.join, miterLimit: op.miter, ...(op.dash ? { dash: op.dash.map((d) => d * s), dashOffset: (op.dashOffset ?? 0) * s } : {}) });
+            break;
+          }
+        }
+      }
+      return true;
+    };
+    for (const gl of glyphs) {
+      // 字形の単位 (y 上向き、原点は字形の原点) → ページの座標
+      const m = mul(t, [k, 0, 0, -k, gl.u * k, -gl.v * k]);
+      const cg = cf.glyph(gl.id, g.fontPalette);
+      if (!cg) {
+        // 絵の無い字形: 輪郭を文字の色で塗る (colorGlyphPdf.ts の codeOf と同じ)
+        const ol = cf.outline(gl.id);
+        if (ol.length) out.push({ ...this.base(), segs: transformSegs(ol, m), fill: hex(fg), fillOpacity: fgA });
+        continue;
+      }
+      const box = boxPath(cg.bbox);
+      const clips: SvgClip[] = cg.clip ? [{ segs: transformSegs(box, m), evenOdd: false }] : [];
+      if (!run(cg.ops, m, clips, box)) return false;
+    }
+    this.shapes.push(...out);
+    return true;
+  }
   drawGlyph(g: GlyphArea, x: number, y: number) {
+    if (this.colorGlyph(g, x, y)) return;
     const fill = this.color(g.color);
     if (!fill) return;
     const ol = outlineText(this.fonts, g.text.replace(/\u00A0/g, ' '), g.fontFamily, g.fontWeight, g.fontSize, false, undefined, undefined, g.features);
@@ -5129,7 +5299,7 @@ function glyphSegs(placed: ReadonlyArray<{ glyph: unknown; ox: number; oy: numbe
  * (ISO 32000-1 §14.8.4.5 の Form・§12.7.3.1 の TU、ISO 14289-1 §7.18.4・§7.18.1)。embedded なら、欄の文字の見た目を
  * 埋め込んだ書体で描く (PDF/UA-1 は、埋め込んでいない書体 (Helvetica) を使えない。§7.21.4.1)
  */
-async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont: (text: string) => PdfFont | undefined, submitAllowed: (url: string) => boolean = () => true, warn: (d: Diagnostic) => void = (d) => console.warn(d.message), tagger?: PdfTagger, embedded = false) {
+async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont: (text: string) => PdfFont | undefined, submitAllowed: (url: string) => boolean = () => true, warn: (d: Diagnostic) => void = (d) => console.warn(d.message), tagger?: PdfTagger, embedded = false, imageOf: (src: string) => PdfImage | undefined = () => undefined) {
   const all = painters.flatMap((p, k) => p.marks.filter((m) => m.form).map((m) => ({ ...m, page: k })));
   if (!all.length) return;
   const form = PdfForm.of(pdf);
@@ -5171,6 +5341,8 @@ async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont:
         const t = (created = form.createTextField(unique(f.name)));
         if (f.multiline) t.enableMultiline();
         if (f.password) t.enablePassword();
+        if (f.noScroll) t.disableScrolling();
+        if (f.textAlign && f.textAlign !== 'left') t.setAlignment(f.textAlign === 'center' ? 1 : 2);
         if (f.maxLength) t.setMaxLength(f.maxLength);
         if (f.value) t.setText(f.value);
         if (f.required) t.enableRequired();
@@ -5196,6 +5368,11 @@ async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont:
         if (!embedded) dingbats ??= form.embedStandardFont('ZapfDingbats');
         const ws = g.acroField.getWidgets();
         checkAppearance(pdf, ws[ws.length - 1], f, dingbats, opts.textColor);
+      } else if (f.kind === 'signature') {
+        const sg = (created = form.createSignature(unique(f.name)));
+        if (f.required) sg.enableRequired();
+        if (f.readOnly) sg.enableReadOnly();
+        sg.addToPage(page, opts);
       } else if (f.kind === 'listbox' || f.kind === 'combobox') {
         const labels = (f.options ?? []).map((o) => o.label);
         const sel = (f.options ?? []).filter((o) => o.selected).map((o) => o.label);
@@ -5236,7 +5413,11 @@ async function addFormFields(pdf: PDFDocument, painters: PdfPainter[], textFont:
               ? { S: 'ResetForm' }
               : undefined;
         if (action) for (const w of b.acroField.getWidgets()) w.dict.set(PDFName.of('A'), pdf.context.obj(action));
-        for (const w of b.acroField.getWidgets()) buttonStates(pdf, w.dict);
+        const icon = f.icon ? imageOf(f.icon) : undefined;
+        for (const w of b.acroField.getWidgets()) {
+          if (icon) buttonIcon(pdf, w.dict, icon, f.buttonLayout ?? 'caption', typeof f.fontSize === 'number' ? f.fontSize : 12);
+          buttonStates(pdf, w.dict);
+        }
         // 書き出しの前に見た目を作り直して R・D を消さないように、作り直し済みの印を付ける
         form.markFieldAsClean(b.ref);
       }
@@ -5272,6 +5453,62 @@ function tagFormField(pdf: PDFDocument, page: PDFPage, field: PDFDict, m: { tag?
  * 通常の見た目 (N) を下地の上に描く Form XObject にする: R は薄い灰色の下地、D は濃い灰色の下地で中身を右下へ 0.75pt ずらす
  * (押し込んだように見せる)。押した時の効果 H は P (Push。§12.5.6.19 Table 191)
  */
+/**
+ * ボタンのアイコン (axf:field-button-icon): 欄の注釈の MK に、アイコンの Form XObject (I) と並べ方 (TP) を書き (ISO 32000-2 §12.5.6.19 の表 192)、
+ * 通常の見た目 (N) を、アイコンと、前のキャプションの見た目 (並べ方に合わせてずらす) を重ねたものにする。アイコンは、置き場に縦横の比を保って収め、中央に置く。
+ * caption だけの並べ方では、アイコンを描かない (I と TP は書く)
+ */
+function buttonIcon(pdf: PDFDocument, widget: PDFDict, icon: PdfImage, layout: NonNullable<FormField['buttonLayout']>, fs: number) {
+  const ctx = pdf.context;
+  const ap = widget.lookup(PDFName.of('AP'));
+  if (!(ap instanceof PDFDict)) return;
+  const nRef = ap.get(PDFName.of('N'));
+  const n = nRef instanceof PDFRef ? ctx.lookup(nRef) : undefined;
+  const bbox = n && 'dict' in (n as object) ? ((n as unknown as { dict: PDFDict }).dict.lookup(PDFName.of('BBox')) as PDFArray | undefined) : undefined;
+  if (!(nRef instanceof PDFRef) || !bbox) return;
+  const [x0, y0, x1, y1] = bbox.asArray().map((v) => (v instanceof PDFNumber ? v.asNumber() : 0));
+  const W = x1 - x0;
+  const H = y1 - y0;
+  const iconForm = ctx.register(
+    ctx.formXObject([PDFOperator.of(Ops.ConcatTransformationMatrix, [icon.width, 0, 0, icon.height, 0, 0].map((v) => PDFNumber.of(v))), PDFOperator.of(Ops.DrawObject, [PDFName.of('Im')])], {
+      BBox: [0, 0, icon.width, icon.height],
+      Resources: { XObject: { Im: icon.ref } },
+    }),
+  );
+  const tp = { caption: 0, icon: 1, 'caption-below-icon': 2, 'caption-above-icon': 3, 'icon-caption': 4, 'caption-icon': 5, 'caption-over-icon': 6 }[layout];
+  const mk = widget.lookup(PDFName.of('MK'));
+  if (mk instanceof PDFDict) {
+    mk.set(PDFName.of('I'), iconForm);
+    mk.set(PDFName.of('TP'), PDFNumber.of(tp));
+  }
+  if (tp === 0) return;
+  // アイコンの置き場と、キャプションをずらす量 (キャプションの見た目は、欄の中央にある)
+  const band = Math.min(H / 2, fs * 1.5);
+  const iw = Math.min(W / 2, H);
+  const place: Record<number, { r: [number, number, number, number]; dx: number; dy: number } | undefined> = {
+    1: { r: [0, 0, W, H], dx: 0, dy: 0 },
+    2: { r: [0, band, W, H - band], dx: 0, dy: band / 2 - H / 2 },
+    3: { r: [0, 0, W, H - band], dx: 0, dy: H - band / 2 - H / 2 },
+    4: { r: [0, 0, iw, H], dx: iw / 2, dy: 0 },
+    5: { r: [W - iw, 0, iw, H], dx: -iw / 2, dy: 0 },
+    6: { r: [0, 0, W, H], dx: 0, dy: 0 },
+  };
+  const pl = place[tp]!;
+  const k = Math.min(pl.r[2] / icon.width, pl.r[3] / icon.height);
+  const w = icon.width * k;
+  const h = icon.height * k;
+  const N = (v: number) => PDFNumber.of(v);
+  const ops = [
+    pushGraphicsState(),
+    PDFOperator.of(Ops.ConcatTransformationMatrix, [N(k), N(0), N(0), N(k), N(x0 + pl.r[0] + (pl.r[2] - w) / 2), N(y0 + pl.r[1] + (pl.r[3] - h) / 2)]),
+    PDFOperator.of(Ops.DrawObject, [PDFName.of('Ic')]),
+    popGraphicsState(),
+    ...(tp === 1 ? [] : [pushGraphicsState(), PDFOperator.of(Ops.ConcatTransformationMatrix, [N(1), N(0), N(0), N(1), N(pl.dx), N(pl.dy)]), PDFOperator.of(Ops.DrawObject, [PDFName.of('Cap')]), popGraphicsState()]),
+  ];
+  const nn = ctx.register(ctx.formXObject(ops, { BBox: [x0, y0, x1, y1], Resources: { XObject: { Ic: iconForm, Cap: nRef } } }));
+  ap.set(PDFName.of('N'), nn);
+}
+
 function buttonStates(pdf: PDFDocument, widget: PDFDict) {
   const ctx = pdf.context;
   const ap = widget.lookup(PDFName.of('AP'));

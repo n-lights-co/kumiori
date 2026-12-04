@@ -3606,6 +3606,9 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     const floated = out.v.get('float') !== 'none';
     const abs = /^(absolute|fixed)$/.test(out.v.get('position')!);
     if ((floated || abs || isRoot) && BLOCKIFY[disp] && disp !== 'contents') out.v.set('display', BLOCKIFY[disp]);
+    // 絶対配置の箱のブロック化する前の display (static position の仮の箱の種類。CSS 2.1 §10.3.7・§10.6.4: 行内の箱なら行の中、ブロックの箱なら
+    // 行の後ろ)。読み込みが読む内部の値
+    if (abs) out.v.set('-kumiori-original-display', disp);
     if (abs) out.v.set('float', 'none');
     // 絶対配置の箱の height の百分率: 基準は包含ブロック (位置の基準の祖先) の padding の箱の高さで、その高さが中身で決まるときも決まる
     // (CSS 2.1 §10.5)。組版で決めるので、百分率そのものも渡す (上で親の高さから見積もった値は、中の箱の百分率の基準に使う)

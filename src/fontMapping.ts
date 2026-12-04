@@ -10,6 +10,7 @@ import { diag } from './diagnostics';
 import { rejoin, thisCall } from './callContext';
 import { openTypeLanguages } from './languageTag';
 import { splitVariation } from './fontVariation';
+import { copySourceRef } from './sourceRef';
 
 /**
  * 組版用フォント (和文): Google Fonts の gstatic (TTF) を ArrayBuffer として取得。ローカル /fonts を後備に。
@@ -149,33 +150,56 @@ const REGIONAL_CHAR = /[\p{Script=Han}\p{Script=Hangul}\p{Script=Bopomofo}\p{Scr
 
 /**
  * 文書の木を、書体の指定 (fontFamily・fontWeight) と言語 (language) を受け継ぎながらたどり、字の並びごとに visit を呼ぶ。
- * set を返す visit は、その節に書体の名前を置く (子は、それを受け継ぐ)
+ * rewrite を渡すと、節の書体の名前を rewrite の返す名前にする (子は、それを受け継ぐ)。copy なら、節を書き換えずに、書き換える節と
+ * その祖先を写した木を返す (読み込みの結果を、次の組版で再利用できるように変えずに残す。写した節には、入力の場所を引き継ぐ)。
+ * copy でなければ、節をその場で書き換えて、doc を返す
  */
 function walkRegional(
   doc: LDocument,
   visit: (text: string, family: string, region: RegionalFontKey, weight: number) => void,
   rewrite?: (family: string, region: RegionalFontKey | undefined) => string,
-) {
+  copy = false,
+): LDocument {
   const TEXT = new Set(['children', 'text', 'baseText', 'rubyText', 'rubyTextUnder', 'label']);
-  // family: 元の指定 (受け継いだもの)、placed: 書き換えた後の、この節が受け継ぐ書体の名前
-  const walk = (v: unknown, key: string, family: string, placed: string, region: RegionalFontKey | undefined, weight: number) => {
+  // family: 元の指定 (受け継いだもの)、placed: 書き換えた後の、この節が受け継ぐ書体の名前。返すのは、書き換えた (copy なら写した) 値
+  const walk = (v: unknown, key: string, family: string, placed: string, region: RegionalFontKey | undefined, weight: number): unknown => {
     if (typeof v === 'string') {
       if (region && TEXT.has(key) && REGIONAL_CHAR.test(v)) visit(v, family, region, weight);
-    } else if (Array.isArray(v)) for (const x of v) walk(x, key, family, placed, region, weight);
-    else if (v && typeof v === 'object') {
-      const o = v as { type?: unknown; fontFamily?: unknown; fontWeight?: unknown; language?: unknown };
-      const f = typeof o.fontFamily === 'string' ? o.fontFamily : family;
-      const r = typeof o.language === 'string' ? regionalFontKey(o.language) : region;
-      const w = typeof o.fontWeight === 'number' ? o.fontWeight : weight;
-      let p = typeof o.fontFamily === 'string' ? o.fontFamily : placed;
-      if (rewrite && typeof o.type === 'string') {
-        const want = rewrite(f, r);
-        if (want !== p) (o as { fontFamily?: string }).fontFamily = p = want;
-      }
-      for (const [k, x] of Object.entries(v)) if (k !== 'fontFamily' && k !== 'fontWeight' && k !== 'language') walk(x, k, f, p, r, w);
+      return v;
     }
+    if (Array.isArray(v)) {
+      let out: unknown[] | undefined;
+      for (let i = 0; i < v.length; i++) {
+        const x = walk(v[i], key, family, placed, region, weight);
+        if (x !== v[i]) (out ??= v.slice())[i] = x;
+      }
+      return out ?? v;
+    }
+    if (!v || typeof v !== 'object') return v;
+    const o = v as { type?: unknown; fontFamily?: unknown; fontWeight?: unknown; language?: unknown };
+    const f = typeof o.fontFamily === 'string' ? o.fontFamily : family;
+    const r = typeof o.language === 'string' ? regionalFontKey(o.language) : region;
+    const w = typeof o.fontWeight === 'number' ? o.fontWeight : weight;
+    let p = typeof o.fontFamily === 'string' ? o.fontFamily : placed;
+    let out: Record<string, unknown> | undefined;
+    if (rewrite && typeof o.type === 'string') {
+      const want = rewrite(f, r);
+      if (want !== p) {
+        p = want;
+        if (copy) (out = { ...(v as Record<string, unknown>) }).fontFamily = want;
+        else (o as { fontFamily?: string }).fontFamily = want;
+      }
+    }
+    for (const [k, x] of Object.entries(v)) {
+      if (k === 'fontFamily' || k === 'fontWeight' || k === 'language') continue;
+      const y = walk(x, k, f, p, r, w);
+      if (y !== x) (out ??= { ...(v as Record<string, unknown>) })[k] = y;
+    }
+    if (!out) return v;
+    copySourceRef(v, out);
+    return out;
   };
-  walk(doc, '', SERIF, SERIF, undefined, 400);
+  return walk(doc, '', SERIF, SERIF, undefined, 400) as LDocument;
 }
 
 /**
@@ -225,9 +249,10 @@ export function regionalSpecsFor(key: string, weights: ReadonlySet<number>): Fon
  * 文書の中国語・韓国語の所の書体の指定を、既定の和文の書体の代わりに、読み込めた地域の書体で組む組の名前に書き換える
  * (planRegionalFonts の後、地域の書体を読み込んでから呼ぶ)。読み込めなかった地域の書体の所は、既定の和文の書体のまま。
  * 地域の書体の組は、既定の和文の書体と同じ欧文の書体 (Tinos・Arimo) を持つ。総称・既定の書体を含む組 (font-family の並び・読み込んだ書体 +
- * 和文の書体の組) は、その中の既定の和文の書体を地域の書体にした組を作る。中国語・韓国語の中の日本語の要素は、元の書体に戻す
+ * 和文の書体の組) は、その中の既定の和文の書体を地域の書体にした組を作る。中国語・韓国語の中の日本語の要素は、元の書体に戻す。
+ * copy なら、doc を変えずに、書き換えた節とその祖先を写した文書を返す (書き換える所が無ければ doc。walkRegional)。copy でなければ、doc をその場で書き換えて返す
  */
-export function applyRegionalFonts(fonts: FontManager, doc: LDocument) {
+export function applyRegionalFonts(fonts: FontManager, doc: LDocument, copy = false): LDocument {
   const loaded = (region: RegionalFontKey, kind: 'serif' | 'sans') => fonts.has(REGIONAL_FAMILY[region][kind]);
   const memo = new Map<string, string>();
   const derivePlain = (name: string, region: RegionalFontKey): string | undefined => {
@@ -253,7 +278,7 @@ export function applyRegionalFonts(fonts: FontManager, doc: LDocument) {
     fonts.defineStack(alias, base, s.latin, { ...(s.first ? { first: true } : {}), ...(s.symbol ? { symbol: s.symbol } : {}) });
     return alias;
   };
-  walkRegional(
+  return walkRegional(
     doc,
     () => {},
     (family, region) => {
@@ -267,6 +292,7 @@ export function applyRegionalFonts(fonts: FontManager, doc: LDocument) {
       }
       return hit;
     },
+    copy,
   );
 }
 

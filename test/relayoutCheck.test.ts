@@ -80,7 +80,25 @@ function docs() {
     { name: 'gen:para', hits: true, text: SHAPES.para.make(4), options: { kind: 'html' } },
     // 整数の強さの keep でつながった、1 ページに入らない表の行・リストの項目の並び (弱いつながりで切る)
     { name: '整数の強さの keep の表の行・リストの項目 (spec)', text: keepStrengthRowsFo(), options: { kind: 'fo', compat: 'spec' } },
+    // page-sequence の多い XSL-FO (読み込みの、page-sequence の単位の再利用。marker・索引の範囲・しおり・ページ番号の参照が page-sequence をまたぐ)
+    { name: 'page-sequence の多い XSL-FO', hits: true, text: manySequencesFo(), options: { kind: 'fo' } },
   ];
+}
+
+/** page-sequence の多い XSL-FO: 柱 (文書の全体から引く fo:retrieve-marker)・page-sequence をまたぐ索引の範囲・しおり・ページ番号の参照・脚注 */
+function manySequencesFo(): string {
+  const chapter = (c: number) => {
+    const paras = Array.from({ length: 6 }, (_, k) => `<fo:block space-after="2pt">第 ${c} 章の段落 ${k}。${k === 2 ? `<fo:inline index-key="語${c % 3}">索引の語</fo:inline>` : ''}${k === 3 ? `<fo:footnote><fo:inline>*</fo:inline><fo:footnote-body><fo:block>脚注 ${c}。</fo:block></fo:footnote-body></fo:footnote>` : ''}組み直しで、直していない章の読み込みを再利用する。The other chapters are reused.</fo:block>`).join('');
+    const range = c === 1 ? '<fo:block><fo:index-range-begin id="rg" index-key="範囲"/>範囲の始まり。</fo:block>' : c === 3 ? '<fo:block>範囲の終わり。<fo:index-range-end ref-id="rg"/></fo:block>' : '';
+    return `<fo:page-sequence master-reference="p" initial-page-number="auto"><fo:static-content flow-name="xsl-region-before"><fo:block font-size="8pt"><fo:retrieve-marker retrieve-class-name="ch" retrieve-boundary="document"/> <fo:page-number/></fo:block></fo:static-content><fo:flow flow-name="xsl-region-body">
+<fo:block id="ch${c}" axf:outline-level="1" font-weight="bold"><fo:marker marker-class-name="ch">第 ${c} 章</fo:marker>第 ${c} 章 (${c > 0 ? `前の章は <fo:page-number-citation ref-id="ch${c - 1}"/> ページから` : '初めの章'})</fo:block>
+${range}${paras}</fo:flow></fo:page-sequence>`;
+  };
+  return `<?xml version="1.0" encoding="UTF-8"?><fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" xmlns:axf="http://www.antennahouse.com/names/XSL/Extensions" xml:lang="ja">
+<fo:layout-master-set><fo:simple-page-master master-name="p" page-width="105mm" page-height="148mm" margin="10mm"><fo:region-body margin-top="8mm"/><fo:region-before extent="6mm"/></fo:simple-page-master></fo:layout-master-set>
+${Array.from({ length: 5 }, (_, c) => chapter(c)).join('\n')}
+<fo:page-sequence master-reference="p"><fo:flow flow-name="xsl-region-body"><fo:block>索引: 範囲 <fo:index-page-citation-list><fo:index-key-reference ref-index-key="範囲"/></fo:index-page-citation-list>、語0 <fo:index-page-citation-list><fo:index-key-reference ref-index-key="語0"/></fo:index-page-citation-list></fo:block></fo:flow></fo:page-sequence>
+</fo:root>`;
 }
 
 /** 整数の強さの keep-with-next・keep-with-previous でつながった、1 ページに入らない表の行とリストの項目の並び */
@@ -116,6 +134,16 @@ describe('使い回しの有無で、決めた所を直しながら組んだ結�
 });
 
 describe('使い回しの有無で、乱数の所を直しながら組んだ結果が同じ (scripts/relayout-check-lib.mjs)', () => {
+  let check: string | undefined;
+  beforeAll(() => {
+    // XSL-FO の読み込みで再利用した page-sequence を、初めから読み込んだものと比べる (違えば例外)
+    check = process.env.KUMIORI_IMPORT_REUSE_CHECK;
+    process.env.KUMIORI_IMPORT_REUSE_CHECK = '1';
+  });
+  afterAll(() => {
+    if (check === undefined) delete process.env.KUMIORI_IMPORT_REUSE_CHECK;
+    else process.env.KUMIORI_IMPORT_REUSE_CHECK = check;
+  });
   for (const d of docs()) {
     it(d.name, async () => {
       const versions = editSequence(d.text, { seed: 11, edits: 3 });

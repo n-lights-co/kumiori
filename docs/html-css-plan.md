@@ -13,7 +13,7 @@ Kumiori で、XSL-FO と同じように HTML+CSS の文書を組版できるよ�
 ## 2. 仕組み
 
 Kumiori は「論理ツリー (`LDocument`) → 組版 (`layoutEngine.ts`) → Canvas / PDF」という作りで、XSL-FO はその論理ツリーへの入口の一つ (`xslfoImport.ts`) にすぎない。
-HTML+CSS 用の入口 (`src/htmlImport.ts`) を追加すれば、組版 (和文組版・脚注・段組・表・縦書き・ルビ・分綴) と PDF 出力はそのまま使える。
+HTML+CSS 用の入口 (`src/htmlImport.ts`) を追加すれば、組版 (和文組版・脚注・段組・表・縦書き・ルビ・ハイフネーション) と PDF 出力はそのまま使える。
 
 ```
 HTML + CSS ──▶ ① スタイルの確定 ──▶ ② 論理ツリーへ変換する ──▶ LDocument ──▶ 組版 ──▶ Canvas / PDF
@@ -25,8 +25,8 @@ HTML + CSS ──▶ ① スタイルの確定 ──▶ ② 論理ツリーへ�
 
 - HTML を読み (画面は DOMParser、Node のコマンドは linkedom)、各要素の計算値を自前のカスケード (`src/cssCascade.ts`・`src/cssSelector.ts`) で決める。
   継承・セレクターの優先順位・`!important`・既定のスタイル (UA スタイルシート)・単位の換算 (em・% → px)・`::before` / `::after` を扱う (第 6 段階)。
-  ボックスの大きさ・余白の百分率 (`width`・`max-width`・`min-width`・`margin`・`padding`・`text-indent`。百分率を含む `calc()` も) は、読み込みのときの包含ブロックの幅の見積もりで px にしたものに加えて、
-  百分率のまま論理ツリーへ運び (`BoxStyle.percent`・画像の `LImage.percentSize`)、組版エンジンが、ボックスを置くときの実際の包含ブロックの幅で解き直す (CSS 2.1 §10.2。
+  ボックスの大きさ・余白のパーセント値 (`width`・`max-width`・`min-width`・`margin`・`padding`・`text-indent`。パーセント値を含む `calc()` も) は、読み込みのときの包含ブロックの幅の見積もりで px にしたものに加えて、
+  パーセント値のまま論理ツリーへ運び (`BoxStyle.percent`・画像の `LImage.percentSize`)、組版エンジンが、ボックスを置くときの実際の包含ブロックの幅で解き直す (CSS 2.1 §10.2。
   float・inline-block・絶対配置・flex と grid の項目・段・表のセルの中と、`:first`・名前付きのページなどのページごとに違う領域)。左右の `margin: auto` も、組むときに配る。
 - htmlImport が受け取るのは StyleSource (`style()`・`isAuto()`・`select()`・`contentWidth()`) だけ。ブラウザーの配置 (`rect()`) は無いので、
   画像の大きさ・flex・grid・絶対配置・`margin: auto` は CSS の指定から決める (第 6 段階の 4〜7)。
@@ -56,8 +56,8 @@ HTML + CSS ──▶ ① スタイルの確定 ──▶ ② 論理ツリーへ�
 | `float: left / right` | `LFloat` (start / end) |
 | `break-before / after / inside`・`orphans`・`widows` | 改ページ・keep・孤立行の制御。最初の子の `break-before`・最後の子の `break-after` は、強制の区切りも避ける値 (`avoid` 系) も、親のボックスの前後の区切りに伝える (CSS Fragmentation 3 §3.1.1。同じ所の強制の区切りは避ける値に勝つ = §4.3。`avoid-column` は段組のコンテナーで止まる。`htmlImport.ts` の `propagateEdgeAvoids`)。表のセルの中身の最初・最後の子の区切りは行の前後へ、表の最初・最後の行 (と `thead`・`tbody`・`tfoot`) の区切りは表の前後へ、flex・grid の項目の区切りは項目のある行 (行ごとの 1 行の表) の前後へ、最初・最後の行の区切りはコンテナーの前後へ伝える。同じ所の `left`・`right` は、後ろの値で 1 度だけ効かせる (§4.3) |
 | `column-count`・`column-gap`・`column-rule` | 段組 (ページ・コンテナー) |
-| `hyphens: auto` + `lang` | 分綴 (英語・ラテン語・ロシア語・ウクライナ語・現代ギリシャ語・ドイツ語・フランス語・スペイン語・イタリア語・ポルトガル語・オランダ語・ポーランド語・デンマーク語・スウェーデン語・ノルウェー語・フィンランド語・ハンガリー語・スロバキア語・スロベニア語・クロアチア語・セルビア語・ブルガリア語・エストニア語・リトアニア語・アイルランド語・ウェールズ語・カタルーニャ語・ガリシア語・バスク語・アイスランド語・トルコ語。文書の中の lang・xml:lang の言語の分綴の表を読み込む) |
-| `hyphenate-character`・`hyphenate-limit-chars`・`hyphenate-limit-lines`・`hyphenate-limit-last`・`hyphenate-limit-zone` | 分綴の制限 (CSS Text 4 §6.3.2〜§6.3.5。行末に出す文字・字数・続く行の数・段落の最後の行の手前と段・ページ・見開きの区切りの直前・行末の空きの幅) |
+| `hyphens: auto` + `lang` | ハイフネーション (英語・ラテン語・ロシア語・ウクライナ語・現代ギリシャ語・ドイツ語・フランス語・スペイン語・イタリア語・ポルトガル語・オランダ語・ポーランド語・デンマーク語・スウェーデン語・ノルウェー語・フィンランド語・ハンガリー語・スロバキア語・スロベニア語・クロアチア語・セルビア語・ブルガリア語・エストニア語・リトアニア語・アイルランド語・ウェールズ語・カタルーニャ語・ガリシア語・バスク語・アイスランド語・トルコ語。文書の中の lang・xml:lang の言語のハイフネーションの表を読み込む) |
+| `hyphenate-character`・`hyphenate-limit-chars`・`hyphenate-limit-lines`・`hyphenate-limit-last`・`hyphenate-limit-zone` | ハイフネーションの制限 (CSS Text 4 §6.3.2〜§6.3.5。行末に出す文字・字数・続く行の数・段落の最後の行の手前と段・ページ・見開きの区切りの直前・行末の空きの幅) |
 | `vertical-align: super / sub`・`text-decoration` | `baselineShift`・`textDecoration` |
 | `outline`・`outline-offset` (CSS UI 4 §3) | `PaintEffect.outline` (ブロック・表・画像など。組んだ後で Area の `outline` に付ける)・`LInline.outline` (行内の要素。行ごとの断片に描画する)。組版には関わらない |
 | `clip: rect(…)` (CSS 2.1 §11.1.2。絶対配置のボックス) | `PaintEffect.clip` (組んだ後で Area の `clipRect` に付ける。組版には関わらない) |
@@ -202,7 +202,7 @@ node scripts/compare-pdf.mjs --html <サンプル>.html --ref <サンプル>.pdf
 - 互換のスタイル (`--style ah`、`columnsDiscardEndMargin`): 段組のボックスで、最後の子の下の余白を段の高さに数えない
 - 互換のスタイル (`--style ah`): `bolder`・`lighter` を CSS 2.1 §15.6 のとおり、`@font-face` で定義したフォントの太さのうち次の太さにする (Semibold (600) があれば、太字の th はそれになる)。既定のスタイルに CSS 2.1 付録 D の `th { font-weight: bolder }` を追加し、`figure` の左右の余白を 0 にする (付録 D に figure は無い。図は本文の幅いっぱいに置く)。付録 D の `@media print` の規則のうち、見出しの後ろで改ページしない `h1, h2, h3, h4, h5, h6 { page-break-after: avoid }` だけを入れる (サンプルの PDF の組み方に合わせた。`h1` の前の改ページと、リストの前で改ページしない規則は、入れるとサンプルと合わないので入れない)
 - 段組: `column-span: all` の要素は段をまたいで置き、前後で段組を分ける。`direction: rtl` の段組は右の段から並べる (Multi-column 1)。拡張の `-ah-column-rule-length`・`-ah-column-rule-align`・`-ah-column-rule-display` を読む
-- 合字の文字 (fi・fl など) を含む語も分綴する (合字の文字を元の文字の並びとして数える)
+- 合字の文字 (fi・fl など) を含む語もハイフネーションする (合字の文字を元の文字の並びとして数える)
 - SVG の `<image>` の `preserveAspectRatio` (meet と寄せ。SVG 1.1 §7.8。slice・none も後に対応)
 - PDF の SVG の文字: 単色の塗りだけの文字は、字形のアウトラインではなく、そのフォントを埋め込んだ PDF の文字として描画する (アウトラインでは、ビューアーのヒンティングの有無で低い解像度の位置の見え方が違っていた)
 - 縦書きの float: `top`・`bottom` は、包含ブロックが縦書きなら inline-start・inline-end (行頭・行末) にし、float-reference の初期値 inline のとおり本文を回り込ませる (CSS Page Floats 3 §3.2。以前は横書きと同じく段の先頭・末尾に置いていた)。`before`・`after` (拡張の値) は書字方向によらず段の先頭・末尾。`inside`・`outside` は物理の左右 (綴じ側・小口側) なので、縦書きでは段の先頭・末尾になる。縦書きのボックスの中の先頭・末尾の float は、ボックスの内容の端に置く (後に書いた末尾の float ほど端に寄せる)。`float-y` は読まない (通常のブロックとして組む)
@@ -308,7 +308,7 @@ CSS の float: start / end は、右から左へ書く段落では右 / 左。
 - ルート要素 (html・body) の背景は、ページの余白の内側 (ページ領域) に描画し、位置・`cover` もそこに対して決める (CSS Paged Media・WeasyPrint と同じ。
   組版エンジンの PageMaster.backgroundArea)。`@page` の背景は、これまでどおり用紙全体。`@page` にも背景があるときは、ルート要素の背景を、`@page` の背景の上に、ページ領域に重ねて描画する (Paged Media 3 §3.1。PageMaster.rootBackground。前は描画しなかった)
 - `inline-block` の基線は中の最後の行の基線 (CSS。組版エンジンの LInlineContainer.baselineFrom)。XSL-FO の inline-container は最初の行のまま
-- ブロックの明示の高さ (`height`) に、下の padding・border を足す (前は高さの中に含めていた)。`background-size` の百分率 (ボックスの大きさに対して)。
+- ブロックの明示の高さ (`height`) に、下の padding・border を足す (前は高さの中に含めていた)。`background-size` のパーセント値 (ボックスの大きさに対して)。
   読み込んだフォントの無い総称ファミリー (`serif` など) は既定のフォントにする (親の `@font-face` のフォントを受け継がない)
 - body の既定の余白: WeasyPrint・ブラウザーの印刷は 8px を残し、Vivliostyle 互換・互換のスタイル (`--style ah`) は付けない。既定のスタイルに「ブラウザーの既定 (body の余白を残す)」(browser-margin) を追加した
 - 本のサンプルで追加したもの: 名前の無いページが続く中で左右の改ページで入る白ページは、そのページの名前 (前は次の並びの名前。最後の全面の絵の
@@ -342,7 +342,7 @@ CSS の float: start / end は、右から左へ書く段落では右 / 左。
 | 2025 年度活動報告書 | 5 / 5 | ほぼ同じ (見出しがページの末尾に残っていた。Vivliostyle 互換の既定のスタイルと、送った見出しの先頭の余白を捨てる修正) |
 | 2025 年度財務報告書 | 5 / 5 | ほぼ同じ |
 
-比較で追加したもの: `@page` の百分率の余白 (左右は用紙の幅、上下は用紙の高さに対して)、余白のボックスの `env(doc-title)` (文書のタイトル)、
+比較で追加したもの: `@page` のパーセント値の余白 (左右は用紙の幅、上下は用紙の高さに対して)、余白のボックスの `env(doc-title)` (文書のタイトル)、
 余白のボックスは `@page` に書いた文字の大きさ・フォント・行送りなどを受け継ぐ、ネットワーク上の画像 (絶対 URL) を読み込む。
 
 ### 第 5 段階以降 (必要になったら)
@@ -377,7 +377,7 @@ htmlImport がブラウザーから受け取るのは StyleSource (`style()`・`
    文字の上下の高さは、OS/2 の sTypoAscender・sTypoDescender が 1 em を成すフォントではその値 (CSS Inline 3 §3.2.1 の注記が勧める値)。
    そのフォントでは hhea の ascent・descent (Source Sans Pro・Source Code Pro は 0.984・0.273) は使わない (使うと、等幅の文字の混ざる行が少し高くなる)。
    互換モードと限定互換モードの行の高さ: 支柱 (strut) を作らない (§3.4)。中身の無い行内のボックスと空白だけの文字は line-height を 0 とみなす (§3.3)。
-   互換モードの百分率の高さは、高さの決まった祖先 (無ければページの領域) までさかのぼる (§3.5。標準モードでは、包含ブロックの高さが決まっていれば百分率、
+   互換モードのパーセント値の高さは、高さの決まった祖先 (無ければページの領域) までさかのぼる (§3.5。標準モードでは、包含ブロックの高さが決まっていればパーセント値、
    決まっていなければ auto: CSS 2.1 §10.5)。祖先の飾り線を表に伝えない (§3.11)。color: initial の表は body の色 (§3.12)。セルの高さは border-box (§3.13)。
    html はページの本文領域 (初期包含ブロック) を、body は html を満たす (§3.6・§3.7): body を包むブロックの内容の高さの最小値を、本文領域の高さから
    html・body の余白・罫線・内側の余白を引いた値にする (縦書きは幅)。body の block 方向の両側に罫線か内側の余白があるときだけ広げる
@@ -453,7 +453,7 @@ htmlImport がブラウザーから受け取るのは StyleSource (`style()`・`
      (自動の最小の大きさ。CSS Sizing 4 §5.1)、クリッピングするボックスは比の高さで固定。min-height・max-height (`maxBlockSize`) で比の高さを抑え、
      幅が auto なら比で幅にも移す。float の横で縮めた幅にも効く。float・絶対配置・書字方向が親と違うブロックは、読み込みのときの幅から決める
    - html が flex のコンテナーなら、body を `justify-content`・`align-items` でページの領域の中に寄せる
-   - 角丸: `border-*-radius` を読む (角ごと・百分率・楕円。組版エンジンの `BorderRadius.corners`)。ブラウザー経由でも効く
+   - 角丸: `border-*-radius` を読む (角ごと・パーセント値・楕円。組版エンジンの `BorderRadius.corners`)。ブラウザー経由でも効く
    - 段組のコンテナー (`column-count`): ページに収まらなければ、ページをまたいで段を続ける (1 ページ目はページの残り、最後のページは釣り合わせる)。
      これまでは 1 つのボックスにしていて、はみ出した分が切れていた (索引など)。
      block 方向の罫線・padding のある段組のコンテナーは、罫線・padding・背景を持つブロックと、その中の段組に分けて組み、ブロックの断片ごとに、そのページの段を入れる

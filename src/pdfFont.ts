@@ -21,6 +21,7 @@
  * 埋め込むのは書き出しの前 (flushPdf。pdf-lib の flush の、フォントを埋め込む所と同じ時)。埋め込んだ後に新しい字を符号にしたら、
  * 次の flushPdf で、辞書を作り直す (pdf-lib と同じ)。
  */
+import { glyphWithoutOverlaps } from './glyfOverlaps';
 import { featureMap } from './featureValues';
 import { type PDFContext, PDFHexString, PDFRef, PDFString } from './pdfObjects';
 import { PDFDocument } from './pdfDocument';
@@ -443,6 +444,14 @@ export function patchFontkitSubset(font: FontManager) {
   const orig = proto._addGlyph;
   proto._addGlyph = function (gid: number) {
     const r = addGlyphOrEmpty(this as unknown as SubsetGlyphs, gid, orig);
+    // 重なりのありうる印 (OVERLAP_SIMPLE) の付いた単純な字形は、輪郭の重なりを取り除いて入れる (可変フォントの実体の字形。glyfOverlaps.ts)。
+    // 部分フォントに入る字形 (使う字形) だけなので、手間は使う字の数に比例する
+    const raw = this.glyf[this.glyf.length - 1];
+    const merged = raw.length ? glyphWithoutOverlaps(raw) : undefined;
+    if (merged) {
+      this.glyf[this.glyf.length - 1] = merged;
+      this.offset += merged.length - raw.length;
+    }
     const last = this.glyf[this.glyf.length - 1];
     const pad = (4 - (last.length % 4)) % 4;
     if (pad) {

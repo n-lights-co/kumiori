@@ -155,18 +155,23 @@ describe('表の rowspan の上限', () => {
   const row = (cells: LTableCell[]): LTableRow => ({ type: 'table-row', cells }) as LTableRow;
   it('行グループの残りの行数で切る (HTML §4.9.12 の行グループの終わり)', () => {
     const t = { type: 'table', columns: [], body: { rows: [row([cell(65534), cell()]), row([cell()])] } } as unknown as LTable;
-    expect(limitTableSpans(t)).toBe(false);
-    expect(t.body.rows[0].cells[0].rowSpan).toBe(2);
+    const r = limitTableSpans(t);
+    expect(r.cut).toBe(false);
+    expect(r.table.body.rows[0].cells[0].rowSpan).toBe(2);
+    // 入力の表は書き換えない
+    expect(t.body.rows[0].cells[0].rowSpan).toBe(65534);
   });
   it('またいだ先のマスの合計が上限を超える分は、またがせない (警告の印を返す)', () => {
     const n = 2000;
     const rows = Array.from({ length: n }, () => row([cell(65534), cell()]));
     const t = { type: 'table', columns: [], body: { rows } } as unknown as LTable;
-    expect(limitTableSpans(t)).toBe(true);
-    const slots = rows.reduce((a, r) => a + ((r.cells[0].rowSpan ?? 1) - 1), 0);
+    const r = limitTableSpans(t);
+    expect(r.cut).toBe(true);
+    const out = r.table.body.rows;
+    const slots = out.reduce((a, r) => a + ((r.cells[0].rowSpan ?? 1) - 1), 0);
     expect(slots).toBeLessThanOrEqual(MAX_SPANNED_SLOTS + 2 * n * 4);
     // 先のセルは、行グループの終わりまで
-    expect(rows[0].cells[0].rowSpan).toBe(n);
+    expect(out[0].cells[0].rowSpan).toBe(n);
   });
   it('rowspan="65534" のセルが並ぶ表 (500 行) を、すぐに組める', () => {
     const t0 = Date.now();

@@ -3025,7 +3025,13 @@ class HtmlImporter {
           return itemCell(cell.el);
         });
         this.report.counts.tables++;
-        const lineTable = { type: 'table', columns, flexLine: true, ...(rowReverse !== rtl && !vert && /^(normal|flex-start|space-between|stretch)$/.test(c('justify-content')) ? { flexOverflowStart: true } : {}), ...(!vert && c('justify-content') === 'center' ? { flexOverflowCenter: true } : {}), ...(stretchLines ? { flexGrow: 1 } : {}), ...(k > 0 && rowGap > 0 ? { margin: { top: rowGap } } : {}), body: { type: 'table-body', rows: [{ type: 'table-row', ...(fullLine ? { minHeight: innerH } : {}), cells }] } } as LTable;
+        // 入りきらない行を左へはみ出させるか (Flexbox 1 §8.2: 項目は justify-content の側に詰め、入りきらない分は反対の側へ出る)。主軸の始めが右
+        // (rtl・row-reverse のどちらか一方) で始めに詰める行、主軸の始めが左で flex-end に詰める行、書く向きの終わり (end) が右の行 (ltr)、
+        // 始め (start) が右の行 (rtl)。前は flex-end・end の行を右へはみ出させた
+        const jcv = c('justify-content');
+        const mainStartRight = rowReverse !== rtl;
+        const overflowLeft = (mainStartRight && /^(normal|flex-start|space-between|stretch)$/.test(jcv)) || (!mainStartRight && jcv === 'flex-end') || (jcv === 'end' && !rtl) || (jcv === 'start' && rtl);
+        const lineTable = { type: 'table', columns, flexLine: true, ...(!vert && overflowLeft ? { flexOverflowStart: true } : {}), ...(!vert && c('justify-content') === 'center' ? { flexOverflowCenter: true } : {}), ...(stretchLines ? { flexGrow: 1 } : {}), ...(k > 0 && rowGap > 0 ? { margin: { top: rowGap } } : {}), body: { type: 'table-body', rows: [{ type: 'table-row', ...(fullLine ? { minHeight: innerH } : {}), cells }] } } as LTable;
         this.flexLineBreaks(lineTable, cells.filter((_, j) => !!line[j].el && !line[j].strut));
         children.push(lineTable);
       });
@@ -6040,7 +6046,7 @@ class HtmlImporter {
       const v = this.pg(e as Element)['-ah-last-line-end-indent']?.trim().toLowerCase();
       if (!v || v === 'inherit') continue;
       if (/%$/.test(v)) {
-        this.miss(msg('-ah-last-line-end-indent の百分率', '-ah-last-line-end-indent (percentage)'));
+        this.miss(msg('-ah-last-line-end-indent のパーセント値', '-ah-last-line-end-indent (percentage)'));
         return undefined;
       }
       const m = /^(-?[\d.]+)rem$/.exec(v);
@@ -6292,6 +6298,15 @@ class HtmlImporter {
       const bbH = c('box-sizing') !== 'border-box' ? 0 : vertB ? (padding?.left ?? 0) + (padding?.right ?? 0) + (border.left?.width ?? 0) + (border.right?.width ?? 0) : (padding?.top ?? 0) + (padding?.bottom ?? 0) + (border.top?.width ?? 0) + (border.bottom?.width ?? 0);
       const mnB = pB('min-height');
       if (mnB) o.minBlockSize = Math.max(0, mnB - bbH);
+      // 行内のブロック (inline-block・inline-flex・inline-grid): 行の向きの min・max (横書きは min-width・max-width、縦書きは min-height・
+      // max-height) を、組むときの幅の下限・上限にする (CSS 2.1 §10.4。組版の inlineContainerBoxIn が当てる。前は当てなかった)
+      if (/^inline-(block|flex|grid)$/.test(c('display')) && !o.aspectRatio) {
+        const bbI = c('box-sizing') !== 'border-box' ? 0 : vertB ? (padding?.top ?? 0) + (padding?.bottom ?? 0) + (border.top?.width ?? 0) + (border.bottom?.width ?? 0) : (padding?.left ?? 0) + (padding?.right ?? 0) + (border.left?.width ?? 0) + (border.right?.width ?? 0);
+        const mnI = pB('min-width');
+        if (mnI) o.minInlineSize = Math.max(0, mnI - bbI);
+        const mxI = pB('max-width');
+        if (mxI !== undefined) o.maxInlineSize = Math.max(0, mxI - bbI);
+      }
       // 縦書きの流れの中の、縦書きのブロックの、inline の向き (高さ) が auto の箱: 長さの max-height・min-height (max-inline-size・min-inline-size)
       // は、置く場所の高さの上限・下限 (CSS 2.1 §10.4 を Writing Modes 4 §6.2 で読み替えたもの。横書きの max-width の estimatedSize と同じ)。
       // 前は当てず、置く場所の高さいっぱいに組んでいた
@@ -6664,7 +6679,11 @@ class HtmlImporter {
       // flex-basis は下限にする (前は高さにし、flex: 1 (flex-basis 0) の項目の高さが 0 になった)。overflow が visible でない項目 (自動の最小が 0) と、
       // 高さを書いた項目は、これまでどおり
       const visible = /^(visible|clip)?$/.test(ec('overflow-y') || ec('overflow'));
-      if (H === undefined && visible && autoOf(e, 'height') !== false && b.type === 'block') extra.minBlockSize = Math.max(0, basis - (ec('box-sizing') === 'border-box' ? vpad(ec) : 0));
+      // (項目の min-height (minBlockSize) のほうが大きければ、それ。CSS 2.1 §10.7: 下限の大きい方。前は flex-basis で上書きし、min-height が効かなかった)
+      // 容器と直交する項目 (横書きの縦に並べる容器の中の縦書きの箱): 主軸の大きさは項目の行の向きの大きさなので、行の向きの下限にする
+      const orthoB = b.type === 'block' && /^(vertical|sideways)/.test(e0('writing-mode')) !== vert;
+      if (H === undefined && visible && autoOf(e, 'height') !== false && orthoB) extra.minInlineSize = Math.max(0, basis - (ec('box-sizing') === 'border-box' ? vpad(ec) : 0), (b as LBlock).minInlineSize ?? 0);
+      else if (H === undefined && visible && autoOf(e, 'height') !== false && b.type === 'block') extra.minBlockSize = Math.max(0, basis - (ec('box-sizing') === 'border-box' ? vpad(ec) : 0), (b as LBlock).minBlockSize ?? 0);
       else {
         extra[main] = basis;
         if (ec('box-sizing') === 'border-box') extra.boxSizing = 'border-box';
@@ -6692,7 +6711,13 @@ class HtmlImporter {
     if (!al && b.type === 'block' && autoOf(e, 'width') !== false && /^(vertical|sideways)/.test(itemWm) !== vert) box.fillOrthogonal = true;
     // (背景・枠の無い項目も、箱を寄せる。前は字の揃え (text-align) で字だけを寄せ、中のブロックの箱が寄らず、複数行の字はどの行も寄った。
     // Chromium と同じに、項目の中の字の揃えは項目の text-align のまま)
-    if (al && b.type === 'block' && autoOf(e, 'width') !== false) {
+    // 容器と直交する項目 (横書きの縦に並べる容器の中の縦書きの箱など): 交差軸の大きさ (項目の block の大きさ) は中身で決まるので、
+    // 寄せる余白だけを付ける (組版の layoutOrthogonal が、箱の block の大きさを決めてから残りを配る。前は寄せず、始めに置いた)
+    const orthoItem = (b.type === 'block' || b.type === 'block-container') && /^(vertical|sideways)/.test(itemWm) !== vert;
+    if (al && orthoItem && autoOf(e, 'width') !== false && ec('margin-left') !== 'auto' && ec('margin-right') !== 'auto') {
+      extra.autoMargins = crossMargins(al);
+      extra.alignUnsafe = true;
+    } else if (al && b.type === 'block' && autoOf(e, 'width') !== false) {
       if (this.src.rect) {
         const inner = measure(e) - (ec('box-sizing') === 'border-box' ? 0 : hpad(ec)) + FLEX_SLACK;
         extra[cross] = crossW ? Math.min(inner, crossW - (ec('box-sizing') === 'border-box' ? 0 : hpad(ec))) : inner;
@@ -7906,6 +7931,9 @@ class HtmlImporter {
       // 字のある親 (段落など。行の中身がある) の、じかの子の箱: 書いた所に、構造の順のためだけの目印を置く (上と同じ。字の無い親の子の
       // ブロックの箱 (見出しなど) は、行を作らないよう置かない。構造の木では、兄弟のブロックの間の、中身を描いた所に並ぶ)
       if (this.sb && Array.from(parent.childNodes ?? []).some((k) => k.nodeType === 3 && (k.textContent ?? '').trim())) items.push({ v: this.tagNode({ type: 'inline', children: [], structMark: true } as LInline, e), block: false });
+      // 元の display がブロックレベルの箱 (div など): static position は、字の行の中でなく、次の行の頭 (位置が static だったときの仮の箱は
+      // ブロックの箱で、行の後ろに置かれる。CSS 2.1 §10.3.7・§10.6.4。Chromium と同じ)。組版は行の頭と行の下端を使う (LBlockContainer.staticBlock)
+      if (/^(block|flow-root|flex|grid|table|list-item)$/.test((this.cs(e)('-kumiori-original-display') || this.cs(e)('display')).trim())) cont.staticBlock = true;
       items.push({ v: cont, block: false });
     }
     return true;

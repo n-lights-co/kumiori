@@ -74,7 +74,7 @@ PDF では色材名 All の Separation（レジストレーション色。すべ
 2. `k` がスペース → 行末に吸収（行末スペースは捨てる）。
 3. `k` が 、。 かつ ぶら下げ有効 かつ `k+1` との間が禁則でない → **ぶら下げ**（`k` を行の最後の文字のすぐ後ろ (両端揃えの行では版面端) に置き、版面幅は変えない）。
 4. **追込み** (JLREQ §3.8.2。詰める処理を空ける処理より優先する): `k` から次の分割点までを、詰めてよい箇所 (欧文の語間 → 行末の約物の後ろのアキ → 中点類の前後 → 行中の括弧・読点のアキ → 和欧間のアキ。§3.8.3 の順と限界、`squeezeParts`。互換モードでは 1 行に二分まで。HTML+CSS の `--style ah` では、詰める量が、追い出したときに行に残る空き以下なら、二分を超えても詰める = `lineSqueezeBeyondMax`。XSL-FO の仕様モードでは、欧文の語間を詰めるのは両端揃えで組む行だけ = `markWordSqueeze` で、その量は既定で 0 (`word-spacing="normal"` は .minimum = .optimum。XSL 1.1 §7.17.8)。`word-spacing.minimum` があれば .optimum − .minimum まで、`axf:text-justify-trim` の `inter-word` があれば詰める = `wordSpaceShrinkLimit`。互換モードは語間・和欧間を詰めない) を詰めて行に収まるなら、そこまでを 1 行にする。
-5. それ以外は **追い出し**: `j = k` から `canBreakAtoms(atoms[j-1], atoms[j])` が真になるまで後退 (戻った分割点より後ろに、ハイフンを付けて収まる分綴の位置があれば、そこで分ける)。後退しきれないとき (行頭に立てられない約物の長い連続) は、先の分割点 (12 字以内) までを約物のアキを詰めて押し込み、それでも入らなければ禁則違反を承知で強制分割。
+5. それ以外は **追い出し**: `j = k` から `canBreakAtoms(atoms[j-1], atoms[j])` が真になるまで後退 (戻った分割点より後ろに、ハイフンを付けて収まるハイフネーションの位置があれば、そこで分ける)。後退しきれないとき (行頭に立てられない約物の長い連続) は、先の分割点 (12 字以内) までを約物のアキを詰めて押し込み、それでも入らなければ禁則違反を承知で強制分割。
 `canBreakAtoms(a,b)` (`inlineLayout.ts`): 改行の機会は UAX #14 の規則 (`markLineBreaks` が `lineBreak.ts` の規則で文字ごとに付ける `lbBefore`。行頭禁則・行末禁則・分離禁止・欧文の語の中を含む) で決め、`white-space: nowrap`・`word-break`・leader の扱いをその前に見る。
 
 **行内配置**: `justify` は「段落の最終行でも強制改行の行でもない行」(最終行は `textAlignLast` があればその揃え。`justify` なら最終行も伸ばす) で、伸ばしてよい字間 (`stretchable`。欧文語内は伸ばさない) に余白を JLREQ §3.8.4 の順に配る (`expandGaps`: 欧文の語間を二分まで → 和欧間を二分まで → ほかの字間を四分まで → それでも余れば均等に。配る量は文字の大きさに比例)。`center/end` は先頭オフセット。
@@ -170,7 +170,7 @@ x_k = (fs − W·scale)/2 + Σ(width_j·scale)_{j<k},   y = (advance − fs)/2, 
 
 `LFootnote{children, label?}`（インライン）。`PageSequence.footnotes`（`FootnoteOptions`）で書式を指定する。実装は `footnotes.ts` と `Flow`。
 
-- **番号**: `FootnoteCtx.label()` が文書順に 1 度だけ採番（`WeakMap` で冪等）。`numberFormat`: decimal / circled / kanji / asterisk、`startNumber`、`labelPrefix/Suffix`、`label` で個別上書き。ページごとのリセット (`reset: 'page'`) は、前回の組版で脚注が置かれたページの中の順番で振り直し、置く位置が変わらなくなるまで組み直す (§7.13.1 のページ番号参照と同じ組み直し。最大 4 回)。
+- **番号**: `FootnoteCtx.label()` が文書順に 1 度だけ採番（`WeakMap` で冪等）。`numberFormat`: decimal / circled / kanji / asterisk、`startNumber`、`labelPrefix/Suffix`、`label` で個別上書き。ページごとのリセット (`reset: 'page'`) は、前回の組版で脚注が置かれたページの中の順番で振り直し、置く位置が変わらなくなるまで再組版する (§7.13.1 のページ番号参照と同じ再組版。最大 4 回)。
 - **参照記号**: 本文より `referenceScale`（既定 0.7）小さい文字を、block-start 方向へ本文の文字の大きさの `0.35em` 持ち上げて出力（横書きは上、縦書きは右。`inlineFlatten.ts` の `flattenFootnoteRef`）。持ち上げ方は `LFootnote.referenceShift` で変えられる（XSL-FO の参照の `baseline-shift`、`--style ah` の HTML では親の文字の大きさの 1/3）。記号の前では改行しない（`glue`）。
 - **領域の確保**: 脚注領域は region-body の block 方向末尾（横書き=下端 / 縦書き=左端）。確保量 `footReserve = 区切り線 + Σ高さ + 間隔×(n−1)`。本文の改ページ判定は `limit − footReserve` を使う（`room`）。
 - **参照行ごと送る**: 行の収まり判定に「その行の脚注の追加分」を含める（`c + h + tail + resv + inc ≤ limit`）。入らなければ行が次ページへ送られ、脚注も一緒に移る。widows/orphans とも整合する。
@@ -199,7 +199,7 @@ x_k = (fs − W·scale)/2 + Σ(width_j·scale)_{j<k},   y = (advance − fs)/2, 
 - **画像**: 自然なサイズ = 画像の px × 0.75 (96dpi → pt)。片方だけ指定なら縦横比で補い、両方指定なら `min(w/W, h/H)` で枠に収める (`uniform`)。
   横書きは `above = h, below = 0` (下端が基線)。縦書きは `above = below = cross/2` (字面の中央)。画像データが無ければプレースホルダ。大きさは、幅も高さも指定が無ければ 60×40pt、一方だけなら幅:高さ = 3:2 でもう一方を決める（`layoutEngine.ts` の `imageBox`）。
 - **inline-container**: `inline-progression-dimension` があればその幅、無ければ shrink-to-fit
-  (行幅で組む → 最も長い行 `max(contentLength)` を測る → その幅で組み直す)。内部は独立した Flow (`writing-mode` が親と違ってもよい)。
+  (行幅で組む → 最も長い行 `max(contentLength)` を測る → その幅で再組版する)。内部は独立した Flow (`writing-mode` が親と違ってもよい)。
   横書き同士なら `firstBaseline()` で最初の文字の基線までの距離を求め `above = fb` として、周囲の基線に揃える。
 - 行の em の上下 (`lineMetrics`) はボックスの `above/below` も含めて max を取るので、背の高いボックスは行を押し広げる。
 - 描画: `ImageArea` を新設。Canvas は `drawImage`、PDF は PNG/JPEG をそのまま `embedPng/embedJpg` (PNG は IDAT をそのまま FlateDecode の画像に)、他形式 (GIF・BMP・WebP・TIFF など) は PNG に変換して埋め込む (ピクセルを復号して元の大きさの PNG にするか、ブラウザーで出力サイズ × 300dpi に描画し直す。同じ画像は 1 度だけ)。SVG は `svg.ts` で図形リスト (path を M/L/C/Z に正規化、円弧はベジエに変換、transform は座標に焼き込み) にして、PDF の描画命令として出力する (グラデーションは shading pattern、文字は字形のアウトライン、mask はソフトマスク)。filter など図形にできないものは、ブラウザーではラスタライズし、Node では影・ぼかし・色の変換・重ねを図形で近似し、図形で近似できないものはピクセルで計算して画像にする (`svgFilterRaster.ts`。`BACKLOG.md` の「SVG: グラデーション・clipPath・mask・filter・text・use・クラス CSS」の項)。
@@ -234,11 +234,11 @@ x_k = (fs − W·scale)/2 + Σ(width_j·scale)_{j<k},   y = (advance − fs)/2, 
 - ページ番号の偶奇は `initialPageNumber` 基準。`first/rest/only/last/any` はシーケンス内の位置。
 - `last`/`only` は総ページ数が要るため、**仮組み → 総数で確定 → 再組み**を最大 3 回繰り返して収束させる（収束しなければ警告）。
 - ページごとに本文領域の block 方向サイズ・オフセット・用紙サイズが変えられる（先頭ページだけ天を空ける、ミラー余白など）。
-  inline 方向サイズが変わる場合 (幅の違うページマスター) は、改ページの位置で段落の残りを新しい幅で 1 行ずつ組み直す。
+  inline 方向サイズが変わる場合 (幅の違うページマスター) は、改ページの位置で段落の残りを新しい幅で 1 行ずつ再組版する。
 
 ## 7.13.1 ページ番号参照の収束
 
-ページ番号参照 (目次・相互参照) があれば、参照先のページ番号が変わらなくなるまで組み直す (最大 4 回)。1 回目は、置き済みの参照先 (後ろから前への参照) はそのページ番号、まだ置いていない参照先はいまのページ番号を仮の値にする (桁数が同じになりやすい)。2 回目以降は、page-sequence ごとに「開始ページ・脚注の続き番号・中で参照した値」が前回と同じなら前回のページをそのまま使い、参照の値が変わっていても字数と文字ごとの送りが同じ (桁数が同じ数字など) なら、その文字 (`LNode.cite` の印) だけを差し替える。組み直すのは、条件の変わった sequence (ふつうは目次) だけになる。ページごとに脚注番号を振り直す文書は再利用しない。
+ページ番号参照 (目次・相互参照) があれば、参照先のページ番号が変わらなくなるまで再組版する (最大 4 回)。1 回目は、置き済みの参照先 (後ろから前への参照) はそのページ番号、まだ置いていない参照先はいまのページ番号を仮の値にする (桁数が同じになりやすい)。2 回目以降は、page-sequence ごとに「開始ページ・脚注の続き番号・中で参照した値」が前回と同じなら前回のページをそのまま使い、参照の値が変わっていても字数と文字ごとの送りが同じ (桁数が同じ数字など) なら、その文字 (`LNode.cite` の印) だけを差し替える。再組版するのは、条件の変わった sequence (ふつうは目次) だけになる。ページごとに脚注番号を振り直す文書は再利用しない。
 
 ## 7.14 段組
 
@@ -251,7 +251,7 @@ x_k = (fs − W·scale)/2 + Σ(width_j·scale)_{j<k},   y = (advance − fs)/2, 
 - 座標: `pdfY = sheetH − y`。文字はテキスト行列 `Tm = [sx·cosφ, sx·sinφ, −sinφ, cosφ, P.x, H − P.y]`（`φ = −rotation`）で置く。同じ行列で同じ基線に並ぶ文字 (横書きの 1 行、縦書きの横倒しの欧文) は 1 つの `TJ` にまとめ、文字の間隔 (字間・両端揃え・カーニング) は字送りの調整 (1/1000 em) で表す。基線の違う文字 (縦書きの正立の文字など) は文字ごとに `Tm` から書く。
 - ボックス: `MediaBox = Sheet`、`TrimBox = trimBox`、`BleedBox = bleedBox`、`ArtBox = trimBox`（PDF 座標へ y 反転済み。`pdfinfo -box` で確認）。
 - 色: `cmyk(c,m,y,k)` 指定を DeviceCMYK のまま出力（Canvas は RGB 近似）。特色 `spot(濃度,c,m,y,k,名前)` は Separation 色空間 (代わりの色空間は DeviceCMYK、濃度の変換は線形の FunctionType 2) で書く。
-- フォント: 使用フォントのみサブセット埋め込み。文字は、Area Tree の `GlyphArea.glyphIds` (組版で OpenType の機能 (vert・liga・kern など) を当てて決めた字形の番号) があればそれを符号にして書き、`text` は ToUnicode に使う (無ければ文字をフォントで組み直す。[`area-tree.md`](area-tree.md))。**fontkit の TTF サブセット (1.x と 3.0.0) は、グリフデータを 4 バイト境界に揃えず short 形式 loca を書くため、奇数長グリフ以降が化ける**（Noto で再現: 「KUMIORI」が「KU K」になる）。
+- フォント: 使用フォントのみサブセット埋め込み。文字は、Area Tree の `GlyphArea.glyphIds` (組版で OpenType の機能 (vert・liga・kern など) を当てて決めた字形の番号) があればそれを符号にして書き、`text` は ToUnicode に使う (無ければ文字をフォントで再組版する。[`area-tree.md`](area-tree.md))。**fontkit の TTF サブセット (1.x と 3.0.0) は、グリフデータを 4 バイト境界に揃えず short 形式 loca を書くため、奇数長グリフ以降が化ける**（Noto で再現: 「KUMIORI」が「KU K」になる）。
   `TTFSubset.prototype._addGlyph` をパッチして各グリフを 4 バイトにパディングし、5 ページ全体で 204KB（フルフォント埋め込みなら数 MB）。CFF の OpenType (OTF) は fontkit のサブセットが使えないので、埋め込みを差し替えて CFF の表だけを FontFile3 (CIDFontType0C) に入れ、使わない文字の字形を空にしたサブセットフォント (`cff.ts: subsetCff`) にする (CID 方式の CFF は、符号・W・ToUnicode を GID でなく CID で書く)。
 
 ## 9. 検証結果

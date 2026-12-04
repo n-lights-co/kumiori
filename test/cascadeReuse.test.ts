@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import { parseHTML } from 'linkedom';
 import { CASCADE_PROPERTY_NAMES, cascadeStyles, HTML_UA_CSS, type CascadeReuseStats, type CascadeSnapshot, type CascadeStyleSource } from '../src/cssCascade';
-import { addSelectorDeps, diffDomShapes, domShape, PSEUDO_CLASS_DEPS, type SelectorDeps } from '../src/cascadeReuse';
+import { addSelectorDeps, diffDomShapes, domShape, PSEUDO_CLASS_DEPS, textChanged, type SelectorDeps } from '../src/cascadeReuse';
 import { parseSelectorList } from '../src/cssSelector';
 
 // 再組版のカスケードの再利用 (design/incremental-cascade.md): 前の文書の計算値を使ったカスケードの結果が、初めから計算したものと
@@ -248,6 +248,22 @@ describe('カスケードの再利用', () => {
     // html・head・body・p(1)・h2(新)・p(2)・div
     expect([...d.corr]).toEqual([0, 1, 2, 3, -1, 4, 5]);
     expect([...d.dirty]).toEqual([0, 0, 0, 0, 1, 0, 0]);
+  });
+
+  it('要素の文字の指紋 (読み込みの木作りの再利用の下ごしらえ): 部分木の文字が違う要素と、対応の無い要素の祖先に印', () => {
+    const a = domShape(parse('<html><head></head><body><p>1<b>x</b></p><p>2</p><div><span>3</span></div></body></html>').documentElement).shape;
+    const b = domShape(parse('<html><head></head><body><p>1<b>y</b></p><p>2</p><div><span>3</span><i></i></div></body></html>').documentElement).shape;
+    const d = diffDomShapes(a, b, { sibling: false, empty: false, dir: false, has: false }, 2);
+    if (d.full) throw new Error('full');
+    // html・head・body・p・b・p・div・span・i: b の字を直し、div に i を足した
+    expect([...textChanged(a, b, d.corr)]).toEqual([1, 0, 1, 1, 1, 0, 1, 0, 1]);
+    // 文字の節の境目も指紋に入る (同じ字の並びでも、節の分け方が違えば違う)
+    const x = parse('<html><body><p>ab</p></body></html>');
+    const y = parse('<html><body><p>ab</p></body></html>');
+    const py = y.querySelector('p')!;
+    py.firstChild!.nodeValue = 'a';
+    py.appendChild(y.createTextNode('b'));
+    expect(domShape(x.documentElement).shape.text[2]).not.toBe(domShape(y.documentElement).shape.text[2]);
   });
 
   // 種を決めた乱数の文書と直し

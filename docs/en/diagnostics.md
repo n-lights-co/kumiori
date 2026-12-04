@@ -167,7 +167,7 @@ Diagnostics with the same code and text but different locations are separate dia
 | `canvas/svg-not-drawn` | error | `renderPage` in a Web Worker would have spent more than the limit rasterizing an SVG image, so a placeholder frame was drawn instead | `src` |
 | `pdfx/transparency` | warning | transparency was used in a PDF/X (X-3) that does not allow it | — |
 | `pdfx/rasterized` | warning | areas were rasterized to flatten transparency | — |
-| `pdfx/spot-in-raster` | warning | spot colors lie in rasterized areas (they become their alternate CMYK) | — |
+| `pdfx/spot-in-raster` | warning | spot colors that do not fit in the DeviceN plates (more than 8 in one area) lie in rasterized areas (they become their alternate CMYK) | — |
 | `pdfx/text-in-raster` | warning | text lies in rasterized areas | — |
 | `pdfx/icc-fallback` | info | the table of the ICC profile cannot be read; RGB was converted to CMYK with a formula | — |
 | `pdfx/annotations-dropped` | info | annotations, links and form fields on the pages were not written for PDF/X | — |
