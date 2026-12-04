@@ -297,6 +297,140 @@ function seacComponents(cs: Uint8Array): number[] {
   return [];
 }
 
+/** FDSelect (CFF §19。形 0・3) から、GID → FD の番号を引く関数 */
+function fdSelectReader(fs: Uint8Array, nGlyphs: number): (gid: number) => number {
+  if (fs[0] === 0) return (g) => fs[1 + g] ?? 0;
+  const nRanges = (fs[1] << 8) | fs[2];
+  const firsts: number[] = [];
+  const fdOf: number[] = [];
+  for (let k = 0; k < nRanges; k++) {
+    firsts.push((fs[3 + k * 3] << 8) | fs[4 + k * 3]);
+    fdOf.push(fs[5 + k * 3]);
+  }
+  return (g) => {
+    if (g >= nGlyphs) return 0;
+    // 範囲の始まりの GID は昇順 (§19)。g 以下で最も大きい始まりの範囲
+    let lo = 0;
+    let hi = firsts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (firsts[mid] <= g) lo = mid;
+      else hi = mid - 1;
+    }
+    return fdOf[lo] ?? 0;
+  };
+}
+
+/** 字形の部品のバイアス (Type 2 §4.7: 部品の数が 1240 未満は 107、33900 未満は 1131、ほかは 32768) */
+const subrBias = (count: number) => (count < 1240 ? 107 : count < 33900 ? 1131 : 32768);
+/** 字形の部品の呼び出しの入れ子の上限 (Type 2 付録 B の subr nesting, max: 10) */
+const SUBR_NEST = 10;
+/** 部品を追うときに読む命令のバイトの合計の上限 (これを超える書体は、追わずに全部の部品を写す) */
+const SUBR_TRACE_BYTES = 64 * 1024 * 1024;
+
+/**
+ * 字形 (glyphs。Type 2 の charstring) から呼ばれる字形の部品の番号 (大域の Subrs と、FD ごとの局所の Subrs)。
+ * 命令を前から読み、callsubr (10)・callgsubr (29) の番号 (スタックの上の数 + バイアス) の部品を、その場で読み進める
+ * (hintmask・cntrmask の後ろのバイトの数は、それまでの stem の数で決まり、stem は部品の中でも宣言できるので、呼んだ所で続けて読む。Type 2 §4.3)。
+ * 部品の番号が追えない字形 (算術・保存の命令 (12 の後ろの 3〜30) を使う・スタックが空の呼び出し・範囲の外の番号・入れ子が深すぎる・
+ * 読む量が多すぎる) があれば undefined (呼ぶ側は全部の部品を写す)。根拠: Adobe TN 5177 (Type 2 Charstring Format) §3.2・§4.3・§4.7
+ */
+function usedSubrs(cff: Uint8Array, glyphs: Uint8Array[], gsubrs: Index, locals: Array<Index | undefined>, fdOf: (gid: number) => number): { global: Set<number>; local: Array<Set<number>> } | undefined {
+  const global = new Set<number>();
+  const local = locals.map(() => new Set<number>());
+  const gBias = subrBias(gsubrs.items.length);
+  let budget = SUBR_TRACE_BYTES;
+  class Untraceable extends Error {}
+  for (let g = 0; g < glyphs.length; g++) {
+    const cs = glyphs[g];
+    // 空にした字形 (endchar だけ) は読まない
+    if (cs.length === 1 && cs[0] === 14) continue;
+    const fd = locals.length > 1 ? fdOf(g) : 0;
+    const lsub = locals[fd];
+    const lBias = lsub ? subrBias(lsub.items.length) : 0;
+    const st: number[] = [];
+    let stems = 0;
+    let ended = false;
+    const run = (b: Uint8Array, from: number, to: number, depth: number) => {
+      if (depth > SUBR_NEST) throw new Untraceable();
+      if ((budget -= to - from) < 0) throw new Untraceable();
+      for (let i = from; i < to && !ended; ) {
+        const b0 = b[i++];
+        if (b0 >= 32 || b0 === 28) {
+          if (b0 === 28) {
+            st.push(((b[i] << 24) | (b[i + 1] << 16)) >> 16);
+            i += 2;
+          } else if (b0 <= 246) st.push(b0 - 139);
+          else if (b0 <= 250) st.push((b0 - 247) * 256 + b[i++] + 108);
+          else if (b0 <= 254) st.push(-(b0 - 251) * 256 - b[i++] - 108);
+          else {
+            // 16.16 の固定小数点 (部品の番号には使わない)
+            st.push(((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) / 65536);
+            i += 4;
+          }
+          continue;
+        }
+        switch (b0) {
+          case 1: // hstem
+          case 3: // vstem
+          case 18: // hstemhm
+          case 23: // vstemhm
+            stems += st.length >> 1;
+            st.length = 0;
+            break;
+          case 19: // hintmask
+          case 20: // cntrmask
+            // 前に数があれば、vstem を省いた形 (§4.3)
+            stems += st.length >> 1;
+            st.length = 0;
+            i += (stems + 7) >> 3;
+            break;
+          case 10: // callsubr
+          case 29: {
+            // callgsubr
+            const idx = st.pop();
+            const sub = b0 === 10 ? lsub : gsubrs;
+            if (idx === undefined || !sub || !Number.isInteger(idx)) throw new Untraceable();
+            const k = idx + (b0 === 10 ? lBias : gBias);
+            const item = sub.items[k];
+            if (!item) throw new Untraceable();
+            (b0 === 10 ? local[fd] : global).add(k);
+            run(cff, item[0], item[1], depth + 1);
+            break;
+          }
+          case 11: // return
+            return;
+          case 14: // endchar
+            ended = true;
+            return;
+          case 12: {
+            const b1 = b[i++];
+            // flex (34〜37) のほかの 12 の命令は、算術・保存の命令 (部品の番号を作れる) と、使われない予約
+            if (b1 < 34 || b1 > 37) throw new Untraceable();
+            st.length = 0;
+            break;
+          }
+          default:
+            st.length = 0;
+        }
+      }
+    };
+    try {
+      run(cs, 0, cs.length, 0);
+    } catch (e) {
+      if (e instanceof Untraceable) return undefined;
+      throw e;
+    }
+  }
+  return { global, local };
+}
+
+/** 字形の部品の INDEX を、使う部品 (used) のほかを return (11) だけにして書き直す (数と番号はそのまま) */
+function pruneSubrs(cff: Uint8Array, ix: Index, used: Set<number>): Uint8Array {
+  const RET = new Uint8Array([11]);
+  return writeIndex(ix.items.map(([a, z], k) => (used.has(k) ? cff.subarray(a, z) : RET)));
+}
+
 /** 非 CID の書体の、字の名前 → GID (charset の SID から。ISOAdobe (0) は GID = SID) */
 function glyphNames(p: Parsed, cff: Uint8Array): Map<string, number> {
   const out = new Map<string, number>();
@@ -311,7 +445,8 @@ function glyphNames(p: Parsed, cff: Uint8Array): Map<string, number> {
 
 /**
  * 使う字 (GID の集合) のほかの字形を空 (endchar だけ) にした CFF を作る。GID 0 (.notdef) は残す。
- * 字の番号・charset・FDSelect・Encoding・字形の部品 (Subrs) はそのまま写すので、字の番号と CID は元の書体と同じ。
+ * 字の番号・charset・FDSelect・Encoding はそのまま写すので、字の番号と CID は元の書体と同じ。字形の部品 (Subrs) は、残す字形から呼ばれるものだけを
+ * 残し、ほかは return だけにする (部品の数と番号は同じ。usedSubrs)。
  * endchar の 4 引数 (seac: 標準の符号で部品の字を合成する) で参照される字も残す (非 CID の書体。部品を subr から渡す字は除く)。
  * rewrite を渡すと、残す字形 (0 のほか) の CharString を、その返す値に置き換える (undefined なら元のまま。可変フォントの実体の、輪郭の重なりの除去)
  */
@@ -349,30 +484,38 @@ export function subsetCff(cff: Uint8Array, keep: Set<number>, rewrite?: (gid: nu
   const fdSelect = fdSelAt !== undefined ? raw(fdSelAt, fdSelAt + fdSelectLength(cff, fdSelAt, n)) : undefined;
 
   // Private DICT と、その局所の Subrs (Private DICT の始まりからの位置)
-  type Priv = { dict: DictEntry[]; subrs?: Uint8Array };
+  type Priv = { dict: DictEntry[]; subrs?: Uint8Array; subrIndex?: Index };
   const readPrivate = (d: DictEntry[]): Priv | undefined => {
     const pr = get(d, 18);
     if (!pr) return undefined;
     const [size, at] = pr;
     const dict = readDict(cff, at, at + size);
     const so = get(dict, 19)?.[0];
-    const subrs = so !== undefined ? (() => {
-      const ix = readIndex(cff, at + so);
-      return raw(ix.start, ix.end);
-    })() : undefined;
-    return { dict, subrs };
+    if (so === undefined) return { dict };
+    const ix = readIndex(cff, at + so);
+    return { dict, subrs: raw(ix.start, ix.end), subrIndex: ix };
   };
   const fdArrayAt = get(p.top, 1236)?.[0];
   const fds = fdArrayAt !== undefined ? readIndex(cff, fdArrayAt).items.map(([a, z]) => readDict(cff, a, z)) : undefined;
   const fdPrivs = fds?.map(readPrivate);
   const topPriv = fds ? undefined : readPrivate(p.top);
+  let gsubrs = raw(p.gsubrs.start, p.gsubrs.end);
+
+  // 字形の部品 (Subrs) は、残す字形から呼ばれるものだけを残し、ほかは return だけにする (番号を変えないので、字形の命令の
+  // callsubr・callgsubr の番号とバイアスはそのまま。Type 2 §4.7 のバイアスは部品の数で決まる)。呼ばれる部品が追えない字形
+  // (部品の番号を算術の命令で作るなど) があれば、前のとおり全部写す
+  const fdOfGlyph = fds && fdSelect ? fdSelectReader(fdSelect, n) : () => 0;
+  const used = usedSubrs(cff, glyphs, p.gsubrs, fds ? fdPrivs!.map((pv) => pv?.subrIndex) : [topPriv?.subrIndex], fdOfGlyph);
+  if (used) {
+    gsubrs = pruneSubrs(cff, p.gsubrs, used.global);
+    for (const [k, pv] of (fds ? fdPrivs! : [topPriv]).entries()) if (pv?.subrIndex) pv.subrs = pruneSubrs(cff, pv.subrIndex, used.local[k]);
+  }
 
   const privBytes = (pv: Priv) => writeDict(pv.dict, pv.subrs ? new Map([[19, [0]]]) : new Map());
   const charStrings = writeIndex(glyphs);
   const head = raw(0, p.hdrSize);
   const nameIdx = raw(p.name.start, p.name.end);
   const strings = raw(p.strings.start, p.strings.end);
-  const gsubrs = raw(p.gsubrs.start, p.gsubrs.end);
 
   // 位置を決める: Top DICT の長さは、位置を 4 バイトの整数で書くので、値によらず決まる
   const topReplace = (pos: Record<string, number>) => {

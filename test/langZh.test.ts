@@ -88,6 +88,33 @@ describe('文書の言語 (html の lang。HTML Standard §3.2.6.2)', () => {
     expect(lines(' lang="ko"')).toEqual(['一二三四五', '六〜七八九十']);
     expect(lines('')).toEqual(['一二三四五', '六〜七八九十']);
   });
+  it('line-break: normal・loose は、日本語・中国語の文で、小書きの仮名・長音記号 (CJ) の前で折り返せる。auto (既定) と strict は折り返さない (CSS Text 3 §5.2)', async () => {
+    const E = await makeEngine();
+    const lines = (attrs: string, lb: string | undefined) => {
+      const css = `@page { size: 100mm 100mm; margin: 10mm } body { margin: 0 } p { margin: 0; font-size: 10pt; width: 60pt; text-indent: 0; text-align: left${lb ? `; line-break: ${lb}` : ''} }`;
+      const seq = conv(`<html${attrs}><head></head><body><p>一二三四五六ょ七八九十</p><p>一二三四五六ー七八九十</p></body></html>`, css);
+      const t = E.engine.layout({ type: 'document', sequences: [seq] } as never);
+      const out: string[] = [];
+      const walkLine = (a: Area): string => (a.type === 'glyph' ? (a as unknown as { text: string }).text : ((a as unknown as { children?: Area[] }).children ?? []).map(walkLine).join(''));
+      const find = (a: Area) => {
+        if (a.type === 'line') out.push(walkLine(a));
+        else for (const c of (a as unknown as { children?: Area[] }).children ?? []) find(c);
+      };
+      for (const c of t.sheets[0].page.regionBody.children) find(c);
+      return out;
+    };
+    const allowed = ['一二三四五六', 'ょ七八九十', '一二三四五六', 'ー七八九十'];
+    const kept = ['一二三四五', '六ょ七八九十', '一二三四五', '六ー七八九十'];
+    expect(lines(' lang="ja"', 'normal')).toEqual(allowed);
+    expect(lines(' lang="zh"', 'normal')).toEqual(allowed);
+    expect(lines(' lang="ja"', 'loose')).toEqual(allowed);
+    // 既定の auto・書かない文書・strict は、いままでどおり行頭に置かない
+    expect(lines(' lang="ja"', 'auto')).toEqual(kept);
+    expect(lines(' lang="ja"', undefined)).toEqual(kept);
+    expect(lines(' lang="ja"', 'strict')).toEqual(kept);
+    // 日本語・中国語でない文書の normal は折り返さない
+    expect(lines(' lang="ko"', 'normal')).toEqual(kept);
+  });
 });
 
 describe('ルビの注音符号・拼音の置き方 (CSS Ruby 1 §4.3。HTML の既定の ruby-align: space-around)', () => {

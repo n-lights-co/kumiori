@@ -36,7 +36,8 @@ import { importXslFo, type FoImportReuseStats, type FoImportState, type ImportOp
 import { firstImportDifference } from './foImportReuse';
 import { expandInternalEntities as expandXmlEntities, xmlParse } from './xmlParse';
 import { fetchReportedImages, mathOptionsFor, type MathOptions } from './documentResources';
-import { collectionFaces, faceShapeOf, normalizeFamily, sameUserFace, splitFontFile, userFontShape, type FaceTables, type UserFont } from './fontLoader';
+import type { Font as FkFont } from './fontkitTypes';
+import { checkedCollection, extractFromCollection, faceShapeOf, normalizeFamily, sameUserFace, splitFontFile, userFontShape, type FaceTables, type UserFont } from './fontLoader';
 import type { AreaTree, FontSpec, GlyphArea, LDocument, PdfViewerSettings, SheetArea, SystemFontMatch, SystemFontSource, TypesetInspection, TypesetIssueKind } from './types';
 import { ISSUE_KINDS } from './inspect';
 import { clearAreaTree, estimateAreaTreeBytes, walkAreas, type AreaNode } from './areaTree';
@@ -66,6 +67,9 @@ export type { HtmlDefaults } from './htmlPrepare';
 export type { KumioriLimits } from './limits';
 export type { FontSpec } from './types';
 export type { LinkPolicy } from './linkPolicy';
+
+/** 足す書体の名前・太さ・傾き・幅を読む、fontkit の書体 (TTC の中の書体は、TTC のまま開いたもの) */
+type FontkitFace = { familyName?: string; name?: { records?: { preferredFamily?: Record<string, string>; fontFamily?: Record<string, string> } } } & FaceTables;
 
 /** ファイルの中身 */
 export type KumioriFileData = ArrayBuffer | Uint8Array | string;
@@ -1528,17 +1532,32 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
   for (const f of (setup.fonts ?? []).map((f) => toFile(f))) {
     reportProgress({ phase: 'fonts', loaded: ++fontsLoaded, total: fontTotal });
     // TTC (書体の集まり) は、中の書体を一つずつ取り出して登録する。壊れた・短いファイルは警告にして、ほかの書体は登録する
-    let faces: ArrayBuffer[];
+    // TTC の中の書体は、写さずに TTC のまま開いて名前を読み、遅延の登録にする (FontManager.registerBuffer の lazy。使わない書体の写しと
+    // 解析の分のメモリを使わない。Noto CJK の TTC は書体ごとに 15MB ほどの表を共有し、取り出すと書体の数だけ写していた)
+    let sfnt: ArrayBuffer;
+    let count: number;
+    let views: Array<FontkitFace | undefined> | undefined;
     try {
-      faces = collectionFaces(rejoin(thisCall(), await f.arrayBuffer()));
+      ({ sfnt, count } = checkedCollection(rejoin(thisCall(), await f.arrayBuffer())));
+      if (count > 1) {
+        try {
+          views = (fontkit.create(new Uint8Array(sfnt)) as unknown as { fonts: FontkitFace[] }).fonts;
+        } catch {
+          views = undefined;
+        }
+      }
     } catch (e) {
       baseWarnings.push(noteMessageLang(diag('font/file-unreadable', msg(`${f.name} のフォントを読めません${e instanceof Error && e.message ? ` (${e.message})` : ''}`, `cannot read the font file ${f.name}${e instanceof Error && e.message ? ` (${e.message})` : ''}`), { file: f.name })));
       continue;
     }
-    for (const buf of faces) {
-      let fk: { familyName?: string; name?: { records?: { preferredFamily?: Record<string, string>; fontFamily?: Record<string, string> } } } & FaceTables;
+    for (let index = 0; index < count; index++) {
+      let buf: ArrayBuffer;
+      let fk: FontkitFace;
+      const view = views?.[index];
       try {
-        fk = fontkit.create(new Uint8Array(buf)) as unknown as typeof fk;
+        buf = count > 1 ? extractFromCollection(sfnt, index) : sfnt;
+        // 名前・太さ・傾き・幅は、TTC のまま開いた書体で読む (同じ表なので、取り出した書体と同じ値)
+        fk = view ?? (fontkit.create(new Uint8Array(buf)) as unknown as FontkitFace);
       } catch {
         baseWarnings.push(noteMessageLang(diag('font/file-unreadable', msg(`${f.name} のフォントを読めません`, `cannot read the font file ${f.name}`), { file: f.name })));
         continue;
@@ -1550,7 +1569,7 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
         continue;
       }
       // 足した書体は、HTML の line-height: normal の行の高さを書体の値から決める (@font-face の書体と同じ。fontMapping.ts の htmlNormalLineHeight)
-      const lf = rejoin(thisCall(), await base.registerBuffer(family, fk['OS/2']?.usWeightClass ?? 400, buf, false, undefined, shape));
+      const lf = rejoin(thisCall(), await base.registerBuffer(family, fk['OS/2']?.usWeightClass ?? 400, buf, false, undefined, shape, view ? { collection: sfnt, index, view: view as unknown as FkFont } : undefined));
       lf.metricsLineHeight = true;
       // name 表のファミリー名 (各言語の nameID 16・1。「ＭＳ ゴシック」と「MS Gothic」など) のどれでも引けるようにする
       const recs = fk.name?.records;

@@ -78,6 +78,13 @@ export interface LoadedFont {
   /** Canvas の ctx.font に書くファミリー名 (実体をブラウザに登録したとき。無ければ family) */
   cssFamily?: string;
   /**
+   * 遅延の登録 (registerBuffer の lazy。TTC の中の書体): buffer・fk は、初めて触れたときに、登録のときと同じ下ごしらえで作る
+   * (TTC の書体は、表を共有していても、取り出すと書体ごとに表を写すので、使わない書体の写しと解析の分のメモリを使わない)。
+   * done は作ったか。作るまでは、字の有無・OS/2 などの表は view (TTC のまま開いた fontkit の書体。写さない) で見る (fontTables)。
+   * color は色つきの表を持つか (colorFontOf が、作らずに答える)。token は書体の組の印の、ファイルの代わり (signature)
+   */
+  lazy?: { view: FkFont; done: boolean; color: boolean; token: object };
+  /**
    * 書体そのものの傾き (斜体・斜めの書体のファイル。立体は undefined)。CSS Fonts 4 §5.2 の font-style の照合で選ぶ。
    * この書体で組んだ字は、描くときに傾けない (字の送りも、この書体のもの)
    */
@@ -192,9 +199,9 @@ function typoSpansEm(fk: LoadedFont['fk']): { typoAscender: number; typoDescende
  *  - ほかの書体: hhea の ascent・descent (USE_TYPO_METRICS の書体では OS/2 の typo の値と同じ。Chromium が使う値)。
  *    typo の値が字の上下より小さい書体 (Tinos は 0.693・0.216 で、和文の字の枠より低い) があるので、typo の値は使わない
  */
-export function inlineAreaMetrics(font: Pick<LoadedFont, 'fk' | 'baselineRatio' | 'ascent' | 'descent' | 'metricsOverride'>): { ascent: number; descent: number } {
+export function inlineAreaMetrics(font: Pick<LoadedFont, 'fk' | 'lazy' | 'baselineRatio' | 'ascent' | 'descent' | 'metricsOverride'>): { ascent: number; descent: number } {
   if (font.metricsOverride && font.ascent !== undefined && font.descent !== undefined) return { ascent: font.ascent, descent: font.descent };
-  if (typoSpansEm(font.fk)) return { ascent: font.baselineRatio, descent: 1 - font.baselineRatio };
+  if (typoSpansEm(fontTables(font))) return { ascent: font.baselineRatio, descent: 1 - font.baselineRatio };
   return { ascent: font.ascent ?? font.baselineRatio, descent: font.descent ?? 1 - font.baselineRatio };
 }
 
@@ -274,6 +281,8 @@ interface PreparedFont {
   repaired: string[];
   /** CFF2 の輪郭を CFF にできなかった理由 */
   cff2Error?: string;
+  /** 可変でない CFF2 の書体を、静的な CFF に作り直した (遅延の登録にしない) */
+  rebuilt?: true;
 }
 
 /**
@@ -407,6 +416,8 @@ export function estimateFontBytes(fonts: readonly LoadedFont[], ownsFile: (b: Ar
   const perGlyph = FONT_BYTES_PER_GLYPH[memoryRuntime()];
   let n = 0;
   for (const lf of fonts) {
+    // 遅延の登録で、まだ作っていない書体は、写しも解析の結果も持たない (数えるために作らない)
+    if (lf.lazy && !lf.lazy.done) continue;
     n += ((lf.fk as { numGlyphs?: number }).numGlyphs ?? 0) * perGlyph;
     if (!files.has(lf.buffer) && ownsFile(lf.buffer)) n += lf.buffer.byteLength;
     files.add(lf.buffer);
@@ -415,9 +426,9 @@ export function estimateFontBytes(fonts: readonly LoadedFont[], ownsFile: (b: Ar
 }
 
 /** 書体のバッファの通し番号 (FontManager.signature。同じバッファには同じ番号) */
-const bufferSerials = new WeakMap<ArrayBuffer, number>();
+const bufferSerials = new WeakMap<object, number>();
 let nextBufferSerial = 1;
-function bufferSerial(b: ArrayBuffer): number {
+function bufferSerial(b: object): number {
   let n = bufferSerials.get(b);
   if (n === undefined) bufferSerials.set(b, (n = nextBufferSerial++));
   return n;
@@ -507,6 +518,47 @@ function openFontkit(buffer: ArrayBuffer, notice: (m: string, kind: string) => v
   return { buffer, fk };
 }
 
+/**
+ * 書体の表を読む fontkit の書体 (字の有無・OS/2・hhea などを見るため)。遅延の登録でまだ作っていない書体は、TTC のまま開いた書体
+ * (LoadedFont.lazy の view) を返し、buffer・fk を作らない
+ */
+export function fontTables(lf: Pick<LoadedFont, 'fk' | 'lazy'>): FkFont {
+  return lf.lazy && !lf.lazy.done ? lf.lazy.view : lf.fk;
+}
+
+/** 遅延の登録で、書体を作るもと (TTC の書体の集まりの sfnt と、その中の番号) と、TTC のまま開いた書体 (LoadedFont.lazy の view) */
+export interface LazyFace {
+  collection: ArrayBuffer;
+  index: number;
+  view: FkFont;
+}
+
+/** 遅延の登録の書体を、registerBuffer と同じ下ごしらえ (取り出し・検査・CFF2 の作り直し・fontkit で開いて読みを確かめる) で作る関数 */
+function lazyMaker(src: LazyFace, notice: (m: string, kind: string) => void): () => { buffer: ArrayBuffer; fk: FkFont } {
+  const { collection, index } = src;
+  return () => {
+    let b = checkFontFile(extractFromCollection(collection, index)).buffer;
+    b = staticCff2ToCff(b) ?? b;
+    return openFontkit(b, notice);
+  };
+}
+
+/**
+ * lf の buffer・fk を、初めて触れたときに make で作るゲッターにする (遅延の登録)。作ったら値の性質に置き換える。
+ * ゲッターは lf と make だけを持つ (登録のときに作った書体の写しと解析の結果を持ち続けない)
+ */
+function makeLazy(lf: LoadedFont, make: () => { buffer: ArrayBuffer; fk: FkFont }): void {
+  const materialize = () => {
+    const got = make();
+    Object.defineProperty(lf, 'buffer', { value: got.buffer, writable: true, enumerable: true, configurable: true });
+    Object.defineProperty(lf, 'fk', { value: got.fk, writable: true, enumerable: true, configurable: true });
+    lf.lazy!.done = true;
+    return got;
+  };
+  Object.defineProperty(lf, 'buffer', { get: () => materialize().buffer, set: (v: ArrayBuffer) => Object.defineProperty(lf, 'buffer', { value: v, writable: true, enumerable: true, configurable: true }), enumerable: true, configurable: true });
+  Object.defineProperty(lf, 'fk', { get: () => materialize().fk, set: (v: FkFont) => Object.defineProperty(lf, 'fk', { value: v, writable: true, enumerable: true, configurable: true }), enumerable: true, configurable: true });
+}
+
 export class FontManager {
   /**
    * アンテナハウス互換の幅の照合 (互換の指定のとき。api.ts が文書ごとに付ける): font-stretch で、求める幅にいちばん近い幅の書体を選び
@@ -578,7 +630,7 @@ export class FontManager {
    * shape: 書体そのものの傾き・幅 (斜体の書体・幅の狭い書体など)。同じファミリー名・太さでも、傾き・幅の違う書体は別に登録され、
    * font-style・font-stretch の指定で選ばれる (CSS Fonts 4 §5.2)。省くと、立体・標準の幅の書体として登録する (今までと同じ)
    */
-  async registerBuffer(family: string, weight: number, buffer: ArrayBuffer, canvas = true, face?: FaceDescriptors, shape?: FaceShape): Promise<LoadedFont> {
+  async registerBuffer(family: string, weight: number, buffer: ArrayBuffer, canvas = true, face?: FaceDescriptors, shape?: FaceShape, lazy?: LazyFace): Promise<LoadedFont> {
     // WOFF・WOFF2 は、ふつうの書体のファイル (TTF・OTF) に戻してから登録する (PDF にはそのまま埋め込めない。webFont.ts)。
     // 書体の集まり (TTC と、WOFF2 の書体の集まりを戻したもの) は、最初の書体を使う (@font-face で集まりを指したとき)
     // 下ごしらえは、同じ中身のファイルなら覚えたものを使う (FontPrepCache)。知らせは、この登録の名前で出し直す
@@ -597,7 +649,7 @@ export class FontManager {
       } catch (e) {
         cff2Error = e instanceof Error ? e.message : String(e);
       }
-      prepared = { buffer: b, repaired: checked.notes, ...(cff2Error !== undefined ? { cff2Error } : {}) };
+      prepared = { buffer: b, repaired: checked.notes, ...(cff2Error !== undefined ? { cff2Error } : {}), ...(b !== checked.buffer ? { rebuilt: true } : {}) };
       this.prepCache?.set(input, prepared);
     }
     buffer = prepared.buffer;
@@ -668,6 +720,14 @@ export class FontManager {
       ...(baseFamily !== undefined ? { baseFamily } : {}),
     };
     if (lf.variable) this.canvasInstances = this.canvasInstances || canvas;
+    // 遅延の登録 (TTC の中の書体。LoadedFont.lazy): 下ごしらえで何も変えなかった書体 (直した・表を外した・CFF2 を作り直した書体と、
+    // 可変フォントは除く) は、作った写し (buffer) と解析の結果 (fk) を手放し、初めて触れたときに、同じ下ごしらえで作り直す
+    // (作り直しても同じバイト列なので、組版の結果は同じ)。字の有無などは、TTC のまま開いた書体 (lazy.view) で見る
+    if (lazy && !fontFace && !lf.variable && !prepared.repaired.length && prepared.cff2Error === undefined && !prepared.rebuilt && opened.buffer === prepared.buffer) {
+      const dir = (lazy.view as unknown as { directory?: { tables?: Record<string, unknown> } }).directory?.tables ?? {};
+      lf.lazy = { view: lazy.view, done: false, color: !!((dir.COLR && dir.CPAL) || (dir.CBDT && dir.CBLC) || dir.sbix || dir['SVG ']), token: {} };
+      makeLazy(lf, lazyMaker(lazy, notice));
+    }
     this.fonts.set(lf.key, lf);
     this.getMemo.clear(); // face.load() の await の間に get が呼ばれていることがある
     if (!this.fallbackFamily) this.fallbackFamily = family;
@@ -833,7 +893,7 @@ export class FontManager {
    */
   signature(): string {
     const fonts = [...this.fonts].map(([k, f]) =>
-      JSON.stringify([k, f.family, f.weight, bufferSerial(f.buffer), f.style ?? '', f.width ?? '', f.baseFamily ?? '', !!f.metricsLineHeight, f.variable ? f.variable.face : 0, f.metricsOverride ? [f.ascent, f.descent, f.lineGap] : 0]),
+      JSON.stringify([k, f.family, f.weight, bufferSerial(f.lazy ? f.lazy.token : f.buffer), f.style ?? '', f.width ?? '', f.baseFamily ?? '', !!f.metricsLineHeight, f.variable ? f.variable.face : 0, f.metricsOverride ? [f.ascent, f.descent, f.lineGap] : 0]),
     );
     return JSON.stringify([
       fonts,
@@ -1274,7 +1334,7 @@ export class FontManager {
     if (fixed) return fixed;
     let k = fontKinds.get(master);
     if (!k) {
-      const os2 = (master.fk as unknown as { 'OS/2'?: { panose?: number[]; sFamilyClass?: number } })['OS/2'];
+      const os2 = (fontTables(master) as unknown as { 'OS/2'?: { panose?: number[]; sFamilyClass?: number } })['OS/2'];
       k = classifyFontKind({ panose: os2?.panose ?? [], familyClass: os2?.sFamilyClass ?? 0, family: master.family });
       fontKinds.set(master, k);
     }
@@ -1619,7 +1679,7 @@ export class FontManager {
       if (only && !only.has(ch)) return false;
     }
     const cp = ch.codePointAt(0)!;
-    return font.fk.hasGlyphForCodePoint(cp);
+    return fontTables(font).hasGlyphForCodePoint(cp);
   }
 }
 

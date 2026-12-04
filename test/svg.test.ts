@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DOMParser } from '@xmldom/xmldom';
 import { PDFDocument, PDFName } from 'pdf-lib';
-import { parsePathData, parseSvg } from '../src/svg';
+import { parsePathData, parseSvg, SVG_IMAGE_NEST } from '../src/svg';
 import { AssetStore } from '../src/assets';
 import { renderPdf } from '../src/pdfRenderer';
 import { LayoutEngine } from '../src/layoutEngine';
@@ -500,6 +500,9 @@ describe('SVG のグラデーション・clipPath・use (O-01)', () => {
     expect(count(parseSvg(svg(body, 'width="100" height="50" viewBox="0 0 100 50" xml:space="preserve"'), parse, { outline }))).toBe(8);
     // 子の要素の default で打ち消す
     expect(count(parseSvg(svg('<g xml:space="default">' + body + '</g>', 'width="100" height="50" viewBox="0 0 100 50" xml:space="preserve"'), parse, { outline }))).toBe(3);
+    // 詰めるのは空白・タブ・改行だけ。全角空白 (U+3000)・ノーブレークスペースは字として残す (SVG 2 §11.11・CSS Text 3 §4.1)
+    expect(count(parseSvg(svg('<text x="0" y="20" font-size="10">1\u3000\u30002\u3000\u30003</text>'), parse, { outline }))).toBe(7);
+    expect(count(parseSvg(svg('<text x="0" y="20" font-size="10">\u3000a\u00a0\u00a0b\u3000</text>'), parse, { outline }))).toBe(6);
   });
 
   it('PDF では SVG の text を書体の文字として描く (画像にしない)。グラデーションで塗る字は輪郭 (図形) にする', async () => {
@@ -660,4 +663,57 @@ describe('SVG の DOCTYPE の内部実体 (XML 1.0 §4.2.1・§4.4.2。Node の 
     const { diagnostics } = await run(bomb);
     expect(diagnostics.filter((d) => d.code === 'image/unsupported').map((d) => d.message).join('\n')).toMatch(/^画像 a.svg を描画できないため、プレースホルダーで描画します \(XML の解析に失敗しました: 内部実体の展開が大きすぎます\)$/);
   }, 120_000);
+});
+
+describe('image が指す SVG の画像 (SVG 2 §12.3)', () => {
+  const inner = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" preserveAspectRatio="none"><rect x="0" y="0" width="10" height="10" fill="#ff0000"/></svg>`;
+  const flat = (shapes: import('../src/svg').SvgShape[]): import('../src/svg').SvgShape[] => shapes.flatMap((s) => (s.group ? flat(s.group.shapes) : [s]));
+  const reds = (d: ReturnType<typeof parseSvg>) => flat(d!.shapes).filter((s) => s.fill === '#ff0000');
+  it('外のファイル (opts.resource で引く) の SVG を、枠に preserveAspectRatio で合わせて描く。指す SVG の根の preserveAspectRatio は使わない', () => {
+    const asked: string[] = [];
+    const d = parseSvg(svg('<image href="sub/a.svg" x="10" y="0" width="40" height="20"/>'), parse, { resource: (h) => (asked.push(h), h === 'sub/a.svg' ? inner : undefined) });
+    expect(asked).toEqual(['sub/a.svg']);
+    const r = reds(d);
+    expect(r).toHaveLength(1);
+    // xMidYMid meet: 20×20 の正方形を、枠 (10,0)-(50,20) の中央 (20,0)-(40,20) に
+    const xs = r[0].segs.filter((g) => 'x' in g).map((g) => (g as { x: number }).x);
+    const ys = r[0].segs.filter((g) => 'y' in g).map((g) => (g as { y: number }).y);
+    expect([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)].map((v) => Math.round(v * 1000) / 1000)).toEqual([20, 40, 0, 20]);
+    // 枠で切る
+    expect(d!.shapes.find((s) => s.group)!.clips).toHaveLength(1);
+  });
+  it('data: の SVG (base64 と % の符号化) も描く', () => {
+    const b64 = Buffer.from(inner).toString('base64');
+    expect(reds(parseSvg(svg(`<image href="data:image/svg+xml;base64,${b64}" width="10" height="10"/>`), parse))).toHaveLength(1);
+    expect(reds(parseSvg(svg(`<image href="data:image/svg+xml;charset=utf-8,${encodeURIComponent(inner)}" width="10" height="10"/>`), parse))).toHaveLength(1);
+  });
+  it('指す SVG の中の参照は、その SVG の場所を基準に引く。循環する参照は描かず、深さは SVG_IMAGE_NEST 段まで', () => {
+    const files: Record<string, string> = {
+      'a/b.svg': `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><image href="c/d.svg" width="10" height="10"/></svg>`,
+      'a/c/d.svg': inner,
+      'loop.svg': `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#ff0000"/><image href="loop.svg" width="10" height="10"/><image href="loop.svg" width="10" height="10"/></svg>`,
+    };
+    const asked: string[] = [];
+    const resource = (h: string) => (asked.push(h), files[h]);
+    expect(reds(parseSvg(svg('<image href="a/b.svg" width="10" height="10"/>'), parse, { resource }))).toHaveLength(1);
+    expect(asked).toEqual(['a/b.svg', 'a/c/d.svg']);
+    // 自分を指す画像は、1 段目の中では描かない (たどってきた画像)
+    expect(reds(parseSvg(svg('<image href="loop.svg" width="10" height="10"/>'), parse, { resource }))).toHaveLength(1);
+    // 違う名前で互いに指す深い鎖も、SVG_IMAGE_NEST 段で止まる
+    const deep = (h: string) => {
+      const k = Number(/(\d+)\.svg$/.exec(h)?.[1] ?? -1);
+      return k >= 0 ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#ff0000"/><image href="n${k + 1}.svg" width="10" height="10"/></svg>` : undefined;
+    };
+    expect(reds(parseSvg(svg('<image href="n0.svg" width="10" height="10"/>'), parse, { resource: deep }))).toHaveLength(SVG_IMAGE_NEST);
+  });
+  it('指す SVG の要素の数は、外の SVG の上限 (limits の svgElements) に数える', async () => {
+    const { runInCall } = await import('../src/callContext');
+    const { resolveLimits } = await import('../src/limits');
+    const many = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">${'<rect width="1" height="1"/>'.repeat(60)}</svg>`;
+    const run = (times: number) =>
+      runInCall({ lang: 'ja', limits: resolveLimits({ svgElements: 100 }) }, () => parseSvg(svg('<image href="m.svg" width="10" height="10"/>'.repeat(times)), parse, { resource: (h) => (h === 'm.svg' ? many : undefined) }));
+    // 初めて置く分は、書かれた要素なので数えない。2 度目からの 60 個ずつを数える (1 + 1 回は 60、1 + 2 回は 120 > 100)
+    expect(run(2)).not.toBeNull();
+    expect(run(3)).toBeNull();
+  });
 });

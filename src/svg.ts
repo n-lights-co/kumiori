@@ -24,6 +24,7 @@ import { parseColor as parseCssColor, resolveLightDark } from './cssText';
 import { createSelectorMemo, matches, parentDecides, parseSelectorList, type NamespaceMap, type Selector, type SelectorMemo } from './cssSelector';
 import { decodeBmp, decodeGif, encodePngStored } from './pixels';
 import { decodeWebp } from './webp';
+import { resolveRef } from './resources';
 import { lineBreakActions } from './lineBreak';
 import { IDENTITY as ID, invert, mul, transformSegs, type Matrix, type Seg } from './matrix';
 import { defaultSubregion, subregionAttrs, subregionRefs } from './svgFilterSubregion';
@@ -836,6 +837,11 @@ export interface ParseSvgOptions {
    * 無ければ (引けなければ)、その use は描かない
    */
   resource?: (href: string) => string | undefined;
+  /**
+   * (内部) image が指す SVG の画像を組むときの、外の SVG の残りの予算と、たどってきた画像の参照 (循環を止める)。
+   * parseSvg が自分で渡す (呼ぶ側は渡さない)
+   */
+  nestedImage?: SvgImageNest;
   /**
    * filter を画素で計算する関数 (svgFilterRaster.ts の rasterFilter)。approximateFilters のとき、図形で近似できない filter に使う。
    * 無ければ、その SVG は描けないもの
@@ -1868,6 +1874,37 @@ const len = (v: string | null | undefined) => {
 };
 
 /** SVG を解釈する。PDF ベクタにできない内容を含む場合は null (ラスタライズへフォールバック) */
+/** image が指す SVG の画像の中の、さらに SVG の画像をたどる深さの上限 (外の SVG を 0 段目として) */
+export const SVG_IMAGE_NEST = 8;
+
+/** image が指す SVG の画像を組むときの、外の SVG から受け継ぐもの (ParseSvgOptions.nestedImage) */
+export interface SvgImageNest {
+  /** 外の SVG の残りの、訪ねる要素の数と線分の数 (組んだ後に、使った分を引いた値に書き直す) */
+  visits: number;
+  segs: number;
+  /** 外の SVG から、この SVG までにたどった画像の参照 (外の SVG の場所を基準にしたもの。長さが入れ子の深さ) */
+  chain: readonly string[];
+  /** この呼び出しで置いた SVG の画像の参照 (いちばん外の SVG と、その中のすべての段で共有する) */
+  placed: Set<string>;
+  /**
+   * 初めて置く SVG の画像か。初めて置く画像は、書かれた要素と線分を 1 度ずつ読む分を数えない (文書に書かれた要素と同じ。
+   * 予算は、その SVG の大きさで決める)。2 度目からは、外の SVG の残りの予算で組み、写した線分も外の SVG の予算に数える
+   * (use で置き直すのと同じ。同じ SVG を何度も置いて上限を逃れない)
+   */
+  free: boolean;
+}
+
+/** data:image/svg+xml の URL の中身 (base64 か、% で符号化した文字)。読めなければ undefined */
+function svgDataText(href: string): string | undefined {
+  const m = /^data:image\/svg\+xml((?:;[^,;]*)*?)(;base64)?,([\s\S]*)$/i.exec(href);
+  if (!m) return undefined;
+  try {
+    return m[2] ? new TextDecoder().decode(fromBase64(m[3])) : decodeURIComponent(m[3]);
+  } catch {
+    return undefined;
+  }
+}
+
 export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: ParseSvgOptions = {}): SvgDoc | null {
   try {
     // 入れ子の深すぎる SVG は、解析の前に断る (SVG_MAX_NEST の説明)
@@ -1893,7 +1930,10 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     // id → 要素 (グラデーション・clipPath・use の参照先)
     const byId = new Map<string, XmlNode>();
     /** 要素を訪ねられる残りの回数 (文書の要素の数 + MAX_EXPANDED_VISITS)。尽きたら Unsupported */
-    let visitsLeft = limits().svgElements;
+    const nestFree = !opts.nestedImage || opts.nestedImage.free;
+    /** 置いた SVG の画像の参照 (SvgImageNest.placed。いちばん外の SVG で作り、中の段と共有する) */
+    const placedSet = opts.nestedImage?.placed ?? new Set<string>();
+    let visitsLeft = Math.min(limits().svgElements, opts.nestedImage?.visits ?? Infinity);
     /** n を訪ねる。2 回目からは、属性の字数に応じて余分に数える (VISIT_WEIGHT_CHARS の説明) */
     const visit = (n: XmlNode) => {
       const e = entryOf(n);
@@ -1917,7 +1957,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       if ((visitsLeft -= cost) < 0) throw new Unsupported('too many elements');
     };
     /** 参照や効果で増える線分の残り (MAX_EXPANDED_SEGS の説明)。尽きたら Unsupported */
-    let segsLeft = Math.min(limits().svgPathSegments, EXPANDED_SEGS_BASE + text.length * EXPANDED_SEGS_PER_CHAR);
+    let segsLeft = Math.min(limits().svgPathSegments, EXPANDED_SEGS_BASE + text.length * EXPANDED_SEGS_PER_CHAR, nestFree ? Infinity : opts.nestedImage!.segs);
     const charge = (k: number) => {
       if ((segsLeft -= k) < 0) throw new Unsupported('too many path segments');
     };
@@ -1990,7 +2030,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     /** 要素 → 親の要素 (stop-color・flood-color の currentColor を、その要素の color で決めるため) */
     const parentOf = new Map<XmlNode, XmlNode>();
     const index = (n: XmlNode) => {
-      visitsLeft++;
+      if (nestFree) visitsLeft++;
       const id = n.getAttribute?.('id');
       if (id) byId.set(id, n);
       for (const c of Array.from(n.childNodes))
@@ -3616,10 +3656,18 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
             bytes = encodePngStored(px);
             kind = 'png';
           }
+        } else if (/^data:image\/svg\+xml[;,]/i.test(href)) {
+          svgImage(n, s, mm, o, cl, href, svgDataText(href), true);
+          return;
         } else if (/^data:/i.test(href)) throw new Unsupported('image');
         else {
           const got = href ? opts.image?.(href) : undefined;
-          if (!got) return;
+          if (!got) {
+            // SVG のファイル (呼ぶ側が SVG の場所を基準に引く。use の外のファイルと同じ opts.resource)
+            const t = href ? opts.resource?.(href) : undefined;
+            if (t !== undefined) svgImage(n, s, mm, o, cl, href, t, false);
+            return;
+          }
           ({ kind, bytes } = got);
         }
         const a = (k: string, def: string) => n.getAttribute?.(k) ?? def;
@@ -3699,6 +3747,79 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           if (hasMarkers) markers(segs, s, mm, o, cl, depth, basic);
         } else if (step === 'fill' ? s.fill : s.stroke) pushShape(name, segs, step === 'fill' ? { ...s, stroke: null } : { ...s, fill: null }, mm, o, cl);
       }
+    };
+
+    /**
+     * image が SVG の画像を指すとき (SVG 2 §12.3): 指す SVG を、別の文書として組み (外の SVG の書式・CSS・id を受け継がない。
+     * スクリプトは、ほかの SVG と同じく動かさない)、image の枠 (x・y・width・height) に置く。指す SVG の viewBox を枠に合わせる
+     * 揃え方は、image の preserveAspectRatio (SVG 1.1 §5.7: 指す SVG の根の preserveAspectRatio は使わない)。枠の外は切る
+     * (§5.7 の image の clip。根の overflow が visible の互換の設定 (rootOverflowVisible) では切らない)。
+     * 指す SVG の中の参照 (画像・use の外のファイル) は、その SVG の場所を基準に引く (外の SVG の中の参照と同じ決まり)。data: の SVG は
+     * 場所が無いので、外の SVG と同じ所を基準にする。画像をたどる深さは SVG_IMAGE_NEST 段まで、たどってきた画像を指す (循環する) image は
+     * 描かない。指す SVG で使う要素の数と線分の数は、外の SVG の予算から引く (入れ子で上限を逃れない)
+     */
+    const svgImage = (n: XmlNode, s: Style, mm: M, o: number, cl: SvgClip[], href: string, sub: string | undefined, data: boolean) => {
+      if (s.hidden) return;
+      const chain = opts.nestedImage?.chain ?? [];
+      const key = data ? href : resolveRef(href, chain[chain.length - 1]);
+      if (sub === undefined || chain.length >= SVG_IMAGE_NEST || chain.includes(key)) return;
+      const a = (k: string, def: string) => n.getAttribute?.(k) ?? def;
+      const ix = ulen(a('x', '0'), vp.w);
+      const iy = ulen(a('y', '0'), vp.h);
+      const iw = ulen(a('width', '0'), vp.w);
+      const ih = ulen(a('height', '0'), vp.h);
+      if (!(iw > 0 && ih > 0)) return;
+      // 指す SVG の中の参照は、その SVG の場所 (外の SVG の場所を基準にした href) を基準に直して、外の SVG の引き方で引く
+      const rel = (h: string) => (data || /^data:/i.test(h) ? h : resolveRef(h, href));
+      const free = !placedSet.has(key);
+      placedSet.add(key);
+      const nest: SvgImageNest = { visits: visitsLeft, segs: segsLeft, chain: [...chain, key], placed: placedSet, free };
+      const { foreignShapes: _f, collectForeign: _c, onUnsupported: _u, ...rest } = opts;
+      const doc = parseSvg(sub, parse, {
+        ...rest,
+        ...(opts.image ? { image: (h: string) => opts.image!(rel(h)) } : {}),
+        ...(opts.resource ? { resource: (h: string) => opts.resource!(rel(h)) } : {}),
+        nestedImage: nest,
+      });
+      visitsLeft = Math.min(visitsLeft, nest.visits);
+      if (!free) segsLeft = Math.min(segsLeft, nest.segs);
+      // 組めない SVG の画像 (読めない・扱えない機能): 外の SVG の、扱えない画像と同じに、外の SVG を図形にできないものにする
+      if (!doc) throw new Unsupported('image');
+      const [vx, vy, vw, vh] = doc.viewBox;
+      const par = (n.getAttribute?.('preserveAspectRatio') ?? 'xMidYMid meet').trim().split(/\s+/);
+      let t: M;
+      if (par[0] === 'none') t = [iw / vw, 0, 0, ih / vh, ix - (vx * iw) / vw, iy - (vy * ih) / vh];
+      else {
+        const al = /^x(Min|Mid|Max)Y(Min|Mid|Max)$/.exec(par[0]);
+        if (!al) throw new Unsupported('image');
+        const k = par[1] === 'slice' ? Math.max(iw / vw, ih / vh) : Math.min(iw / vw, ih / vh);
+        const f = (v: string) => (v === 'Min' ? 0 : v === 'Mid' ? 0.5 : 1);
+        t = [k, 0, 0, k, ix + (iw - vw * k) * f(al[1]) - vx * k, iy + (ih - vh * k) * f(al[2]) - vy * k];
+      }
+      const box: Seg[] = [{ op: 'M', x: ix, y: iy }, { op: 'L', x: ix + iw, y: iy }, { op: 'L', x: ix + iw, y: iy + ih }, { op: 'L', x: ix, y: iy + ih }, { op: 'Z' }];
+      const icl = doc.noClip ? cl : [...cl, { segs: transformSegs(box, mm), evenOdd: false }];
+      const m2 = mul(mm, t);
+      const memo = new Map<SvgClip, SvgClip>();
+      const placed: SvgShape[] = [];
+      for (const sh of doc.shapes) {
+        if (!free) charge(copiedSegs(sh));
+        const x = transformShape(sh, m2, 1, memo);
+        placed.push(x.link || !s.link ? x : { ...x, link: s.link });
+      }
+      if (!placed.length) return;
+      // 不透明度は、指す SVG の全体をまとめて重ねてから当てる (image の opacity。透明のグループ)
+      target.push({
+        segs: [],
+        evenOdd: false,
+        strokeWidth: 0,
+        lineCap: 0,
+        lineJoin: 0,
+        fillOpacity: o,
+        strokeOpacity: o,
+        ...(icl.length ? { clips: icl } : {}),
+        ...(masks.length ? { masks } : {}),
+        group: { shapes: placed },
+      });
     };
 
     /**
@@ -3983,7 +4104,9 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           }
           return { segs, advance: x };
         };
-    const spaced = (t: string, st: Style) => (st.preserveSpace ? t.replace(/\r\n|[\n\r\t]/g, ' ') : t.replace(/\s+/g, ' '));
+    // 詰める空白は、空白 (U+0020)・タブ・改行だけ (SVG 1.1 §10.15・SVG 2 §11.11 の white-space・CSS Text 3 §4.1 の文書の空白)。
+    // 全角空白 (U+3000)・ノーブレークスペース (U+00A0) などは字として残す (JavaScript の \s はそれらも含むので使わない)
+    const spaced = (t: string, st: Style) => (st.preserveSpace ? t.replace(/\r\n|[\n\r\t]/g, ' ') : t.replace(/[ \t\n\r]+/g, ' '));
     const textOnPath = (tp: XmlNode, st: Style, mm: M, o: number, cl: SvgClip[], parentSpacing = 0) => {
       const outline = textOutline;
       if (!outline) throw new Unsupported('text');
@@ -4365,8 +4488,9 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       const visit2 = (el: XmlNode, ctx: Ctx) => {
         for (const c of Array.from(el.childNodes)) {
           if (c.nodeType === 3 || c.nodeType === 4) {
-            const t = (c.textContent ?? '').replace(/\s+/g, ' ');
-            if (!t.trim() && !cur?.runs.length) continue;
+            // 詰めるのは HTML の ASCII の空白だけ (HTML Standard の ASCII whitespace・CSS Text 3 §4.1。全角空白などは残す)
+            const t = (c.textContent ?? '').replace(/[ \t\n\f\r]+/g, ' ');
+            if ((t === '' || t === ' ') && !cur?.runs.length) continue;
             if (!cur) open(ctx.align, ctx.nowrap, ctx.lh);
             cur!.runs.push({ text: t, st: ctx.st, dx: 0, dy: 0 });
             continue;
@@ -4791,6 +4915,11 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     const aspect = { align: par[0] ?? 'xMidYMid', slice: par[1] === 'slice' };
     const rov = (props(root).overflow ?? '').trim();
     const noClip = !!opts.rootOverflowVisible && (rov === 'visible' || rov === 'auto');
+    // image が指す SVG の画像なら、外の SVG の予算に、使った分を返す (svgImage)
+    if (opts.nestedImage) {
+      opts.nestedImage.visits = visitsLeft;
+      if (!nestFree) opts.nestedImage.segs = segsLeft;
+    }
     return { viewBox, shapes, aspect, ...(noClip ? { noClip: true } : {}) };
   } catch (e) {
     // 上限のエラー (XML の内部実体の展開の上限など。KumioriLimitError) は、その文を理由にする (この画像だけを描画できないものにする)
