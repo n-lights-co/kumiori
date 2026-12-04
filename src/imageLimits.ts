@@ -271,7 +271,7 @@ export const EPUB_MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
 export const EPUB_MAX_ENTRIES = 65_535;
 
 /**
- * メタファイル (WMF・EMF) と CGM を SVG にした文字列の長さの上限 (画像の data: の中身は除く。そちらは画素の合計の上限 metafilePixelBudget で縛る)。
+ * メタファイル (WMF・EMF) と CGM を SVG にした文字列の長さの上限 (画像の data: の中身は除く (図形で描く道では、中の画像を別の画像として持ち、名前で参照するので、data: にしない)。そちらは画素の合計の上限 metafilePixelBudget で縛る)。
  * PS_MAX_SVG_CHARS と同じ考え方: SVG を受け取る側 (assets.ts・svg.ts) は、文字列を XML として読んで図形にするので、1 字あたり約 1 マイクロ秒と、
  * 文字列の何倍ものメモリを使う。小さな記録が、前に定義した大きなものを何度も書かせる入力では、SVG がファイルの 2 乗や数百倍に膨らんだ:
  *  - WMF の META_PAINTREGION (8 バイト) が、矩形の多い Region の全部の矩形を、塗るたびに path に書く (20KB の WMF で SVG が 9,700 万字・72 秒・2.4GB)

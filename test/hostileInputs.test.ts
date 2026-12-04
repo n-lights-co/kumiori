@@ -18,6 +18,7 @@ import { DEFAULT_FONTS, typesetHtml } from '../src/index';
 import { defaultFontBuffer, ensureFonts, loadCachedFont } from './helpers';
 import { expectGrowth, expectRatio } from './timing';
 import { svgTable, withTables } from './colorFontBuilder';
+import { emfRle } from './metafileExpansionInputs';
 import { colorFontOf, prepareColorFont } from '../src/colorGlyph';
 import { svgGlyphReader } from '../src/colorGlyphSvg';
 import type { XmlNode } from '../src/svg';
@@ -131,6 +132,17 @@ describe('直した悪い入力', () => {
     await expectRatio(1.5, async () => (await html(H(svg))).toPdf(), async () => (await html(H(`<p>${text}</p>`))).toPdf(), { label: 'SVG の text の字' });
   }, 300_000);
 
+  // IMG-33 (直した): 縦書きの SVG の text の字は、横書きの直し (SVG-30) の後も、字ごとに輪郭を作り、縦書き用の字形があるかを字ごとに 2 度組んで調べていた
+  // (和字 9.6 万字を 40 本の縦書きの text に置いた SVG で 45.5 秒・RSS 4.7GB。同じ字の横書きは 1.2 秒・244MB)。縦書きの字も PDF の文字として描き
+  // (縦書き用の字形は、字の並びに vert の機能を付けて引く)、縦書き用の字形の有無を書体と字ごとに覚える直しで 2.5 秒・525MB。同じ字の横書きの text と比べる
+  it('多数の字の縦書きの SVG の text も、同じ字の横書きの text の数倍で PDF にする (字の輪郭を作らない)', async () => {
+    // 6,000 字で、直す前は比 26、直した後は 2.3
+    const n = 6000;
+    const text = 'あいうえお漢字の多い文書を組む試し'.repeat(n / 17);
+    const svg = (wm: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><text x="300" y="0" font-size="2" writing-mode="${wm}">${text}</text></svg>`;
+    await expectRatio(4, async () => (await html(H(svg('tb')))).toPdf(), async () => (await html(H(svg('lr')))).toPdf(), { label: '縦書きの SVG の text の字' });
+  }, 300_000);
+
   // FO-32 (直した): 数式の字を 1 字ずつ輪郭の path にして SVG に書き、data: の URI で往復させていた (4 万桁の mn で 7.2 秒・995MB・PDF 5.5MB)。
   // 数式の書体の字そのものの字形は SVG の文字にし、PDF の文字として描く直しで 3.1 秒・363MB・92KB。同じ数字の段落と比べる
   it('長い数の数式も、同じ数字の段落の数倍で PDF にする (字を輪郭にしない)', async () => {
@@ -145,6 +157,16 @@ describe('直した悪い入力', () => {
     const tif = blankG4(side, side);
     const png = whitePng1(side, side);
     await expectRatio(3, async () => (await html(H('<img src="a.tif" style="width:10cm">'), { files: [{ name: 'a.tif', data: tif }] })).toPdf(), async () => (await html(H('<img src="a.png" style="width:10cm">'), { files: [{ name: 'a.png', data: png }] })).toPdf(), { label: 'CCITT の白紙' });
+  }, 300_000);
+
+  // IMG-48 (直した): メタファイル (WMF・EMF)・CGM の中の画素の画像を、PNG の base64 にして SVG の文に入れていた (3000 × 3000 の RLE8 の DIB
+  // (9KB) で SVG の文が 48MB、2.3 秒・RSS の山 +258MB)。中の画像を別の画像として持ち、名前で参照する直しで、SVG の文は 260 バイト、0.8 秒・+160MB。
+  // 同じ大きさの白い 1 ビットの PNG と比べる (2000 × 2000 で、直す前は比 9.3、直した後は 3.0)
+  it('大きな画素の画像を描く EMF も、同じ大きさの PNG の数倍で PDF にする (画素を SVG の文にしない)', async () => {
+    const side = 2000;
+    const emf = emfRle(side, side, 4096);
+    const png = whitePng1(side, side);
+    await expectRatio(4, async () => (await html(H('<img src="a.emf" style="width:10cm">'), { files: [{ name: 'a.emf', data: emf }] })).toPdf(), async () => (await html(H('<img src="a.png" style="width:10cm">'), { files: [{ name: 'a.png', data: png }] })).toPdf(), { label: 'EMF の大きな DIB' });
   }, 300_000);
 
   // IMG-33 (直した): draw.io の html=0 の 5 万行のラベル (49KB) は 7.6 秒。本体が 1 字ずつ書体で組み直していた (fontkit の組みの下ごしらえ)。

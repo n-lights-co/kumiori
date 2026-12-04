@@ -1215,7 +1215,8 @@
 <!--/gen:ahsec-->
       <fo:block id="s-A-8" role="section" font-family="sans-serif" font-weight="bold" font-size="10.5pt" line-height="1.45" color="#23313a" space-before="8mm" space-after="1.5mm" keep-with-next.within-page="always"><fo:inline role="num">A.18　</fo:inline>そのほかの axf: のプロパティ</fo:block>
       <fo:block text-indent="1em" space-after="2mm">fo:block の axf:initial-letters (ドロップキャップ) を解釈します。ブロックの最初の文字 (前後の約物を含む) か最初の画像を、数行の高さにして行の先頭に置き、続く行をその横に回り込ませます。文字の大きさは、行の数 (最初の行の大文字の高さから、その行の基線まで) か長さで、沈める行の数 (drop・raise・整数) と、adjacent・整数 (文字の行の後ろも字下げする行) も解釈します。axf:initial-letters-end-indent・-first-line-head-height・-width・-text-align・-color と、-leading-punctuation の hide・-leading-punctuation-position の hang も解釈します。これらの長さの中の dcem と ic の単位は、どの設定でも解釈します。文字を置くブロックの text-indent は文字のボックスをずらす量で、dcem の単位は互換の設定のときだけ解釈します。文字のボックスの行の数より短いブロックの後ろのブロックも、文字のボックスの横に字下げします。前のブロックとの間に空きのあるブロックと、clear のブロックは、文字のボックスの下へ送ります。先行する約物の大きさ・色・食い込ませ・ずらしと、axf:initial-letters-start-intrusion の first-line は解釈せず、警告に出します。</fo:block>
-      <fo:block text-indent="1em">A.1〜A.17 で取り上げたものと、上の axf:initial-letters のほかの axf: のプロパティと要素は解釈しません。知らない axf: の要素は、読み込みのときに名前を警告に出します (知らない axf: のプロパティは黙って無視します)。</fo:block>
+      <fo:block text-indent="1em" space-after="2mm">互換モード (<fo:inline font-family="monospace" keep-together.within-line="always">--compat antenna</fo:inline>) では、fo:block-container の overflow="condense" と axf:overflow-condense・axf:overflow-condense-limit-font-size・axf:overflow-condense-limit-line-height を解釈し、中身が収める高さを超えるとき、文字の大きさか行の高さを詰めて収めます。下限を書いた方法は、下限まで縮めます。下限を書いていない方法でどうしても収まらないときは、文字の大きさは縮めず、行の高さは文字の大きさ (行送りを文字の大きさにした、行間 0 の組み) まで縮めて打ち切り、はみ出したまま警告に出します (詳しくは docs/xslfo-import.md)。</fo:block>
+      <fo:block text-indent="1em">A.1〜A.17 で取り上げたものと、上の axf:initial-letters・axf:overflow-condense のほかの axf: のプロパティと要素は解釈しません。知らない axf: の要素は、読み込みのときに名前を警告に出します (知らない axf: のプロパティは黙って無視します)。</fo:block>
       <!--gen:axf--><!--/gen:axf-->
 
       <!-- ──────────────── 付録 B -->

@@ -81,8 +81,8 @@ kumiori doc.html --drawio-stencils ./stencils --fetch-drawio-stencils
 - 標準の形 (UML・シーケンス図・フローチャート・git・mermaid など)、AWS・GCP・Cisco などのパッケージの形、スイムレーン・表
 - draw.io が JavaScript で描画する形 (`shapes/*.js` のモックアップ・ArchiMate・BPMN・リーン生産・間取り図・ER 図・AWS の立体・電気回路・iOS の画面・UI・矢印など、約 750 種類)
 - 図形ライブラリの形 (`mxgraph.*`) と、図に埋め込んだ形 (`stencil(…)`)。図形ライブラリは渡すか、取得するのを許したときだけ
-- 線: 直角に曲げる線・自分へ戻る線・シーケンス図の線・曲線・線の跳び越し、太い矢印 (`flexArrow`・先細りの `taperedArrow` など)、線の端の形 34 種類
-- HTML の書式の付いた文字 (折り返し・行ごとの揃え)、形ごとの文字の領域 (`boundedLbl`)、曲げた文字 (`curvedText`)
+- 線: 直角に曲げる線 (折れ点を通る線も)・実体関連の線 (`entityRelationEdgeStyle`)・等角の線 (`isometricEdgeStyle`)・自分へ戻る線・シーケンス図の線・曲線・線の跳び越し、太い矢印 (`flexArrow`・先細りの `taperedArrow` など)、線の端の形 34 種類
+- HTML の書式の付いた文字 (折り返し・行ごとの揃え)、形ごとの文字の領域 (`boundedLbl`)、曲げた文字 (`curvedText`)、文字の切り抜き (`overflow=hidden`・`fill`・`width`)
 - 影 (形の影・文字の影・図の全体の影)、ガラスの光沢、グラデーション (両端の不透明度も)、手書き風 (`sketch`。rough.js)・ゆらした線 (`comic`)
 - 画像 (`data:` の PNG・JPEG・SVG、URL の画像、draw.io の配布物の画像)
 
@@ -90,6 +90,7 @@ kumiori doc.html --drawio-stencils ./stencils --fetch-drawio-stencils
 
 - 図形ライブラリが無い形は、文字だけ描画して警告する
 - 文字の幅は Kumiori が描画するフォントで測るので、折り返す所が draw.io の画面と違うことがある
+- 等角の線の最後の折れ目が図形の中心に重なるとき、draw.io は図形の中で線を曲げる (中心から周の点を求める計算の誤差で、向きが定まらない)。Kumiori は、その前の折れ目から中心へ向かう線と周の交わる点で終える
 - v24.7.5 より後に draw.io に追加された形と style のキーは読まない (形 (`mxgraph.archimate4.*`・`mxgraph.bpmn.task2` など) は、図形ライブラリを渡しても描画せず、文字だけ描画して警告する。下の「図形ライブラリの利用の条件」)
 - 小さなファイルで時間・メモリを使い切る細工した図に備えて、読む量・描画する量に上限がある (値と根拠は `src/drawio/drawio.ts` の `LIMITS` など)。上限を超えた部分は描画せずに警告を出す
 

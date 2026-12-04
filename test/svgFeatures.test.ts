@@ -49,6 +49,18 @@ describe('SVG の text の font-style', () => {
   });
 });
 
+describe('縦書きの SVG の text', () => {
+  it('PDF: 字を、輪郭でなく書体の文字で描く。立てる字はそのまま、寝かせる字は 90 度回した字の行列で置く', async () => {
+    const ops = await pdfOps(svg('<text x="100" y="5" font-size="20" writing-mode="tb">AB</text><text x="50" y="5" font-size="20" writing-mode="tb" style="text-orientation: upright">CD</text>'));
+    expect((ops.match(/Tj/g) ?? []).length).toBe(4);
+    expect((ops.match(/ c\n/g) ?? []).length).toBe(0);
+    const tms = [...ops.matchAll(/(\S+) (\S+) (\S+) (\S+) \S+ \S+ Tm/g)].map((m) => m.slice(1, 5).map(Number));
+    // 寝かせる字 (A・B): 時計回りに 90 度 (字の x の向き → 下)。立てる字 (C・D): 回さない
+    expect(tms.filter(([a, b]) => Math.abs(a) < 1e-9 && b !== 0)).toHaveLength(2);
+    expect(tms.filter(([a, b]) => a !== 0 && Math.abs(b) < 1e-9)).toHaveLength(2);
+  });
+});
+
 describe('SVG の <style> の選択子', () => {
   it('結合子 (子孫・子・隣接・後続)・属性・疑似クラスの選択子を当てる (Selectors 4)', () => {
     const d = parseSvg(
@@ -635,7 +647,15 @@ describe('SVG の縦書き (writing-mode)', () => {
 
   it('PDF: 和字は立て、欧字は寝かせ、句読点は縦書きの字形で描く', async () => {
     const ops = await pdfOps(svg('<text x="100" y="10" font-size="16" writing-mode="tb-rl">日本、ab</text>'));
-    expect((ops.match(/ c\n/g) ?? []).length).toBeGreaterThan(10);
+    // 字は書体の文字で描く (輪郭にしない)
+    expect((ops.match(/Tj/g) ?? []).length).toBe(5);
+    expect((ops.match(/ c\n/g) ?? []).length).toBe(0);
+    // 句読点は縦書き用の字形 (vert): 同じ PDF の横書きの「、」と違う字形の番号
+    const both = await pdfOps(svg('<text x="100" y="10" font-size="16" writing-mode="tb-rl">日、</text><text x="10" y="50" font-size="16">日、</text>'));
+    const hex = [...both.matchAll(/<([0-9A-F]+)> Tj/gi)].map((m) => m[1]);
+    expect(hex).toHaveLength(4);
+    expect(hex[0]).toBe(hex[2]);
+    expect(hex[1]).not.toBe(hex[3]);
   });
 });
 
