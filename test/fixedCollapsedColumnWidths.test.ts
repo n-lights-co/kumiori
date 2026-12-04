@@ -162,9 +162,11 @@ describe('HTML: table-layout: fixed の、列の指定の無い表 (台帳の FO
     const cs = contents(layout(separate3, true));
     near(cs.slice(0, 3).map((c) => c.w), Array(3).fill((300 - 36) / 3));
   });
-  it('既定のスタイル: 罫線をつぶした表は、列の箱を等分する', () => {
-    // セルの箱は、表の箱 (グリッドの幅 400pt と、外へ出る半分 2.25・7.5) の 1/5 ずつ (中身の幅は、罫線の分だけ列ごとに違う)
-    near(cellBoxes(layout(collapse5))[0], Array(5).fill((400 + 2.25 + 7.5) / 5));
+  it('既定のスタイル: 罫線をつぶした表は、グリッド線の間を等分する', () => {
+    // 表の箱 (400pt) は外周の罫線の外の縁まで (CSS 2.1 §17.6.2)。グリッド線の間 (400 − 2.25 − 7.5) を 5 等分し、端の列の箱は、外周の罫線の
+    // 外の半分 (2.25・7.5) を含む (Chromium と同じ。前は表の幅をグリッド線の間とし、箱を 1/5 ずつにしていた)
+    const g = (400 - 2.25 - 7.5) / 5;
+    near(cellBoxes(layout(collapse5))[0], [g + 2.25, g, g, g, g + 7.5]);
   });
   it('既定のスタイル: 罫線を分ける表は、列の箱を等分する', () => {
     near(cellBoxes(layout(separate3))[0], [100, 100, 100]);
@@ -184,12 +186,13 @@ describe('HTML: table-layout: fixed の、列の指定の無い表 (台帳の FO
     // (c) 1 行目の 1 つ目のセルだけ 20px の罫線。Chromium 100・100・100pt (前は 119・90.5・90.5pt)
     near(cellBoxes(layout(firstThick))[0], [100, 100, 100]);
   });
-  it('既定のスタイル: 罫線をつぶした表も、列の箱を等分する', () => {
-    // (b) Chromium 96・96・96pt (前は 108・96・108pt)。Kumiori は表の幅をグリッド線の間の幅とする (外周の 12pt の線の半分 6pt ずつが
-    // 外へ出る) ので、箱は (300 + 6 + 6) / 3 = 104pt ずつ。Chromium は表の幅に外周の線の半分を含めるので、(300 − 12) / 3 = 96pt
-    near(cellBoxes(layout(spanned('collapse')))[1], [104, 104, 104]);
-    // (d) Chromium 99.12pt ずつ (前は 103.5・99.38・99.75pt)。Kumiori は (300 + 2.25 + 0.375) / 3 = 100.875pt ずつ
-    for (const r of cellBoxes(layout(thLeft))) near(r, Array(3).fill((300 + 2.25 + 0.375) / 3));
+  it('既定のスタイル: 罫線をつぶした表も、グリッド線の間を等分する (Chromium と同じ)', () => {
+    // (b) Chromium 96・96・96pt (前は 104pt ずつの箱): 表の幅に外周の線の半分を含め (CSS 2.1 §17.6.2)、グリッド線の間 (300 − 12) / 3 = 96pt。
+    // 端の列の箱は、外周の線の外の半分 (6pt) を含む
+    near(cellBoxes(layout(spanned('collapse')))[1], [102, 96, 102]);
+    // (d) Chromium 99.12pt ずつ (前は 100.875pt ずつの箱): グリッド線の間 (300 − 2.25 − 0.375) / 3 = 99.125pt
+    const d = (300 - 2.25 - 0.375) / 3;
+    for (const r of cellBoxes(layout(thLeft))) near(r, [d + 2.25, d, d + 0.375]);
   });
   it('--style ah: 同じ 4 つの表は、1 行目のセルの罫線を除いた幅を等しく配る (直す前と同じ値)', () => {
     near(cellBoxes(layout(spanned('separate'), true))[1], [104, 92, 104]);
@@ -198,9 +201,10 @@ describe('HTML: table-layout: fixed の、列の指定の無い表 (台帳の FO
     for (const r of cellBoxes(layout(thLeft, true))) near(r, [103.5, 99.375, 99.75]);
   });
   it('既定のスタイル: 罫線をつぶした表で、1 行目の罫線の和が表の幅を超えても、行が表からはみ出さない', () => {
-    // 表の幅 30pt に 16px (12pt) の罫線のセル 3 つ。表の箱は 30 + 6 + 6 = 42pt で、セルの箱は 14pt ずつ (--style ah・XSL-FO は 18・12・18pt で、行が 48pt)
+    // 表の幅 30pt に 16px (12pt) の罫線のセル 3 つ。表の箱は 30pt (外周の罫線の外の縁まで) で、グリッド線の間は (30 − 6 − 6) / 3 = 6pt。
+    // セルの箱は 12・6・12pt で、行は表の箱に収まる (--style ah・XSL-FO は 18・12・18pt で、行が 48pt)
     const t = `<table style="table-layout: fixed; width: 30pt; border-collapse: collapse"><tr>${'<td style="border: 16px solid">a</td>'.repeat(3)}</tr></table>`;
-    near(cellBoxes(layout(t))[0], [14, 14, 14]);
+    near(cellBoxes(layout(t))[0], [12, 6, 12]);
   });
 });
 

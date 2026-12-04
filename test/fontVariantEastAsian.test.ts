@@ -103,10 +103,21 @@ describe('font-variant-east-asian (CSS Fonts 4 §6.10)', () => {
       expect(d.features).toEqual(['fwid']);
     });
 
-    it('縦書きでは、ほかの font-variant-*・font-feature-settings と同じく、字形を差し替える機能を渡さない (縦書き用の字形 vert だけ)', () => {
-      const [a, b] = glyphs('<p>（<span style="font-variant-east-asian: proportional-width">（</span></p>', 'writing-mode: vertical-rl');
-      expect(b.features).toEqual(a.features);
+    it('縦書きでも、字形を差し替える機能 (jis90 など) を、縦書き用の字形 (vert) と一緒に渡す。字の位置を動かす機能 (palt) は渡さない', () => {
+      const [a, b, c] = glyphs(`<p>辻<span style="font-variant-east-asian: jis90">辻</span><span style="font-feature-settings: 'palt'">辻</span></p>`, 'writing-mode: vertical-rl');
+      expect(a.features).toBeUndefined();
+      expect(b.features).toEqual(['jp90']);
       expect(b.advance).toBeCloseTo(a.advance, 6);
+      expect(c.features).toBeUndefined();
+      const [d, e] = glyphs('<p>（<span style="font-variant-east-asian: jis90">（</span></p>', 'writing-mode: vertical-rl');
+      expect(d.features).toEqual(['vert']);
+      expect(e.features).toEqual(['vert', 'jp90']);
+    });
+
+    it('ルビの字は rt の機能で組む (font-variant-east-asian の指定。書体の持つ機能だけを字に付ける)', () => {
+      const out = glyphs('<p><ruby>辻<rt style="font-variant-east-asian: jis90">辻</rt></ruby><ruby>辻<rt>辻</rt></ruby></p>');
+      // 親文字・ルビの字の順。UA の既定の ruby の機能は、この書体に無いので付かない
+      expect(out.map((g) => g.features ?? [])).toEqual([[], ['jp90'], [], []]);
     });
 
     it('jis90 は字形を差し替える機能として字に付く (送りは変わらない)', () => {

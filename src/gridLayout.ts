@@ -1,0 +1,375 @@
+/**
+ * grid の容器を、行の帯ごとの表に組み立てる (CSS Grid 1 §7〜§8・§11・§12)。HTML の読み込み (flexNoRect) が、項目を組んだセルと配置の性質を
+ * 渡して呼び、組版エンジンが、repeat(auto-fill | auto-fit, …) の回数が組むときの容器の幅で変わるときに、同じ値で呼び直す (gridReflow)。
+ *  - 項目の配置は gridPlacement (§8.5)。列の大きさは、組版エンジンが gridTracks で決める (LTable.gridTemplate。列は grid の列の範囲 gridSpan)
+ *  - 行をまたぐ項目の無い行の境目で、表を分ける (行の帯)。帯の間はページを分けられる所 (§12: 行の間の Class A の区切り)。行をまたぐ項目の
+ *    ある行は、1 つの表の中の行にし、項目は行をまたぐセル (rowSpan) にする (表は rowSpan でつながる行を 1 つの塊として置く)
+ *  - 行の大きさ (grid-template-rows・grid-auto-rows): 決まった長さは、行の高さの最小と最大 (中身ははみ出す)。minmax() の長さは最小・最大。
+ *    fr の行は、組版エンジンが、帯の中身の高さを測って決める (gridRowFrOf。§11.7)。auto の行は中身の高さで、容器の高さが決まっていれば、
+ *    余りを auto の行に配る (§11.8)
+ *  - 項目の break-before・break-after は、項目の行へ伝わる (§12)。帯の最初の行の前・最後の行の後ろの区切りにする
+ * このモジュールは、文書の木の型と、配置・列の決め方だけに頼る (読み込みにも組版エンジンにも循環せずに import できるように)
+ */
+import { implicitTrackSizes, placeGridItems, type GridPlacement } from './gridPlacement';
+import { gridNeedsItems, gridTrackPlan, gridTracks } from './gridTracks';
+import { limits, noteLimitReached } from './limits';
+import { setGridItems } from './sourceRef';
+import type { BreakKind, GridItemFloor, LBlock, LBlockLevel, LTable, LTableCell, LTableColumn, LTableRow } from './types';
+import { cssLen, gridMinmaxArgs } from './cssText';
+
+/**
+ * 同じ区切りに当たる 2 つの強制の区切りの値を合わせる (CSS Fragmentation 3 §4.3: すべての種類の区切りを満たす。左右のページの指定は、
+ * 流れの中で後ろの要素の値が勝つ)。a が流れの中で前の要素の値、b が後ろの要素の値
+ */
+export function mergeBreaks(a: BreakKind | undefined, b: BreakKind | undefined): BreakKind | undefined {
+  const side = (k: BreakKind | undefined) => k === 'odd-page' || k === 'even-page';
+  if (side(b)) return b;
+  if (side(a)) return a;
+  return a === 'page' || b === 'page' ? 'page' : (a ?? b);
+}
+
+/** 組み立てに渡す項目: 組んだセル、配置の性質の計算値、列の大きさへの寄与のもと、区切りの値 (セルの中身から外したもの) */
+export interface GridBuildItem {
+  cell: LTableCell;
+  place: { rs: string; re: string; cs: string; ce: string };
+  /** 列の大きさへの寄与のもと (GridItemFloor の size・floor・cap) */
+  sizes: Omit<GridItemFloor, 'col' | 'end' | 'cell'>;
+  /** 項目の前後の強制の区切り・避ける区切り・項目の中で分けない (break-inside: avoid) */
+  breaks?: { before?: BreakKind; after?: BreakKind; avoidBefore?: boolean; avoidAfter?: boolean; keepTogether?: boolean };
+}
+
+/** 組み立てに渡す grid の容器の値 (計算値。長さは pt) */
+export interface GridBuildSpec {
+  columns: string;
+  rows: string;
+  areas: string;
+  autoColumns: string;
+  autoRows: string;
+  /** grid-auto-flow */
+  column: boolean;
+  dense: boolean;
+  /** 列の間隔 (pt) と、百分率の間隔の比 (組むときの幅に掛ける) */
+  colGap: number;
+  colGapPct?: number;
+  rowGap: number;
+  /** 容器の内容の高さ (決まっていれば。行の百分率・fr の行・auto の行を伸ばす) */
+  height?: number;
+  /** 余りを auto の行に配る (align-content が normal・stretch。§11.8) */
+  stretchRows: boolean;
+  /** 右から左へ書く容器 (行の表の終わり (左) の側に、空きの列を足す) */
+  rtl: boolean;
+  /** keep-together の行が新しいページにも入らないとき、緩める (LTableRow.keepTogetherYields) */
+  yields: boolean;
+  items: GridBuildItem[];
+}
+
+/** 組み立てた grid: 容器の子 (行の帯の表と、項目の無い行の空き)、帯の表、帯の表の前後の避ける区切り、auto-fill の回数 */
+export interface GridBuilt {
+  children: LBlockLevel[];
+  tables: LTable[];
+  avoids: Map<LTable, { before?: boolean; after?: boolean }>;
+  colTimes?: number;
+}
+
+/** 1 つの行の大きさの関数のうち、行の表で表せるもの: 高さの最小・最大 (pt)、fr の係数、最大が auto (余りを配る行) */
+interface RowFn {
+  min?: number;
+  max?: number;
+  fr?: number;
+  auto?: boolean;
+}
+
+/** 行の大きさの語 (<track-size>) を、行の表で表せる形にする (§7.2.1)。百分率は、容器の高さが決まっていればその割合、ほかは auto */
+function rowFn(t: string, H: number | undefined): RowFn {
+  const len = (x: string): number | undefined => {
+    const s = x.trim();
+    if (/%$/.test(s)) return H === undefined ? undefined : (parseFloat(s) * H) / 100;
+    if (/%/.test(s)) return undefined;
+    const v = cssLen(s);
+    return v === undefined || !Number.isFinite(v) ? undefined : Math.max(v, 0);
+  };
+  const isFr = (x: string) => /fr$/i.test(x.trim());
+  const mm = gridMinmaxArgs(t);
+  if (mm) {
+    const lo = len(mm[0]);
+    const hi = isFr(mm[1]) ? undefined : len(mm[1]);
+    return { ...(lo !== undefined ? { min: lo } : {}), ...(hi !== undefined ? { max: Math.max(hi, lo ?? 0) } : {}), ...(isFr(mm[1]) ? { fr: Math.max(parseFloat(mm[1]) || 0, 0) } : {}), ...(/^auto$/i.test(mm[1].trim()) ? { auto: true } : {}) };
+  }
+  if (isFr(t)) return { fr: Math.max(parseFloat(t) || 0, 0) };
+  if (/^auto$/i.test(t.trim())) return { auto: true };
+  if (/^fit-content\(/i.test(t) || /^(min|max)-content$/i.test(t.trim())) return {};
+  const v = len(t);
+  return v === undefined ? { auto: true } : { min: v, max: v };
+}
+
+/**
+ * fr の行の決め方 (gridRowFrOf): 同じ grid の帯の表 (tables。項目の無い帯は無い) と、帯ごとの fr の係数の和 (fr。0 は fr の行の無い帯)、
+ * 帯のほかの高さ (gaps: 帯の間の間隔と項目の無い行の高さの和)、容器の内容の高さ (height。決まっていれば)。組版エンジンが、帯の中身の高さを
+ * 測り、fr の 1 つ分を決める (§11.7: 容器の高さが決まっていれば、余りを fr の係数で分け、決まらなければ、帯の高さ ÷ 係数の最大)
+ */
+export interface GridRowFrGroup {
+  tables: LTable[];
+  fr: number[];
+  gaps: number;
+  height?: number;
+}
+const rowFrGroups = new WeakMap<LTable, { group: GridRowFrGroup; index: number }>();
+/** fr の行のある grid の帯の表の、fr の決め方 (GridRowFrGroup) と、その中の番号 */
+export function gridRowFrOf(t: LTable): { group: GridRowFrGroup; index: number } | undefined {
+  return rowFrGroups.get(t);
+}
+
+/**
+ * repeat(auto-fill | auto-fit, …) の列のある grid の容器 (LBlock) の、組み直しの値 (組版エンジンが、組むときの容器の幅で回数が変われば、
+ * buildGrid を呼び直す: gridReflow)。読み込みのときの幅の見積もりで決めた回数 (colTimes) と、組み立ての値
+ */
+export interface GridReflow {
+  spec: GridBuildSpec;
+  colTimes: number;
+  /** 容器の子のうち、grid の帯の前に置いた絶対配置の箱の数 */
+  extra: number;
+  /** 回数ごとに組み立て直した容器 (組版エンジンが入れる) */
+  nodes: Map<number, LBlockLevel>;
+}
+const reflowSpecs = new WeakMap<object, GridReflow>();
+export function gridReflowOf(container: object): GridReflow | undefined {
+  return reflowSpecs.get(container);
+}
+export function setGridReflow(container: LBlock, spec: GridBuildSpec, built: GridBuilt): void {
+  if (built.colTimes === undefined) return;
+  reflowSpecs.set(container, { spec, colTimes: built.colTimes, extra: container.children.length - built.children.length, nodes: new Map() });
+}
+
+/** 列 (行) の並びに repeat(auto-fill | auto-fit, …) があるか */
+export function hasAutoRepeat(v: string): boolean {
+  return /repeat\(\s*auto-(fill|fit)\s*,/i.test(v ?? '');
+}
+
+/**
+ * grid の容器を組み立てる。W は容器の内容の幅 (列の幅の見積もりと、auto-fill の回数)。colTimes を渡すと、auto-fill の回数をそれにする
+ * (組版エンジンが、組むときの容器の幅で数えた回数。0 は、容器の幅が決まらないときの 1 回)
+ */
+export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): GridBuilt {
+  const max = limits().gridTracks;
+  const colGap = spec.colGapPct !== undefined ? spec.colGapPct * W : spec.colGap;
+  // auto-fill・auto-fit の回数 (§7.2.3.2): 列は容器の幅、行は容器の高さ (決まらなければ 1 回)
+  let times = colTimes;
+  if (times === undefined && hasAutoRepeat(spec.columns)) {
+    const rep: { times?: number } = {};
+    gridTrackPlan(spec.columns, W, colGap, undefined, rep);
+    times = rep.times ?? 1;
+  }
+  let rowTimes = 1;
+  if (hasAutoRepeat(spec.rows) && spec.height !== undefined) {
+    const rep: { times?: number } = {};
+    gridTrackPlan(spec.rows, spec.height, spec.rowGap, undefined, rep);
+    rowTimes = rep.times ?? 1;
+  }
+  const P: GridPlacement = placeGridItems({
+    columns: spec.columns,
+    rows: spec.rows,
+    areas: spec.areas,
+    colTimes: Math.max(times ?? 1, 1),
+    rowTimes,
+    column: spec.column,
+    dense: spec.dense,
+    items: spec.items.map((it) => it.place),
+    max,
+  });
+  // 列・行の並びを上限 (limits.gridTracks) で切ったら、上限に当たったことを知らせる (組版の結果の診断 limit/reached)
+  if (P.capped) noteLimitReached('gridTracks');
+  // 列の大きさの語の並び (暗黙の列を含む。repeat() は展開してある)
+  const colSizes = implicitTrackSizes(spec.autoColumns, P.colsBefore, P.colSizes, Math.max(P.cols, 1));
+  const tracks = colSizes.join(' ');
+  // auto-fit の、項目の無い繰り返しの列 (幅 0 にして、両側の間隔を畳む: §7.2.3.2)
+  let collapse: number[] | undefined;
+  if (P.colAuto && /repeat\(\s*auto-fit/i.test(spec.columns)) {
+    const used = new Uint8Array(P.cols);
+    for (const b of P.items) for (let c = b.c0; c < b.c1; c++) used[c] = 1;
+    collapse = [];
+    for (let c = P.colAuto[0]; c < P.colAuto[1]; c++) if (!used[c]) collapse.push(c);
+    if (!collapse.length) collapse = undefined;
+  }
+  const plan = gridTrackPlan(tracks, W, colGap);
+  // 列の幅の見積もり (組版エンジンが、組むときの幅で決め直す)
+  const est = gridTracks(tracks, W, colGap, undefined, undefined, collapse ? { collapse } : undefined);
+  const spanW = (a: number, b: number) => {
+    let w = colGap * Math.max(b - a - 1, 0);
+    for (let k = a; k < b; k++) w += est[k] ?? 0;
+    return w;
+  };
+  const gridTemplate: NonNullable<LTable['gridTemplate']> = { tracks, gap: spec.colGap, ...(spec.colGapPct !== undefined ? { gapPct: spec.colGapPct } : {}), ...(collapse ? { collapse } : {}) };
+  // 項目の寄与を測る列があれば (百分率の列も、中身の幅を測るときは auto: §7.2.1)、項目を組版エンジンに渡す
+  const gridItems: GridItemFloor[] | undefined = !plan || gridNeedsItems(plan) || plan.fns.some((f) => f.pct) ? [] : undefined;
+  if (gridItems) setGridItems(gridTemplate, gridItems);
+  // 行の大きさ
+  const rowSizes = implicitTrackSizes(spec.autoRows, P.rowsBefore, P.rowSizes, P.rows);
+  const rowFns = rowSizes.map((t) => rowFn(t, spec.height));
+  const anyFr = rowFns.some((f) => f.fr !== undefined);
+  // 行の境目 r (行 r − 1 と行 r の間) を、行をまたぐ項目がまたぐか (差分の並びで数える)
+  const cross = new Int32Array(P.rows + 1);
+  P.items.forEach((b) => {
+    if (b.r1 - b.r0 > 1) {
+      cross[b.r0 + 1]++;
+      cross[b.r1]--;
+    }
+  });
+  for (let r = 1; r <= P.rows; r++) cross[r] += cross[r - 1];
+  // 帯: [s, e) の行。行の始まりごとの項目
+  const byRow = new Map<number, number[]>();
+  P.items.forEach((b, k) => {
+    const l = byRow.get(b.r0);
+    if (l) l.push(k);
+    else byRow.set(b.r0, [k]);
+  });
+  const children: LBlockLevel[] = [];
+  const tables: LTable[] = [];
+  const avoids = new Map<LTable, { before?: boolean; after?: boolean }>();
+  const frGroup: GridRowFrGroup = { tables: [], fr: [], gaps: 0, ...(spec.height !== undefined ? { height: spec.height } : {}) };
+  let pending = 0;
+  /** 帯の表を作る。its は帯の項目の番号 (行・列の順)、[s, e) は帯の行 */
+  const band = (its: number[], s: number, e: number) => {
+    const multi = e - s > 1;
+    // 列の境目: 項目の列の始まりと終わり (と 0)
+    const cuts = new Set<number>([0]);
+    for (const k of its) {
+      cuts.add(P.items[k].c0);
+      cuts.add(P.items[k].c1);
+    }
+    const xs = [...cuts].sort((a, b) => a - b);
+    // 表の列: 区切りの間ごとの列と、その間の間隔の列 (間隔が 0 で百分率でもなければ、間隔の列は作らない)
+    const withGaps = colGap > 0 || spec.colGapPct !== undefined;
+    const columns: LTableColumn[] = [];
+    /** 区切りの番号 → 表の列の番号 */
+    const colAt = new Map<number, number>();
+    for (let i = 0; i + 1 < xs.length; i++) {
+      if (i > 0 && withGaps) columns.push({ type: 'table-column', width: colGap, gridGap: true });
+      colAt.set(xs[i], columns.length);
+      columns.push({ type: 'table-column', width: Math.max(spanW(xs[i], xs[i + 1]), 0), gridSpan: [xs[i], xs[i + 1]] });
+    }
+    colAt.set(xs[xs.length - 1], columns.length + (withGaps ? 1 : 0));
+    const ncols = columns.length;
+    if (spec.rtl) columns.push({ type: 'table-column', width: '1*' });
+    // 表の行: grid の行ごとと、その間の間隔の行 (行をまたぐ帯だけ)
+    const rowAt = (r: number) => (multi && spec.rowGap > 0 ? (r - s) * 2 : r - s);
+    const nrows = rowAt(e - 1) + 1;
+    const rows: LTableRow[] = [];
+    const filled: Array<Uint8Array> = Array.from({ length: nrows }, () => new Uint8Array(ncols + 1));
+    /** 行 j の、列 c から始まるセル */
+    const starts: Array<Map<number, LTableCell>> = Array.from({ length: nrows }, () => new Map());
+    let bb: BreakKind | undefined;
+    let ba: BreakKind | undefined;
+    let avB = false;
+    let avA = false;
+    let keep = false;
+    for (const k of its) {
+      const b = P.items[k];
+      const it = spec.items[k];
+      const c0 = colAt.get(b.c0)!;
+      const c1 = colAt.get(b.c1)! - (withGaps ? 1 : 0);
+      const j0 = rowAt(b.r0);
+      const j1 = rowAt(b.r1 - 1) + 1;
+      const colSpan = c1 - c0;
+      const rowSpan = j1 - j0;
+      const cell = colSpan > 1 || rowSpan > 1 ? { ...it.cell, ...(colSpan > 1 ? { colSpan } : {}), ...(rowSpan > 1 ? { rowSpan } : {}) } : it.cell;
+      starts[j0].set(c0, cell);
+      for (let j = j0; j < j1; j++) for (let c = c0; c < c1; c++) filled[j][c] = 1;
+      gridItems?.push({ col: b.c0, ...(b.c1 - b.c0 > 1 ? { end: b.c1 } : {}), cell, ...it.sizes });
+      if (b.r0 === s) {
+        bb = mergeBreaks(bb, it.breaks?.before);
+        avB ||= !!it.breaks?.avoidBefore;
+      }
+      if (b.r1 === e) {
+        ba = mergeBreaks(ba, it.breaks?.after);
+        avA ||= !!it.breaks?.avoidAfter;
+      }
+      keep ||= !!it.breaks?.keepTogether;
+    }
+    let frSum = 0;
+    let autoRow = false;
+    for (let j = 0; j < nrows; j++) {
+      const isGap = multi && spec.rowGap > 0 && j % 2 === 1;
+      const r = s + (multi && spec.rowGap > 0 ? j >> 1 : j);
+      const f: RowFn = isGap ? { min: spec.rowGap, max: spec.rowGap } : rowFns[r];
+      if (!isGap && f.fr !== undefined) frSum += f.fr;
+      if (!isGap && f.auto) autoRow = true;
+      const cells: LTableCell[] = [];
+      for (let c = 0; c < ncols; ) {
+        const start = starts[j].get(c);
+        if (start) {
+          cells.push(start);
+          c += start.colSpan ?? 1;
+        } else if (filled[j][c]) c++;
+        else {
+          cells.push({ type: 'table-cell', children: [] });
+          c++;
+        }
+      }
+      if (spec.rtl) cells.push({ type: 'table-cell', children: [] });
+      rows.push({
+        type: 'table-row',
+        cells,
+        ...(f.min !== undefined && f.min > 0 ? { minHeight: f.min } : {}),
+        ...(f.max !== undefined ? { maxHeight: f.max } : {}),
+        ...(keep ? { keepTogether: true, ...(spec.yields ? { keepTogetherYields: true } : {}) } : {}),
+      });
+    }
+    const t: LTable = {
+      type: 'table',
+      columns,
+      gridTemplate,
+      ...(pending > 0 ? { margin: { top: pending } } : {}),
+      ...(spec.height !== undefined && spec.stretchRows && !anyFr && autoRow ? { flexGrow: 1 } : {}),
+      ...(bb ? { breakBefore: bb } : {}),
+      ...(ba ? { breakAfter: ba } : {}),
+      ...(!bb && avB ? { keepWithPrevious: true } : {}),
+      ...(!ba && avA ? { keepWithNext: true } : {}),
+      body: { type: 'table-body', rows },
+    } as LTable;
+    if ((!bb && avB) || (!ba && avA)) avoids.set(t, { ...(!bb && avB ? { before: true } : {}), ...(!ba && avA ? { after: true } : {}) });
+    frGroup.gaps += pending;
+    frGroup.tables.push(t);
+    frGroup.fr.push(frSum);
+    pending = 0;
+    children.push(t);
+    tables.push(t);
+  };
+  // 重なる項目 (明示の配置で同じセルを占めるもの): 表のセルは重ねられないので、後ろの項目は、その行の帯のすぐ後ろの帯にする
+  for (let r = 0; r < P.rows; ) {
+    if (r > 0) pending += spec.rowGap;
+    let e = r + 1;
+    while (e < P.rows && cross[e] > 0) e++;
+    const its: number[] = [];
+    for (let q = r; q < e; q++) its.push(...(byRow.get(q) ?? []));
+    if (!its.length) {
+      // 項目の無い行: 決まった高さ (と間隔) を、次の帯の前の空きにする
+      pending += rowFns[r].min ?? 0;
+      r = e;
+      continue;
+    }
+    its.sort((x, y) => P.items[x].r0 - P.items[y].r0 || P.items[x].c0 - P.items[y].c0 || x - y);
+    // 重なりを分ける
+    const layers: number[][] = [];
+    for (const k of its) {
+      const b = P.items[k];
+      let placed = false;
+      for (const L of layers) {
+        if (L.every((o) => P.items[o].c1 <= b.c0 || P.items[o].c0 >= b.c1 || P.items[o].r1 <= b.r0 || P.items[o].r0 >= b.r1)) {
+          L.push(k);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) layers.push([k]);
+    }
+    layers.forEach((L, i) => {
+      if (i > 0) pending += spec.rowGap;
+      band(L, r, e);
+    });
+    r = e;
+  }
+  // 最初の帯の前・最後の帯の後ろの、項目の無い行の空き
+  if (pending > 0) children.push({ type: 'block', height: pending, children: [] } as LBlock);
+  if (anyFr) frGroup.tables.forEach((t, index) => rowFrGroups.set(t, { group: frGroup, index }));
+  return { children, tables, avoids, ...(times !== undefined && hasAutoRepeat(spec.columns) ? { colTimes: Math.max(times, 1) } : {}) };
+}

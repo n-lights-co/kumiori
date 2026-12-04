@@ -33,11 +33,11 @@ describe('未対応の CSS の数え上げ (cssUnsupported)', () => {
   });
   it('未対応のプロパティ・値・知らないプロパティを数える (対応しているもの・接頭辞付き・カスタム プロパティは数えない)', () => {
     const css = parseCss(
-      '.g { display: grid; grid-template-areas: "a b"; grid-template-columns: 1fr 1fr } .s { position: sticky; top: 0 } .t { writing-mode: sideways-lr }' +
+      '.g { display: grid; justify-items: center; grid-template-columns: 1fr 1fr } .s { position: sticky; top: 0 } .t { writing-mode: sideways-lr }' +
         ' p { hyphens: auto; image-rendering: pixelated; -webkit-line-clamp: 2; --gap: 1em; margin-inline: 1em; colr: red; opacity: .5; transform: rotate(5deg) } h1 { text-shadow: 0 0 1px #000; image-rendering: auto !important }',
     );
     const r = unsupportedCssReport(css);
-    expect(r.unsupported).toEqual({ 'grid-template-areas': 1, 'position: sticky': 1, 'writing-mode: sideways-lr': 1, 'image-rendering': 2, 'text-shadow': 1 });
+    expect(r.unsupported).toEqual({ 'justify-items': 1, 'position: sticky': 1, 'writing-mode: sideways-lr': 1, 'image-rendering': 2, 'text-shadow': 1 });
     expect(r.unknown).toEqual({ colr: 1 });
   });
   it('一覧は対応仕様説明書 16 章の「対応していないプロパティ」と同じ', () => {
@@ -45,7 +45,7 @@ describe('未対応の CSS の数え上げ (cssUnsupported)', () => {
     const i = doc.indexOf('対応していないプロパティ (');
     const j = doc.indexOf('<h3', i + 10);
     const props = [...doc.slice(i, j).matchAll(/<tr><td><code>([^<]+)<\/code>/g)].map((m) => m[1]);
-    expect(props.length).toBeGreaterThan(40);
+    expect(props.length).toBeGreaterThan(20);
     expect(new Set(props)).toEqual(UNSUPPORTED_CSS_PROPERTIES);
   });
   it('footnote-display は、block・inline・compact のどれも読むので数えない', () => {
@@ -80,22 +80,23 @@ describe('未対応の CSS の数え上げ (cssUnsupported)', () => {
 describe('typeset の warnings', () => {
   it('HTML: 未対応の CSS と知らないプロパティを 1 行ずつ知らせる (style 属性も数える)。無ければ出さない', async () => {
     const html =
-      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>t</title><style>.g { display: grid; grid-template-areas: "a b" } .s { position: sticky }</style></head>' +
+      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>t</title><style>.g { display: grid; justify-items: center } .s { position: sticky }</style></head>' +
       '<body><div class="g"><p>a</p><p>b</p></div><p class="s" style="image-rendering: pixelated; colr: red">s</p></body></html>';
     const r = await typesetHtml(html, { name: 't.html', loadFont });
     const miss = r.warnings.find((w) => w.startsWith('未対応の CSS を無視しました: '));
-    expect(miss).toBe('未対応の CSS を無視しました: grid-template-areas、image-rendering、position: sticky');
+    expect(miss).toBe('未対応の CSS を無視しました: image-rendering、justify-items、position: sticky');
     const unknown = r.warnings.find((w) => w.startsWith('知らない CSS のプロパティを無視しました'));
     expect(unknown).toBe('知らない CSS のプロパティを無視しました (スペルミスか未対応): colr');
     const clean = await typesetHtml('<!DOCTYPE html><html><head><title>t</title><style>p { margin: 1em; text-indent: 1em; hyphens: auto }</style></head><body><p>x</p></body></html>', { name: 't.html', loadFont });
     expect(clean.warnings.filter((w) => /未対応|知らない/.test(w))).toEqual([]);
   });
-  it('HTML: ルビの配置 (ruby-position・ruby-align・ruby-merge・ruby-overhang) は未対応に数えない。横書きの inter-character と ruby-merge: auto は知らせる', async () => {
+  it('HTML: ルビの配置 (ruby-position・ruby-align・ruby-merge・ruby-overhang) は未対応に数えない (ruby-merge: auto も)。横書きの inter-character は知らせる', async () => {
     const page = (style: string) => `<!DOCTYPE html><html><head><meta charset="utf-8"><title>t</title><style>${style}</style></head><body><p><ruby><rb>無</rb><rb>常</rb><rt>む</rt><rt>じょう</rt></ruby></p></body></html>`;
     const ok = await typesetHtml(page('ruby { ruby-position: under; ruby-align: center; ruby-merge: merge; ruby-overhang: auto }'), { name: 't.html', loadFont });
     expect(ok.warnings.filter((w) => /未対応|知らない/.test(w))).toEqual([]);
     const ng = await typesetHtml(page('ruby { ruby-position: inter-character; ruby-merge: auto }'), { name: 't.html', loadFont });
-    expect(ng.warnings.find((w) => w.startsWith('未対応の CSS を無視しました: '))).toBe('未対応の CSS を無視しました: ruby-position: inter-character (横書き) (2)、ruby-merge: auto');
+    // 熟語ルビ (ruby-merge: auto) で 1 組にまとまるので、inter-character は 1 つ
+    expect(ng.warnings.find((w) => w.startsWith('未対応の CSS を無視しました: '))).toBe('未対応の CSS を無視しました: ruby-position: inter-character (横書き)');
   });
   it('XSL-FO: 読めない要素・プロパティを知らせる', async () => {
     const fo =

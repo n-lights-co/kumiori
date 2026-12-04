@@ -90,27 +90,33 @@ describe('transform の値を読む (cssTransform)', () => {
     expect(deg('0')).toBe(0);
     expect(parseTransformList('rotate(45)')).toEqual({ miss: 'rotate()' });
   });
-  it('3D の関数と、読めない引数は読まない (関数の名前を返す)。rotateZ() は 2D の回転', () => {
-    for (const f of ['matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1)', 'translate3d(1px, 2px, 3px)', 'translateZ(2px)', 'scale3d(1,1,2)', 'scaleZ(2)', 'rotate3d(1,1,0,45deg)', 'rotateX(10deg)', 'rotateY(10deg)', 'perspective(100px)'])
+  it('3D の関数は 3D の変換の関数にする (平らにするのは描くとき)。透視・読めない引数は読まない (関数の名前を返す)。rotateZ() は 2D の回転', () => {
+    expect(parseTransformList('rotateX(10deg) translate3d(1px, 2px, 3px) scaleZ(2)')).toEqual([
+      { fn: 'rotate3d', x: 1, y: 0, z: 0, deg: 10 },
+      { fn: 'translate', x: 0.75, y: 1.5, z: 2.25 },
+      { fn: 'scale', x: 1, y: 1, z: 2 },
+    ]);
+    expect(parseTransformList('rotate3d(0, 0, 2, 45deg)')).toEqual([{ fn: 'rotate', deg: 45 }]);
+    for (const f of ['perspective(100px)', 'matrix3d(1,0,0,0.1,0,1,0,0,0,0,1,0,0,0,0,1)', 'rotate3d(1, 1, 45deg)'])
       expect(parseTransformList(`rotate(10deg) ${f}`)).toEqual({ miss: `${/^[a-z0-9]+/i.exec(f)![0].toLowerCase()}()` });
     expect(parseTransformList('rotateZ(30deg)')).toEqual([{ fn: 'rotate', deg: 30 }]);
     expect(parseTransformList('scale(1, 2, 3)')).toEqual({ miss: 'scale()' });
     expect(parseTransformList('translate(calc(50% - 10px))')).toEqual({ miss: 'translate()' });
   });
-  it('translate・rotate・scale の性質 (Transforms 2 §5)。3D になる値は読まない', () => {
+  it('translate・rotate・scale の性質 (Transforms 2 §5)。3D になる値は 3D の変換の関数にする', () => {
     expect(parseIndividualTransform('translate', 'none')).toBeUndefined();
     expect(parseIndividualTransform('translate', '10px')).toEqual({ fn: 'translate', x: 7.5, y: 0 });
     expect(parseIndividualTransform('translate', '50% 4pt 0px')).toEqual({ fn: 'translate', x: '50%', y: 4 });
-    expect(parseIndividualTransform('translate', '1px 2px 3px')).toEqual({ miss: 'translate: 1px 2px 3px' });
+    expect(parseIndividualTransform('translate', '1px 2px 4px')).toEqual({ fn: 'translate', x: 0.75, y: 1.5, z: 3 });
     expect(parseIndividualTransform('rotate', '30deg')).toEqual({ fn: 'rotate', deg: 30 });
     expect(parseIndividualTransform('rotate', 'z 30deg')).toEqual({ fn: 'rotate', deg: 30 });
     expect(parseIndividualTransform('rotate', '0 0 1 30deg')).toEqual({ fn: 'rotate', deg: 30 });
     expect(parseIndividualTransform('rotate', '30deg z')).toEqual({ fn: 'rotate', deg: 30 });
-    expect(parseIndividualTransform('rotate', 'x 30deg')).toEqual({ miss: 'rotate: x 30deg' });
-    expect(parseIndividualTransform('rotate', '1 1 0 30deg')).toEqual({ miss: 'rotate: 1 1 0 30deg' });
+    expect(parseIndividualTransform('rotate', 'x 30deg')).toEqual({ fn: 'rotate3d', x: 1, y: 0, z: 0, deg: 30 });
+    expect(parseIndividualTransform('rotate', '1 1 0 30deg')).toEqual({ fn: 'rotate3d', x: 1, y: 1, z: 0, deg: 30 });
     expect(parseIndividualTransform('scale', '2')).toEqual({ fn: 'scale', x: 2, y: 2 });
     expect(parseIndividualTransform('scale', '150% 0.5 1')).toEqual({ fn: 'scale', x: 1.5, y: 0.5 });
-    expect(parseIndividualTransform('scale', '1 1 2')).toEqual({ miss: 'scale: 1 1 2' });
+    expect(parseIndividualTransform('scale', '1 1 2')).toEqual({ fn: 'scale', x: 1, y: 1, z: 2 });
   });
   it('transform-origin (Transforms 1 §5): 1 つだけならもう一方は center、語の組は順が逆でもよい、3 つ目 (z) は使わない', () => {
     expect(parseTransformOrigin('50% 50%')).toBeUndefined();
@@ -220,10 +226,10 @@ describe('HTML の transform', () => {
     expect(pos(tr.areaTree)).toEqual(pos(rel.areaTree));
     near(pos(tr.areaTree)[0], [30, 15, 10, 5]);
   });
-  it('3D の変換は掛けず、未対応の値として知らせる。効果を使わない文書の Area には欄が付かない', async () => {
+  it('透視の無い 3D の変換は平らにして掛け (transform3dFlat.test.ts)、透視は未対応の値として知らせる。効果を使わない文書の Area には欄が付かない', async () => {
     const r = await set(page('<div class="b" style="transform: rotateX(45deg)">a</div><div class="b" style="rotate: x 10deg">b</div><div class="b" style="transform: perspective(10px) translate(1px)">c</div>'));
-    expect(areas(r.areaTree, (x) => !!x.transform)).toEqual([]);
-    expect(r.warnings.find((w) => w.startsWith('未対応の CSS を無視しました: '))).toBe('未対応の CSS を無視しました: rotate: x 10deg、transform: perspective()、transform: rotatex()');
+    expect(areas(r.areaTree, (x) => !!x.transform).length).toBe(2);
+    expect(r.warnings.find((w) => w.startsWith('未対応の CSS を無視しました: '))).toBe('未対応の CSS を無視しました: transform: perspective()');
     const none = await set(page('<div class="b" style="transform: none; opacity: 1; translate: none">a</div>'));
     expect(serializeAreaTree(none.areaTree)).not.toMatch(/"transform"|"opacity"|__paint/);
     expect(none.warnings.filter((w) => /未対応|知らない/.test(w))).toEqual([]);

@@ -111,10 +111,10 @@ describe('カスケード: 背景の性質は、層ごとの値の並び (Backgr
     expect(expand('background', 'url(a.png) border-box padding-box content-box')).toEqual([]);
     expect(Object.fromEntries(expand('background-position', 'center, left 10px bottom, 20% 30%'))).toEqual({ 'background-position-x': '50%, 10px, 20%', 'background-position-y': '50%, 100%, 30%' });
   });
-  it('@supports: background-clip・background-origin・background-attachment は対応。background-clip: text と fixed は読まない', () => {
-    for (const [p, v] of [['background-clip', 'content-box'], ['background-clip', 'padding-box, border-box'], ['background-origin', 'border-box'], ['background-attachment', 'scroll'], ['background-attachment', 'local'], ['background', 'url(a.png) content-box, url(b.png) #fff']])
+  it('@supports: background-clip・background-origin・background-attachment は対応 (background-clip: text・background-attachment: fixed も)', () => {
+    for (const [p, v] of [['background-clip', 'text'], ['background-attachment', 'fixed'], ['background-attachment', 'scroll, fixed'], ['background', 'url(a.png) fixed'], ['background', 'url(a.png) text'], ['background-clip', 'content-box'], ['background-clip', 'padding-box, border-box'], ['background-origin', 'border-box'], ['background-attachment', 'scroll'], ['background-attachment', 'local'], ['background', 'url(a.png) content-box, url(b.png) #fff']])
       expect(supportsCssDeclaration(p, v), `${p}: ${v}`).toBe(true);
-    for (const [p, v] of [['background-clip', 'text'], ['background-clip', 'margin-box'], ['background-origin', 'text'], ['background-attachment', 'fixed'], ['background-attachment', 'scroll, fixed'], ['background', 'url(a.png) fixed']])
+    for (const [p, v] of [['background-clip', 'margin-box'], ['background-origin', 'text']])
       expect(supportsCssDeclaration(p, v), `${p}: ${v}`).toBe(false);
   });
 });
@@ -246,14 +246,14 @@ describe('background-origin と background-clip (§2.7・§2.8)', () => {
 });
 
 describe('対応しない値は知らせる', () => {
-  it('background-attachment: fixed は、箱に付く背景として描き、未対応として知らせる (scroll・local は知らせない)', async () => {
+  it('background-attachment: fixed は、ページボックスに固定した背景として箱に付け、知らせない (scroll・local も知らせない)', async () => {
     const r = await set(page('<div class="b" style="background: url(a.png) fixed"></div><div class="b" style="background: url(a.png); background-attachment: local"></div>'));
-    expect(boxOf(r.areaTree).backgroundImage).toMatchObject({ src: 'a.png' });
-    expect(r.warnings.filter((w) => /未対応|知らない/.test(w))).toEqual(['未対応の CSS を無視しました: background-attachment: fixed']);
+    expect(boxOf(r.areaTree).backgroundImage).toMatchObject({ src: 'a.png', attachment: 'fixed' });
+    expect(r.warnings.filter((w) => /未対応|知らない/.test(w))).toEqual([]);
   });
-  it('background-clip: text (Backgrounds 4 の値) は未対応として知らせる。html・body の背景の 2 枚目以降も', async () => {
+  it('html・body の背景の 2 枚目以降は未対応として知らせる (background-clip: text は対応した値)', async () => {
     const r = await set(page('<p style="background-clip: text">x</p>', 'body { background: url(a.png) no-repeat, url(b.png) }'));
-    expect(r.warnings.filter((w) => /未対応|知らない/.test(w))).toEqual(['未対応の CSS を無視しました: background-clip: text、background-image: 2 枚目以降 (html・body)']);
+    expect(r.warnings.filter((w) => /未対応|知らない/.test(w))).toEqual(['未対応の CSS を無視しました: background-image: 2 枚目以降 (html・body)']);
   });
 });
 

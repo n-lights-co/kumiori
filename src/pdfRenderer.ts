@@ -53,7 +53,8 @@ import { decodeWebp } from './webp';
 import { alphaOf, parseColor, type SpotColor } from './color';
 import { walkAreas, type AreaNode } from './areaTree';
 import { MONO_GENERIC, SANS } from './sampleData';
-import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, type Line, type Matrix, type PaintTag, type Painter, type PathSeg } from './paint';
+import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, type Line, type Matrix, type PaintTag, type Painter, type PathSeg, type ClipGlyph } from './paint';
+import { clipGlyphsOutline } from './glyphOutline';
 import { checkPdfPages, commitPdfPlacement, embedPdfPage, pdfEmbedCache, pdfImageMatrix, pdfPageProblems, pdfPlanCache, pdfStreamBudget, preparePdfPlacement, type PdfPageGate, type PdfPagePlan, type PdfPageRefusal } from './pdfImageEmbed';
 import type { PdfRect } from './pdfImage';
 import { AssetStore, type ImageAsset } from './assets';
@@ -1658,9 +1659,48 @@ class PdfPainter implements Painter {
     }
   }
 
+  /**
+   * 字の形で切り抜く字の並びを書いている間の、テキストの区切りの中身 (clipGlyphs)。字の並び (emitRun) は、ここに書体と字の命令だけを足す
+   * (色・不透明度・印の付いた内容は書かない)
+   */
+  private clipOps?: PDFOperator[];
+  /** 文書の書体 (字の輪郭で切り抜くとき。clipGlyphs) */
+  fonts?: FontManager;
+
+  /**
+   * 字の形で切り抜く (CSS の background-clip: text): 字を、文字の描画モード 7 (塗らずに切り抜きの経路に足す。ISO 32000-1 §9.3.6・
+   * Table 106) で 1 つのテキストの区切り (BT…ET) に書く。切り抜きは ET で決まり (§9.3.6)、restore (Q) まで続く。
+   * 字は描画されないが、字として取り出せる。タグ付き PDF では、飾り (Artifact。§14.8.2.2) の印の付いた内容に入れる (背景の一部)。
+   * 透明を平らにする出力・変換の中の字・色つきの字形 (Type 3 の書体の字形は描画モードに依らない) は、字の輪郭で切り抜く (glyphOutline.ts)
+   */
+  clipGlyphs(glyphs: readonly ClipGlyph[]) {
+    if (!glyphs.length || this.fl || glyphs.some((c) => c.m || this.colorGlyphs?.handles(c.g))) {
+      // 字の無い切り抜きは、大きさの無い矩形 (何も見えない)
+      this.clipPath(glyphs.length && this.fonts ? clipGlyphsOutline(this.fonts, glyphs) : [{ op: 'M', x: 0, y: 0 }, { op: 'L', x: 0, y: 0 }, { op: 'Z' }]);
+      return;
+    }
+    this.endTag();
+    this.flushText();
+    const ops: PDFOperator[] = [];
+    this.clipOps = ops;
+    try {
+      for (const c of glyphs) this.drawGlyphText(c.g, c.x, c.y);
+      this.flushText();
+    } finally {
+      this.clipOps = undefined;
+    }
+    const art = this.tags ? [PDFOperator.of('BMC' as never, ['/Artifact'] as never)] : [];
+    this.page.pushOperators(pushGraphicsState(), ...art, beginText(), setTextRenderingMode(TextRenderingMode.Clip));
+    pushOps(this.page, ops);
+    this.page.pushOperators(endText(), ...(art.length ? [PDFOperator.of('EMC' as never)] : []));
+    this.clips++;
+  }
+
   private drawGlyphText(g: GlyphArea, x: number, y: number) {
-    this.syncTag();
-    if (this.tagOpen && this.tags) this.tags.tagger.text(this.tagOpen, g.text);
+    if (!this.clipOps) {
+      this.syncTag();
+      if (this.tagOpen && this.tags) this.tags.tagger.text(this.tagOpen, g.text);
+    }
     const fl = this.fl;
     if (fl && !fl.direct) {
       if (this.colorGlyphs?.handles(g)) {
@@ -2146,6 +2186,14 @@ class PdfPainter implements Painter {
     const first = runs[0];
     // フォントの名前は、書く順に取る (まとめた字の並びの、前のものから)
     const names = runs.map((x) => this.fontKey(x));
+    // 字の形で切り抜く字の並び (clipGlyphs): 書体と字の命令だけ
+    if (this.clipOps) {
+      runs.forEach((x, i) => {
+        this.clipOps!.push(setFontAndSize(names[i], x.size));
+        for (const o of x.ops) this.clipOps!.push(o);
+      });
+      return;
+    }
     r = first;
     this.page.pushOperators(
       pushGraphicsState(),
@@ -2867,6 +2915,9 @@ function imageScanner() {
     if (bgi) use(bgi.src, bgi.width, bgi.height);
     // 後ろに重ねる背景の画像 (複数の背景) も
     for (const l of bgi?.under ?? []) use(l.src, l.width ?? 0, l.height ?? 0);
+    // 罫線の画像 (border-image) も
+    const bdi = a.borderImage;
+    if (bdi?.src) use(bdi.src, bdi.width ?? 0, bdi.height ?? 0);
   };
   const reset = () => {
     sizes.clear();
@@ -3558,6 +3609,7 @@ function lazyImages(pdf: PDFDocument, fonts: FontManager, opts: PdfRenderOptions
       const bgi = a.backgroundImage;
       if (bgi) out.push(bgi.src);
       for (const l of bgi?.under ?? []) out.push(l.src);
+      if (a.borderImage?.src) out.push(a.borderImage.src);
     });
     return out;
   };
@@ -3954,6 +4006,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     const painter = new PdfPainter(page, sheet.height, fontOf, (src) => images.get(src), (src) => vectors.get(src), pdf, svgFontOf, svgImages);
     painter.svgForms = svgForms;
     painter.pdfForms = pdfForms;
+    painter.fonts = fonts;
     painter.deflate = opts.deflate;
     painter.spacingActualText = opts.spacingActualText !== false;
     if (cmykOf) painter.cmykOutput = cmykOf;
@@ -4536,6 +4589,10 @@ class SvgShapePainter implements Painter {
   }
   clipRect(r: Rect) {
     this.clipPath([{ op: 'M', x: r.x, y: r.y }, { op: 'L', x: r.x + r.width, y: r.y }, { op: 'L', x: r.x + r.width, y: r.y + r.height }, { op: 'L', x: r.x, y: r.y + r.height }, { op: 'Z' }]);
+  }
+  /** 字の形で切り抜く (background-clip: text): 字の輪郭で切り抜く (glyphOutline.ts) */
+  clipGlyphs(glyphs: readonly ClipGlyph[]) {
+    this.clipPath(clipGlyphsOutline(this.fonts, glyphs));
   }
   clipPath(path: PathSeg[], evenOdd?: boolean) {
     this.saved.push(this.clips ?? []);

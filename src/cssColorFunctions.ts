@@ -22,8 +22,10 @@
  * Kumiori の出力の色は sRGB (PDF の DeviceRGB) なので、読んだ色は、その場で sRGB に直す (計算値を元の色空間のまま持たない)。
  * sRGB の色域の外の色は、Color 4 §14.2.1・§14.2.2 の「Binary Search Gamut Mapping with Local MINDE」(OkLCh で明るさと色相を保ち、
  * 彩度を下げる。仕様が挙げる 3 つの手順のうちの 1 つ) で色域に収める。
- * 成分の中の calc() と、相対色の構文 (Color 5 §4。lab(from …)) は読まない (色として読めない値になる)。
+ * 成分の中の数学の関数 (calc()・min()・max()・clamp()・abs()・sign()。CSS Values 4 §10) と、相対色の構文 (Color 5 §4。rgb(from …)) も読む
+ * (相対色のチャンネルの語 r・g・b・h・s・l・w・c・x・y・z・alpha は、元の色を関数の色空間に直した成分の数。Color 5 §4.1〜§4.7)。
  */
+import { cssNestLimit } from './limits';
 
 /** 8 ビットの sRGB の色 (r・g・b は 0〜255 の整数、alpha は 0〜1)。cssText の RGBA と同じ形 */
 type Rgba8 = [number, number, number, number];
@@ -392,24 +394,156 @@ function splitOuter(s: string, sep: string): string[] {
   return out;
 }
 
-/** 数か百分率の成分 (none は null)。pctRef は 100% の値。読めなければ undefined */
-function component(t: string, pctRef: number): Comp | undefined {
+// ───────────────────────── 成分の中の数学の関数 (CSS Values 4 §10) ─────────────────────────
+
+/** 相対色のチャンネルの語の値 (Color 5 §4。元の色を関数の色空間に直した成分の数) */
+type Channels = Record<string, number>;
+/** 式の値: 数 (u '')・百分率 ('%')・角度 (度。'deg') */
+type MathVal = { v: number; u: '' | '%' | 'deg' };
+const ANGLE_DEG: Record<string, number> = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
+/** 式の括弧・関数の入れ子の深さの上限 (手で書く式は数段。細工した入れ子で呼び出しのスタックが尽きないように) */
+const MATH_MAX_DEPTH = 32;
+const MATH_TOKEN = /\s*(?:((?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(%|deg|grad|rad|turn)?|([a-z][a-z0-9-]*)\(|([a-z][a-z0-9-]*)|([-+*/(),]))/y;
+
+/**
+ * 数学の関数 calc()・min()・max()・clamp()・abs()・sign() の式 t (関数の名前から閉じ括弧まで) を値にする (CSS Values 4 §10.1〜§10.7)。
+ * 項は数・百分率・角度と、相対色のチャンネルの語 (数) と、定数 e・pi。足し引き・min()・max()・clamp() の項は同じ種類、掛け算は片方が数、
+ * 割り算の割る数は数 (§10.9 の型の決まり)。読めなければ undefined
+ */
+function evalMath(t: string, ch: Channels | undefined): MathVal | undefined {
+  const toks: string[] = [];
+  MATH_TOKEN.lastIndex = 0;
+  let pos = 0;
+  while (pos < t.length) {
+    MATH_TOKEN.lastIndex = pos;
+    const m = MATH_TOKEN.exec(t);
+    if (!m) {
+      if (/^\s*$/.test(t.slice(pos))) break;
+      return undefined;
+    }
+    toks.push(m[1] !== undefined ? m[1] + (m[2] ?? '') : m[3] !== undefined ? m[3] + '(' : (m[4] ?? m[5]));
+    pos = MATH_TOKEN.lastIndex;
+  }
+  let i = 0;
+  let depth = 0;
+  const limit = cssNestLimit(MATH_MAX_DEPTH);
+  const same = (a: MathVal, b: MathVal) => a.u === b.u;
+  const args = (): MathVal[] | undefined => {
+    const out: MathVal[] = [];
+    for (;;) {
+      const a = sum();
+      if (!a) return undefined;
+      out.push(a);
+      const sep = toks[i++];
+      if (sep === ')') return out;
+      if (sep !== ',') return undefined;
+    }
+  };
+  const atom = (): MathVal | undefined => {
+    const tk = toks[i++];
+    if (tk === undefined) return undefined;
+    if (tk === '-' || tk === '+') {
+      const a = atom();
+      return a && { v: tk === '-' ? -a.v : a.v, u: a.u };
+    }
+    if (tk === '(' || tk.endsWith('(')) {
+      if (++depth > limit) return undefined;
+      try {
+        const fn = tk === '(' ? 'calc' : tk.slice(0, -1);
+        if (fn === 'calc') {
+          const a = sum();
+          return toks[i++] === ')' ? a : undefined;
+        }
+        const as = args();
+        if (!as || !as.every((a) => same(a, as[0]))) return undefined;
+        const u = as[0].u;
+        if (fn === 'min') return { v: Math.min(...as.map((a) => a.v)), u };
+        if (fn === 'max') return { v: Math.max(...as.map((a) => a.v)), u };
+        // clamp(MIN, VAL, MAX): MIN が MAX より大きければ MIN (§10.4)
+        if (fn === 'clamp' && as.length === 3) return { v: Math.max(as[0].v, Math.min(as[1].v, as[2].v)), u };
+        if (fn === 'abs' && as.length === 1) return { v: Math.abs(as[0].v), u };
+        if (fn === 'sign' && as.length === 1) return { v: Math.sign(as[0].v), u: '' };
+        return undefined;
+      } finally {
+        depth--;
+      }
+    }
+    const num = /^((?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(%|deg|grad|rad|turn)?$/.exec(tk);
+    if (num) {
+      const n = parseFloat(num[1]);
+      if (!num[2]) return { v: n, u: '' };
+      if (num[2] === '%') return { v: n, u: '%' };
+      return { v: n * ANGLE_DEG[num[2]], u: 'deg' };
+    }
+    if (ch && Object.hasOwn(ch, tk)) return { v: ch[tk], u: '' };
+    if (tk === 'e') return { v: Math.E, u: '' };
+    if (tk === 'pi') return { v: Math.PI, u: '' };
+    return undefined;
+  };
+  const product = (): MathVal | undefined => {
+    let a = atom();
+    while (a && (toks[i] === '*' || toks[i] === '/')) {
+      const op = toks[i++];
+      const b = atom();
+      if (!b) return undefined;
+      if (op === '*') {
+        if (a.u && b.u) return undefined;
+        a = { v: a.v * b.v, u: a.u || b.u };
+      } else {
+        if (b.u) return undefined;
+        a = { v: a.v / b.v, u: a.u };
+      }
+    }
+    return a;
+  };
+  const sum = (): MathVal | undefined => {
+    let a = product();
+    while (a && (toks[i] === '+' || toks[i] === '-')) {
+      const op = toks[i++];
+      const b = product();
+      if (!b || !same(a, b)) return undefined;
+      a = { v: op === '+' ? a.v + b.v : a.v - b.v, u: a.u };
+    }
+    return a;
+  };
+  const r = atom();
+  return r && i === toks.length ? { v: Number.isNaN(r.v) ? 0 : r.v, u: r.u } : undefined;
+}
+
+/** 成分の語 t を式の値にする: 数学の関数か、相対色のチャンネルの語。どちらでもなければ undefined */
+function mathOrChannel(t: string, ch: Channels | undefined): MathVal | undefined {
+  if (ch && Object.hasOwn(ch, t)) return { v: ch[t], u: '' };
+  return /^(calc|min|max|clamp|abs|sign)\(/.test(t) ? evalMath(t, ch) : undefined;
+}
+
+/** 数か百分率の成分 (none は null)。pctRef は 100% の値。ch は相対色のチャンネルの語。読めなければ undefined */
+function component(t: string, pctRef: number, ch?: Channels): Comp | undefined {
   if (t === 'none') return null;
   if (NUM_RE.test(t)) return parseFloat(t);
   if (PCT_RE.test(t)) return (parseFloat(t) / 100) * pctRef;
-  return undefined;
+  const m = mathOrChannel(t, ch);
+  if (!m || m.u === 'deg') return undefined;
+  const v = Number.isFinite(m.v) ? m.v : clampInfinite(m.v);
+  return m.u === '%' ? (v / 100) * pctRef : v;
 }
+/** 式の結果の無限大は、扱える最大の数にする (CSS Values 4 §10.9) */
+const clampInfinite = (v: number) => (v > 0 ? Number.MAX_VALUE : -Number.MAX_VALUE);
 /** 色相 (数は度。<angle> の単位は deg・grad・rad・turn。[0, 360) に正規化する。Color 4 §4.3)。none は null */
-function hueComponent(t: string): Comp | undefined {
+function hueComponent(t: string, ch?: Channels): Comp | undefined {
   if (t === 'none') return null;
   const m = HUE_RE.exec(t);
-  if (!m) return undefined;
-  const deg = parseFloat(m[1]) * { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 }[(m[2] ?? 'deg') as 'deg'];
+  let deg: number;
+  if (m) deg = parseFloat(m[1]) * ANGLE_DEG[m[2] ?? 'deg'];
+  else {
+    const e = mathOrChannel(t, ch);
+    if (!e || e.u === '%') return undefined;
+    deg = e.v;
+  }
   return Number.isFinite(deg) ? ((deg % 360) + 360) % 360 : 0;
 }
 /** alpha (数か百分率。[0, 1] に丸める。Color 4 §4.2)。none は null */
-function alphaComponent(t: string): Comp | undefined {
-  const a = component(t, 1);
+function alphaComponent(t: string, ch?: Channels): Comp | undefined {
+  const a = component(t, 1, ch);
   return a === null || a === undefined ? a : Math.min(1, Math.max(0, a));
 }
 const clampComp = (v: Comp | undefined, lo: number, hi: number): Comp | undefined => (v === null || v === undefined ? v : Math.min(hi, Math.max(lo, v)));
@@ -419,56 +553,98 @@ const COLOR_SPACES: Record<string, Space> = {
   'prophoto-rgb': 'prophoto-rgb', rec2020: 'rec2020', xyz: 'xyz-d65', 'xyz-d50': 'xyz-d50', 'xyz-d65': 'xyz-d65',
 };
 
+/** 相対色のチャンネルの語 (Color 5 §4.2〜§4.7)。関数ごとの成分の名前 */
+const CHANNEL_NAMES: Record<string, [string, string, string]> = {
+  rgb: ['r', 'g', 'b'], hsl: ['h', 's', 'l'], hwb: ['h', 'w', 'b'], lab: ['l', 'a', 'b'], lch: ['l', 'c', 'h'], oklab: ['l', 'a', 'b'], oklch: ['l', 'c', 'h'],
+};
+
 /**
- * 新しい構文の色の関数 (hwb()・lab()・lch()・oklab()・oklch()・color()) を読む。s は小文字で、前後の空白は無い。読めなければ undefined。
- * 成分は空白で区切り、alpha は / の後 (Color 4 §4.1.1)。カンマは使えない。値の範囲:
+ * 相対色の元の色 origin を、関数の色空間 space に直し、チャンネルの語の値にする (Color 5 §4.1)。
+ * rgb() の r・g・b は 0〜255 の数、color() の成分は 0〜1 の数 (xyz の色空間は x・y・z)、hsl()・hwb() の s・l・w・b は 0〜100 の数、
+ * 色相は度の数。元の色の欠けた成分 (none) は 0 (Color 5 §4.1 の「missing components」を 0 として使う)
+ */
+function channelsOf(origin: Col, space: Space, names: [string, string, string], scale: number): Channels {
+  const raw = origin.space === space ? origin.c.map((x) => x ?? 0) : fromXyz(space, toXyz(origin));
+  const ch: Channels = { alpha: origin.alpha ?? 0 };
+  names.forEach((n, k) => (ch[n] = Number.isFinite(raw[k]) ? raw[k] * scale : 0));
+  return ch;
+}
+
+/**
+ * 新しい構文の色の関数 (rgb()・hsl()・hwb()・lab()・lch()・oklab()・oklch()・color()) を読む。s は小文字で、前後の空白は無い。読めなければ undefined。
+ * 成分は空白で区切り、alpha は / の後 (Color 4 §4.1.1)。成分は数学の関数 (calc() など) でもよい。値の範囲:
  *  - hwb(): 白・黒は数か百分率 (100% = 100)
  *  - lab(): L は 0〜100 に丸める (100% = 100)、a・b の 100% = 125。lch(): C は 0 以上に丸める (100% = 150)
  *  - oklab(): L は 0〜1 に丸める (100% = 1)、a・b の 100% = 0.4。oklch(): C は 0 以上に丸める (100% = 0.4)
  *  - color(): 成分は数か百分率 (100% = 1)。範囲の外の値もそのまま持つ (§10.1)
+ * from <色> で始まれば相対色 (Color 5 §4): 元の色を parseAny で読み、成分にチャンネルの語を使える。alpha を省けば元の色の alpha。
+ * rgb()・hsl() のカンマの構文 (Color 4 §5.1・§7.1 の legacy) も、成分が数学の関数のときにここで読む (none と相対色は書けない)
  */
-function parseFunction(s: string): Col | undefined {
+function parseFunction(s: string, parseAny?: (v: string) => Col | undefined): Col | undefined {
   const m = /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\((.*)\)$/s.exec(s);
-  if (!m || m[2].includes(',') || /[()]/.test(m[2])) return undefined;
-  const halves = m[2].split('/');
+  if (!m) return undefined;
+  const fn = m[1].replace(/a$/, '') === 'rgb' ? 'rgb' : m[1].replace(/a$/, '') === 'hsl' ? 'hsl' : m[1];
+  let body = m[2].trim();
+  let origin: Col | undefined;
+  if (/^from\s/.test(body)) {
+    const words = splitOuter(body, ' ');
+    origin = words[1] !== undefined && parseAny ? parseAny(words[1]) : undefined;
+    if (!origin) return undefined;
+    body = words.slice(2).join(' ');
+  }
+  const commas = splitOuter(body, ',');
+  if (commas.length > 1) {
+    // カンマの構文: rgb()・hsl() だけ。3 つか 4 つの成分、none は書けない
+    if (origin || (fn !== 'rgb' && fn !== 'hsl') || commas.length > 4 || commas.length < 3 || commas.some((c) => !c || c === 'none' || /\s/.test(c.replace(/\(.*\)/s, '')))) return undefined;
+    body = `${commas.slice(0, 3).join(' ')}${commas[3] !== undefined ? ` / ${commas[3]}` : ''}`;
+  }
+  const halves = splitOuter(body, '/');
   if (halves.length > 2) return undefined;
-  const parts = halves[0].trim().split(/\s+/).filter(Boolean);
-  let alpha: Comp = 1;
+  const parts = splitOuter(halves[0], ' ');
+  let space: Space | undefined;
+  let names: [string, string, string];
+  if (fn === 'color') {
+    space = COLOR_SPACES[parts.shift() ?? ''];
+    if (!space) return undefined;
+    names = space === 'xyz-d50' || space === 'xyz-d65' ? ['x', 'y', 'z'] : ['r', 'g', 'b'];
+  } else {
+    space = fn === 'rgb' ? 'srgb' : (fn as Space);
+    names = CHANNEL_NAMES[fn];
+  }
+  if (parts.length !== 3) return undefined;
+  const ch = origin ? channelsOf(origin, space, names, fn === 'rgb' ? 255 : 1) : undefined;
+  let alpha: Comp = ch ? ch.alpha : 1;
   if (halves.length === 2) {
-    const a = alphaComponent(halves[1].trim());
+    const a = alphaComponent(halves[1].trim(), ch);
     if (a === undefined) return undefined;
     alpha = a;
   }
-  const fn = m[1];
   if (fn === 'color') {
-    const space = COLOR_SPACES[parts[0] ?? ''];
-    if (!space || parts.length !== 4) return undefined;
-    const c = parts.slice(1).map((t) => component(t, 1));
+    const c = parts.map((t) => component(t, 1, ch));
     return c.some((x) => x === undefined) ? undefined : { space, c: c as [Comp, Comp, Comp], alpha };
   }
-  if (parts.length !== 3) return undefined;
   let c: Array<Comp | undefined>;
   // rgb()・hsl() の新しい構文 (Color 4 §5.1・§7.1。成分は数・百分率・none)。範囲の外の値は、読むときに範囲に丸める
   //  - rgb(): 成分は 0〜255 (100% = 255)。sRGB の 0〜1 にする
   //  - hsl(): 彩度・明度は数か百分率 (100% = 100)。彩度は 0 以上、明度は 0〜100 に丸める
-  if (fn === 'rgb' || fn === 'rgba') {
+  if (fn === 'rgb') {
     c = parts.map((t) => {
-      const v = clampComp(component(t, 255), 0, 255);
+      const v = clampComp(component(t, 255, ch), 0, 255);
       return v === null || v === undefined ? v : v / 255;
     });
     if (c.some((x) => x === undefined)) return undefined;
     return { space: 'srgb', c: c as [Comp, Comp, Comp], alpha };
   }
-  if (fn === 'hsl' || fn === 'hsla') {
-    c = [hueComponent(parts[0]), clampComp(component(parts[1], 100), 0, Infinity), clampComp(component(parts[2], 100), 0, 100)];
+  if (fn === 'hsl') {
+    c = [hueComponent(parts[0], ch), clampComp(component(parts[1], 100, ch), 0, Infinity), clampComp(component(parts[2], 100, ch), 0, 100)];
     if (c.some((x) => x === undefined)) return undefined;
     return { space: 'hsl', c: c as [Comp, Comp, Comp], alpha };
   }
-  if (fn === 'hwb') c = [hueComponent(parts[0]), component(parts[1], 100), component(parts[2], 100)];
-  else if (fn === 'lab') c = [clampComp(component(parts[0], 100), 0, 100), component(parts[1], 125), component(parts[2], 125)];
-  else if (fn === 'lch') c = [clampComp(component(parts[0], 100), 0, 100), clampComp(component(parts[1], 150), 0, Infinity), hueComponent(parts[2])];
-  else if (fn === 'oklab') c = [clampComp(component(parts[0], 1), 0, 1), component(parts[1], 0.4), component(parts[2], 0.4)];
-  else c = [clampComp(component(parts[0], 1), 0, 1), clampComp(component(parts[1], 0.4), 0, Infinity), hueComponent(parts[2])];
+  if (fn === 'hwb') c = [hueComponent(parts[0], ch), component(parts[1], 100, ch), component(parts[2], 100, ch)];
+  else if (fn === 'lab') c = [clampComp(component(parts[0], 100, ch), 0, 100), component(parts[1], 125, ch), component(parts[2], 125, ch)];
+  else if (fn === 'lch') c = [clampComp(component(parts[0], 100, ch), 0, 100), clampComp(component(parts[1], 150, ch), 0, Infinity), hueComponent(parts[2], ch)];
+  else if (fn === 'oklab') c = [clampComp(component(parts[0], 1, ch), 0, 1), component(parts[1], 0.4, ch), component(parts[2], 0.4, ch)];
+  else c = [clampComp(component(parts[0], 1, ch), 0, 1), clampComp(component(parts[1], 0.4, ch), 0, Infinity), hueComponent(parts[2], ch)];
   if (c.some((x) => x === undefined)) return undefined;
   return { space: fn as Space, c: c as [Comp, Comp, Comp], alpha };
 }
@@ -663,7 +839,7 @@ export function parseColorFunction(s: string, legacy: (v: string) => Rgba8 | 'cu
     if (depth > 8) return undefined;
     if (v.startsWith('color-mix(')) return parseColorMix(v, (x) => parseAny(x, depth + 1));
     // 欠けた成分 (none) のある rgb()・hsl() は、欠けたまま混ぜる (Color 4 §13.4: 欠けた成分は、もう一方の色の成分を引き継ぐ)
-    if (isColorFunction(v) || hasNoneComponent(v)) return parseFunction(v);
+    if (isColorFunction(v) || hasNoneComponent(v) || needsColorFunction(v)) return parseFunction(v, (x) => parseAny(x, depth + 1));
     const c = legacy(v);
     return c === undefined ? undefined : fromRgba(c === 'current' ? current : c);
   };
@@ -676,6 +852,12 @@ export function parseColorFunction(s: string, legacy: (v: string) => Rgba8 | 'cu
  * 欠けた成分は、色を描くときは 0 にする (§4.4.1「treat it as zero」)
  */
 export const hasNoneComponent = (s: string) => /^(rgba?|hsla?)\(/.test(s) && /(^|[\s(/])none([\s)/]|$)/.test(s);
+
+/**
+ * 相対色 (rgb(from …)。Color 5 §4) か、成分に数学の関数 (calc() など。CSS Values 4 §10) を書いた rgb()・rgba()・hsl()・hsla() か。
+ * cssText の parseColor が、ここ (parseColorFunction) へ回すかを決める
+ */
+export const needsColorFunction = (s: string) => /^(rgba?|hsla?)\(/.test(s) && (/^[a-z]+\(\s*from\s/.test(s) || /^[a-z]+\(.*\(/s.test(s));
 
 // 入力の名前 (プロパティ・値・属性の値) で引く定数の表は、原型を持たないものにする: 原型があると、constructor・__proto__・toString などの名前で
 // Object.prototype の関数を拾い、30 バイトほどの入力 (p { constructor: 1 }) で、文書の全体が TypeError で組めなくなる

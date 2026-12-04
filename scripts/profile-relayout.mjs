@@ -14,7 +14,7 @@
  *   node scripts/profile-relayout.mjs [--doc <名前>]... [--runs N] [--edit] [--pages N] [--no-pdf] [--interval µs] [--json <file>] [--cpu-prof <dir>]
  *   --doc: html-spec (HTML と CSS 編の対応仕様説明書)・fo-spec (XSL-FO 編)・css-print (『CSSページ組版入門』第 4 版。.cache/samples に戻しておく)・
  *          fo:<名前> (アンテナハウスのサンプル FO 集の <名前>.fo。.cache/samples/fo)・
- *          gen:<形>[:<大きさ>] (scripts/gen-stress-docs.mjs の種を決めた乱数の文書。nest・table・rules・para・images・fonest・fotable。深い入れ子の deepli・deeptd・deeptable も)。何度でも。既定は html-spec・fo-spec・css-print
+ *          gen:<形>[:<大きさ>] (scripts/gen-stress-docs.mjs の種を決めた乱数の文書。nest・table・rules・para・images・fonest・fotable。深い入れ子の deepli・deeptd・deeptable と、大きな grid の grid も)。何度でも。既定は html-spec・fo-spec・css-print
  *   --runs: 1 つの器で組む回数 (既定 4。初めの回は JIT と書体の読み込みが温まっていないので、2 回目からが組み直しの目安)
  *   --edit: 2 回目からは、文書の中ほどの 1 段落に字を足してから組む (1 段落だけ直したときの組み直し)
  *   --edit-chars N: 足す字の数 (既定 7。行の増える直しを試すときは、100 など)
@@ -179,11 +179,12 @@ async function loadDoc(name) {
     // 種を決めた乱数の文書 (scripts/gen-stress-docs.mjs)。gen:<形> は書き出す大きさ、gen:<形>:<大きさ> は大きさを決めて作る
     // 使い回しの確かめの形 (REUSE_SHAPES。初めに目次のある toc・fotoc など) も選べる
     // 深い入れ子の形 (DEEP_SHAPES。閉じない <li>・<td> を並べた文書など) も選べる
-    const { SHAPES, STANDARD_SIZES, REUSE_SHAPES = {}, REUSE_SIZES = {}, DEEP_SHAPES = {}, DEEP_SIZES = {} } = await import('./gen-stress-docs.mjs');
-    const all = { ...SHAPES, ...REUSE_SHAPES, ...DEEP_SHAPES };
+    // 大きな grid の形 (GRID_SHAPES) も選べる
+    const { SHAPES, STANDARD_SIZES, REUSE_SHAPES = {}, REUSE_SIZES = {}, DEEP_SHAPES = {}, DEEP_SIZES = {}, GRID_SHAPES = {}, GRID_SIZES = {} } = await import('./gen-stress-docs.mjs');
+    const all = { ...SHAPES, ...REUSE_SHAPES, ...DEEP_SHAPES, ...GRID_SHAPES };
     const [, shape, size] = name.split(':');
     if (!all[shape]) throw new Error(`${name}: 知らない形 (${Object.keys(all).join('・')})`);
-    const n = size ? Number(size) : (STANDARD_SIZES[shape] ?? REUSE_SIZES[shape] ?? DEEP_SIZES[shape]);
+    const n = size ? Number(size) : (STANDARD_SIZES[shape] ?? REUSE_SIZES[shape] ?? DEEP_SIZES[shape] ?? GRID_SIZES[shape]);
     return { name, text: all[shape].make(n), setup: {}, options: { kind: all[shape].ext } };
   }
   if (name.startsWith('fo:')) {

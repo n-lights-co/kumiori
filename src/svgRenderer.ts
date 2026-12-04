@@ -20,7 +20,8 @@
  */
 import type { FontManager } from './fontManager';
 import { parseColor } from './color';
-import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, pdfPlaceholderDiagnostic, type Line, type Matrix, type Painter, type PathSeg } from './paint';
+import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, pdfPlaceholderDiagnostic, type Line, type Matrix, type Painter, type PathSeg, type ClipGlyph } from './paint';
+import { clipGlyphsOutline } from './glyphOutline';
 import type { Diagnostic } from './diagnostics';
 import type { AssetStore } from './assets';
 import { areaGlyphs, colorFontOf, COMPOSITE, plainStops, type ColorFill, type ColorOp, type Rgb } from './colorGlyph';
@@ -235,6 +236,7 @@ class ImageCollector implements Painter {
   strokeLine() {}
   clipRect() {}
   restore() {}
+  clipGlyphs() {}
   fillPath() {}
   clipPath() {}
   strokePath() {}
@@ -555,6 +557,10 @@ class SvgPainter implements Painter {
     this.openClip(`M${num(r.x)} ${num(r.y)}h${num(r.width)}v${num(r.height)}h${num(-r.width)}Z`);
   }
 
+  /** 字の形で切り抜く (background-clip: text): 字の輪郭で切り抜く (glyphOutline.ts) */
+  clipGlyphs(glyphs: readonly ClipGlyph[]) {
+    this.clipPath(clipGlyphsOutline(this.fonts, glyphs));
+  }
   clipPath(path: PathSeg[], evenOdd?: boolean) {
     this.openClip(pathData(path), evenOdd);
   }

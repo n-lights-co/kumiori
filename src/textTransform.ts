@@ -4,6 +4,29 @@
  * (「Oliver's」は 1 語。ハイフン・空白・括弧・引用符は区切り)。
  * lowerRest: capitalize で、語の残りの字を小文字にする (アンテナハウスの組み方。仕様 (CSS・XSL 1.1 §7.17.6) では残りの字は変えない)
  */
+/**
+ * font-variant-emoji (CSS Fonts 4 §6.12) の emoji・text: 絵文字の字 (Emoji で Extended_Pictographic の字) の後ろに、表示の指定
+ * (emoji は U+FE0F VARIATION SELECTOR-16、text は U+FE0E VARIATION SELECTOR-15。UTS #51 ED-8・ED-9) を足す。
+ * emoji は既定で文字の表示になる字 (Emoji_Presentation でない字) にだけ、text はどの絵文字の字にも足す。すでに異体字セレクタの付いた字、
+ * 絵文字の並び (ZWJ でつないだ字・肌の色の修飾・キーキャップ) の字には足さない。normal・unicode は、字の既定の表示 (Emoji_Presentation) のまま
+ */
+export function applyEmojiVariant(t: string, variant: string | undefined): string {
+  if ((variant !== 'emoji' && variant !== 'text') || !/\p{Extended_Pictographic}/u.test(t)) return t;
+  const cps = [...t];
+  let out = '';
+  for (let i = 0; i < cps.length; i++) {
+    const ch = cps[i];
+    out += ch;
+    if (!/^(?=\p{Emoji})\p{Extended_Pictographic}$/u.test(ch)) continue;
+    const next = cps[i + 1] ?? '';
+    const prev = cps[i - 1] ?? '';
+    if (/^[\uFE0E\uFE0F\u200D\u20E3]$/u.test(next) || /^[\u{1F3FB}-\u{1F3FF}]$/u.test(next) || prev === '\u200D') continue;
+    if (variant === 'emoji' && /^\p{Emoji_Presentation}$/u.test(ch)) continue;
+    out += variant === 'emoji' ? '\uFE0F' : '\uFE0E';
+  }
+  return out;
+}
+
 export function applyTextTransform(t: string, transform: string | undefined, opts: { lowerRest?: boolean } = {}): string {
   if (!transform) return t;
   // 値は [capitalize | uppercase | lowercase] || full-width || full-size-kana の組み合わせ (CSS Text 3 §2.1)。大文字・小文字を先に当てる

@@ -72,7 +72,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `walkAreaTree(tree, fn)` | 組んだ結果 (Area Tree) をたどる ([`docs/area-tree.md`](area-tree.md)) |
 | `snapshotDocument(document, options)` | ブラウザーの画面で、JS が組み上げた後の文書を、`typeset` に渡せる形にする ([下](#js-が組み上げたページを組む-snapshotdocument)) |
 | `isKumioriError(e)` | Kumiori の投げたエラーかを見分ける ([エラーと診断](#エラーと診断)) |
-| `DEFAULT_FONTS` | 既定で使うフォントの一覧。`{ base, math, mono, symbol, emoji }` で、`base` (本文の和文と欧文。毎回使う) と `mono` (等幅) は `FontSpec` の配列、`math` (数式)・`symbol` (本文のフォントに無い記号)・`emoji` (記号のフォントにも無い絵文字) は 1 つの `FontSpec`。`FontSpec` は `{ family, weight?, urls }` で、`loadFont` に渡される `spec` と同じ |
+| `DEFAULT_FONTS` | 既定で使うフォントの一覧。`{ base, math, mono, italic, symbol, emoji }` で、`base` (本文の和文と欧文。毎回使う)・`mono` (等幅)・`italic` (欧文と等幅の斜体。斜体の文字があるときだけ読む) は `FontSpec` の配列、`math` (数式)・`symbol` (本文のフォントに無い記号)・`emoji` (記号のフォントにも無い絵文字) は 1 つの `FontSpec`。`FontSpec` は `{ family, weight?, style?, urls }` (`style` は斜体の `'italic'`) で、`loadFont` に渡される `spec` と同じ |
 
 ほかに出すもの:
 
@@ -1112,7 +1112,7 @@ Chart.js などの、JS で自分で動かすアニメーション (`requestAnim
 - CSS の `@font-face` のフォントは、CSS のまま (URL を絶対にして) 残し、Kumiori が取得します。JS で追加したフォント (`new FontFace` を `document.fonts.add`) は、中身も URL もブラウザーが返さないので、`fontSources` で渡してください。渡した中身は `files` に入れ、同じ名前・太さ・傾きの `@font-face` を追記します (渡さないと `snapshot/font-face-source-unknown`。同じ中身のフォントは 1 つのファイルにし、同じ規則は 1 つにします。`javascript:` の URL を返しても `snapshot/font-face-source-unknown`)。
 - blob: の URL (属性と CSS の `url()`) は、中身を読んで `files` に入れます (組むのに使う所だけ: 画像 (`img`・`picture` の `source`・`input` の `src`・`video` の `poster`・SVG の `href`)・`link`・`object`・`embed` と CSS。`a`・`area` の `href`、`video`・`audio` の `src` などの blob: は、中身を読まずに URL のまま残します)。大きさは読む前に確認します。消された URL でも、読み終わった `img` の絵は PNG にして取り込みます (SVG の画像も、ピクセルの PNG になります)。読めないものは `snapshot/blob-unreadable` の警告を出します。
 - `srcset`・`<picture>` の画像は、画面で選ばれた画像 (`currentSrc`) を `src` にします (画面の幅で選んだ画像になります)。
-- フォームのいまの値を、属性 (`value`・`checked`・`selected`・`textarea` の中身) に書き戻します。`password` と `hidden` の値と `file` は書きません (CSRF のキーなどをスナップショットに残さないように)。いまの Kumiori は `input` の中の値の文字を描画しません (`textarea` の中身と `select` の `option` の文字は描画します)。
+- フォームのいまの値を、属性 (`value`・`checked`・`selected`・`textarea` の中身) に書き戻します。`password` と `hidden` の値と `file` は書きません (CSRF のキーなどをスナップショットに残さないように)。Kumiori は、書き戻した `input` の値の文字 (空なら `placeholder`)・`textarea` の中身・`select` の選んだ `option` の文字を描画します。
 - `<script>` (データの島も)・`on…` の属性・`javascript:` の URL (空白・制御字で隠したものも。SVG のアニメーション (`set`・`animate` など) で `href` を `javascript:` に動かすものも)・`<iframe>`・`<object>`・`<embed>` の `data:` の URL (画像の `data:` は残します)・`<noscript>`・`<meta http-equiv="refresh">`・注釈を取り除きます。`<template>` の中身も同じように取り除いてコピーします。`<style>` の文字の中の `</style` はエスケープし、`<xmp>` は `<pre>` にして、コピーを読み直したときに要素が差し込まれないようにします。スナップショットには画面に出ていた中身 (利用者の入れた値など) が入るので、サーバーへ送るときは、その扱いに気を付けてください。
 - `<iframe>` の中の文書はコピーしません (`snapshot/iframe-skipped`)。
 
@@ -1238,7 +1238,7 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 | エラーと診断 | エラーの型 (`KumioriError` とその下の型)・`ERROR_CODES`・`DIAGNOSTIC_CODES` の名前・診断の形 (`code`・`severity`・`message`・`args`・`source`・`count`) と `args` の名前 ([`docs/diagnostics.md`](diagnostics.md) の「約束」)。診断の重大度は minor のバージョンで変えることがあります (変えたら、変更履歴に名前を書きます) |
 | Area Tree | たどる・読み書きする関数 (`walkAreaTree`・`walkAreas`・`childrenOf`・`documentNodes`・`serializeAreaTree`・`parseAreaTree`)・`AreaTreeFormatError` と、木の主な形: `AreaTree.sheets` のシートとページの並び、領域の種類 (`type`)・位置と大きさ (`x`・`y`・`width`・`height`)・子の持ち方 (`childrenOf` でたどれる子)、`GlyphArea` の文字 (`text`)。ほかのフィールドは `AREA_TREE_SCHEMA_VERSION` で示します (下) |
 | `kumiori/node` | `createFontLoader`・`createFileResolver`・`createSystemFonts`・`defaultFontCacheDir`・`systemFontDirs`・`looksLikeFont`・`FontLoaderOptions`・`SystemFontOptions` |
-| `DEFAULT_FONTS` | 形 (`base`・`math`・`mono`・`symbol`・`emoji` と、`FontSpec` のフィールド)。どのフォントを使うかは変わりうる |
+| `DEFAULT_FONTS` | 形 (`base`・`math`・`mono`・`italic`・`symbol`・`emoji` と、`FontSpec` のフィールド)。どのフォントを使うかは変わりうる |
 | パッケージ | `exports` の 3 つの入口 (`kumiori`・`kumiori/node`・`kumiori/browser`)、ES モジュールであること、コマンドの名前 `kumiori` |
 | コマンド | 「(実験的)」の付かないオプション、終了ステータス、環境変数 (`KUMIORI_LANG`・`KUMIORI_FONT_CACHE`・`SOURCE_DATE_EPOCH`)、`--diagnostics json` の 1 行の JSON のキー、出力のファイルの名前の決め方 ([`docs/cli.md`](cli.md)) |
 | 動く Node | 下限を上げるのは、Node の保守が終わった版を外すときだけです。そのときは minor のバージョンでも出し、変更履歴に「**互換が変わる**」と書きます |

@@ -1,7 +1,7 @@
 /**
  * HTML のルビの配置 (CSS Ruby Annotation Layout 1。https://www.w3.org/TR/2022/WD-css-ruby-1-20221231/ ):
  *  - ruby-position (§4.1): over・under・alternate の組・inter-character
- *  - ruby-merge (§4.2): separate・merge (auto は未対応)
+ *  - ruby-merge (§4.2): separate・merge・auto (熟語ルビ。JLREQ §3.3)
  *  - ruby-align (§4.3): start・center・space-between・space-around
  *  - ruby-overhang (§5.1): auto・none
  * 指定の無いルビは、ruby-align だけ初期値 space-around (HTML の入力の既定)。ほかは、これまでの組み方のまま (LRuby に新しい項目を付けない)
@@ -29,8 +29,9 @@ describe('HTML: ルビの配置 (CSS Ruby 1 §4・§5.1)', () => {
   const rubiesOf = (body: string, css = '') => {
     const out: LRuby[] = [];
     JSON.stringify(imp(body, css).document.sequences[0].flow, (_k, v) => (v && v.type === 'ruby' && out.push(v), v));
-    // rubyScale は、字の大きさの換算 (pt → px) の端数で付くことがある (ここでは見ない)
-    return out.map(({ rubyScale: _s, ...r }) => r as LRuby);
+    // rubyScale は、字の大きさの換算 (pt → px) の端数で付くことがある (ここでは見ない)。rubyFeatures の UA の既定 (rt の
+    // font-variant-east-asian: ruby。CSS Ruby 1 付録 A.1) も見ない (fontVariantEastAsian.test.ts で確かめる)
+    return out.map(({ rubyScale: _s, rubyFeatures: f, ...r }) => (f && f.join(',') !== 'ruby' ? { ...r, rubyFeatures: f } : r) as LRuby);
   };
   /** 組んだルビの領域。親文字・ルビの字は、ページの左上からの位置 (x・y) にして返す */
   const laid = (body: string, css = '') => {
@@ -247,11 +248,25 @@ describe('HTML: ルビの配置 (CSS Ruby 1 §4・§5.1)', () => {
       const [r] = rubiesOf('<p><ruby style="ruby-merge: merge; ruby-align: center"><rb>無</rb><rb>常</rb><rt style="ruby-align: start">む</rt><rt>じょう</rt></ruby></p>');
       expect(r).toMatchObject({ baseText: '無常', rubyText: 'むじょう', rubyAlign: 'center' });
     });
-    it('auto は未対応 (separate として組み、未対応の値として数える)', () => {
-      expect(pairs('ruby-merge: auto')).toEqual(['無:む', '常:じょう']);
-      // @supports: 対応した値は真、ruby-merge: auto は偽
-      expect(['(ruby-position: under)', '(ruby-align: center)', '(ruby-overhang: auto)', '(ruby-merge: merge)', '(ruby-merge: auto)'].map((c) => matchSupports(c))).toEqual([true, true, true, true, false]);
-      expect(unsupportedCssReport(parseCss('ruby { ruby-merge: auto } .a { ruby-merge: merge; ruby-position: under; ruby-align: center; ruby-overhang: auto }'))).toEqual({ unsupported: { 'ruby-merge: auto': 1 }, unknown: {}, invalid: {} });
+    it('auto は熟語ルビ (JLREQ §3.3): 注釈がどれも親文字の幅に収まれば親文字ごと、どれかがはみ出せば区切りの全体の 1 組', () => {
+      // じょう (3 字 × 5pt) は、常 (10pt) より長い
+      expect(pairs('ruby-merge: auto')).toEqual(['無常:むじょう']);
+      const fit = rubiesOf('<p><ruby style="ruby-merge: auto"><rb>漢</rb><rb>字</rb><rt>かん</rt><rt>じ</rt></ruby></p>').map((r) => `${r.baseText}:${r.rubyText}`);
+      expect(fit).toEqual(['漢:かん', '字:じ']);
+      // 継承する。2 段の片方がまとまれば、もう片方もまとめる
+      const two = rubiesOf('<p style="ruby-merge: auto"><ruby><rb>無</rb><rb>常</rb><rtc><rt>む</rt><rt>じょう</rt></rtc><rtc><rt>mu</rt><rt>jo</rt></rtc></ruby></p>');
+      expect(two.map((r) => `${r.baseText}:${r.rubyText}:${r.rubyTextUnder}`)).toEqual(['無常:むじょう:mujo']);
+    });
+    it('rb を使わない書き方 (親文字と rt を交互に並べたもの) も、merge・auto でまとめる', () => {
+      const of = (st: string) => rubiesOf(`<p><ruby style="${st}">無<rt>む</rt>常<rt>じょう</rt></ruby></p>`).map((r) => `${r.baseText}:${r.rubyText}`);
+      expect(of('')).toEqual(['無:む', '常:じょう']);
+      expect(of('ruby-merge: merge')).toEqual(['無常:むじょう']);
+      expect(of('ruby-merge: auto')).toEqual(['無常:むじょう']);
+      expect(rubiesOf('<p><ruby style="ruby-merge: auto">漢<rt>かん</rt>字<rt>じ</rt></ruby></p>').map((r) => `${r.baseText}:${r.rubyText}`)).toEqual(['漢:かん', '字:じ']);
+    });
+    it('@supports と未対応の値の報告: auto も対応した値', () => {
+      expect(['(ruby-position: under)', '(ruby-align: center)', '(ruby-overhang: auto)', '(ruby-merge: merge)', '(ruby-merge: auto)'].map((c) => matchSupports(c))).toEqual([true, true, true, true, true]);
+      expect(unsupportedCssReport(parseCss('ruby { ruby-merge: auto } .a { ruby-merge: merge; ruby-position: under; ruby-align: center; ruby-overhang: auto }'))).toEqual({ unsupported: {}, unknown: {}, invalid: {} });
     });
   });
 });

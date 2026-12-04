@@ -850,7 +850,7 @@ describe('公開 API: typeset', () => {
     expect(box.y - body.y).toBeCloseTo(10, 2);
   });
 
-  it('collapse の表の外枠の罫線: 仕様では半分が余白へはみ出し、アンテナハウス互換では表全体を内側に置く', async () => {
+  it('collapse の表の外枠の罫線: 表の箱は外枠の罫線の外の縁まで (CSS 2.1 §17.6.2・Chromium)。アンテナハウス互換も表全体を内側に置く', async () => {
     const cellX = async (style: 'browser' | 'ah', bw: number) => {
       const css = `@page { size: A6; margin: 10mm } body { margin: 0; font-size: 10pt } table { border-collapse: collapse; border: solid ${bw}pt black; margin: 10pt 0 0 20pt } td { border: solid ${bw}pt black; padding: 0 }`;
       const r = await typesetHtml('<table><tr><td>A</td></tr></table>', { style, files: [{ name: 'c.css', data: css }], loadFont });
@@ -865,8 +865,9 @@ describe('公開 API: typeset', () => {
       go(r.areaTree.sheets[0].page.regionBody as never, 0);
       return x!;
     };
-    // 罫線を 2pt 太くすると、互換では線全体 (2pt) だけ中身が右へ動く (仕様では、外へ出る半分は余白に重なるので内側の半分だけ)
-    expect((await cellX('browser', 4)) - (await cellX('browser', 2))).toBeCloseTo(1, 0);
+    // 罫線を 2pt 太くすると、どちらも線全体 (2pt) だけ中身が右へ動く (表の箱は余白の縁から始まり、表の罫線の半分を含む。前は、仕様の組み方では
+    // 外へ出る半分を余白に重ねていたので、内側の半分 (1pt) だけだった)
+    expect((await cellX('browser', 4)) - (await cellX('browser', 2))).toBeCloseTo(2, 0);
     expect((await cellX('ah', 4)) - (await cellX('ah', 2))).toBeCloseTo(2, 0);
   });
 

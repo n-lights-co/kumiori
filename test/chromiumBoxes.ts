@@ -1,0 +1,38 @@
+/**
+ * Chromium と比べる試験 (test/gridChromium.test.ts・test/layoutChromium.test.ts) が使う、Kumiori で組んだ背景の色ごとの箱
+ */
+import { childrenOf, typesetHtml, type AreaNode } from '../src/index';
+import { loadCachedFont } from './helpers';
+
+/** Kumiori で組んだ、背景の色ごとの箱 ([x, y, 幅, 高さ]。pt。1 ページ目) */
+export async function kumioriBoxes(html: string): Promise<Record<string, number[][]>> {
+  const r = await typesetHtml(html, { loadFont: loadCachedFont });
+  const out: Record<string, number[][]> = {};
+  const sh = r.areaTree.sheets[0];
+  const rec = (a: AreaNode, ox: number, oy: number) => {
+    const g = a as unknown as { x?: number; y?: number; width?: number; height?: number; backgroundColor?: string; padding?: { left?: number; top?: number }; border?: { left?: { width: number }; top?: { width: number } } };
+    const x = ox + (g.x ?? 0);
+    const y = oy + (g.y ?? 0);
+    const key = g.backgroundColor && g.backgroundColor !== 'transparent' ? String(g.backgroundColor).toLowerCase() : undefined;
+    if (key && a.type !== 'line' && a.type !== 'inline') (out[key] ??= []).push([x, y, g.width ?? 0, g.height ?? 0].map((v) => Math.round(v * 100) / 100));
+    for (const c of childrenOf(a)) rec(c, x + (g.padding?.left ?? 0) + (g.border?.left?.width ?? 0), y + (g.padding?.top ?? 0) + (g.border?.top?.width ?? 0));
+  };
+  rec(sh.page as unknown as AreaNode, 0, 0);
+  return out;
+}
+
+/** 見本の箱を、Chromium で測った箱と比べ、TOL pt を超えて違う箱を返す (relative の見本は、最初の色の最初の箱からの位置で比べる) */
+export function boxDiffs(want: Record<string, number[][]>, got: Record<string, number[][]>, tol: number, relative = false): string[] {
+  const first = Object.keys(want)[0];
+  const shift = (b: number[] | undefined, o: number[] | undefined) => (b && relative && o ? [b[0] - o[0], b[1] - o[1], b[2], b[3]] : b);
+  const bad: string[] = [];
+  for (const [c, want0] of Object.entries(want)) {
+    const g = got[c] ?? [];
+    want0.forEach((w0, k) => {
+      const w = shift(w0, want[first][0])!;
+      const b = shift(g[k], got[first]?.[0]);
+      if (!b || b.some((v, i) => Math.abs(v - w[i]) > tol)) bad.push(`${c}: Chromium ${JSON.stringify(w)} / Kumiori ${JSON.stringify(b)}`);
+    });
+  }
+  return bad;
+}

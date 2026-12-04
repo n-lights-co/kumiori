@@ -134,8 +134,10 @@ describe('minmax(auto, …) の最大の大きさでの抑え (CSS Grid 1 §6.6)
     ]);
   });
   it('中身の幅を測るとき (幅が決まらないとき) は、百分率の最大の大きさで抑えない', () => {
-    const p = gridTrackPlan('minmax(auto, 10%) 1fr', 0, 0, () => 80, undefined, { indefinite: true });
-    expect(p!.b[0]).toBe(80);
+    // 百分率の最大の大きさは auto として読む (minmax(auto, auto))。min-content で測ると、1 列目は項目の中身の最小 (80)
+    const p = gridTrackPlan('minmax(auto, 10%) 1fr', 0, 0, undefined, undefined, { indefinite: true });
+    expect(p!.fns[0].max).toEqual({ k: 'auto' });
+    expect(gridTracks('minmax(auto, 10%) 1fr', 0, 0, () => 80, undefined, { indefinite: 'min' })[0]).toBe(80);
   });
   it('書いた min-width は抑えない (項目が隣の列に重ならない)', async () => {
     const r = await boxes(grid('minmax(auto, 80px) 1fr', [item('a', 'min-width:150px'), item('b')]));

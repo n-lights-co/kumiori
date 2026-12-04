@@ -89,6 +89,7 @@ export function transformMatrix(t: NonNullable<PaintEffect['transform']>, bx: nu
   const len = (v: TransformLength, room: number) => (typeof v === 'number' ? v : (parseFloat(v) * room) / 100);
   const ox = bx + len(t.origin?.[0] ?? '50%', bw);
   const oy = by + len(t.origin?.[1] ?? '50%', bh);
+  if (t.functions.some((f) => f.fn === 'rotate3d' || f.fn === 'matrix3d' || ((f.fn === 'translate' || f.fn === 'scale') && f.z !== undefined))) return flatTransform(t.functions, ox, oy, len, bw, bh);
   let m: Matrix = [1, 0, 0, 1, ox, oy];
   for (const f of t.functions) {
     let k: Matrix;
@@ -109,15 +110,81 @@ export function transformMatrix(t: NonNullable<PaintEffect['transform']>, bx: nu
         k = [c, s, -s, c, 0, 0];
         break;
       }
-      default:
+      case 'skew':
         // skew(α, β): x' = x + y·tan α、y' = x·tan β + y (§14)
         k = [1, Math.tan(f.y * DEG), Math.tan(f.x * DEG), 1, 0, 0];
+        break;
+      default:
+        // 3D の関数は flatTransform が扱う
+        k = [1, 0, 0, 1, 0, 0];
     }
     m = mul(m, k);
   }
   m = mul(m, [1, 0, 0, 1, -ox, -oy]);
   // 誤差だけの成分 (rotate(90deg) の cos など) を 0 にそろえる
   return m.map((v) => (Math.abs(v) < 1e-12 ? 0 : v)) as Matrix;
+}
+
+/** 4 × 4 の行列 (行ごとの順。列ベクトル [x, y, z, 1] に左から掛ける) */
+type Mat4 = number[];
+const mul4 = (a: Mat4, b: Mat4): Mat4 => {
+  const out = new Array<number>(16).fill(0);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) for (let k = 0; k < 4; k++) out[r * 4 + c] += a[r * 4 + k] * b[k * 4 + c];
+  return out;
+};
+
+/**
+ * 3D の関数を含む変換の行列: 4 × 4 の行列を、変換の原点を移して左から掛けて合成し (CSS Transforms 2 §6)、z = 0 の面へ正射影して
+ * 2D の行列にする (透視の無い変換で、平らな箱の点 (x, y, 0) が写る x・y。z の成分と、z の行・列は x・y に効かない)。
+ * 関数の行列は §12 (rotate3d は、単位ベクトルにした軸のまわりの回転の式。y は下向きなので、z の軸のまわりは時計回り)
+ */
+function flatTransform(fns: NonNullable<PaintEffect['transform']>['functions'], ox: number, oy: number, len: (v: TransformLength, room: number) => number, bw: number, bh: number): Matrix {
+  const tr = (x: number, y: number, z: number): Mat4 => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1];
+  let m = tr(ox, oy, 0);
+  for (const f of fns) {
+    let k: Mat4;
+    switch (f.fn) {
+      case 'matrix':
+        k = [f.m[0], f.m[2], 0, f.m[4], f.m[1], f.m[3], 0, f.m[5], 0, 0, 1, 0, 0, 0, 0, 1];
+        break;
+      case 'translate':
+        k = tr(len(f.x, bw), len(f.y, bh), f.z ?? 0);
+        break;
+      case 'scale':
+        k = [f.x, 0, 0, 0, 0, f.y, 0, 0, 0, 0, f.z ?? 1, 0, 0, 0, 0, 1];
+        break;
+      case 'rotate': {
+        const c = Math.cos(f.deg * DEG);
+        const s = Math.sin(f.deg * DEG);
+        k = [c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+        break;
+      }
+      case 'skew':
+        k = [1, Math.tan(f.x * DEG), 0, 0, Math.tan(f.y * DEG), 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+        break;
+      case 'rotate3d': {
+        const n = Math.hypot(f.x, f.y, f.z) || 1;
+        const [x, y, z] = [f.x / n, f.y / n, f.z / n];
+        const half = (f.deg * DEG) / 2;
+        const sc = Math.sin(half) * Math.cos(half);
+        const sq = Math.sin(half) ** 2;
+        k = [
+          1 - 2 * (y * y + z * z) * sq, 2 * (x * y * sq - z * sc), 2 * (x * z * sq + y * sc), 0,
+          2 * (x * y * sq + z * sc), 1 - 2 * (x * x + z * z) * sq, 2 * (y * z * sq - x * sc), 0,
+          2 * (x * z * sq - y * sc), 2 * (y * z * sq + x * sc), 1 - 2 * (x * x + y * y) * sq, 0,
+          0, 0, 0, 1,
+        ];
+        break;
+      }
+      case 'matrix3d':
+        // 列ごとの順 (matrix3d() の書き方) を、行ごとの順にする
+        k = Array.from({ length: 16 }, (_v, i) => f.m[(i % 4) * 4 + Math.floor(i / 4)]);
+        break;
+    }
+    m = mul4(m, k);
+  }
+  m = mul4(m, tr(-ox, -oy, 0));
+  return ([m[0], m[4], m[1], m[5], m[3], m[7]] as Matrix).map((v) => (Math.abs(v) < 1e-12 ? 0 : v)) as Matrix;
 }
 
 /** Area a を基準の箱にする行列。座標の原点は、a の左上から (dx, dy) だけ戻った点 (a を含む Area の左上) */

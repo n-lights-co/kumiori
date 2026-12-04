@@ -24,7 +24,7 @@ import { countedDiagnostics, diag, type Diagnostic } from './diagnostics';
 import { walkAreas } from './areaTree';
 import { loadHtml } from './htmlFrame';
 import { readEpub } from './epub';
-import { FONT_SPECS, FontNameTable, LATIN_SPECS, MATH_SPEC, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, hasMissingEmoji, hasMissingGlyphs, setupDefaultFonts } from './fontMapping';
+import { FONT_SPECS, FontNameTable, LATIN_ITALIC_SPECS, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, hasMissingEmoji, hasMissingGlyphs, setupDefaultFonts, usedItalicWeights } from './fontMapping';
 import { fetchGuarded } from './resources';
 import { fetchLimits } from './imageLimits';
 import { formatsOf } from './imageFormats';
@@ -36,6 +36,8 @@ import { clearUserStencils, loadUserStencils, saveUserStencil, type UserStencilF
 let symbolsTried = false;
 let emojiTried = false;
 let monoTried = false;
+/** 読み込みを試した斜体の書体 (「ファミリー|太さ」) */
+const italicTried = new Set<string>();
 
 /**
  * 文書の文字に、読み込み済みのどの書体も持たない字があれば、記号の書体を読み込む。それでも無い絵文字があれば、絵文字の書体も読み込む
@@ -47,6 +49,14 @@ async function ensureSymbolFont(doc: LDocument) {
   if (!monoTried && usesMono()) {
     monoTried = true;
     for (const spec of MONO_SPECS) await fonts.load(spec, setStatus).catch(noteError);
+  }
+  // 斜体の字があれば、既定の欧文の書体 (と等幅の書体) の斜体を読み込む (太さごとに 1 度だけ。取れなければ立体を傾けて描く)
+  const italic = usedItalicWeights(doc);
+  for (const spec of [...LATIN_ITALIC_SPECS, ...(monoTried ? MONO_ITALIC_SPECS : [])]) {
+    const key = `${spec.family}|${spec.weight}`;
+    if (!italic.has(spec.weight === 700 ? 700 : 400) || italicTried.has(key)) continue;
+    italicTried.add(key);
+    await fonts.load(spec, setStatus).catch(noteError);
   }
   if (!symbolsTried && hasMissingGlyphs(fonts, doc)) {
     symbolsTried = true;

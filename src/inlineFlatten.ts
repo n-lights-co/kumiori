@@ -792,14 +792,18 @@ function flattenInlineElement(c: LInline, cx: FlattenCtx): void {
         return out;
       });
   }
-  let kids = flattenInline(children, s2, m, state, c.backgroundColor ?? bg);
+  // 背景画像のある inline と、背景を字の形で切り抜く inline (background-clip: text。CSS Backgrounds 4 §2.1) は、背景を枠の箱で描く
+  // (字ごとの背景にしない: 字ごとの背景は、枠の箱の画像の上に重なり、字の形で切り抜けない)
+  const textClip = c.backgroundClip === 'text' || (!!c.backgroundImage && [c.backgroundImage, ...(c.backgroundImage.under ?? [])].some((l) => l.clip === 'text'));
+  const frameBg = textClip || !!c.backgroundImage;
+  let kids = flattenInline(children, s2, m, state, frameBg ? bg : (c.backgroundColor ?? bg));
   if (c.warichu) kids = warichuAtoms(c, kids, cx, s2);
   // 内容の領域 (CSS の inline): 背景・枠・リンクの範囲の、block 方向の広がり。この inline の最初に使える書体と字の大きさで決まる
   // 割注の inline の内容の領域は、割注の 2 行と括弧の範囲 (warichu.ts の warichuArea)。どの文書の行でも、その範囲に罫線・余白・背景を付ける
   const wariArea = c.warichu ? kids.find((a) => a.wari)?.wari?.g.area : undefined;
-  const area = c.backgroundColor || c.border || c.padding || c.link || c.annotation || c.outline ? (wariArea ?? inlineContentArea(s2, m, wm)) : undefined;
+  const area = c.backgroundColor || c.backgroundImage || c.border || c.padding || c.link || c.annotation || c.outline ? (wariArea ?? inlineContentArea(s2, m, wm)) : undefined;
   // この inline の背景を引き継いだ字 (中の inline の字も。自分の背景を持つ inline の字は、その inline の領域が付いている) に、領域を付ける
-  if (area && c.backgroundColor) {
+  if (area && c.backgroundColor && !frameBg) {
     for (const a of kids) {
       if (a.bg && !a.bgArea) a.bgArea = area;
       for (const h of a.hyphen ?? []) if (h.bg && !h.bgArea) h.bgArea = area;
@@ -824,8 +828,9 @@ function flattenInlineElement(c: LInline, cx: FlattenCtx): void {
   // リンク・注釈つきの inline も同じ枠の仕組みで、行ごとの範囲を求める (空きは置かない)。輪郭線 (outline) も、行ごとの範囲に描く
   // (場所を取らないので、空きは置かない。CSS UI 4 §3)
   const hasBox = !!(c.border || c.padding);
-  if ((hasBox || c.link || c.annotation || c.outline) && kids.length) {
-    const frame: InlineFrame = { id: ++frameSeq, border: normBorder(c.border), padding: normEdges(c.padding), bg: c.backgroundColor, ...(c.backgroundClip ? { bgClip: c.backgroundClip } : {}), box: hasBox, ...(c.borderRadius ? { radius: c.borderRadius } : {}), ...(hasBox && c.boxDecorationBreak === 'clone' ? { clone: true } : {}), ...(hasBox && c.paintEffect ? { fx: c.paintEffect } : {}) };
+  if ((hasBox || frameBg || c.link || c.annotation || c.outline) && kids.length) {
+    const frame: InlineFrame = { id: ++frameSeq, border: normBorder(c.border), padding: normEdges(c.padding), bg: c.backgroundColor, ...(c.backgroundClip ? { bgClip: c.backgroundClip } : {}), ...(c.backgroundImage && state.bgImage?.(c.backgroundImage) ? { bgImage: state.bgImage(c.backgroundImage) } : {}), box: hasBox || frameBg, ...(c.borderRadius ? { radius: c.borderRadius } : {}), ...(hasBox && c.boxDecorationBreak === 'clone' ? { clone: true } : {}), ...(hasBox && c.paintEffect ? { fx: c.paintEffect } : {}) };
+    if (textClip) frame.textClip = frame.id;
     if (c.link) frame.link = c.link;
     if (c.annotation) frame.annot = c.annotation;
     if (c.link || c.annotation) {
@@ -1052,7 +1057,7 @@ function flattenRuby(c: LRuby, cx: FlattenCtx): void {
   state.run++;
   // ruby-position: under (CSS Ruby 1 §4.1): rubyText を下側 (縦書きは左)、2 段目 (rubyTextUnder) を上側に置く
   const under = c.rubyPosition === 'under';
-  const r = under ? m.ruby(c.baseText, c.rubyTextUnder ?? '', runStyle(s2), wm, s2.rubyScale, c.rubyText) : m.ruby(c.baseText, c.rubyText, runStyle(s2), wm, s2.rubyScale, c.rubyTextUnder);
+  const r = under ? m.ruby(c.baseText, c.rubyTextUnder ?? '', runStyle(s2), wm, s2.rubyScale, c.rubyText, c.rubyFeatures) : m.ruby(c.baseText, c.rubyText, runStyle(s2), wm, s2.rubyScale, c.rubyTextUnder, c.rubyFeatures);
   // CSS の行の高さ (primaryFontMetrics) では、下側に置いた注釈も行の高さに数えない (§3.6: 注釈の箱は行の中身の高さに数えず、
   // 上側と下側の厚さの合計が行間に収まらない分だけ空ける)。ruby-position: under のルビのほか、指定の無い 2 段目のルビ (下側) と、
   // 下側 (横書き)・左側 (vertical-rl) の圏点 (字ごとの 2 段目のルビとして置く。CSS Text Decoration 4 §3.4: 圏点の行の高さへの
@@ -1079,6 +1084,7 @@ function flattenRuby(c: LRuby, cx: FlattenCtx): void {
     src: c.id,
     ...(c.tagParts ? { rubyRefs: { base: sourceRef(c.tagParts.base), text: sourceRef(c.tagParts.text) } } : {}),
     ...(c.rubyColor || c.rubyColorUnder ? { rubyColors: colors as [string | undefined, string | undefined] } : {}),
+    ...(c.rubyFeatures ? { rubyFeatures: c.rubyFeatures } : {}),
     ...(aligns.some((x) => x) ? { rubyAligns: aligns as NonNullable<Atom['rubyAligns']> } : {}),
     ...(primary && baseFont && primary !== baseFont ? { primaryRatio: primary.baselineRatio, primaryFont: { ascent: primary.ascent, descent: primary.descent, baselineRatio: primary.baselineRatio } } : {}),
     // line-height: normal の親文字が代わりの書体の字のとき、その書体の上下も行の高さに数える (字と同じ。CSS Inline 3 §5.3)

@@ -180,9 +180,12 @@ function hmtxAdvance(fk: LoadedFont['fk'], text: string): number {
  * 幅を持つ書体 (幅の狭い・広い書体のファイル。LoadedFont.width) も、font-stretch の指定で選ばれた書体そのものの幅で組むので、拡縮しない
  * (§2.3・§5.2: font-stretch は、ファミリーの中の幅の違う書体を選ぶ)
  */
-function stretchOf(font: LoadedFont, style: Pick<RunStyle, 'stretch'>): number {
+function stretchOf(font: LoadedFont, style: Pick<RunStyle, 'stretch'>, ah = false): number {
   const master = font.instanceOf?.master ?? font;
-  return master.width !== undefined || master.variable?.info.axes.some((a) => a.tag === 'wdth') ? 1 : (style.stretch ?? 1);
+  if (master.variable?.info.axes.some((a) => a.tag === 'wdth')) return 1;
+  // アンテナハウス互換 (FontManager.widthMatchAh): 幅を持つ書体も、求める幅との比で拡縮する (Arial Narrow (75%) で ultra-condensed (50%) なら 50/75)
+  if (master.width !== undefined) return ah ? (style.stretch ?? 1) / (master.width / 100) : 1;
+  return style.stretch ?? 1;
 }
 
 export class Measurer {
@@ -444,11 +447,18 @@ export class Measurer {
     }
     const natural = this.emAdvance(font, ch, wm === 'horizontal-tb' ? style.features : undefined) * fs;
     if (wm === 'horizontal-tb') {
-      const k = stretchOf(font, style);
+      const k = stretchOf(font, style, this.fonts.widthMatchAh);
       if (k !== 1) return { ch, font, fontSize: fs, advance: natural * k, cross: fs, naturalWidth: natural * k, scaleX: k };
       return { ch, font, fontSize: fs, advance: natural, cross: fs, naturalWidth: natural };
     }
-    const t = verticalTreatment(ch, (c) => this.fonts.hasGlyph(font, c), style.orientation, (c) => this.hasVert(font, c), this.hasVertFeature(font));
+    let t = verticalTreatment(ch, (c) => this.fonts.hasGlyph(font, c), style.orientation, (c) => this.hasVert(font, c), this.hasVertFeature(font));
+    // 縦書きでも、字形を差し替える機能 (font-feature-settings・font-variant-*。CSS Fonts 4 §6・§7) を当てる。正立の字は縦書き用の字形 (vert) と
+    // 一緒に、横倒しの字は横書きと同じに。字の位置を動かす機能 (kern・palt など。行の向きの調整) は、縦書きの字には当てない (verticalFeatures)
+    const vf = verticalFeatures(style.features).filter((f) => featuresOfFont(font).has(f));
+    if (vf.length) {
+      if (t.mode === 'rotate') return { ch, font, fontSize: fs, advance: this.emAdvance(font, ch, vf) * fs, cross: fs, naturalWidth: this.emAdvance(font, ch, vf) * fs, vertical: { ...t, features: vf } };
+      t = { ...t, features: [...(t.features ?? []), ...vf.filter((f) => !t.features?.includes(f))] };
+    }
     // 横倒し字は 90° 回すので進行方向の長さは元の水平幅。正立の字は 1em 送り (text-orientation: upright の欧字・書体の縦書き用の字形も)
     const advance = t.mode === 'rotate' ? natural : isFullWidth(ch) || style.orientation === 'upright' || t.features ? fs : natural;
     const nat = t.features ? this.emAdvance(font, ch, t.features) * fs : t.glyph === ch ? natural : this.emAdvance(font, t.glyph) * fs;
@@ -622,7 +632,7 @@ export class Measurer {
     const fs = style.fontSize;
     const natural = this.emAdvance(font, unit, wm === 'horizontal-tb' ? style.features : undefined) * fs;
     if (wm === 'horizontal-tb') {
-      const k = stretchOf(font, style);
+      const k = stretchOf(font, style, this.fonts.widthMatchAh);
       if (k !== 1) return { ch: base, font, fontSize: fs, advance: natural * k, cross: fs, naturalWidth: natural * k, scaleX: k, draw: unit };
       return { ch: base, font, fontSize: fs, advance: natural, cross: fs, naturalWidth: natural, draw: unit };
     }
@@ -719,11 +729,22 @@ export class Measurer {
    *   advance  = max(baseAdvance, rubyAdvance)
    *   rubyExtent = ルビ文字サイズ (block 方向に張り出す厚さ)
    */
-  ruby(baseText: string, rubyText: string, style: RunStyle, wm: WritingMode, rubyScale = 0.5, underText?: string): RubyMetrics {
+  ruby(baseText: string, rubyText: string, style: RunStyle, wm: WritingMode, rubyScale = 0.5, underText?: string, rubyFeatures?: string[]): RubyMetrics {
     const rubySize = style.fontSize * rubyScale;
-    const rubyStyle: RunStyle = { ...style, fontSize: rubySize, ...(style.fontFamily ? { fontFamily: withOpticalSize(style.fontFamily, rubySize, style.opticalSizeUnit) } : {}) };
+    let rubyStyle: RunStyle = { ...style, fontSize: rubySize, ...(style.fontFamily ? { fontFamily: withOpticalSize(style.fontFamily, rubySize, style.opticalSizeUnit) } : {}) };
+    let rubyGlyphs: GlyphMetrics[] | undefined;
+    if (rubyFeatures) {
+      // ルビの字の機能 (rt の font-variant-east-asian: ruby (既定のスタイル) など) のうち、ルビの字の書体が持つものだけで計る
+      // (書体に無い機能は字形を変えない。CSS Fonts 4 §7.2。無い機能を付けて計ると、機能を当てる遅い計り方になる)
+      const { features: _f, ...plain } = rubyStyle;
+      const probe = this.glyphs(rubyText + (underText ?? ''), plain, wm);
+      const fonts = new Set(probe.map((g) => g.font));
+      const f = rubyFeatures.filter((x) => [...fonts].some((font) => featuresOfFont(font).has(x)));
+      rubyStyle = f.length ? { ...plain, features: f } : plain;
+      if (!f.length && !underText) rubyGlyphs = probe;
+    }
     const baseGlyphs = this.glyphs(baseText, style, wm);
-    const rubyGlyphs = this.glyphs(rubyText, rubyStyle, wm);
+    rubyGlyphs ??= this.glyphs(rubyText, rubyStyle, wm);
     const baseAdvance = baseGlyphs.reduce((a, g) => a + g.advance, 0);
     const rubyAdvance = rubyGlyphs.reduce((a, g) => a + g.advance, 0);
     const underGlyphs = underText ? this.glyphs(underText, rubyStyle, wm) : undefined;
@@ -759,6 +780,30 @@ export class Measurer {
     return { naturalWidth, scale, frames: 1, fits: scale >= minScale - 1e-9, advance: fs, cross: fs, chars, font };
   }
 }
+
+/** 書体が持つ OpenType の機能 (GSUB・GPOS の機能の名前) */
+const fontFeatureSets = new WeakMap<object, Set<string>>();
+export function featuresOfFont(font: LoadedFont): Set<string> {
+  let set = fontFeatureSets.get(font);
+  if (!set) {
+    let av: string[] = [];
+    try {
+      av = ((font.fk as { availableFeatures?: string[] }).availableFeatures ?? []) as string[];
+    } catch {
+      av = [];
+    }
+    fontFeatureSets.set(font, (set = new Set(av)));
+  }
+  return set;
+}
+
+/**
+ * 字の位置を動かす機能 (GPOS の機能。OpenType の Feature Tags の登録の表で、位置の調整とされるもの)。縦書きの字には当てない
+ * (Kumiori は字ごとに送りを決め、字形の差し替え (GSUB) の結果だけを使う。横書きの kern は、字の組で別に引く)
+ */
+const POSITIONING_FEATURES = new Set(['kern', 'palt', 'halt', 'pkna', 'chws', 'vpal', 'vhal', 'vkrn', 'vchw', 'mark', 'mkmk', 'dist', 'cpsp', 'curs', 'abvm', 'blwm', 'lfbd', 'rtbd', 'opbd']);
+/** 縦書きの字に当てる機能 (位置を動かす機能を除いたもの) */
+export const verticalFeatures = (features: readonly string[] | undefined): string[] => (features ?? []).filter((f) => !POSITIONING_FEATURES.has(f));
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** Coverage 表の中の字か (OpenType の共通の表 Coverage: 形式 1 は字の一覧、形式 2 は字の範囲) */

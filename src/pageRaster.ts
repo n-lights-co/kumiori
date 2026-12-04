@@ -19,7 +19,8 @@
 import { limits } from './limits';
 import type { FontManager } from './fontManager';
 import { parseColor } from './color';
-import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, pdfPlaceholderDiagnostic, type Line, type Painter, type PathSeg } from './paint';
+import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, pdfPlaceholderDiagnostic, type Line, type Painter, type PathSeg, type ClipGlyph } from './paint';
+import { clipGlyphsOutline } from './glyphOutline';
 import type { AssetStore } from './assets';
 import { areaGlyphs, colorFontOf, COMPOSITE, plainStops, sweepSampler, type ColorFill, type ColorOp, type Rgb } from './colorGlyph';
 import { ensureSvgGlyphReader } from './colorGlyphSvg';
@@ -1301,6 +1302,10 @@ class RasterPainter implements Painter {
     this.clipPath([{ op: 'M', x: r.x, y: r.y }, { op: 'L', x: r.x + r.width, y: r.y }, { op: 'L', x: r.x + r.width, y: r.y + r.height }, { op: 'L', x: r.x, y: r.y + r.height }, { op: 'Z' }]);
   }
 
+  /** 字の形で切り抜く (background-clip: text): 字の輪郭で切り抜く (glyphOutline.ts) */
+  clipGlyphs(glyphs: readonly ClipGlyph[]) {
+    this.clipPath(clipGlyphsOutline(this.fonts, glyphs));
+  }
   clipPath(path: PathSeg[], evenOdd?: boolean) {
     this.pushClip(this.cov(flattenSegs(path, this.m), !!evenOdd, layerBox(this.page)));
   }

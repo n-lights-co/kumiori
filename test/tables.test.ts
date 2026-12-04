@@ -268,8 +268,9 @@ describe('collapse の表の外枠と寸法', () => {
     },
     ...extra,
   });
-  const tableArea = (tb: LTable) => {
-    const t = E.engine.layout(doc([tb] as never));
+  const tableArea = (tb: LTable, xsl = false) => {
+    const d = doc([tb] as never);
+    const t = E.engine.layout(xsl ? { ...d, spaceResolution: 'xsl' } : d);
     let found: { width: number; height: number; x: number } | undefined;
     walk(t.sheets[0].page.regionBody, (a) => {
       if (!found && a.type === 'table') found = a as never;
@@ -277,10 +278,15 @@ describe('collapse の表の外枠と寸法', () => {
     return found!;
   };
 
-  it('幅の指定は外枠の罫線の中心から中心まで (外の半分は表の外へ出る)', () => {
-    const a = tableArea(tbl());
+  it('XSL-FO の文書: 幅の指定は外枠の罫線の中心から中心まで (外の半分は表の外へ出る)', () => {
+    const a = tableArea(tbl(), true);
     // 外の端から外の端まで: 200 + 4/2 × 2
     expect(a.width).toBeCloseTo(204);
+  });
+
+  it('CSS の文書: 表の箱は外枠の罫線の外の縁まで (CSS 2.1 §17.6.2: 表の幅は表の罫線の半分を含む)', () => {
+    // 幅の指定 (200) は表の罫線の内側の幅で、表の箱は罫線 (4) の外の縁まで: 200 + 4 × 2 (外の半分を余白の側へ出さない)
+    expect(tableArea(tbl()).width).toBeCloseTo(208);
   });
 
   it('アンテナハウス互換: 外枠に接する行の高さは、罫線の中心から測る', () => {

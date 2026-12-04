@@ -1,0 +1,362 @@
+{
+ "note": "scripts/layout-chromium.mjs が Chromium で測った、組み方の見本の箱 (背景の色ごとの [x, y, 幅, 高さ]。pt)",
+ "width": 480,
+ "samples": [
+  {
+   "name": "罫線を重ねる表: 幅は外周の罫線の外の縁まで (固定の配置・列をまたぐ 1 行目の太い罫線)",
+   "body": "<table style=\"table-layout:fixed;width:400px;border-collapse:collapse\"><tr><td colspan=3 style=\"border:16px solid #888\"><div style=\"background:#c00000\">x</div></td></tr><tr><td style=\"border:4px solid\"><div style=\"background:#00c000\">a</div></td><td style=\"border:4px solid\"><div style=\"background:#0000c0\">b</div></td><td style=\"border:4px solid\"><div style=\"background:#c0c000\">c</div></td></tr></table><div style=\"background:#c000c0\">after</div>",
+   "css": "body { padding: 0 40px }",
+   "boxes": {
+    "#c00000": [
+     [42, 12, 276, 15]
+    ],
+    "#00c000": [
+     [37.5, 39, 93, 15]
+    ],
+    "#0000c0": [
+     [133.5, 39, 93, 15]
+    ],
+    "#c0c000": [
+     [229.5, 39, 93, 15]
+    ],
+    "#c000c0": [
+     [30, 57, 300, 15]
+    ]
+   }
+  },
+  {
+   "name": "罫線を重ねる表: 幅の決まらない表は、余白の側へはみ出さない",
+   "body": "<div style=\"background:#804000\">before</div><table style=\"border-collapse:collapse\"><tr><td style=\"border:20px solid #888\"><div style=\"background:#c00000\">a</div></td><td style=\"border:20px solid #888\"><div style=\"background:#00c000\">bbbb</div></td></tr></table><div style=\"background:#c000c0\">after</div>",
+   "css": "body { padding: 0 30px }",
+   "boxes": {
+    "#804000": [
+     [22.5, 0, 315, 15]
+    ],
+    "#c00000": [
+     [37.5, 30, 6.68, 15]
+    ],
+    "#00c000": [
+     [59.18, 30, 26.7, 15]
+    ],
+    "#c000c0": [
+     [22.5, 60, 315, 15]
+    ]
+   }
+  },
+  {
+   "name": "罫線を重ねる表: 1 つの見出しのセルの左の罫線だけが太い",
+   "body": "<table style=\"border-collapse:collapse;width:300px\"><tr><th style=\"border:1px solid;border-left:6px solid\"><div style=\"background:#c00000\">h</div></th><th style=\"border:1px solid\"><div style=\"background:#00c000\">i</div></th></tr><tr><td style=\"border:1px solid\"><div style=\"background:#0000c0\">a</div></td><td style=\"border:1px solid\"><div style=\"background:#c0c000\">b</div></td></tr></table>",
+   "boxes": {
+    "#c00000": [
+     [4.5, 0.75, 121.02, 15]
+    ],
+    "#00c000": [
+     [126.27, 0.75, 97.98, 15]
+    ],
+    "#0000c0": [
+     [2.63, 16.5, 122.89, 15]
+    ],
+    "#c0c000": [
+     [126.27, 16.5, 97.98, 15]
+    ]
+   }
+  },
+  {
+   "name": "罫線を重ねる表: 2 行目のほうが太い罫線は、外へはみ出す",
+   "body": "<table style=\"border-collapse:collapse;width:200px\"><tr><td style=\"border:2px solid\"><div style=\"background:#c00000\">a</div></td></tr><tr><td style=\"border:12px solid\"><div style=\"background:#00c000\">b</div></td></tr></table>",
+   "css": "body { padding: 0 30px }",
+   "boxes": {
+    "#c00000": [
+     [27.75, 1.5, 139.5, 15]
+    ],
+    "#00c000": [
+     [31.5, 25.5, 132, 15]
+    ]
+   }
+  },
+  {
+   "name": "罫線を重ねる表: 表の罫線と中央寄せ",
+   "body": "<table style=\"border-collapse:collapse;border:6px solid;width:250px;margin:0 auto\"><tr><td style=\"border:2px solid\"><div style=\"background:#c00000\">a</div></td><td style=\"border:2px solid\"><div style=\"background:#00c000\">b</div></td></tr></table>",
+   "boxes": {
+    "#c00000": [
+     [90.75, 4.5, 88.5, 15]
+    ],
+    "#00c000": [
+     [180.75, 4.5, 88.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "表の列の幅: 罫線の無い表の中身の幅",
+   "body": "<table style=\"border-spacing:0\"><tr><td><div style=\"background:#c00000\">a</div></td><td><div style=\"background:#00c000\">bbbb</div></td></tr></table>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 6.68, 15]
+    ],
+    "#00c000": [
+     [6.68, 0, 26.7, 15]
+    ]
+   }
+  },
+  {
+   "name": "表の列の幅: 罫線を分ける表の中身の幅",
+   "body": "<table style=\"border-collapse:separate;border-spacing:0\"><tr><td style=\"border:20px solid #888\"><div style=\"background:#c00000\">a</div></td><td style=\"border:20px solid #888\"><div style=\"background:#00c000\">bbbb</div></td></tr></table>",
+   "boxes": {
+    "#c00000": [
+     [15, 15, 6.68, 15]
+    ],
+    "#00c000": [
+     [51.68, 15, 26.7, 15]
+    ]
+   }
+  },
+  {
+   "name": "表の列の幅: 罫線を重ねる表の中身の幅 (細い罫線)",
+   "body": "<table style=\"border-collapse:collapse\"><tr><td style=\"border:2px solid #888\"><div style=\"background:#c00000\">a</div></td><td style=\"border:2px solid #888\"><div style=\"background:#00c000\">bbbb</div></td></tr></table>",
+   "boxes": {
+    "#c00000": [
+     [1.5, 1.5, 6.68, 15]
+    ],
+    "#00c000": [
+     [9.68, 1.5, 26.7, 15]
+    ]
+   }
+  },
+  {
+   "name": "表の列の幅: 幅のある表の配り方 (罫線なし)",
+   "body": "<table style=\"border-collapse:separate;border-spacing:0;width:300px\"><tr><td><div style=\"background:#c00000\">h</div></td><td><div style=\"background:#00c000\">i</div></td></tr></table>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 160.71, 15]
+    ],
+    "#00c000": [
+     [160.71, 0, 64.29, 15]
+    ]
+   }
+  },
+  {
+   "name": "表の列の幅: 幅のある表の配り方 (罫線を重ねる・同じ太さ)",
+   "body": "<table style=\"border-collapse:collapse;width:300px\"><tr><td style=\"border:1px solid\"><div style=\"background:#c00000\">h</div></td><td style=\"border:1px solid\"><div style=\"background:#00c000\">i</div></td></tr></table>",
+   "boxes": {
+    "#c00000": [
+     [0.75, 0.75, 152.78, 15]
+    ],
+    "#00c000": [
+     [154.28, 0.75, 69.97, 15]
+    ]
+   }
+  },
+  {
+   "name": "表の列の幅: 幅のある表の配り方 (罫線を重ねる・左だけ太い)",
+   "body": "<table style=\"border-collapse:collapse;width:300px\"><tr><td style=\"border:1px solid;border-left:21px solid\"><div style=\"background:#c00000\">h</div></td><td style=\"border:1px solid\"><div style=\"background:#00c000\">i</div></td></tr></table>",
+   "boxes": {
+    "#c00000": [
+     [15.75, 0.75, 168.08, 15]
+    ],
+    "#00c000": [
+     [184.58, 0.75, 39.67, 15]
+    ]
+   }
+  },
+  {
+   "name": "罫線を重ねる表: 表の罫線と幅の決まらない表",
+   "body": "<table style=\"border-collapse:collapse;border:8px solid #888\"><tr><td style=\"border:2px solid\"><div style=\"background:#c00000\">a</div></td><td style=\"border:4px solid\"><div style=\"background:#00c000\">bb</div></td></tr></table><div style=\"background:#c000c0\">after</div>",
+   "css": "body { padding: 0 20px }",
+   "boxes": {
+    "#c00000": [
+     [21, 6, 6.68, 15]
+    ],
+    "#00c000": [
+     [30.68, 6, 13.35, 15]
+    ],
+    "#c000c0": [
+     [15, 27, 330, 15]
+    ]
+   }
+  },
+  {
+   "name": "罫線を重ねる表: 見出し (caption) の幅は表の外の縁まで",
+   "body": "<table style=\"border-collapse:collapse;width:300px\"><caption style=\"background:#0000c0\">cap</caption><tr><td style=\"border:10px solid #888\"><div style=\"background:#c00000\">a</div></td><td style=\"border:10px solid #888\"><div style=\"background:#00c000\">b</div></td></tr></table>",
+   "css": "body { padding: 0 20px }",
+   "boxes": {
+    "#0000c0": [
+     [15, 0, 225, 15]
+    ],
+    "#c00000": [
+     [22.5, 22.5, 101.25, 15]
+    ],
+    "#00c000": [
+     [131.25, 22.5, 101.25, 15]
+    ]
+   }
+  },
+  {
+   "name": "罫線を重ねる表: 余白のある表の上下",
+   "body": "<div style=\"background:#804000\">before</div><table style=\"border-collapse:collapse;margin:10px 0\"><tr><td style=\"border:16px solid #888\"><div style=\"background:#c00000\">a</div></td></tr></table><div style=\"background:#c000c0\">after</div>",
+   "boxes": {
+    "#804000": [
+     [0, 0, 360, 15]
+    ],
+    "#c00000": [
+     [12, 34.5, 6.68, 15]
+    ],
+    "#c000c0": [
+     [0, 69, 360, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex-wrap: 幅の決まった表のセルの中",
+   "body": "<table style=\"border-collapse:separate;border-spacing:0;width:300px\"><tr><td style=\"width:50%\"><div style=\"display:flex;flex-wrap:wrap\"><div style=\"background:#c00000;width:60px;height:20px\"></div><div style=\"background:#00c000;width:60px;height:20px\"></div><div style=\"background:#0000c0;width:60px;height:20px\"></div><div style=\"background:#c0c000;width:60px;height:20px\"></div><div style=\"background:#c000c0;width:60px;height:20px\"></div></div></td><td><div style=\"background:#804000\">x</div></td></tr></table>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 45, 15]
+    ],
+    "#00c000": [
+     [45, 0, 45, 15]
+    ],
+    "#0000c0": [
+     [0, 15, 45, 15]
+    ],
+    "#c0c000": [
+     [45, 15, 45, 15]
+    ],
+    "#c000c0": [
+     [0, 30, 45, 15]
+    ],
+    "#804000": [
+     [112.5, 15, 112.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex-wrap: 幅の決まらない float の中 (中身の幅で決まる)",
+   "body": "<div style=\"width:200px\"><div style=\"float:left\"><div style=\"display:flex;flex-wrap:wrap\"><div style=\"background:#c00000;width:60px;height:20px\"></div><div style=\"background:#00c000;width:60px;height:20px\"></div><div style=\"background:#0000c0;width:60px;height:20px\"></div><div style=\"background:#c0c000;width:60px;height:20px\"></div><div style=\"background:#c000c0;width:60px;height:20px\"></div></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 45, 15]
+    ],
+    "#00c000": [
+     [45, 0, 45, 15]
+    ],
+    "#0000c0": [
+     [90, 0, 45, 15]
+    ],
+    "#c0c000": [
+     [0, 15, 45, 15]
+    ],
+    "#c000c0": [
+     [45, 15, 45, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex-wrap: inline-block の中",
+   "body": "<div style=\"width:250px\"><span style=\"display:inline-block;width:70%\"><div style=\"display:flex;flex-wrap:wrap;gap:4px\"><div style=\"background:#c00000;width:50px;height:20px\"></div><div style=\"background:#00c000;width:50px;height:20px\"></div><div style=\"background:#0000c0;width:50px;height:20px\"></div><div style=\"background:#c0c000;width:50px;height:20px\"></div><div style=\"background:#c000c0;width:50px;height:20px\"></div></div></span></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 37.5, 15]
+    ],
+    "#00c000": [
+     [40.5, 0, 37.5, 15]
+    ],
+    "#0000c0": [
+     [81, 0, 37.5, 15]
+    ],
+    "#c0c000": [
+     [0, 18, 37.5, 15]
+    ],
+    "#c000c0": [
+     [40.5, 18, 37.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex: min-width: 0 の 2 つの画像を縮める (基準の大きさの比)",
+   "body": "<div style=\"display:flex;width:200px\"><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAAAyCAAAAAA8Oss9AAAAU0lEQVR4nO3PAQkAMAzAsEm/9JsYvJxEQTvnE/M6YIuRGiM1RmqM1BipMVJjpMZIjZEaIzVGaozUGKkxUmOkxkiNkRojNUZqjNQYqTFSY6TGSM0FJzuJHrsCKuYAAAAASUVORK5CYII=\" style=\"background:#c00000;min-width:0\"><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAZAAAAAyCAAAAABXd9JBAAAAjElEQVR4nO3RMQ0AMAzAsEIv9N5DsBw2gkiZJWV+B/AyJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIk5hPcSSoxbBxwAAAAASUVORK5CYII=\" style=\"background:#00c000;min-width:0\"></div>",
+   "css": "img { max-width: none }",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 50, 12.49]
+    ],
+    "#00c000": [
+     [50, 0, 100, 12.49]
+    ]
+   }
+  },
+  {
+   "name": "flex: max-width のある min-width: 0 の 2 つの画像",
+   "body": "<div style=\"display:flex;width:200px\"><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMgAAAAyCAAAAAA8Oss9AAAAU0lEQVR4nO3PAQkAMAzAsEm/9JsYvJxEQTvnE/M6YIuRGiM1RmqM1BipMVJjpMZIjZEaIzVGaozUGKkxUmOkxkiNkRojNUZqjNQYqTFSY6TGSM0FJzuJHrsCKuYAAAAASUVORK5CYII=\" style=\"background:#c00000;min-width:0;max-width:300px\"><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAZAAAAAyCAAAAABXd9JBAAAAjElEQVR4nO3RMQ0AMAzAsEIv9N5DsBw2gkiZJWV+B/AyJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIkxJMaQGENiDIk5hPcSSoxbBxwAAAAASUVORK5CYII=\" style=\"background:#00c000;min-width:0;max-width:none\"></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 50, 12.49]
+    ],
+    "#00c000": [
+     [50, 0, 100, 12.49]
+    ]
+   }
+  },
+  {
+   "name": "flex: 容器より広い 2 つの文の項目を縮める",
+   "body": "<div style=\"display:flex;width:200px\"><div style=\"background:#c00000\">aaaa aaaa aaaa aaaa aaaa aaaa</div><div style=\"background:#00c000\">bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 55.99, 90]
+    ],
+    "#00c000": [
+     [55.99, 0, 94.01, 90]
+    ]
+   }
+  },
+  {
+   "name": "input の値の文字",
+   "body": "<div style=\"width:300px\">A<input value=\"XYZ\" style=\"width:120px;background:#c00000\">B</div>",
+   "css": "input, select, button, textarea { font: inherit; margin: 0; border: 2px solid #000; padding: 1px 3px; box-sizing: border-box; color: #000; appearance: none; border-radius: 0 }",
+   "boxes": {
+    "#c00000": [
+     [8, 0, 90, 19.5]
+    ]
+   }
+  },
+  {
+   "name": "input の値と高さ (幅の指定なし・size)",
+   "body": "<div style=\"width:400px\">A<input value=\"XYZ\" size=\"5\" style=\"background:#c00000\">B</div>",
+   "css": "input, select, button, textarea { font: inherit; margin: 0; border: 2px solid #000; padding: 1px 3px; box-sizing: border-box; color: #000; appearance: none; border-radius: 0 }",
+   "boxes": {
+    "#c00000": [
+     [8, 0, 75, 19.5]
+    ]
+   }
+  },
+  {
+   "name": "input の placeholder",
+   "body": "<div style=\"width:300px\"><input placeholder=\"名前\" style=\"width:120px;background:#c00000\"></div>",
+   "css": "input, select, button, textarea { font: inherit; margin: 0; border: 2px solid #000; padding: 1px 3px; box-sizing: border-box; color: #000; appearance: none; border-radius: 0 }",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 90, 19.5]
+    ]
+   }
+  },
+  {
+   "name": "select は選んだ option だけ",
+   "body": "<div style=\"width:300px\">A<select style=\"background:#c00000\"><option>O1</option><option selected>Option2</option></select>B</div>",
+   "css": "input, select, button, textarea { font: inherit; margin: 0; border: 2px solid #000; padding: 1px 3px; box-sizing: border-box; color: #000; appearance: none; border-radius: 0 }",
+   "boxes": {
+    "#c00000": [
+     [8, 0, 50.25, 19.5]
+    ]
+   }
+  },
+  {
+   "name": "select は selected が無ければ最初の option",
+   "body": "<div style=\"width:300px\">A<select style=\"background:#c00000;width:100px\"><option>First</option><option>Second</option></select>B</div>",
+   "css": "input, select, button, textarea { font: inherit; margin: 0; border: 2px solid #000; padding: 1px 3px; box-sizing: border-box; color: #000; appearance: none; border-radius: 0 }",
+   "boxes": {
+    "#c00000": [
+     [8, 0, 75, 19.5]
+    ]
+   }
+  }
+ ]
+}

@@ -54,7 +54,7 @@ export type { TypesetProgress } from './callContext';
 import { DEFAULT_LIMITS, isStackExhausted, limits, noteLimitReached, raisedLimits, resolveLimits, stackExhaustedError, type KumioriLimits, type LimitName, type Limits } from './limits';
 import { tooComplexTotal } from './htmlPaged';
 import { FO_COMPATS, HTML_STYLES, styleCascadeOptions, compatLayoutOptions, compatPdfOptions, htmlImportCompatOptions, isAhCompat, loadFoHyphenators, type FoCompat } from './compat';
-import { FONT_SPECS, FontNameTable, GENERIC_FONT_KEYS, LATIN_SPECS, MATH_SPEC, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, faceFileWeights, hasMissingEmoji, hasMissingGlyphs, missingCharKinds, missingGlyphChars, setGenericFont, setupDefaultFonts, type GenericFontKey } from './fontMapping';
+import { FONT_SPECS, FontNameTable, GENERIC_FONT_KEYS, LATIN_ITALIC_SPECS, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, faceFileWeights, hasMissingEmoji, hasMissingGlyphs, missingCharKinds, missingGlyphChars, setGenericFont, setupDefaultFonts, usedItalicWeights, type GenericFontKey } from './fontMapping';
 import { hyphenPositions, loadDocumentHyphenators } from './hyphenation';
 import { xhtmlToHtml } from './xhtml';
 import { collectResources, documentChars, fetchGuarded, refBasename } from './resources';
@@ -1312,7 +1312,7 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
   // 文書によって使う書体 (数式・等幅・記号): 初めて使うときに読み込んで base に入れ、その後は解析し直さない
   const optional = new Map<string, Promise<LoadedFont>>();
   const loadOptional = async (fonts: FontManager, spec: FontSpec) => {
-    const key = `${spec.family}|${spec.weight ?? 400}`;
+    const key = `${spec.family}|${spec.weight ?? 400}|${spec.style ?? ''}`;
     let p = optional.get(key);
     if (!p) {
       // 読み込みは、同じ器で同時に走るほかの呼び出しも待つので、どの呼び出しの止める合図・進み具合にも結び付けない
@@ -1320,7 +1320,8 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
       // 合図を外した文脈で走らせ (言語・上限は、始めた呼び出しのもの)、loadFont には時限だけを渡す。待つ側は、それぞれの合図で待つのをやめる (下の untilAbort)。
       // then の呼び返しも、その文脈で走らせる (書体の知らせの言語。AsyncLocalStorage の無い環境のため bound で包む)
       const { signal: _s, onProgress: _p, ...shared } = currentCall() ?? { lang: messageLang() };
-      p = runInCall(shared, () => bufferOfSpec(spec).then(bound((buf: ArrayBuffer) => base.registerBuffer(spec.family, spec.weight ?? 400, buf, false))));
+      // 斜体の書体 (spec.style) は、傾きの印を付けて登録する (font-style: italic の字で選ばれる。CSS Fonts 4 §5.2)
+      p = runInCall(shared, () => bufferOfSpec(spec).then(bound((buf: ArrayBuffer) => base.registerBuffer(spec.family, spec.weight ?? 400, buf, false, undefined, spec.style ? { style: spec.style } : undefined))));
       optional.set(key, p);
       // 読めなかったときは、次の文書でまた試す
       p.catch(() => optional.delete(key));
@@ -1887,7 +1888,15 @@ async function typesetDocumentBody(
     for (const f of images.filter((x) => /\.svg$/i.test(x.name) && isMentioned(x))) if (/font-family\s*[=:]\s*["']?[^;>]*(courier|monospace)/i.test(rejoin(thisCall(), await f.text().catch(() => '')))) return true;
     return false;
   };
-  if (mapping.usesMono() || rejoin(thisCall(), await svgMono())) for (const spec of MONO_SPECS) rejoin(thisCall(), await loadSpec(fonts, spec).catch(fontLoadFailed(spec)));
+  const mono = mapping.usesMono() || rejoin(thisCall(), await svgMono());
+  if (mono) for (const spec of MONO_SPECS) rejoin(thisCall(), await loadSpec(fonts, spec).catch(fontLoadFailed(spec)));
+  // 斜体の字があれば、既定の欧文の書体 (と等幅の書体) の斜体を読み込む (使う太さだけ)。読めなければ、知らせずに、これまでどおり立体を
+  // 傾けて描く (斜体の合成。CSS Fonts 4 §5.2 の後の font-synthesis-style)
+  const italicWeights = usedItalicWeights(res.document);
+  if (italicWeights.size)
+    for (const spec of [...LATIN_ITALIC_SPECS, ...(mono ? MONO_ITALIC_SPECS : [])])
+      if (italicWeights.has(spec.weight === 700 ? 700 : 400) && fonts.has(spec.family))
+        rejoin(thisCall(), await loadSpec(fonts, spec).catch(() => checkAbort()));
   if (hasMissingGlyphs(fonts, res.document)) rejoin(thisCall(), await loadSpec(fonts, SYMBOL_SPEC).catch(fontLoadFailed(SYMBOL_SPEC)));
   // 記号の書体にも無い絵文字があれば、絵文字の書体を読み込む (記号の書体の後に読むので、記号の書体が持つ字はこれまでどおり記号の書体で組む)
   if (hasMissingEmoji(fonts, res.document)) rejoin(thisCall(), await loadSpec(fonts, EMOJI_SPEC).catch(fontLoadFailed(EMOJI_SPEC)));
@@ -1917,6 +1926,8 @@ async function typesetDocumentBody(
   const control: LayoutControl | undefined = paced
     ? { page: (pass, pages) => reportProgress({ phase: 'layout', pass, pages }, layoutCall), boundary: () => pause(layoutCall) }
     : undefined;
+  // アンテナハウス互換の幅の照合 (font-stretch で近い幅の書体を選び、残りを字形の拡縮で埋める。FontManager.widthMatchAh)
+  fonts.widthMatchAh = ah;
   let engine = new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, hyphenate: hyphenPositions, ...compatLayoutOptions(ah), ...(ignore.size ? { ignoreDiagnostics: ignore } : {}), ...(sharedLines ? { sharedLineMemo: sharedLines, layoutReuse: sharedLines.layout } : {}), ...(control ? { control } : {}), ...(options.maxPages !== undefined ? { maxPages: options.maxPages } : {}), ...(options.explainBreaks ? { explainBreaks: true } : {}) });
   /**
    * SVG の foreignObject の中身 (HTML・MathML) を、本文と同じ HTML の組版で、幅 width・高さ height (CSS px) の余白の無いページとして組む

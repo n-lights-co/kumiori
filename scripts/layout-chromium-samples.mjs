@@ -1,0 +1,118 @@
+/**
+ * 組み方を Chromium の描画と比べる見本 (scripts/layout-chromium.mjs が Chromium で箱を測って test/layout-chromium.json に書き、
+ * test/layoutChromium.test.ts が Kumiori で組んだ箱と比べる)。表・flex・画像・フォームの部品など、grid (grid-chromium-samples.mjs) と
+ * 描画 (paint-chromium-samples.mjs) の外の組み方を確かめる。
+ *
+ * どの見本も、本文の幅 W px (余白 0) の中に置き、箱は背景の色で見分ける (色は見本の中で重ならないようにする)。字は sans-serif
+ * (Kumiori の既定は Arimo。比べるスクリプトは Chromium にも同じ Arimo のファイルを渡す)、字の大きさ 16px・行の高さ 20px。
+ * Kumiori の本の既定のスタイル (表の罫線・余白など) と Chromium の既定の違いを入れないように、見本の css で、比べる性質を書く。
+ * relative の見本は、位置を最初の色の最初の箱からの位置で比べる
+ */
+
+import zlib from 'node:zlib';
+
+export const W = 480;
+
+/** 幅 w・高さ h (px) の灰色の PNG の data: URL (画像の大きさを確かめる見本の画像。ファイルを置かずに見本の中に書く) */
+function png(w, h) {
+  const table = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (b) => {
+    let x = 0xffffffff;
+    for (const v of b) x = table[(x ^ v) & 0xff] ^ (x >>> 8);
+    return (x ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (t, d) => {
+    const l = Buffer.alloc(4);
+    l.writeUInt32BE(d.length);
+    const td = Buffer.concat([Buffer.from(t), d]);
+    const c = Buffer.alloc(4);
+    c.writeUInt32BE(crc(td));
+    return Buffer.concat([l, td, c]);
+  };
+  const ih = Buffer.alloc(13);
+  ih.writeUInt32BE(w, 0);
+  ih.writeUInt32BE(h, 4);
+  ih[8] = 8;
+  ih[9] = 0;
+  const raw = Buffer.alloc((w + 1) * h, 0x80);
+  for (let y = 0; y < h; y++) raw[y * (w + 1)] = 0;
+  return `data:image/png;base64,${Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ih), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]).toString('base64')}`;
+}
+/** 背景の色 c の画像 (本来の大きさ w × h px) */
+const img = (c, w, h, style = '') => `<img src="${png(w, h)}" style="background:${c};${style}">`;
+
+/** 見本の文書 (Kumiori と Chromium の両方で同じ) */
+export function sampleHtml(s) {
+  return `<!DOCTYPE html><html><head><style>@page { size: ${W * 0.75}pt 2000pt; margin: 0 } body { margin: 0; font-family: sans-serif; font-size: 16px; line-height: 20px } table { margin: 0 } td, th { padding: 0; border: none; font-weight: normal } ${s.css ?? ''}</style></head><body>${s.body}</body></html>`;
+}
+
+/** 背景の色 c のブロック (セルの中身の箱を測る) */
+const cb = (c, inner = 'x') => `<div style="background:${c}">${inner}</div>`;
+
+export const SAMPLES = [
+  {
+    name: '罫線を重ねる表: 幅は外周の罫線の外の縁まで (固定の配置・列をまたぐ 1 行目の太い罫線)',
+    css: 'body { padding: 0 40px }',
+    body: `<table style="table-layout:fixed;width:400px;border-collapse:collapse"><tr><td colspan=3 style="border:16px solid #888">${cb('#c00000')}</td></tr><tr><td style="border:4px solid">${cb('#00c000', 'a')}</td><td style="border:4px solid">${cb('#0000c0', 'b')}</td><td style="border:4px solid">${cb('#c0c000', 'c')}</td></tr></table><div style="background:#c000c0">after</div>`,
+  },
+  {
+    name: '罫線を重ねる表: 幅の決まらない表は、余白の側へはみ出さない',
+    css: 'body { padding: 0 30px }',
+    body: `<div style="background:#804000">before</div><table style="border-collapse:collapse"><tr><td style="border:20px solid #888">${cb('#c00000', 'a')}</td><td style="border:20px solid #888">${cb('#00c000', 'bbbb')}</td></tr></table><div style="background:#c000c0">after</div>`,
+  },
+  {
+    name: '罫線を重ねる表: 1 つの見出しのセルの左の罫線だけが太い',
+    body: `<table style="border-collapse:collapse;width:300px"><tr><th style="border:1px solid;border-left:6px solid">${cb('#c00000', 'h')}</th><th style="border:1px solid">${cb('#00c000', 'i')}</th></tr><tr><td style="border:1px solid">${cb('#0000c0', 'a')}</td><td style="border:1px solid">${cb('#c0c000', 'b')}</td></tr></table>`,
+  },
+  {
+    name: '罫線を重ねる表: 2 行目のほうが太い罫線は、外へはみ出す',
+    css: 'body { padding: 0 30px }',
+    body: `<table style="border-collapse:collapse;width:200px"><tr><td style="border:2px solid">${cb('#c00000', 'a')}</td></tr><tr><td style="border:12px solid">${cb('#00c000', 'b')}</td></tr></table>`,
+  },
+  {
+    name: '罫線を重ねる表: 表の罫線と中央寄せ',
+    body: `<table style="border-collapse:collapse;border:6px solid;width:250px;margin:0 auto"><tr><td style="border:2px solid">${cb('#c00000', 'a')}</td><td style="border:2px solid">${cb('#00c000', 'b')}</td></tr></table>`,
+  },
+];
+SAMPLES.push(
+  { name: '表の列の幅: 罫線の無い表の中身の幅', body: `<table style="border-spacing:0"><tr><td>${cb('#c00000', 'a')}</td><td>${cb('#00c000', 'bbbb')}</td></tr></table>` },
+  { name: '表の列の幅: 罫線を分ける表の中身の幅', body: `<table style="border-collapse:separate;border-spacing:0"><tr><td style="border:20px solid #888">${cb('#c00000', 'a')}</td><td style="border:20px solid #888">${cb('#00c000', 'bbbb')}</td></tr></table>` },
+  { name: '表の列の幅: 罫線を重ねる表の中身の幅 (細い罫線)', body: `<table style="border-collapse:collapse"><tr><td style="border:2px solid #888">${cb('#c00000', 'a')}</td><td style="border:2px solid #888">${cb('#00c000', 'bbbb')}</td></tr></table>` },
+);
+SAMPLES.push(
+  { name: '表の列の幅: 幅のある表の配り方 (罫線なし)', body: `<table style="border-collapse:separate;border-spacing:0;width:300px"><tr><td>${cb('#c00000', 'h')}</td><td>${cb('#00c000', 'i')}</td></tr></table>` },
+  { name: '表の列の幅: 幅のある表の配り方 (罫線を重ねる・同じ太さ)', body: `<table style="border-collapse:collapse;width:300px"><tr><td style="border:1px solid">${cb('#c00000', 'h')}</td><td style="border:1px solid">${cb('#00c000', 'i')}</td></tr></table>` },
+  { name: '表の列の幅: 幅のある表の配り方 (罫線を重ねる・左だけ太い)', body: `<table style="border-collapse:collapse;width:300px"><tr><td style="border:1px solid;border-left:21px solid">${cb('#c00000', 'h')}</td><td style="border:1px solid">${cb('#00c000', 'i')}</td></tr></table>` },
+);
+SAMPLES.push(
+  { name: '罫線を重ねる表: 表の罫線と幅の決まらない表', css: 'body { padding: 0 20px }', body: `<table style="border-collapse:collapse;border:8px solid #888"><tr><td style="border:2px solid">${cb('#c00000', 'a')}</td><td style="border:4px solid">${cb('#00c000', 'bb')}</td></tr></table><div style="background:#c000c0">after</div>` },
+  { name: '罫線を重ねる表: 見出し (caption) の幅は表の外の縁まで', css: 'body { padding: 0 20px }', body: `<table style="border-collapse:collapse;width:300px"><caption style="background:#0000c0">cap</caption><tr><td style="border:10px solid #888">${cb('#c00000', 'a')}</td><td style="border:10px solid #888">${cb('#00c000', 'b')}</td></tr></table>` },
+  { name: '罫線を重ねる表: 余白のある表の上下', body: `<div style="background:#804000">before</div><table style="border-collapse:collapse;margin:10px 0"><tr><td style="border:16px solid #888">${cb('#c00000', 'a')}</td></tr></table><div style="background:#c000c0">after</div>` },
+);
+const fi = (c, w) => `<div style="background:${c};width:${w}px;height:20px"></div>`;
+const FC = ['#c00000', '#00c000', '#0000c0', '#c0c000', '#c000c0', '#00c0c0'];
+SAMPLES.push(
+  { name: 'flex-wrap: 幅の決まった表のセルの中', body: `<table style="border-collapse:separate;border-spacing:0;width:300px"><tr><td style="width:50%"><div style="display:flex;flex-wrap:wrap">${FC.slice(0, 5).map((c) => fi(c, 60)).join('')}</div></td><td><div style="background:#804000">x</div></td></tr></table>` },
+  { name: 'flex-wrap: 幅の決まらない float の中 (中身の幅で決まる)', body: `<div style="width:200px"><div style="float:left"><div style="display:flex;flex-wrap:wrap">${FC.slice(0, 5).map((c) => fi(c, 60)).join('')}</div></div></div>` },
+  { name: 'flex-wrap: inline-block の中', body: `<div style="width:250px"><span style="display:inline-block;width:70%"><div style="display:flex;flex-wrap:wrap;gap:4px">${FC.slice(0, 5).map((c) => fi(c, 50)).join('')}</div></span></div>` },
+);
+SAMPLES.push(
+  { name: 'flex: min-width: 0 の 2 つの画像を縮める (基準の大きさの比)', css: 'img { max-width: none }', body: `<div style="display:flex;width:200px">${img('#c00000', 200, 50, 'min-width:0')}${img('#00c000', 400, 50, 'min-width:0')}</div>` },
+  { name: 'flex: max-width のある min-width: 0 の 2 つの画像', body: `<div style="display:flex;width:200px">${img('#c00000', 200, 50, 'min-width:0;max-width:300px')}${img('#00c000', 400, 50, 'min-width:0;max-width:none')}</div>` },
+);
+SAMPLES.push(
+  { name: 'flex: 容器より広い 2 つの文の項目を縮める', body: `<div style="display:flex;width:200px"><div style="background:#c00000">aaaa aaaa aaaa aaaa aaaa aaaa</div><div style="background:#00c000">bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb bb</div></div>` },
+);
+// フォームの部品: 字の大きさ・書体・罫線・内側の余白は、見本で書く (Chromium と Kumiori の既定のスタイルの違いを入れない)
+const FORM_CSS = 'input, select, button, textarea { font: inherit; margin: 0; border: 2px solid #000; padding: 1px 3px; box-sizing: border-box; color: #000; appearance: none; border-radius: 0 }';
+SAMPLES.push(
+  { name: 'input の値の文字', css: FORM_CSS, body: `<div style="width:300px">A<input value="XYZ" style="width:120px;background:#c00000">B</div>` },
+  { name: 'input の値と高さ (幅の指定なし・size)', css: FORM_CSS, body: `<div style="width:400px">A<input value="XYZ" size="5" style="background:#c00000">B</div>` },
+  { name: 'input の placeholder', css: FORM_CSS, body: `<div style="width:300px"><input placeholder="名前" style="width:120px;background:#c00000"></div>` },
+  { name: 'select は選んだ option だけ', css: FORM_CSS, body: `<div style="width:300px">A<select style="background:#c00000"><option>O1</option><option selected>Option2</option></select>B</div>` },
+  { name: 'select は selected が無ければ最初の option', css: FORM_CSS, body: `<div style="width:300px">A<select style="background:#c00000;width:100px"><option>First</option><option>Second</option></select>B</div>` },
+);

@@ -587,10 +587,16 @@ export type TransformLength = number | `${number}%`;
  */
 export type TransformFunction =
   | { fn: 'matrix'; m: [number, number, number, number, number, number] }
-  | { fn: 'translate'; x: TransformLength; y: TransformLength }
-  | { fn: 'scale'; x: number; y: number }
+  /** z は 3D の平行移動 (pt。translate3d()・translateZ()。平らにするときは z = 0 の面の点を動かさない) */
+  | { fn: 'translate'; x: TransformLength; y: TransformLength; z?: number }
+  /** z は 3D の拡大 (scale3d()・scaleZ()) */
+  | { fn: 'scale'; x: number; y: number; z?: number }
   | { fn: 'rotate'; deg: number }
-  | { fn: 'skew'; x: number; y: number };
+  | { fn: 'skew'; x: number; y: number }
+  /** 軸 (x, y, z) のまわりの 3D の回転 (rotate3d()・rotateX()・rotateY()。CSS Transforms 2 §12)。z = 0 の面へ正射影して平らにする */
+  | { fn: 'rotate3d'; x: number; y: number; z: number; deg: number }
+  /** 4 × 4 の行列 (matrix3d() の 16 の数。列ごとの順。平行移動は pt)。透視 (下の行が 0 0 0 1 でないもの) は読み込みで外す */
+  | { fn: 'matrix3d'; m: number[] };
 
 /**
  * 輪郭線 (CSS の outline。CSS UI 4 §3)。罫線の箱の外側に、offset だけ離して (負の値は内側へ) 描く線。場所を取らず、ほかの箱を動かさない。
@@ -643,6 +649,35 @@ export interface WritingFlip {
   pairs?: boolean;
 }
 
+/**
+ * 罫線の画像 (CSS の border-image。CSS Backgrounds 3 §6)。罫線の線種の代わりに、画像を 9 つに切り分けて (§6.2)、罫線の画像の領域
+ * (border の箱を outset だけ広げたもの。§6.4) の角・辺・中に置く。罫線の太さ (場所) は変わらない。値は上・右・下・左の順
+ */
+export interface BorderImage {
+  /** 画像の名前 (グラデーションは、組版が画像にして名前を入れる) */
+  src: string;
+  /** CSS のグラデーション (組版が、罫線の画像の領域の大きさの画像にする。CSS Images 3 §3: 本来の大きさを持たない) */
+  gradient?: string;
+  /** グラデーションの em の基準 (pt) */
+  gradientFontSize?: number;
+  /** 画像本来の大きさ (pt)。組版が決める。決まらなければ描かない */
+  width?: number;
+  height?: number;
+  /** 切り分け (§6.2 border-image-slice)。数は画像の画素 (CSS px。ベクトルの画像は座標)、'25%' は画像の幅・高さに対する割合 */
+  slice: Array<number | `${number}%`>;
+  /** 中の部分も描く (border-image-slice の fill) */
+  fill?: boolean;
+  /**
+   * 罫線の画像の幅 (§6.3 border-image-width): { mul } は罫線の太さの倍数、数は長さ (pt)、'25%' は罫線の画像の領域の幅 (左右)・高さ (上下) に対する割合、
+   * 'auto' は切り分けた画像の大きさ
+   */
+  widths: Array<number | `${number}%` | 'auto' | { mul: number }>;
+  /** 罫線の画像の領域を border の箱の外へ広げる量 (§6.4 border-image-outset): 数は長さ (pt)、{ mul } は罫線の太さの倍数 */
+  outset: Array<number | { mul: number }>;
+  /** 辺と中の並べ方 (§6.5 border-image-repeat): 横・縦 */
+  repeat: Array<'stretch' | 'repeat' | 'round' | 'space'>;
+}
+
 /** 背景画像 (fo の background-image / background-repeat / background-position) */
 export interface BackgroundImage {
   src: string;
@@ -688,9 +723,16 @@ export interface BackgroundImage {
   origin?: 'border-box' | 'content-box';
   /**
    * 描く範囲 (CSS の background-clip。Backgrounds 3 §2.7)。無ければ padding の箱 (罫線の下には描かない。XSL-FO の背景: XSL 1.1 §4.9.4)。HTML の読み込みは、初期値 border-box もそのまま渡す。border-box は border の箱 (罫線の下も)、
-   * content-box は内容の箱。角丸の箱では、その箱の角丸で切り抜く
+   * content-box は内容の箱。角丸の箱では、その箱の角丸で切り抜く。text は、border の箱と、箱とその子孫の字の形の重なり
+   * (CSS Backgrounds 4 §2.1 の background-clip: text)
    */
-  clip?: 'border-box' | 'content-box';
+  clip?: 'border-box' | 'content-box' | 'text';
+  /**
+   * ページに固定する背景 (CSS の background-attachment: fixed。Backgrounds 3 §2.5: ページの媒体では、ページボックスに固定する)。
+   * 位置・大きさの基準の領域を、その箱の置かれたページのページボックス (仕上がりの用紙の全体。@page の背景の fixed と同じ基準) にし、
+   * 描く範囲 (clip) は箱のまま。ページをまたぐ箱は、ページごとに、そのページのボックスに対して置く
+   */
+  attachment?: 'fixed';
   /** この画像の後ろに重ねる画像 (CSS の複数の背景。Backgrounds 3 §2.1)。手前のものから順。それぞれが位置・大きさ・繰り返し・origin・clip を持つ */
   under?: BackgroundImage[];
 }
@@ -752,11 +794,13 @@ export interface BoxStyle {
   border?: BorderInput;
   backgroundColor?: string;
   backgroundImage?: BackgroundImage;
+  /** 罫線の画像 (CSS の border-image。Backgrounds 3 §6)。描けるときは、罫線の線種の代わりに描く */
+  borderImage?: BorderImage;
   /**
    * 背景の色を塗る範囲 (CSS の background-clip のうち、いちばん後ろの層の値。Backgrounds 3 §2.2)。無ければ border の箱。
-   * ブロック・表・セル・絶対配置の箱と、罫線・余白を持つ行内の箱 (inline) の背景で効く
+   * ブロック・表・セル・絶対配置の箱と、罫線・余白を持つ行内の箱 (inline) の背景で効く。text は、箱とその子孫の字の形 (CSS Backgrounds 4 §2.1)
    */
-  backgroundClip?: 'padding-box' | 'content-box';
+  backgroundClip?: 'padding-box' | 'content-box' | 'text';
   borderRadius?: BorderRadius;
   /** 影。複数なら、先のものが上に描かれる (CSS と同じ) */
   boxShadow?: BoxShadow | BoxShadow[];
@@ -1243,7 +1287,9 @@ export interface LInline extends BaseNode {
   /** インライン背景 (ハイライト) */
   backgroundColor?: string;
   /** 背景の色を塗る範囲 (無ければ border の箱。BoxStyle.backgroundClip と同じ。XSL-FO の fo:inline は、罫線の下が見える箱だけ padding の箱) */
-  backgroundClip?: 'padding-box' | 'content-box';
+  backgroundClip?: 'padding-box' | 'content-box' | 'text';
+  /** 背景画像 (CSS の行内の要素の background-image。行で分かれた断片ごとに、その断片の箱に置く) */
+  backgroundImage?: BackgroundImage;
   /**
    * 中身の無い行内要素 (CSS)。幅 0 で、自分の字の大きさと line-height の高さを行の箱に入れる (CSS 2.1 §10.8)。
    * 字も余白・罫線も無い行だけになるときは、行を作らない (§9.4.2)
@@ -1406,6 +1452,11 @@ export interface LRuby extends BaseNode {
    */
   rubyAlignUnder?: RubyAlign;
   rubyAlignBase?: RubyAlign;
+  /**
+   * ルビの字 (2 段目も) を組む OpenType の機能 (HTML の rt の font-variant-east-asian: ruby・font-feature-settings など。CSS Fonts 4 §6.10・§7)。
+   * 無ければ親文字と同じ機能
+   */
+  rubyFeatures?: string[];
   /**
    * タグ付き PDF: 親文字 (base) とルビ (text。2 段目も) の、中身の無い入力の節。組版は、その通し番号 (sourceRef) を、親文字の字とルビの字に
    * 付ける (読み込みが、それぞれに RB・RT の構造の節か、圏点なら飾りの番号を付ける。structureBuilder.ts の ruby)
@@ -1655,6 +1706,12 @@ export interface LInlineContainer extends BaseNode, BoxStyle {
   rotation?: Rotation;
   /** この箱を PDF のフォームの欄にする (中身は空にして、画面には欄の見本を描く) */
   formField?: FormField;
+  /**
+   * HTML の文字を入れる入力欄 (input) の、幅の指定の無いときの中身の幅を、字の数で決める (input の size の属性。HTML §4.10.5.3.2)。
+   * 中身の幅は、最初に使えるフォントの平均の字の幅 (OS/2 の xAvgCharWidth。無ければ「0」の送り) × 字の数に、いちばん広い字の幅
+   * (フォントの外接矩形の幅) と平均の字の幅の差を足したもの (Chromium の入力欄の幅の決め方と同じ)。HTML の読み込みが付ける
+   */
+  fieldSize?: number;
   /** 固定の高さ (幅) の中での内容の配置 (display-align)。既定 start */
   blockAlign?: 'start' | 'center' | 'end';
   /** 行の中での揃え。既定 baseline (中の最初の行の基線を行の基線に)。central は字面の中央、before-edge / after-edge は字面の上端 / 下端 */
@@ -2315,13 +2372,17 @@ export interface LTableBody extends BaseNode {
 }
 
 /**
- * grid の項目の、列の下限への寄与 (LTable.gridTemplate.items)。col は項目の占める列 (1 列だけを占める項目)、cell は項目を入れた行の表のセル。
- * floor があれば、測らずにその値 (外側の幅。min-width の長さ・決まった width・overflow が visible でない項目: CSS Grid 1 §6.6)。
- * 無ければ、組版エンジンが、セルの中身の min-content を測る (cap は max-width の長さによる上限。外側の幅)
+ * grid の項目の、列の大きさへの寄与のもと (LTable.gridTemplate.items。CSS Grid 1 §11.5)。項目は grid の列 [col, end) を占め (end の無いものは
+ * col の 1 列)、cell は項目を入れた行の表のセル。組版エンジンが、セルの中身の min-content・max-content を測る (gridItemSizes)。
+ * size: 決まった width の外側の幅 (測らずに、最小の寄与・min-content・max-content の寄与とする。min-width・max-width で抑えた値)。
+ * floor: 書いた最小の大きさ (min-width の長さか、overflow が visible でない項目の、枠と内側の余白と余白。外側の幅)。有れば、中身による
+ * 最小の大きさ (§6.6) は使わない。cap: max-width の長さによる上限 (外側の幅)
  */
 export interface GridItemFloor {
   col: number;
+  end?: number;
   cell: LTableCell;
+  size?: number;
   floor?: number;
   cap?: number;
 }
@@ -2330,19 +2391,17 @@ export interface LTable extends BaseNode, BoxStyle {
   /** HTML の flex の容器の 1 行の表 (htmlImport の flexNoRect)。中身の幅を測るとき、比例の列は足す固定の長さだけを数える (LNode.flexContentI) */
   flexLine?: boolean;
   /**
-   * HTML の grid の容器の 1 行の表 (列は LTableColumn.gridSpan・gridGap)。列の幅は、組版エンジンが、表を置くときの内容の幅 (容器の実際の
-   * 内容の幅) W で gridTracks(tracks, W, 間隔, 下限, repeat) を呼んで決める (CSS Grid 1 §11・§12。読み込みのときの幅の見積もりでなく)。
-   * tracks は grid-template-columns の計算値 (相対の長さは px にしてある)。gap は列の間隔 (pt)、gapPct は百分率の間隔の比 (W に掛ける)。
-   * 同じ grid の容器の行の表は、同じ値 (この物) を持つ。items は、その grid の全部の行の、1 列だけを占める項目 (GridItemFloor)。列挙しない性質
-   * (sourceRef.ts の setGridItems。文書の木を性質を選ばずにたどる所が、行の表ごとに全部の項目をたどり直さないように。写すときは gridCopies)。組版エンジンは、
-   * 項目の自動の最小の大きさ (CSS Grid 1 §6.6: 項目の中身を、組むときと同じ折り返しで測った min-content) の、列ごとの最大を、0fr の列の幅と、
-   * 最小の大きさが auto の列 (fr・auto・minmax(auto, …)) の下限にする (§12.5・§12.7.1。grid 全体で 1 つ。どの行でも同じ列の幅)。
-   * repeat は auto-fill・auto-fit の回数 (読み込みのときの幅の見積もりで決めた回数。行に並べた項目の数を変えないため)。
-   * 中身の幅を測る組版では、長さの列はその幅、百分率の列は auto (中身の幅)、fr・auto・minmax() の列は項目の中身の幅から決める
-   * (LNode.flexContentI。CSS Grid 1 §7.2.1・§12.7: max-content では、fr の 1 つ分を、項目の max-content を列の比で割ったものの最大にする。
-   * min-content では、項目の min-content。どちらも minmax() の最小・最大の大きさの間)
+   * HTML の grid の容器の行の帯の表 (gridLayout の buildGrid。列は LTableColumn.gridSpan・gridGap。行をまたぐ項目のある行は 1 つの表の行)。
+   * 列の幅は、組版エンジンが、表を置くときの内容の幅 (容器の実際の内容の幅) W で gridTracks を呼んで決める (CSS Grid 1 §11 の Track Sizing
+   * Algorithm。読み込みのときの幅の見積もりでなく)。tracks は、暗黙の列を含めて repeat() を展開した列の大きさの語の並び (相対の長さは px にしてある)。
+   * gap は列の間隔 (pt)、gapPct は百分率の間隔の比 (W に掛ける)、collapse は auto-fit の項目の無い列 (幅 0。§7.2.3.2)。
+   * 同じ grid の容器の帯の表は、同じ値 (この物) を持つ。items は、その grid の全部の項目 (GridItemFloor)。列挙しない性質
+   * (sourceRef.ts の setGridItems。文書の木を性質を選ばずにたどる所が、帯の表ごとに全部の項目をたどり直さないように。写すときは gridCopies)。組版エンジンは、
+   * 項目の min-content・max-content の寄与 (組むときと同じ折り返しで測る) と最小の寄与 (§6.6・§11.5) から、列の大きさを決める (grid 全体で 1 つ。
+   * どの帯でも同じ列の幅)。repeat は使わない (前の作りの auto-fill の回数)。
+   * 中身の幅を測る組版では、min-content・max-content の大きさで列を決め (§11.6・§11.7。百分率の列は auto: §7.2.1)、grid 全体の幅を中身の幅にする
    */
-  gridTemplate?: { tracks: string; gap: number; gapPct?: number; items?: GridItemFloor[]; repeat?: number };
+  gridTemplate?: { tracks: string; gap: number; gapPct?: number; items?: GridItemFloor[]; repeat?: number; collapse?: number[] };
   /** HTML のリスト (ul・ol と display: list-item) を組む表 (記号の列と本文の列)。中身の幅を測るとき、本文の列は置く場所いっぱいでなく、本文の中身の幅を数える (LNode.listContentI) */
   listTable?: boolean;
   type: 'table';
@@ -2473,8 +2532,18 @@ export interface AreaBase {
   backgroundColor?: string;
   /** 背景画像 (大きさは解決済み。後ろに重ねる画像 under も、それぞれ大きさは解決済み) */
   backgroundImage?: BackgroundImage & { width: number; height: number };
-  /** 背景の色を塗る範囲 (CSS の background-clip)。無ければ border の箱 (width × height) */
-  backgroundClip?: 'padding-box' | 'content-box';
+  /** 罫線の画像 (CSS の border-image。画像本来の大きさは解決済み)。描けるときは、罫線の線種の代わりに描く */
+  borderImage?: BorderImage;
+  /**
+   * 背景の色を塗る範囲 (CSS の background-clip)。無ければ border の箱 (width × height)。text は、border の箱と、箱とその子孫の字の形の
+   * 重なり (CSS Backgrounds 4 §2.1。行内の要素の箱は、textClip の同じ番号の字の形)
+   */
+  backgroundClip?: 'padding-box' | 'content-box' | 'text';
+  /**
+   * 背景を字の形で切り抜く行内の要素の箱 (background-clip: text) の番号。箱 (行の中の、行内の要素の枠の箱) と、その要素の中の字の並びの
+   * 箱 (行の中の inline) に同じ番号を付ける (行内の要素の枠の箱は、字の並びの親でなく兄弟なので、番号で結ぶ)
+   */
+  textClip?: number;
   writingMode: WritingMode;
   /**
    * 箱の回転 (反時計回り。reference-orientation)。width / height は回転前の局所サイズ、x / y は回転後の外接矩形の左上。
@@ -2921,6 +2990,8 @@ export interface FontSpec {
   family: string;
   /** 書体の太さ (100〜900。省けば 400) */
   weight?: number;
+  /** 斜体の書体 (italic)。省けば立体 */
+  style?: 'italic';
   /** TTF/OTF の URL (複数なら順にフォールバック) */
   urls: string[];
 }

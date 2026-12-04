@@ -18,6 +18,7 @@
 import { nestLimit, cssNestLimit, limits, NESTING_DEPTHS } from './limits';
 import { fromBase64 } from './base64';
 import { parseColor } from './color';
+import { parseColor as parseCssColor, resolveLightDark } from './cssText';
 import { createSelectorMemo, matches, parentDecides, parseSelectorList, type Selector, type SelectorMemo } from './cssSelector';
 import { decodeBmp, decodeGif, encodePngStored } from './pixels';
 import { decodeWebp } from './webp';
@@ -800,6 +801,11 @@ function outlineSegs(ol: { segs: Seg[]; outline?: () => Seg[] }): Seg[] {
 }
 
 export interface ParseSvgOptions {
+  /**
+   * SVG の外の色の組が dark だけか (HTML の中の svg の、祖先の要素の color-scheme。CSS Color Adjust 1 §2.2)。SVG の中の light-dark() の色を選ぶ。
+   * 無ければ light (SVG の中の color-scheme の指定は、これより優先する)
+   */
+  darkScheme?: boolean;
   /** text 要素を輪郭にして描く (無ければ text を含む SVG はラスタライズ) */
   outline?: TextOutliner;
   /**
@@ -1438,7 +1444,7 @@ function simpleDecls(ix: CssIndex, tag: string, id: string | undefined, cls: Set
 
 function propsOf(n: XmlNode, css?: CssIndex): Record<string, string> {
   const out: Record<string, string> = {};
-  const names = ['color', 'fill', 'stroke', 'stroke-width', 'opacity', 'fill-opacity', 'stroke-opacity', 'fill-rule', 'clip-rule', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit', 'display', 'visibility', 'clip-path', 'mask', 'filter', 'stop-color', 'stop-opacity', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor', 'baseline-shift', 'dominant-baseline', 'alignment-baseline', 'paint-order', 'transform', 'transform-origin', 'transform-box', 'isolation', 'letter-spacing', 'word-spacing', 'text-decoration', 'text-decoration-line', 'mask-type', 'inline-size', 'line-height', 'text-align', 'white-space', 'writing-mode', 'text-orientation', 'glyph-orientation-vertical', 'overflow', 'marker', 'marker-start', 'marker-mid', 'marker-end', 'data-fill-cmyk', 'data-stroke-cmyk', 'vector-effect', 'mix-blend-mode', 'xml:space'];
+  const names = ['color', 'fill', 'stroke', 'stroke-width', 'opacity', 'fill-opacity', 'stroke-opacity', 'fill-rule', 'clip-rule', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit', 'display', 'visibility', 'clip-path', 'mask', 'filter', 'stop-color', 'stop-opacity', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor', 'baseline-shift', 'dominant-baseline', 'alignment-baseline', 'paint-order', 'transform', 'transform-origin', 'transform-box', 'isolation', 'letter-spacing', 'word-spacing', 'text-decoration', 'text-decoration-line', 'mask-type', 'inline-size', 'line-height', 'text-align', 'white-space', 'writing-mode', 'text-orientation', 'glyph-orientation-vertical', 'overflow', 'marker', 'marker-start', 'marker-mid', 'marker-end', 'data-fill-cmyk', 'data-stroke-cmyk', 'vector-effect', 'mix-blend-mode', 'xml:space', 'color-scheme'];
   for (const k of names) {
     const v = n.getAttribute?.(k);
     if (v !== null && v !== undefined) out[k] = v.trim();
@@ -1595,9 +1601,22 @@ function calcValue(src: string): CalcVal | undefined {
   return r && i === toks.length && Number.isFinite(r.n) ? r : undefined;
 }
 
+/**
+ * SVG の色の値を、CSS の色として読める形にする (SVG 2 §13.1 の <color> は CSS Color 4 の <color>。§13.2・CSS Color 5)。
+ * hsl()・hwb()・lab()・lch()・oklab()・oklch()・color()・color-mix()・相対色・成分の calc()・空白で区切った rgb() は、
+ * cssText の parseColor で sRGB の rgba(r, g, b, a) にする (下の color.ts の読み手は、16 進・名前・カンマの rgb() と、Kumiori の拡張の
+ * spot()・gray()・cmyk() だけを読む)。light-dark() は、呼ぶ側が要素の色の組で先に選ぶ (残っていれば light の色)
+ */
+function cssColorText(v: string): string {
+  const t = v.trim();
+  if (t.startsWith('#') || /^(spot|gray|cmyk|rgb-icc|device-cmyk)\(/i.test(t) || !/[(]/.test(t)) return t;
+  const c = parseCssColor(t);
+  return Array.isArray(c) ? `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${c[3]})` : t;
+}
+
 /** 色の不透明度: rgb()・rgba() の 4 つ目の成分 (数か百分率。[0, 1] に丸める)。無ければ 1 */
 function alphaOf(v: string): number {
-  const m = /^rgba?\(([^)]*)\)$/i.exec(v.trim());
+  const m = /^rgba?\(([^)]*)\)$/i.exec(cssColorText(v));
   const parts = m ? m[1].split(/[\s,/]+/).filter(Boolean) : [];
   if (parts.length !== 4) return 1;
   const a = parseFloat(parts[3]) / (parts[3].endsWith('%') ? 100 : 1);
@@ -1615,7 +1634,7 @@ function colorOf(v: string, allowRef = false, current = '#000000'): string | nul
   }
   if (/^url\(/i.test(s)) throw new Unsupported('paint server');
   if (isCurrentColor(s)) return current;
-  const c = parseColor(s);
+  const c = parseColor(cssColorText(s));
   if (c.mode !== 'rgb') return s;
   const h = (x: number) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, '0');
   return `#${h(c.r)}${h(c.g)}${h(c.b)}`;
@@ -2009,8 +2028,24 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     const entries = new Map<XmlNode, { p: Record<string, string>; seen?: boolean; weight?: number }>();
     const entryOf = (n: XmlNode) => {
       let e = entries.get(n);
-      if (!e) entries.set(n, (e = { p: resolveValues(n, propsOf(n, extCss.has(n) ? extCss.get(n) : css)) }));
+      if (!e) {
+        const p = resolveValues(n, propsOf(n, extCss.has(n) ? extCss.get(n) : css));
+        // light-dark(<色>, <色>) (CSS Color 5 §7): 要素の色の組 (color-scheme。継承する。CSS Color Adjust 1 §2.2) が light を含まず dark を
+        // 含むときだけ後ろの色、ほかは前の色 (印刷の利用者の好みは light。HTML の側の cssCascade と同じ)
+        for (const k of Object.keys(p)) if (p[k].includes('light-dark(')) p[k] = resolveLightDark(p[k], darkAt(n, p));
+        entries.set(n, (e = { p }));
+      }
       return e;
+    };
+    /** 要素の色の組が dark だけか (color-scheme を祖先へさかのぼる。normal・指定なしは、外から渡された色の組 (opts.darkScheme)) */
+    const darkAt = (n: XmlNode, own: Record<string, string>): boolean => {
+      for (let e: XmlNode | undefined = n, p: Record<string, string> | undefined = own; e; e = parentOf.get(e), p = e && entryOf(e).p) {
+        const cs = (p ?? {})['color-scheme']?.trim().toLowerCase();
+        if (!cs || cs === 'inherit' || cs === 'normal') continue;
+        const words = cs.split(/\s+/);
+        return words.includes('dark') && !words.includes('light');
+      }
+      return !!opts.darkScheme;
     };
     /** 要素のカスタムプロパティ (受け継ぐ。CSS Variables 1 §2): 親のものに、自分の --名前 の宣言を重ねる */
     const customKept = new Map<XmlNode, ReadonlyMap<string, string>>();

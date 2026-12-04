@@ -74,6 +74,8 @@ export function resourceAttacher(fonts: FontManager, assets?: AssetStore): { vis
     if (a.backgroundImage?.src) addImage(a.backgroundImage.src);
     // 後ろに重ねる背景の画像 (複数の背景)
     for (const l of a.backgroundImage?.under ?? []) if (l.src) addImage(l.src);
+    // 罫線の画像 (border-image)
+    if (a.borderImage?.src) addImage(a.borderImage.src);
     if (a.type !== 'glyph') return;
     const f = fonts.get(a.fontFamily, a.fontWeight);
     if (!f) return;
