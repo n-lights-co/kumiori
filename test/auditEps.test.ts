@@ -189,3 +189,37 @@ describe('クリップを重ねた EPS', () => {
     expect(a?.drawable).not.toBe(false);
   });
 });
+
+describe('DOS EPS のプレビューが読めないとき (EPSF 3.0 の DOS 形式の頭: PostScript・WMF・TIFF の位置と長さ)', () => {
+  /** DOS EPS を作る (PostScript の本体と、WMF か TIFF のプレビュー) */
+  const dosEps = (ps: Uint8Array, preview: Uint8Array, kind: 'wmf' | 'tiff') => {
+    const out = new Uint8Array(30 + ps.length + preview.length);
+    const v = new DataView(out.buffer);
+    v.setUint32(0, 0xc6d3d0c5, true);
+    v.setUint32(4, 30, true);
+    v.setUint32(8, ps.length, true);
+    v.setUint32(kind === 'wmf' ? 12 : 20, 30 + ps.length, true);
+    v.setUint32(kind === 'wmf' ? 16 : 24, preview.length, true);
+    v.setUint16(28, 0xffff, true);
+    out.set(ps, 30);
+    out.set(preview, 30 + ps.length);
+    return out;
+  };
+  // 描けるが警告の出る PostScript (strokepath は線の輪郭を作らず、警告に出す)
+  const ps = eps('0 0 1 setrgbcolor 10 10 80 80 rectfill 0 0 moveto 50 50 lineto strokepath fill');
+  it('PostScript で描けて警告もあり、プレビューが読めなければ、PostScript の絵で描く (仮の枠にしない)', async () => {
+    const { AssetStore } = await import('../src/assets');
+    const { DOMParser } = await import('@xmldom/xmldom');
+    const store = () => new AssetStore({ parseXml: (t: string) => new DOMParser().parseFromString(t, 'image/svg+xml') as never });
+    expect((await epsToSvg(ps))?.warnings.length).toBeGreaterThan(0);
+    for (const [kind, preview] of [
+      ['tiff', latin1('II*\0\x08\0\0\0garbagegarbage')],
+      ['wmf', latin1('not a metafile at all')],
+    ] as const) {
+      const a = await store().addBlob('p.eps', new Blob([dosEps(ps, preview, kind) as BlobPart]));
+      // 直す前は、PostScript の絵を捨て、描けない画像 (仮の枠) になった
+      expect(a?.drawable, kind).not.toBe(false);
+      expect(a?.notes?.join('\n'), kind).toMatch(/strokepath/);
+    }
+  });
+});

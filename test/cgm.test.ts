@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { cgmToSvg, isCgm } from '../src/cgm';
 import { imageInfo } from '../src/imageInfo';
 import { encodeJpeg } from '../src/jpeg';
+import { runInCall } from '../src/callContext';
+import { resolveLimits } from '../src/limits';
 import { cpuMs, expectWithin, scaled } from './timing';
 
 /** 命令を作る (ISO/IEC 8632-3 5.4: 類 4 ビット・番号 7 ビット・長さ 5 ビット。長さ 31 以上は長い形) */
@@ -626,6 +628,39 @@ describe('CGM (ISO/IEC 8632 の 2 進符号化)', () => {
         const px = tilePx(r.svg)[3];
         expect(px[1]).toBeGreaterThan(180);
         expect(px[0]).toBeLessThan(30);
+      });
+
+      it('TILE の JPEG は、復号の前に頭の寸法で呼び出しのピクセルの合計 (imagePixelsTotal) に数え、超えたら描かずに警告する', () => {
+        // タイルは 2 × 2 でも、JPEG の頭の寸法 (32 × 32 = 1,024 画素) で数える
+        const data = new Uint8Array(32 * 32 * 3).fill(128);
+        const jpg = encodeJpeg({ width: 32, height: 32, components: 3, data });
+        const doc = full([], cmd(2, 2, i16(1)), tileArray(cmd(4, 29, [...i16(7, 0, 8), 0, ...jpg])));
+        const reached = new Set<string>();
+        runInCall({ lang: 'en', limits: resolveLimits({ imagePixelsTotal: 1500 }), limitsReached: reached }, () => {
+          const a = cgmToSvg(doc)!;
+          expect(a.warnings.some((w) => w.includes('TILE'))).toBe(false);
+          expect(reached.size).toBe(0);
+          // 2 枚目は合計 (2,048) が上限を超えるので、復号せず警告する
+          const b = cgmToSvg(doc)!;
+          expect(b.warnings.some((w) => w.includes('JPEG of TILE') && w.includes('imagePixelsTotal'))).toBe(true);
+          expect([...reached]).toEqual(['imagePixelsTotal']);
+        });
+      });
+
+      it('TILE の JPEG の寸法がタイルのセルの数より大きすぎれば、復号せずに警告する (1 セルのタイル 100 個に 1152 × 1152 の JPEG)', async () => {
+        const n = 10;
+        const data = new Uint8Array(1152 * 1152).fill(128);
+        const jpg = encodeJpeg({ width: 1152, height: 1152, components: 1, data });
+        const tile = cmd(4, 29, [...i16(7, 0, 8), 0, ...jpg]);
+        // BEGIN TILE ARRAY: n × n 個の、1 × 1 のセルのタイル
+        const body = [...table, ...cmd(0, 19, [...i16(0, 50), ...i16(0, 1), ...i16(n, n, 1, 1), ...fx(0.125, 0.125), ...i16(0, 0, n, n)])];
+        for (let k = 0; k < n * n; k++) body.push(...tile);
+        body.push(...cmd(0, 20));
+        const doc = full([], cmd(2, 2, i16(1)), body);
+        // 直す前は、JPEG を 100 回全部復号した (数秒)
+        const r = await expectWithin(1000, () => cgmToSvg(doc)!, { reps: 1 });
+        expect(r.warnings.some((w) => w.includes('JPEG of TILE') || w.includes('TILE の JPEG'))).toBe(true);
+        expect(r.warnings.some((w) => w.includes('読めません') || w.includes('cannot read'))).toBe(false);
       });
 
       it('GDP・POLYSYMBOL は描かずに警告し、記号の属性 (SYMBOL SIZE など) は警告しない', () => {

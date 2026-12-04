@@ -109,16 +109,138 @@ export function identityCMap(wmode = 0): CMapData {
   return { space: [{ lo: [0, 0], hi: [255, 255] }], ranges: [{ n: 2, lo: 0, hi: 0xffff, cid: 0 }], chars: new Map(), wmode };
 }
 
-/** 文字列を符号に区切り、CID にする (符号の範囲に合う一番短いバイト数で区切る) */
-export function decodeCMap(cm: CMapData, b: Uint8Array): number[] {
+/**
+ * decodeCMap の探す表 (CMap の中身が増えたら作り直す)。
+ *  - 符号の範囲: バイト数ごとに分け、同じ範囲と、どれかのバイトで lo > hi になる (何にも当たらない) 範囲を除く
+ *  - cidrange: バイト数ごとに、重なりを解いた区間 (重なる所は、先に足した範囲が勝つ。前の線形の探し方と同じ結果) を lo の順に並べ、二分探索する
+ * 前は 1 つの符号ごとに、符号の範囲と cidrange を全部 (それぞれ最大 20 万件) なめていた
+ */
+interface CMapIndex {
+  nSpace: number;
+  nRanges: number;
+  space: Array<Array<{ lo: number[]; hi: number[] }>>;
+  /** バイト数ごとの区間: 始め・終わり・CID の差 (CID = 符号 + 差) */
+  seg: Map<number, Seg>;
+}
+interface Seg {
+  start: number[];
+  end: number[];
+  delta: number[];
+}
+const CMAP_INDEX = new WeakMap<CMapData, CMapIndex>();
+
+interface RangeItem {
+  lo: number;
+  hi: number;
+  cid: number;
+  /** 足した順 (小さいほど優先) */
+  i: number;
+}
+
+/** 重なる cidrange を、先に足したものが勝つ、重ならない区間に解く (掛かっている範囲を、足した順の小さいものが上に来るヒープに持つ) */
+function disjointRanges(rs: RangeItem[], s: Seg) {
+  rs.sort((a, b) => a.lo - b.lo || a.i - b.i);
+  const pts = [...new Set(rs.flatMap((r) => [r.lo, r.hi + 1]))].sort((a, b) => a - b);
+  const heap: RangeItem[] = [];
+  const swap = (a: number, b: number) => {
+    const t = heap[a];
+    heap[a] = heap[b];
+    heap[b] = t;
+  };
+  const push = (x: RangeItem) => {
+    heap.push(x);
+    for (let c = heap.length - 1; c > 0; ) {
+      const p = (c - 1) >> 1;
+      if (heap[p].i <= heap[c].i) break;
+      swap(c, p);
+      c = p;
+    }
+  };
+  const pop = () => {
+    const last = heap.pop()!;
+    if (!heap.length) return;
+    heap[0] = last;
+    for (let p = 0; ; ) {
+      const l = 2 * p + 1;
+      let m = p;
+      if (l < heap.length && heap[l].i < heap[m].i) m = l;
+      if (l + 1 < heap.length && heap[l + 1].i < heap[m].i) m = l + 1;
+      if (m === p) break;
+      swap(m, p);
+      p = m;
+    }
+  };
+  let j = 0;
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const p = pts[k];
+    while (j < rs.length && rs[j].lo <= p) push(rs[j++]);
+    // 終わった範囲は、上に来たときに捨てる
+    while (heap.length && heap[0].hi < p) pop();
+    if (!heap.length) continue;
+    const w = heap[0];
+    const end = pts[k + 1] - 1;
+    const delta = w.cid - w.lo;
+    const last = s.start.length - 1;
+    // 隣の区間と同じ範囲が勝つなら、つなげる
+    if (last >= 0 && s.end[last] === p - 1 && s.delta[last] === delta) s.end[last] = end;
+    else {
+      s.start.push(p);
+      s.end.push(end);
+      s.delta.push(delta);
+    }
+  }
+}
+
+function cmapIndex(cm: CMapData): CMapIndex {
+  const old = CMAP_INDEX.get(cm);
+  if (old && old.nSpace === cm.space.length && old.nRanges === cm.ranges.length) return old;
+  const space: CMapIndex['space'] = [[], [], [], [], []];
+  const seen = new Set<string>();
+  for (const r of cm.space) {
+    const len = r.lo.length;
+    if (len < 1 || len > 4 || r.hi.length < len) continue;
+    let ok = true;
+    for (let k = 0; k < len && ok; k++) ok = r.lo[k] <= r.hi[k];
+    if (!ok) continue;
+    const key = `${r.lo.join(',')}-${r.hi.slice(0, len).join(',')}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    space[len].push(r);
+  }
+  const byLen = new Map<number, RangeItem[]>();
+  cm.ranges.forEach((r, i) => {
+    if (!(r.lo <= r.hi)) return;
+    let a = byLen.get(r.n);
+    if (!a) byLen.set(r.n, (a = []));
+    a.push({ lo: r.lo, hi: r.hi, cid: r.cid, i });
+  });
+  const seg: CMapIndex['seg'] = new Map();
+  for (const [n, rs] of byLen) {
+    const s: Seg = { start: [], end: [], delta: [] };
+    disjointRanges(rs, s);
+    seg.set(n, s);
+  }
+  const idx = { nSpace: cm.space.length, nRanges: cm.ranges.length, space, seg };
+  CMAP_INDEX.set(cm, idx);
+  return idx;
+}
+
+/**
+ * 文字列を符号に区切り、CID にする (符号の範囲に合う一番短いバイト数で区切る)。
+ * work: 探した手間 (見た符号の範囲の数など) を数える関数 (PostScript の処理系の手間の勘定。show の中で呼ぶ)
+ */
+export function decodeCMap(cm: CMapData, b: Uint8Array, work?: (n: number) => void): number[] {
+  const idx = cmapIndex(cm);
   const out: number[] = [];
+  let acc = 0;
   let i = 0;
   while (i < b.length) {
     let n = 0;
     for (let len = 1; len <= 4 && !n; len++) {
       if (i + len > b.length) break;
-      for (const r of cm.space) {
-        if (r.lo.length !== len) continue;
+      const sp = idx.space[len];
+      acc += sp.length;
+      for (const r of sp) {
         let ok = true;
         for (let k = 0; k < len && ok; k++) ok = b[i + k] >= r.lo[k] && b[i + k] <= r.hi[k];
         if (ok) {
@@ -131,17 +253,27 @@ export function decodeCMap(cm: CMapData, b: Uint8Array): number[] {
     if (!n) n = Math.max(1, Math.min(cm.space[0]?.lo.length || 1, b.length - i));
     let code = 0;
     for (let k = 0; k < n; k++) code = code * 256 + b[i + k];
-    const key = `${n}:${code}`;
-    let cid = cm.chars.get(key);
-    if (cid === undefined) {
-      for (const r of cm.ranges)
-        if (r.n === n && code >= r.lo && code <= r.hi) {
-          cid = r.cid + code - r.lo;
-          break;
-        }
+    let cid = cm.chars.get(`${n}:${code}`);
+    const s = cid === undefined ? idx.seg.get(n) : undefined;
+    if (s) {
+      // 始めが code 以下の、一番後ろの区間
+      let lo = 0;
+      let hi = s.start.length - 1;
+      while (lo <= hi) {
+        const m = (lo + hi) >> 1;
+        if (s.start[m] <= code) lo = m + 1;
+        else hi = m - 1;
+      }
+      if (hi >= 0 && code <= s.end[hi]) cid = code + s.delta[hi];
+      acc += 32;
     }
     out.push(cid ?? 0);
     i += n;
+    if (work && acc >= 65536) {
+      work(acc);
+      acc = 0;
+    }
   }
+  if (work && acc) work(acc);
   return out;
 }

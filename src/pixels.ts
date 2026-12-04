@@ -669,6 +669,28 @@ export function decodePngForPdfSync(b: Uint8Array): PngPixelsForPdf | 'broken' |
   return pngPixelsFromRaw(h, raw && raw.length >= h.need ? raw : inflateFast(h.all, h.need));
 }
 
+/**
+ * PNG の画素 (RGBA 8 ビット。乗算していない値) を、PDF に入れるときと同じ復号 (decodePngForPdfSync) で同期に読む。
+ * どの形の PNG も読み、灰・RGB の tRNS の色の画素は透明 (W3C の PNG の仕様 (Second Edition) §11.3.2.1)、Adam7 の飛び越し (§8.2)、
+ * 16 ビットの tRNS も読む。大きさの上限は PDF のとき (pngWithinLimits: 1 枚の画像の上限 imagePixels と、展開の大きさ) と同じ。
+ * 読めなければ・壊れていれば undefined。PNG の書き出しの文書の画像・SVG の中の画像・shape-outside の画像に使う
+ */
+export function decodePngRgbaSync(b: Uint8Array): { width: number; height: number; rgba: Uint8Array } | undefined {
+  if (!pngWithinLimits(b)) return undefined;
+  const p = decodePngForPdfSync(b);
+  if (!p || p === 'broken') return undefined;
+  const n = p.width * p.height;
+  const rgba = new Uint8Array(n * 4);
+  const { rgb, alpha } = p;
+  for (let i = 0, q = 0, o = 0; i < n; i++, q += 3, o += 4) {
+    rgba[o] = rgb[q];
+    rgba[o + 1] = rgb[q + 1];
+    rgba[o + 2] = rgb[q + 2];
+    rgba[o + 3] = alpha ? alpha[i] : 255;
+  }
+  return { width: p.width, height: p.height, rgba };
+}
+
 /** parsePngForPdf の読んだ頭と、つないだ IDAT (all) と、展開する走査線のバイト数 (need) */
 interface PngParsed {
   width: number;

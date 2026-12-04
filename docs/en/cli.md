@@ -159,7 +159,7 @@ Options marked "(experimental)" (draw.io diagrams, plugins, `--spacing-actual-te
 | `--max-pages` | integer of 1 or more | all pages | stop after laying out the first N pages (previewing long documents); works for PDF, SVG and PNG |
 
 - A `--format` that does not match the `-o` extension (`.pdf`, `.svg` or `.png`) is an error
-- `png` writes pages as PNG (8-bit RGB on white paper; rasterized by Kumiori itself with no added dependencies). What is not drawn is the same as for SVG, and in addition CMYK JPEG and interlaced PNG images are not drawn and a warning is given. For the limits, see [Limits and memory](#limits-and-memory)
+- `png` writes pages as PNG (8-bit RGB on white paper; rasterized by Kumiori itself with no added dependencies). What is not drawn is the same as for SVG, and in addition CMYK JPEG and broken images are not drawn and a warning is given. For the limits, see [Limits and memory](#limits-and-memory)
 - `svg` writes pages as SVG (glyphs become outline paths and images are embedded in the SVG, so it can be drawn without the font and image files; the size is the paper size in pt)
 - For SVG and PNG too, as in the PDF, a child of `switch` in SVG images is chosen by `--svg-lang`, and the content of `foreignObject` is typeset like the body text and drawn
 - When the document has several pages, each page goes to a name with `-<number>` added (`book-1.svg`, `book-2.svg`, …; the numbers are padded to the number of digits of the page count), even when only one page is chosen with `--pages`. `-o -` (standard output) only when a single page is written

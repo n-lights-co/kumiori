@@ -18,18 +18,16 @@
  *  - 最後に margin box で切り抜く (§3.1)。帯の中に形が無ければ、その帯の行は float を避けない
  *
  * 重さの上限: 帯の数 (SHAPE_MAX_ROWS)・折れ線の辺を帯に割り付ける手間・shape-margin で広げる手間 (SHAPE_WORK) を超えるときは、
- * 帯を太くする (形が粗くなるだけで、組版は止めない)。画像の形は、画像を画素に戻す上限 (imageLimits の MAX_PIXELS) の内だけ作り、
+ * 帯を太くする (形が粗くなるだけで、組版は止めない)。画像の形は、画像を画素に戻す上限 (1 枚の画像の上限 imagePixels) の内だけ作り、
  * 作った表を画像ごとに覚える
  */
 import type { BasicShape, BorderRadius, ShapeLength, ShapeOutside, ShapeRadius, WritingMode } from './types';
 import type { Seg } from './matrix';
 import { parsePathData, parseSvg, type XmlNode } from './svg';
-import { decodePng } from './colorGlyphCanvas';
-import { decodeBmp, decodeGif } from './pixels';
+import { decodeBmp, decodeGif, decodePngForPdfSync, pngWithinLimits } from './pixels';
 import { decodeWebp } from './webp';
 import { gradientSvg, isCssGradient } from './cssGradient';
 import { paintShapesToPixels } from './svgFilterRaster';
-import { MAX_PIXELS } from './imageLimits';
 import { splitTop } from './cssText';
 
 const PT_PER_PX = 0.75;
@@ -516,11 +514,14 @@ function decodeMask(bytes: Uint8Array, mime: string, parseXml: ((xml: string) =>
     for (let i = 0; i < a.length; i++) a[i] = src[i * 4 + 3];
     return { width: p.width, height: p.height, alpha: a };
   };
-  const big = (w: number, h: number) => w * h > MAX_PIXELS;
   if (b[0] === 0x89 && b[1] === 0x50) {
-    const dv = b.length >= 24 ? new DataView(b.buffer, b.byteOffset, b.byteLength) : undefined;
-    if (dv && big(dv.getUint32(16), dv.getUint32(20))) return null;
-    return fromRgba(decodePng(b));
+    // PDF に入れるときと同じ復号 (pixels.ts の decodePngForPdfSync) で、描かれる画像と同じ透明度にする: 灰・RGB の tRNS の色の画素は透明
+    // (W3C の PNG の仕様 (Second Edition) §11.3.2.1)、Adam7 の飛び越し (§8.2) も読む。上限は文書の画像と同じ (pngWithinLimits)。
+    // α の無い (透明な画素の無い) PNG は、全部の画素を 255 にする (前と同じ形で、shape-image-threshold (CSS Shapes 1 §6.2) と比べる)
+    if (!pngWithinLimits(b)) return null;
+    const p = decodePngForPdfSync(b);
+    if (!p || p === 'broken' || p.width <= 0 || p.height <= 0) return null;
+    return { width: p.width, height: p.height, alpha: p.alpha ?? new Uint8Array(p.width * p.height).fill(255) };
   }
   if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return fromRgba(decodeGif(b));
   if (b[0] === 0x42 && b[1] === 0x4d) return fromRgba(decodeBmp(b));

@@ -3384,7 +3384,13 @@ class HtmlImporter {
         extra: extra.length,
         build: (w) => {
           restoreBreaks();
-          return buildRows(w);
+          const prev = this.reflowWidthMemo;
+          this.reflowWidthMemo = this.reflowWidthMemoStore ??= new WeakMap();
+          try {
+            return buildRows(w);
+          } finally {
+            this.reflowWidthMemo = prev;
+          }
         },
       });
     return built;
@@ -4202,6 +4208,26 @@ class HtmlImporter {
    * 改行を残す (pre・pre-line) なら行ごと、画像は width 属性・指定の幅
    */
   private maxContentWidth(el: Element): number {
+    // 組版エンジンが折り返す flex の容器を組み立て直すとき (setFlexReflow の build): 読み込みを終えた後なので、要素の中身の幅は変わらない。
+    // 結果をキャッシュする (容器を入れ子にすると、段ごとの組み立て直しが子孫の中身をみな測り直し、手間が入れ子の深さの 2 乗に伸びる)
+    const memo = this.reflowWidthMemo;
+    if (!memo) return this.maxContentWidthOf(el);
+    const m = this.axisMap;
+    const key = m ? `${m('width')} ${m('left')} ${m('top')}` : '';
+    let byKey = memo.get(el);
+    const hit = byKey?.get(key);
+    if (hit !== undefined) return hit;
+    const v = this.maxContentWidthOf(el);
+    if (!byKey) memo.set(el, (byKey = new Map()));
+    byKey.set(key, v);
+    return v;
+  }
+  /** 組み立て直しの間だけ使う、maxContentWidth のキャッシュ (要素 → 名前の読み替え (axisMap) → 幅) */
+  private reflowWidthMemo?: WeakMap<Element, Map<string, number>>;
+  /** 組み立て直しのキャッシュ (読み込みの後に作り、組み立て直しのたびに使う) */
+  private reflowWidthMemoStore?: WeakMap<Element, Map<string, number>>;
+
+  private maxContentWidthOf(el: Element): number {
     const c = this.csA(el);
     const p = (n: string) => cssLen(c(n)) ?? 0;
     const pad = p('padding-left') + p('padding-right') + p('border-left-width') + p('border-right-width');
@@ -8538,13 +8564,26 @@ class HtmlImporter {
     } else {
       // 字のある親 (段落など。行の中身がある) の、じかの子の箱: 書いた所に、構造の順のためだけの目印を置く (上と同じ。字の無い親の子の
       // ブロックの箱 (見出しなど) は、行を作らないよう置かない。構造の木では、兄弟のブロックの間の、中身を描いた所に並ぶ)
-      if (this.sb && Array.from(parent.childNodes ?? []).some((k) => k.nodeType === 3 && (k.textContent ?? '').trim())) items.push({ v: this.tagNode({ type: 'inline', children: [], structMark: true } as LInline, e), block: false });
+      if (this.sb && this.hasTextChild(parent)) items.push({ v: this.tagNode({ type: 'inline', children: [], structMark: true } as LInline, e), block: false });
       // 元の display がブロックレベルの箱 (div など): static position は、字の行の中でなく、次の行の頭 (位置が static だったときの仮の箱は
       // ブロックの箱で、行の後ろに置かれる。CSS 2.1 §10.3.7・§10.6.4。Chromium と同じ)。組版は行の頭と行の下端を使う (LBlockContainer.staticBlock)
       if (/^(block|flow-root|flex|grid|table|list-item)$/.test((this.cs(e)('-kumiori-original-display') || this.cs(e)('display')).trim())) cont.staticBlock = true;
       items.push({ v: cont, block: false });
     }
     return true;
+  }
+
+  /** 要素ごとの、空白でない文字の子があるか (hasTextChild。子の多い親の中に絶対配置の箱が並ぶとき、箱ごとに子を全部見ないように覚える) */
+  private textChildOf = new WeakMap<Element, boolean>();
+
+  /** el のじかの子に、空白だけでない文字があるか */
+  private hasTextChild(el: Element): boolean {
+    let v = this.textChildOf.get(el);
+    if (v === undefined) {
+      v = Array.from(el.childNodes ?? []).some((k) => k.nodeType === 3 && !!(k.textContent ?? '').trim());
+      this.textChildOf.set(el, v);
+    }
+    return v;
   }
 
   /**

@@ -13,7 +13,7 @@
  *    SVG の画像は、PDF と同じく図形の並び (svg.ts の parseSvg) にしてから描く (グラデーション・模様・切り抜き・マスク・透明のグループ・描画モード)
  *  - 不透明度の付いた箱 (CSS の opacity) は、別の板に描いてから不透明度を掛けて重ねる (Color 4 §3.3)
  *  - 色は sRGB。CMYK・特色は、画面の Canvas と同じ式 (color.ts の toCss) で RGB にする
- * 描かないもの: リンク・注釈・フォームの欄 (PDF の注釈)、CMYK の JPEG・インターレースの PNG (画素に戻せない。警告に出す)。
+ * 描かないもの: リンク・注釈・フォームの欄 (PDF の注釈)、CMYK の JPEG・壊れた画像 (画素に戻せない。警告に出す)。
  * 上限: 1 ページを画素にする手間 (PNG_RASTER_WORK_PER_PIXEL)・1 ページで画素に戻す画像 (PNG_PAGE_DECODE_PIXELS)・覚える画像 (PNG_IMAGE_CACHE_PIXELS)
  */
 import { KumioriRangeError } from './errors';
@@ -32,7 +32,7 @@ import { resolveNonScaling, type SvgBlend, type SvgDoc, type SvgGradient, type S
 import { compositeOver, decodeShapeImage, gradientAt } from './svgFilterRaster';
 import { stopSearchWork, stopSpan } from './gradientStops';
 import { strokeOutline } from './strokeOutline';
-import { decodeBmp, decodeGif, decodePngForPdfSync, encodePng, encodePngSync, pngWithinLimits, type Pixels } from './pixels';
+import { decodeBmp, decodeGif, decodePngRgbaSync, encodePng, encodePngSync, type Pixels } from './pixels';
 import { decodeWebp } from './webp';
 import { imageKey, pageImages, svgImageDocs } from './svgRenderer';
 import type { PdfRenderOptions } from './pdfRenderer';
@@ -2030,7 +2030,7 @@ class RasterPainter implements Painter {
         const src = (this.svgSrc ?? '').slice(0, 200);
         if (this.warned.has(`\u0000svg\u0000${src}`)) return;
         this.warned.add(`\u0000svg\u0000${src}`);
-        this.warn(diag('png/image-not-drawn', msg(`SVG の画像 ${src} の中の画像のうち、ラスタライズできないもの (CMYK の JPEG・インターレースの PNG など) は描画しません`, `images inside the SVG image ${src} that cannot be decoded to pixels (CMYK JPEG, interlaced PNG, etc.) are not drawn`), { src }));
+        this.warn(diag('png/image-not-drawn', msg(`SVG の画像 ${src} の中の画像のうち、ラスタライズできないもの (CMYK の JPEG・壊れた画像など) は描画しません`, `images inside the SVG image ${src} that cannot be decoded to pixels (CMYK JPEG, broken images, etc.) are not drawn`), { src }));
       },
       this.svgSrc,
     );
@@ -2099,24 +2099,13 @@ function toRgba8(l: Layer): Uint8Array {
 }
 
 /**
- * 文書の PNG の画素 (RGBA)。PDF に入れるときと同じ復号 (pixels.ts の decodePngForPdfSync) で、どの形の PNG も読み、同じ画素にする
+ * 文書の PNG の画素 (RGBA)。PDF に入れるときと同じ復号 (pixels.ts の decodePngRgbaSync) で、どの形の PNG も読み、同じ画素にする
  * (灰・RGB の tRNS の色の画素は透明 (W3C の PNG の仕様 (Second Edition) §11.3.2.1)、Adam7 の飛び越し、16 ビットの tRNS も)。
  * 大きさの上限は PDF のとき (pngWithinLimits: 1 枚の画像の上限 imagePixels と、展開の大きさ) と同じ
  */
 function pngImg(bytes: Uint8Array): Img | undefined {
-  if (!pngWithinLimits(bytes)) return undefined;
-  const p = decodePngForPdfSync(bytes);
-  if (!p || p === 'broken') return undefined;
-  const n = p.width * p.height;
-  const rgba = new Uint8Array(n * 4);
-  const { rgb, alpha } = p;
-  for (let i = 0, q = 0, o = 0; i < n; i++, q += 3, o += 4) {
-    rgba[o] = rgb[q];
-    rgba[o + 1] = rgb[q + 1];
-    rgba[o + 2] = rgb[q + 2];
-    rgba[o + 3] = alpha ? alpha[i] : 255;
-  }
-  return { w: p.width, h: p.height, rgba };
+  const p = decodePngRgbaSync(bytes);
+  return p ? { w: p.width, h: p.height, rgba: p.rgba } : undefined;
 }
 
 function jpegImg(bytes: Uint8Array): Img | undefined {

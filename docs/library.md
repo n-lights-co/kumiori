@@ -285,7 +285,7 @@ id は、接頭辞に番号を続けたもので、クリッピング・グラ�
 - `dpi` は解像度です。既定 96。1 枚 4,000 万ピクセルまでで、超えれば `KumioriRangeError` (`RangeError` を継ぐ。code は `limit/png-pixels`) です。
 - `signal` は止めるシグナルです (組んだときのシグナルは引き継ぎません。[組版を止める・進捗](#組版を止める進捗-signalonprogress))。
 - 描画の仕方は `renderPageToSvg` と同じです (文字はフォントのアウトライン、SVG の画像は PDF と同じ図形)。縁の塗り (アンチエイリアス) があり、縮めて置く画像はピクセルの平均で縮めます。
-- ラスタライズできない画像 (CMYK の JPEG・インターレースの PNG) は描画せずに、`result.warnings` に追加します。
+- ラスタライズできない画像 (CMYK の JPEG・壊れた画像など) は描画せずに、`result.warnings` に追加します。
 - 画像のキャッシュと上限 (ラスタライズする計算量・同時に持つオフスクリーンのバッファーの大きさ) は、コマンドの PNG の上限と同じです ([`docs/cli.md`](cli.md) の「上限とメモリ」)。
 - 速さの目安: A4 の文字の多いページを 150dpi で、1 ページ 0.5 秒ほど (2026 年の x86 の Node 22)。
 - 無いページ番号のときは、`KumioriRangeError` (`RangeError` を継ぐ。code は `api/page-out-of-range`) で失敗する Promise を返します。
@@ -790,7 +790,7 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 | 名前 | 既定 | 上げ下げ | 何の上限か |
 | --- | --- | --- | --- |
 | `imagePixels` | 100,000,000 | 上げ下げ | 1 枚の画像のピクセルの数 (EPS の画像の合計、PNG に書き出すときにキャッシュする画像も) |
-| `imagePixelsTotal` | 1,000,000,000 | 上げ下げ | 1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG と、縮小・CMYK への変換・PNG への描画で展開する JPEG。PDF にそのまま入れる JPEG は数えない) のピクセルの合計 |
+| `imagePixelsTotal` | 1,000,000,000 | 上げ下げ | 1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG と、縮小・CMYK への変換・PNG への描画・CGM のタイルで展開する JPEG。PDF にそのまま入れる JPEG は数えない) のピクセルの合計 |
 | `fileBytes` | 256MB | 上げ下げ | 渡したファイル 1 つ・取得する画像 1 件の大きさ (バイト。画面で EPUB を読むときの 1 項目の大きさにも使う。画面では既定の値) |
 | `cssBytes` | 16MB | 上げ下げ | 取得する CSS 1 件の大きさ (バイト) |
 | `fontBytes` | 128MB | 上げ下げ | 取得するフォント 1 件・WOFF を戻したフォントの大きさ (バイト) |
@@ -1022,7 +1022,7 @@ npm に公開したものは、jsDelivr や unpkg の CDN からそのまま読�
 
 ```html
 <script type="module">
-  import { typesetHtml } from 'https://cdn.jsdelivr.net/npm/kumiori@0.8.0/dist-browser/kumiori.js';
+  import { typesetHtml } from 'https://cdn.jsdelivr.net/npm/kumiori@0.9.0/dist-browser/kumiori.js';
   const result = await typesetHtml(html, { name: 'a.html' });
   await result.renderPage(document.querySelector('canvas'), 0);
 </script>
@@ -1188,7 +1188,7 @@ worker.postMessage({ type: 'typeset', html: snap.html, options: snap.options }, 
 
 ```js
 // worker.js (new Worker('worker.js', { type: 'module' }) で作る)
-import { createTypesetter } from 'https://cdn.jsdelivr.net/npm/kumiori@0.8.0/dist-browser/kumiori.js';
+import { createTypesetter } from 'https://cdn.jsdelivr.net/npm/kumiori@0.9.0/dist-browser/kumiori.js';
 const typesetter = createTypesetter();                          // Promise<Typesetter>。フォントを読み込むのは 1 度だけ
 let result;
 self.onmessage = async ({ data }) => {
@@ -1234,7 +1234,7 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
   - 1 つの画像は 1,600 万ピクセルまでです。それより大きく置いた画像は、解像度を下げて描画します。
   - 図形をラスタライズする計算量 (図形の数 × ピクセルの数) にも上限があり、図形の多い画像を大きく置いたときも、解像度を下げて描画します。
   - 1 回の描画でラスタライズする計算量の合計にも上限があり、超えた後の画像はプレースホルダーで描画して、`canvas/svg-not-drawn` の警告を出します。
-- SVG の中の画像のうち、組版のピクセルの読み取りで読めない形 (CMYK の JPEG・インターレースの PNG) は、`renderPage` のために、組んだときに `createImageBitmap` で読んでおきます。
+- SVG の中の画像のうち、組版のピクセルの読み取りで読めない形 (CMYK の JPEG など) は、`renderPage` のために、組んだときに `createImageBitmap` で読んでおきます。
   - 1 枚は 400 万ピクセルまでです。大きい画像は縮めて読みます。ヘッダーに書かれた大きさが 400 万ピクセルを超える画像は、元の大きさに戻さずに、読むときに縮めます。
   - 1 つの組んだ結果で、合わせて 3,200 万ピクセルまでです。画像は読み込んだ順に読みます。渡したファイル (`files`) の画像、次に文書の中の data: の URL・取得した画像の順で、1 つの SVG の中では書いた順です。
     合計が上限に届いた後の画像 (多くは文書の後ろの方の画像。上限に収まる小さな画像は読みます) は読まず、`renderPage` では描画しません。描画しないことの警告は出ません。

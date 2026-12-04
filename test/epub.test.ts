@@ -18,6 +18,18 @@ describe('EPUB', () => {
     expect(new TextDecoder().decode(await entries[1].data())).toBe('かきく'.repeat(50));
   });
 
+  it('数万段の入れ子の章も、呼び出しのスタックを使い切らずに書き出す (ブラウザーの XML の読み取りは数千段をエラーなしで読む)', async () => {
+    const n = 30_000;
+    const zip = makeZip([
+      { name: 'META-INF/container.xml', text: '<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>' },
+      { name: 'c.opf', text: '<package><manifest><item id="c1" href="ch.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>' },
+      { name: 'ch.xhtml', text: xhtml(`${'<div>'.repeat(n)}奥<br/>${'</div>'.repeat(n)}`) },
+    ]);
+    const book = await readEpub(zip, (t, type) => new DOMParser().parseFromString(t, type) as unknown as Document);
+    expect(book.html).toContain(`${'<div>'.repeat(3)}`);
+    expect(book.html).toContain('奥<br></div>');
+    expect(book.html.split('<div>').length - 1).toBe(n);
+  });
   it('spine の順に章をつなぎ、CSS と画像を集める', async () => {
     const zip = makeZip([
       { name: 'mimetype', text: 'application/epub+zip' },

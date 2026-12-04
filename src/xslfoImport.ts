@@ -8095,19 +8095,37 @@ function chainRectsOf(names: string[], info: MasterInfo): Array<{ x: number; y: 
   const norm = (o: string) => (o.startsWith('|') ? `horizontal-tb${o}` : o);
   const out: Array<{ x: number; y: number; w: number; h: number; columns: number; gap?: number; orient: string }> = [];
   // 見開きのページマスター (axf:spread-page-master): 左のページの領域の並び、右のページの領域の並びの順につなぐ。つなぎの指定 (fo:flow-map) が
-  // 無ければ、左右のページの本文の region-body (本文の名前のもの。無ければそのページのすべての region-body)
+  // 無ければ、左右のページの本文の region-body (本文の名前のもの。無ければそのページのすべての region-body)。
+  // 見開きのまたがる領域 (axf:spread-region) は、左右のページの両方にまたがる 1 つの領域なので、並びの中の位置で 1 度だけつなぐ
+  // (fo:flow-target-list の順に領域を埋める。XSL 1.1 §6.4.26。その前後の、左右のページの領域の並びは、それぞれ左・右の順)
   if (info.spread) {
-    for (const side of [0, 1] as const) {
-      const bodies = (info.bodyRects ?? []).filter((b) => b.side === side);
-      const regs = side === 0 ? info.regionRects : info.spread.rightRegions;
-      const want = names.length ? names : bodies.some((b) => b.name === info.bodyName) ? [info.bodyName] : [...new Set(bodies.map((b) => b.name))];
-      for (const nm of want) {
-        const bs = bodies.filter((b) => b.name === nm);
-        for (const b of bs) out.push({ ...b, orient: norm(b.orient) });
-        const r = bs.length || info.spread.spreadRegions.has(nm) ? undefined : regs.get(nm);
-        if (r && r.w > 0 && r.h > 0) out.push({ x: r.x, y: r.y, w: r.w, h: r.h, columns: 1, orient: `${r.wm ?? 'horizontal-tb'}|${r.ro ?? 0}` });
+    const sp = info.spread;
+    const rect = (r: RegionRect | undefined) => (r && r.w > 0 && r.h > 0 ? [{ x: r.x, y: r.y, w: r.w, h: r.h, columns: 1, orient: `${r.wm ?? 'horizontal-tb'}|${r.ro ?? 0}` }] : []);
+    const pages = (want: string[]) => {
+      for (const side of [0, 1] as const) {
+        const bodies = (info.bodyRects ?? []).filter((b) => b.side === side);
+        const regs = side === 0 ? info.regionRects : sp.rightRegions;
+        const list = want.length ? want : bodies.some((b) => b.name === info.bodyName) ? [info.bodyName] : [...new Set(bodies.map((b) => b.name))];
+        for (const nm of list) {
+          const bs = bodies.filter((b) => b.name === nm);
+          for (const b of bs) out.push({ ...b, orient: norm(b.orient) });
+          if (!bs.length) out.push(...rect(regs.get(nm)));
+        }
       }
+    };
+    if (!names.length) pages([]);
+    // またがる領域で区切り、区切りの間の名前の並びを、左・右のページの順につなぐ
+    let run: string[] = [];
+    for (const nm of names) {
+      if (!sp.spreadRegions.has(nm)) {
+        run.push(nm);
+        continue;
+      }
+      if (run.length) pages(run);
+      run = [];
+      out.push(...rect(info.regionRects.get(nm)));
     }
+    if (run.length) pages(run);
     return out;
   }
   for (const nm of names) {

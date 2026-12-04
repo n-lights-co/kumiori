@@ -534,3 +534,56 @@ describe('PS-18: epsToSvg の出力の長さの上限 (超えたら、そこま�
     );
   });
 });
+
+describe('PostScript の上限: 複合フォント (CIDFont・CMap) の show の手間 (PLRM §5.11.3・§5.11.4)', () => {
+  const cidFont = (cmap: string, desc: string) =>
+    `/F << /FontType 0 /FMapType 9 /FontMatrix [10 0 0 10 0 0] /Encoding [0] /FDepVector [ << /CIDFontType 0 /FontType 9 /CIDFontName /X /FontMatrix [0.001 0 0 0.001 0 0] ${desc} >> ] /CMap ${cmap} >> definefont pop /F findfont setfont 10 10 moveto `;
+  it('符号の範囲・cidrange が多い CMap でも、1 つの符号ごとに全部をなめない', () => {
+    // 何にも当たらない符号の範囲 (lo > hi) と、当たらない cidrange を 2 万ずつ並べ、2 万字を show する (前は 1 字ごとに 8 万回ほどの比較)
+    const src = `/CIDInit /ProcSet findresource begin 20 dict begin begincmap /CMapName /Slow def
+      0 1 199 { pop 100 begincodespacerange 0 1 99 { pop <ffffffff> <00000000> } for endcodespacerange } for
+      1 begincodespacerange <00> <ff> endcodespacerange
+      0 1 199 { pop 100 begincidrange 0 1 99 { pop <ff> <00> 0 } for endcidrange } for
+      endcmap CMapName currentdict /CMap defineresource pop end end
+      /cm /Slow /CMap findresource def
+      ${cidFont('cm', '/CIDCount 1 /FDArray [] /GDBytes 1 /FDBytes 0 /CIDMapOffset 0')} 20000 string show (done)`;
+    const t0 = Date.now();
+    const r = run(src, { maxMillis: 20000 });
+    expect(r.error).toBeUndefined();
+    expect(r.stack.map(show).slice(-1)).toEqual(['done']);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+  it('FDBytes・GDBytes・SDBytes が 0〜4 の外なら invalidfont (値の回数だけ読まない)', () => {
+    const desc = (fd: string) => `/CIDCount 70000 /FDArray [ << /FontMatrix [1 0 0 1 0 0] /Private << /lenIV -1 ${fd.includes('SDBytes') ? fd : ''} >> >> ] ${fd.includes('SDBytes') ? '/FDBytes 0 /GDBytes 1' : fd} /GlyphDirectory 1 dict dup 16705 (xx) put`;
+    const idV = '<< /CMapName /Identity-V >>';
+    const t0 = Date.now();
+    expect(run(`${cidFont(idV, desc('/FDBytes 300000000 /GDBytes 1'))} (AAAA) show`).error).toMatch(/^invalidfont/);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(run(`${cidFont(idV, desc('/FDBytes 0 /GDBytes 5'))} (AA) show`).error).toMatch(/^invalidfont/);
+    expect(run(`${cidFont(idV, desc('/FDBytes -1 /GDBytes 1'))} (AA) show`).error).toMatch(/^invalidfont/);
+    expect(run(`${cidFont(idV, desc('/SDBytes 100000000'))} (AA) show`).error).toMatch(/^invalidfont/);
+    expect(run(`${cidFont(idV, desc('/FDBytes 0 /GDBytes 1'))} (AA) show`).error).toBeUndefined();
+  });
+});
+
+describe('decodeCMap: 探す表を使っても、前と同じ CID になる (PLRM §5.11.4)', () => {
+  it('重なる cidrange は先に足したものが勝ち、バイト数の違う範囲は分ける。符号の範囲は短いものから', async () => {
+    const { decodeCMap, newCMap } = await import('../src/psFonts');
+    const cm = newCMap();
+    cm.space.push({ lo: [0x00], hi: [0x7f] }, { lo: [0x81, 0x40], hi: [0x9f, 0xfc] }, { lo: [0xff], hi: [0x00] });
+    cm.ranges.push(
+      { n: 1, lo: 0x20, hi: 0x7e, cid: 1 },
+      { n: 1, lo: 0x30, hi: 0x39, cid: 500 },
+      { n: 1, lo: 0x10, hi: 0x25, cid: 900 },
+      { n: 2, lo: 0x8140, hi: 0x81ff, cid: 633 },
+      { n: 2, lo: 0x8100, hi: 0x8150, cid: 7000 },
+      { n: 2, lo: 0x9000, hi: 0x8000, cid: 9 },
+    );
+    cm.chars.set('1:65', 4242);
+    const b = new Uint8Array([0x20, 0x31, 0x10, 0x1f, 0x41, 0x7f, 0x81, 0x45, 0x81, 0x40, 0x9f, 0x00, 0x05]);
+    expect(decodeCMap(cm, b)).toEqual([1, 18, 900, 915, 4242, 0, 638, 633, 0, 0, 0]);
+    // 範囲を足したら、探す表を作り直す
+    cm.ranges.push({ n: 1, lo: 0x7f, hi: 0x7f, cid: 77 });
+    expect(decodeCMap(cm, new Uint8Array([0x7f]))).toEqual([77]);
+  });
+});

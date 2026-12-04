@@ -143,6 +143,11 @@ const KNOWN_PSEUDO_ELEMENTS = new Set('before after first-line first-letter mark
 
 /** セレクタの並びをカンマで分ける (括弧・[ ]・文字列の中では分けない) */
 const splitComma = (s: string): string[] => splitTop(s, ',', { brackets: true });
+/**
+ * セレクタの並びの、カンマで分けた 1 つずつの字 (前後の空白を除く)。parseSelectorList (forgiving でないもの) が読めた並びでは、
+ * 返す Selector と同じ数・同じ順 (1 つの部分から 1 つの Selector を作るので)
+ */
+export const selectorListParts = (s: string): string[] => splitComma(s).map((p) => p.trim());
 
 /** 16 進の逃がしの字。0・サロゲート・0x10FFFF を超える値は U+FFFD (CSS Syntax 3 §4.3.7) */
 const cssCodePoint = (hex: string) => {

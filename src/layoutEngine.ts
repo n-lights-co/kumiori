@@ -6460,6 +6460,10 @@ class Flow {
   private placeAbsIn(frags: LNode[], items: CbItem[], note: boolean, grid?: GridTemplate) {
     if (!frags.length) return;
     const done = new Set<LBlockContainer>();
+    // 行の中で見つけた箱の目印 (staticKey) の所を、断片の木を 1 度たどってまとめて探す
+    const keys = new Set<number>();
+    for (const it of items) if (it.staticKey !== undefined) keys.add(it.staticKey);
+    const marks = keys.size ? locateStaticAnchors(frags, (key) => keys.has(key), keys.size) : undefined;
     for (const it of items) {
       const { node } = it;
       if (done.has(node)) continue;
@@ -6467,7 +6471,7 @@ class Flow {
       let frag = it.frag;
       let sx = 0;
       let sy = it.sy;
-      const mark = it.staticKey !== undefined ? locateStaticAnchor(frags, it.staticKey) : undefined;
+      const mark = it.staticKey !== undefined ? marks?.get(it.staticKey) : undefined;
       if (mark) {
         // 行の中で見つけた箱: 目印の箱の、行の中の位置と、その行の上端 (CSS 2.1 §10.3.7・§10.6.4)。元の display がブロックの箱は、
         // 行の頭と行の下端 (仮の箱はブロックの箱で、行の後ろに置かれる。LBlockContainer.staticBlock)
@@ -8116,9 +8120,17 @@ class Flow {
   /** 置いた行 line の中の、ページを基準にする絶対配置の箱の目印 (lineAbs) の所を static position にして、箱を置く (CSS 2.1 §10.3.7・§10.6.4: 行の上端と、行の中の目印の位置) */
   private placeLineAbs(line: LNode) {
     const la = this.lineAbs!;
-    for (const [key, a] of [...la]) {
-      const mark = locateStaticAnchor([{ ...line, children: [line] } as LNode], key);
+    // 行の木を 1 度たどって、行の中の目印のうち lineAbs にあるものを集める (目印の鍵ごとに行をたどらない)
+    const marks = locateStaticAnchors([{ ...line, children: [line] } as LNode], (key) => la.has(key));
+    if (!marks.size) return;
+    // 置く順は lineAbs の順 (見つけた順) のまま。見つけたものをすべて置いたら、残りの鍵は見ない
+    // (Map をたどる途中で、いまの鍵を消してよい。ECMAScript の Map.prototype.forEach・反復子は、消した項を飛ばす)
+    let left = marks.size;
+    for (const [key, a] of la) {
+      if (!left) break;
+      const mark = marks.get(key);
       if (!mark) continue;
+      left--;
       la.delete(key);
       // 元の display がブロックの箱 (LBlockContainer.staticBlock): 行の頭と行の下端 (仮の箱はブロックの箱で、行の後ろに置かれる)
       const blockLike = !this.host.xslSpace && a.node.staticBlock;
@@ -12666,12 +12678,23 @@ class Flow {
       // 折り返す容器の行 (flexWrapLine) の min-content: 項目の列 (中身のあるセルの列) の寄与のいちばん大きいもの (Flexbox 1 §9.9.1: 複数行の容器の
       // min-content は、項目の min-content の寄与のいちばん大きいもの)。Chromium と同じ。前は行の項目の寄与の和で、読み込みが 1 つの行に並べた
       // 項目と文字の和になり、表のセルの中の折り返す flex の min-content が広く、表の列の幅の配り方 (CSS Tables 3 §3.9.3) が違った
-      const wrapMinCols = node.flexWrapLine && this.minContent && this.intrinsic
-        ? [...new Set(placeCells([[...(node.header?.rows ?? []), ...node.body.rows, ...(node.footer?.rows ?? [])]]).placed.filter(({ cell, cs }) => cs === 1 && cell.children.length).map(({ c }) => c))]
+      const wrapPlaced = node.flexWrapLine && this.minContent && this.intrinsic
+        ? placeCells([[...(node.header?.rows ?? []), ...node.body.rows, ...(node.footer?.rows ?? [])]]).placed.filter(({ cell, cs }) => cs === 1 && cell.children.length)
         : undefined;
+      const wrapMinCols = wrapPlaced ? [...new Set(wrapPlaced.map(({ c }) => c))] : undefined;
       if (wrapMinCols?.length) frame.node.flexWhole = true;
+      // 項目の列の寄与。縮めて最小 (セルの中身の min-content。cellContentI) にした列は、その幅から cellContentI が足した 0.01pt の余裕を除く
+      // (寄与は項目の min-content そのもの。余裕は、この容器を測るセルの cellContentI が 1 度足す)。除かないと、折り返す容器を入れ子にしたとき、
+      // 段ごとに min-content が 0.01pt ずつ広がり、祖先の段を測るたびに子孫を違う幅で組み直す (セルのキャッシュに当たらない) ので、
+      // 組む手間が入れ子の深さの 2 乗に伸びた
+      const wrapContrib = (k: number): number => {
+        const v = contribOf(0, sizes[k] ?? 0, k);
+        if (typeof cols[k]?.width !== 'number') return v;
+        const floor = maxOf(wrapPlaced!.filter(({ c }) => c === k).map(({ cell }) => this.cellContentI(cell, resolveStyle(st, cell), true)), 0);
+        return Math.abs(v - floor) < 1e-6 ? floor - 0.01 : v;
+      };
       frame.node.flexContentI =
-        (wrapMinCols?.length ? maxOf(wrapMinCols.map((k) => contribOf(0, sizes[k] ?? 0, k)), 0) : sizes.reduce((a, w, k) => contribOf(a, w, k), 0)) + (sp ? sp.i * spanCount(node, nC) : 0);
+        (wrapMinCols?.length ? maxOf(wrapMinCols.map(wrapContrib), 0) : sizes.reduce((a, w, k) => contribOf(a, w, k), 0)) + (sp ? sp.i * spanCount(node, nC) : 0);
       // 折り返す flex の行 (項目の列がどれも、width を書いて伸びない項目の列: LTableColumn.flexWrapPref) の min-content: 容器の min-content は
       // 項目の min-content の寄与のいちばん大きいもの (Flexbox 1 §9.9.1 の複数行の容器)。寄与は書いた幅を下回らない (§9.9.3。読み込みが行に
       // 分けたときに縮めた列の幅でなく)。Chromium と同じ。前は縮めた列の幅で数え、幅の狭い表のセルの中の折り返す flex の容器の min-content が
@@ -14461,31 +14484,39 @@ function locateNode(frags: readonly LNode[], target: LNode): { k: number; i: num
   return undefined;
 }
 
+/** locateStaticAnchors の見つけた所。k は断片の番号、i は目印の箱の inline 方向の位置、b はその箱を含む行の上端 (どちらも断片の内容の箱の頭から) */
+type StaticAnchorAt = { k: number; i: number; b: number; line?: { i: number; end: number } };
+
 /**
- * 行の中で見つけた絶対配置の箱の目印の箱 (LNode.absAnchor が key) を、断片 frags の中から探す。
- * k は断片の番号、i は目印の箱の inline 方向の位置、b はその箱を含む行の上端 (どちらも断片の内容の箱の頭から)
+ * 行の中で見つけた絶対配置の箱の目印の箱 (LNode.absAnchor) のうち、want が真の番号のものを、断片 frags の中から探し、番号 → 見つけた所の表にする。
+ * 同じ番号の目印が 2 つ以上あれば、前から (断片の順・木の前順で) 最初のもの。
+ * 断片の木を 1 度だけたどる (絶対配置の箱ごとに木の頭からたどると、箱の数と木の大きさの積の時間がかかる)。
+ * count は探す番号の数 (分かれば。すべて見つけたら、たどるのをやめる)
  */
-function locateStaticAnchor(frags: readonly LNode[], key: number): { k: number; i: number; b: number; line?: { i: number; end: number } } | undefined {
+function locateStaticAnchors(frags: readonly LNode[], want: (key: number) => boolean, count = Infinity): Map<number, StaticAnchorAt> {
   // line: 目印のある行の、行を包む箱の内容の始め (行の頭) と、行の下端 (元の display がブロックの箱の static position。LBlockContainer.staticBlock)
   type Line = { i: number; end: number };
-  const find = (n: LNode, i: number, b: number, lineB: number | undefined, line: Line | undefined): { i: number; b: number; line?: Line } | undefined => {
+  const found = new Map<number, StaticAnchorAt>();
+  let k = 0;
+  // 戻り値: すべて見つけたら true (たどるのをやめる)
+  const walk = (n: LNode, i: number, b: number, lineB: number | undefined, line: Line | undefined): boolean => {
     for (const c of n.children) {
       if (c.kind === 'glyph' || c.kind === 'image' || c.phys) continue;
       const e = logicalEdges(c);
       const ci = i + c.i + e.is;
       const cb = b + c.b + e.bs;
-      if (c.absAnchor === key) return { i: i + c.i, b: lineB ?? b + c.b, ...(line ? { line } : {}) };
+      const key = c.absAnchor;
+      if (key !== undefined && !found.has(key) && want(key)) {
+        found.set(key, { k, i: i + c.i, b: lineB ?? b + c.b, ...(line ? { line } : {}) });
+        if (found.size >= count) return true;
+      }
       const isLine = c.kind === 'line';
-      const hit = find(c, ci, cb, isLine ? b + c.b : lineB, isLine ? { i, end: b + c.b + c.bsize } : line);
-      if (hit) return hit;
+      if (walk(c, ci, cb, isLine ? b + c.b : lineB, isLine ? { i, end: b + c.b + c.bsize } : line)) return true;
     }
-    return undefined;
+    return false;
   };
-  for (let k = 0; k < frags.length; k++) {
-    const hit = find(frags[k], 0, 0, undefined, undefined);
-    if (hit) return { k, ...hit };
-  }
-  return undefined;
+  for (; k < frags.length; k++) if (walk(frags[k], 0, 0, undefined, undefined)) break;
+  return found;
 }
 
 /**

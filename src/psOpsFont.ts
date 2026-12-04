@@ -410,9 +410,19 @@ export function installFontStubs(I: Interp, G: Graphics) {
   };
   /** CIDFontType 0 の CID の字形 (§5.11.3 Type 0 CIDFonts) と、使う FDArray の辞書 */
   const glyphDataBytes = new WeakMap<object, Uint8Array>();
+  /**
+   * FDBytes・GDBytes・SDBytes (表の 1 項のバイト数) を読む。Adobe TN #5014 (CID-Keyed Font Technology Overview) の CIDFontType 0 の
+   * 説明では、どれも 0〜4 バイト (FDBytes は FD が 1 つなら 0)。範囲の外は invalidfont にする
+   * (前は値の回数だけ読むループをまわし、/FDBytes 300000000 で 1 字に 1 秒かかった)
+   */
+  const byteCount = (d: PSDict | undefined, key: string) => {
+    const v = intOf(d?.get(key), 0);
+    if (!(v >= 0 && v <= 4)) throw new PSError('invalidfont');
+    return v;
+  };
   const cidGlyph = (cf: PSDict, cid: number): { glyph?: Glyph; fd?: PSDict } => {
-    const fdBytes = intOf(cf.get('FDBytes'), 0);
-    const gdBytes = intOf(cf.get('GDBytes'), 0);
+    const fdBytes = byteCount(cf, 'FDBytes');
+    const gdBytes = byteCount(cf, 'GDBytes');
     const fdArr = cf.get('FDArray');
     const fdOf = (i: number) => (fdArr && fdArr.t === 'array' && i < fdArr.n && fdArr.a[fdArr.o + i].t === 'dict' ? (fdArr.a[fdArr.o + i] as { d: PSDict }).d : undefined);
     const readN = (b: Uint8Array, o: number, n: number) => {
@@ -462,7 +472,7 @@ export function installFontStubs(I: Interp, G: Graphics) {
     const lenIV = intOf(pd?.get('lenIV'), 4);
     const subrs = pd?.get('Subrs');
     const subrCount = intOf(pd?.get('SubrCount'), 0);
-    const sdBytes = intOf(pd?.get('SDBytes'), 0);
+    const sdBytes = byteCount(pd, 'SDBytes');
     const subrMap = intOf(pd?.get('SubrMapOffset'), 0);
     const dec = (b: Uint8Array) => decryptCharstring(b, lenIV);
     const glyph = cached(cf, `cid${cid}`, () =>
@@ -524,7 +534,7 @@ export function installFontStubs(I: Interp, G: Graphics) {
         // CFF の CIDFont (CFF §18・§19): CID → GID は文字集合、FD は FDSelect。字の空間の行列は、FD の FontMatrix を先に、Top DICT の
         // FontMatrix を後に掛ける。#5176 は掛ける順を書いていないので、下の CIDFontType 0 (PLRM §5.11.3: FDArray の辞書の FontMatrix を先に、
         // CIDFont の FontMatrix を後に) と同じ順にする。FD に FontMatrix が無ければ、Top DICT の FontMatrix だけ (cff2Instancer.ts が書く形)
-        for (const cid of decodeCMap(cm, bytes)) {
+        for (const cid of decodeCMap(cm, bytes, (n) => I.work(n))) {
           const gid = dcff.byCid.get(cid) ?? 0;
           const fdm = dcff.fdMatrices[dcff.fdSelect(gid)];
           const top = dcff.fontMatrix as Mat;
@@ -540,7 +550,7 @@ export function installFontStubs(I: Interp, G: Graphics) {
       // CIDFont の FontMatrix が無ければ [.001 0 0 .001 0 0] とし、FDArray の FontMatrix を 1000 倍する (§5.11.3)
       const hasFM = desc.has('FontMatrix');
       const cfm = matOf(desc.get('FontMatrix'), [0.001, 0, 0, 0.001, 0, 0]);
-      for (const cid of decodeCMap(cm, bytes)) {
+      for (const cid of decodeCMap(cm, bytes, (n) => I.work(n))) {
         const { glyph, fd: sub } = cidGlyph(desc, cid);
         let fdm = matOf(sub?.get('FontMatrix'), [1, 0, 0, 1, 0, 0]);
         if (!hasFM) fdm = fdm.map((v, k) => (k < 4 ? v * 1000 : v)) as Mat;

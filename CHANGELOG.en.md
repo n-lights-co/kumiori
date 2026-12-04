@@ -4,7 +4,24 @@
 
 Version numbers follow [Semantic Versioning](https://semver.org/). During 0.x, incompatible changes may also be released in a minor version (such as 0.2.0).
 
-## Unreleased
+## 0.9.0 (2026-12-04)
+
+The last major version before 1.0. The main changes are as follows (see the entries below for details).
+
+- **Public API**: the public API is now divided into "stable" and "experimental", with the promise to keep the stable API according to semver from 1.0 ("API stability (what is kept across versions)" in [`docs/en/library.md`](docs/en/library.md)).
+  Changes that break compatibility in 1.0 (the argument order of `typesetToPdfStream`, the `warnings` arrays of PDF/UA, PDF/X and PDF/A, and so on) still work as before in 0.9, with the warnings `api/deprecated-call` and `api/deprecated-option`.
+  The default language of warning and error messages follows the locale of the runtime (pass `lang: 'ja'` to keep Japanese).
+- **XSL-FO**: spread page masters (`axf:spread-page-master`, `axf:spread-region`), `fo:flow-map`, `fo:scaling-value-citation`, `fo:color-profile`, `intrusion-displace`, `z-index`, `visibility="collapse"` of table rows and columns,
+  `relative-position` and the other remaining unsupported properties are now laid out. Antenna House extensions (`axf:avoid-widow-words`, `axf:ruby`, `axf:text-emphasis-style`, `axf:break-distance` and others) are also read.
+- **HTML and CSS**: CSS Grid (rows, named areas, auto placement, `subgrid`), float shapes (`shape-outside`), `display: run-in`, perspective and 3D transforms, `border-image`, `text-shadow`, `background-clip: text`, group ruby,
+  and font properties such as `font-size-adjust` and `font-variant-alternates` are now laid out. Page breaks (`break-before: avoid`, table cells spanning rows, boxes with padding) follow CSS Fragmentation 3, Chromium and WeasyPrint,
+  and `--style weasyprint` follows how WeasyPrint lays out. **The layout result changes** for some documents (each entry says which documents).
+- **Fonts and PDF**: the component that reads and shapes glyphs is now upstream fontkit 3.0.0 (the bytes of almost all PDF change), and PDF writing (font embedding, form fields, objects) is now Kumiori's own.
+  Text in SVG and math is drawn as PDF text (it can be selected as text).
+- **Relayout with a typesetter**: the HTML cascade and the reading of XSL-FO page sequences are reused where nothing was edited (the result is the same as a layout from scratch).
+- **Security and limits**: fixes against crafted input (images, fonts, PDF, EPS, CGM, CSS) that used up time and memory, and call-wide limits (`imagePixelsTotal`, `fontReadsTotal`, `fetchTotalMs`, `fetchTotalBytes`, `varSubstitutionChars`, `forcedBlankPages` and others).
+  The limits are in "Input limits (limits)" in [`docs/en/library.md`](docs/en/library.md), and the diagnostic codes in [`docs/en/diagnostics.md`](docs/en/diagnostics.md).
+- **(Experimental) page break explanations and layout inspection**: `explainBreaks` (`--explain-breaks`) reports the reason for each page break, and `inspect` (`--inspect`) reports layout flaws (a last line of one character, a heading left alone at the page end, rivers of word spaces and so on).
 
 - **The default language of warning and error messages follows the locale of the runtime environment**: when `lang` (`messageLang`) is omitted, the language is no longer fixed to Japanese but decided by the locale (Japanese if it starts with `ja`, otherwise English; `navigator.language` in browsers, the default `Intl` locale in Node, which comes from `LANG`, `LC_ALL` and so on).
   To keep Japanese, write `lang: 'ja'`. How the command line chooses its language (`--lang`, `KUMIORI_LANG`, `LANG` and so on) and the web app (Japanese) do not change. Message wording and language are outside the promise, so programs should use the `code` of diagnostics and errors.
@@ -81,6 +98,12 @@ Version numbers follow [Semantic Versioning](https://semver.org/). During 0.x, i
 - **A whole-document limit on the blank pages added by a numeric XSL-FO `force-page-count`** (security fix): a numeric `force-page-count` (an Antenna House extension,
   read with the compatibility option `--compat antenna`) could add up to 10,000 blank pages per page-sequence, so an FO file of a few KB could make hundreds of thousands of pages.
   The blank pages added are now limited by the new limit `forcedBlankPages` (whole document; default 10,000). Reaching it reports a `limit/reached` diagnostic.
+- **Call-wide limits on CSS `var()` substitution and `@page :nth()`** (security fix; the layout result does not change for documents that stay within the limits):
+  a value inflated through several levels of `var()` and used on many elements was rebuilt for every element, so a few KB of HTML could take more than 30 seconds.
+  The characters produced by substituting `var()` in one call are now limited by the new limit `varSubstitutionChars` (default 64M characters); later declarations containing `var()` are invalid at computed-value time
+  (CSS Custom Properties 1 §3.3). Reaching it reports a `limit/reached` diagnostic.
+  Documents with many `@page :nth()` selectors (780 KB with 40,000 `@page :nth(i) {}` rules took 87 seconds) no longer cascade all `@page` rules again for each selector (1.3 seconds for the same document),
+  and the selectors are limited to 1,000 for each run of pages with the same page name (fewer for `@page` rules with many declarations). The `:nth()` rules of the selectors beyond the limit are not used, with a `limit/page-nth` warning.
 - **The total size of resources fetched from the network in one call is now limited** (security fix): a document of a few hundred bytes listing small gzip-compressed responses could make Kumiori use
   the per-resource limit (`fileBytes`, `cssBytes`) times the number of resources in memory (about 4.6GB with 8 images, about 3.5GB with 100 `@import` stylesheets).
   The total size of the images, stylesheets and fonts fetched and kept (after decoding) is now limited by the new limit `fetchTotalBytes` (default 512MB). Responses that cannot be read as images
@@ -314,7 +337,7 @@ Version numbers follow [Semantic Versioning](https://semver.org/). During 0.x, i
 - XSL-FO `axf:form-field` now reads the alignment of text fields (`axf:field-text-align`; the field's Q in PDF) and `axf:field-scroll="false"` (the DoNotScroll flag), and `axf:field-type="signature"` becomes an unsigned signature field (FT Sig; ISO 32000-2 §12.7.5.5); they used to be reported as unread
 - XSL-FO `axf:form-field` buttons now read their icon (`axf:field-button-icon`) and its arrangement with the caption (`axf:field-button-layout`), written to I and TP in the widget's MK (ISO 32000-2 §12.5.6.19) and to its appearance
 - `axf:field-name-suffix-page-number` on XSL-FO `axf:form-field` is read: the page number of the page the field is placed on is appended to the field name in the notation of the value (the same as `format`), so that a form in `fo:static-content` becomes a separate field on each page (the same form as Antenna House's public description and samples)
-- XSL-FO spread page masters (the Antenna House extensions `axf:spread-page-master` and `axf:spread-region`, a region spanning both pages) are laid out. A spread becomes two pages, left and right, and counts as two pages for page numbers, the page master sequence and `force-page-count`. A `region-body` overlapped by a spread region is reduced, and the `region-body` of the left and right pages are chained from the left. Link destinations and page number references point to the page the object is placed on. When blank spreads of `force-page-count` cannot fix the parity of the page count, no blank pages are added and a diagnostic is reported (`layout/force-page-count-unmet`) (`docs/en/xslfo-import.md`)
+- XSL-FO spread page masters (the Antenna House extensions `axf:spread-page-master` and `axf:spread-region`, a region spanning both pages) are laid out. A spread becomes two pages, left and right, and counts as two pages for page numbers, the page master sequence and `force-page-count`. A `region-body` overlapped by a spread region is reduced, and the `region-body` of the left and right pages are chained from the left. Link destinations and page number references point to the page the object is placed on. When blank spreads of `force-page-count` cannot fix the parity of the page count, no blank pages are added and a diagnostic is reported (`layout/force-page-count-unmet`). When the content flowing into a spread region does not fit in the spread, the rest is discarded with a `layout/region-flow-overflow` error, as it cannot be placed on pages that are not spreads (`docs/en/xslfo-import.md`)
 - In the XSL-FO compatibility mode (`--compat antenna`), an absolutely positioned `fo:block-container` with only `right` (no `left` and no width) starts at the left edge of its reference area (it used to start at the left edge of the paper, and its width ran from there to the `right` position)
 - XSL-FO spreads: the copy on the right page of anything that crosses the middle is decoration (Artifact) in tagged PDF, so it is read only once. In a spread whose body region is only on the right page, link destinations and page number references of ids point to the right page, and blank spreads from `force-page-count` also get their right page
 - The `axf:printer-marks` values `crop-trim` (corner marks at the trim position only), `cross-circle` and `cross-registration` (center marks with a circle) are read (no marks were drawn for them before)

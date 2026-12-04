@@ -285,7 +285,7 @@ For a nonexistent page number, the returned Promise is rejected with a `KumioriR
 - `dpi` is the resolution. 96 by default. Up to 40 million pixels per image, otherwise a `KumioriRangeError` (extends `RangeError`; code `limit/png-pixels`).
 - `signal` is a stop signal (the signal used for typesetting is not inherited; [Stopping and progress](#stopping-and-progress-signal-onprogress)).
 - It draws the same way as `renderPageToSvg` (glyphs from the font outlines, SVG images as the same shapes as in the PDF), with anti-aliasing; images placed smaller are reduced by averaging pixels.
-- Images that cannot be decoded to pixels (CMYK JPEG, interlaced PNG) are not drawn and are added to `result.warnings`.
+- Images that cannot be decoded to pixels (CMYK JPEG, broken images and so on) are not drawn and are added to `result.warnings`.
 - Decoded images are kept and limited (the rasterizing work and the layer pixels held at once too) as for PNG output of the command ("Limits and memory" in [`docs/en/cli.md`](cli.md)).
 - Speed: a text-heavy A4 page at 150dpi takes about 0.5 seconds (Node 22 on a 2026 x86 machine).
 - For a nonexistent page number, the returned Promise is rejected with a `KumioriRangeError` (extends `RangeError`; code `api/page-out-of-range`).
@@ -790,7 +790,7 @@ The limits (also printed by `kumiori --list-limits`). A default shown as "(see t
 | Name | Default | Raise/lower | What it limits |
 | --- | --- | --- | --- |
 | `imagePixels` | 100,000,000 | raise or lower | pixels in one image (also the total of EPS images, and the images kept when writing PNG) |
-| `imagePixelsTotal` | 1,000,000,000 | raise or lower | total pixels of the raster images decoded to pixels in one call (GIF, BMP, WebP, TIFF, PNG, and JPEG decoded for downsampling, CMYK conversion or PNG rendering; JPEG embedded in PDF as is is not counted) |
+| `imagePixelsTotal` | 1,000,000,000 | raise or lower | total pixels of the raster images decoded to pixels in one call (GIF, BMP, WebP, TIFF, PNG, and JPEG decoded for downsampling, CMYK conversion, PNG rendering or CGM tiles; JPEG embedded in PDF as is is not counted) |
 | `fileBytes` | 256MB | raise or lower | size of one given file or one fetched image (bytes; also the size of one EPUB entry when the browser app reads an EPUB, with the default value there) |
 | `cssBytes` | 16MB | raise or lower | size of one fetched CSS file (bytes) |
 | `fontBytes` | 128MB | raise or lower | size of one fetched font, or of a decoded WOFF font (bytes) |
@@ -1022,7 +1022,7 @@ The version published on npm can be loaded directly from the jsDelivr or unpkg C
 
 ```html
 <script type="module">
-  import { typesetHtml } from 'https://cdn.jsdelivr.net/npm/kumiori@0.8.0/dist-browser/kumiori.js';
+  import { typesetHtml } from 'https://cdn.jsdelivr.net/npm/kumiori@0.9.0/dist-browser/kumiori.js';
   const result = await typesetHtml(html, { name: 'a.html' });
   await result.renderPage(document.querySelector('canvas'), 0);
 </script>
@@ -1187,7 +1187,7 @@ This works from 0.5.0 (0.4.0 cannot typeset in a worker).
 
 ```js
 // worker.js (created with new Worker('worker.js', { type: 'module' }))
-import { createTypesetter } from 'https://cdn.jsdelivr.net/npm/kumiori@0.8.0/dist-browser/kumiori.js';
+import { createTypesetter } from 'https://cdn.jsdelivr.net/npm/kumiori@0.9.0/dist-browser/kumiori.js';
 const typesetter = createTypesetter();                          // Promise<Typesetter>; fonts are loaded only once
 let result;
 self.onmessage = async ({ data }) => {
@@ -1232,7 +1232,7 @@ If you send progress (`onProgress`) to the parent with `postMessage`, the parent
   - One image is drawn with up to 16 million pixels. An image placed larger is drawn at a lower resolution.
   - The work of rasterizing the shapes (number of shapes × number of pixels) is limited too, so an image with many shapes placed large is also drawn at a lower resolution.
   - The total work of one drawing is limited as well; images after it is used up are drawn as placeholder boxes with a `canvas/svg-not-drawn` warning.
-- Images inside SVG in forms the typesetter's own pixel decoder cannot read (CMYK JPEG, interlaced PNG) are read with `createImageBitmap` when the document is typeset, for `renderPage`.
+- Images inside SVG in forms the typesetter's own pixel decoder cannot read (CMYK JPEG and so on) are read with `createImageBitmap` when the document is typeset, for `renderPage`.
   - Each image is read with up to 4 million pixels. A larger image is scaled down; an image whose header gives more than 4 million pixels is scaled down while it is read, without decoding it at full size.
   - Up to 32 million pixels in total per typeset result. Images are read in the order they were loaded: first the images in the files passed in `files`, then data: URLs and fetched images in the document. Within one SVG, they are read in the order written.
     Images after the total reaches the limit (usually those later in the document; small images that still fit are read) are not read and are not drawn by `renderPage`. No warning is given for them.
