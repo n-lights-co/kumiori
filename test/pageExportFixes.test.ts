@@ -9,7 +9,7 @@ import { cpuClock, scaled } from './timing';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { DEFAULT_FONTS, typeset, type FontSpec } from '../src/index';
 import { svgTable, withTables } from './colorFontBuilder';
 import { defaultFontBuffer, ensureFonts, fontDir } from './helpers';

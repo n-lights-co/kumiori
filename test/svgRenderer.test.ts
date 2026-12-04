@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { DOMParser } from '@xmldom/xmldom';
 import { encodePngStored } from '../src/pixels';
 import { DEFAULT_FONTS, typeset, type FontSpec } from '../src/index';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { colr1, cpal, paint, withTables } from './colorFontBuilder';
 import { defaultFontBuffer, ensureFonts, fontDir } from './helpers';
 

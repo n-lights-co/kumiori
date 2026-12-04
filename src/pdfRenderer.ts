@@ -138,6 +138,8 @@ export interface PdfRenderOptions {
    * (jpeg.ts。PDF が小さくなるときだけ)。既定は指定なし (元の JPEG をそのまま埋め込む)
    */
   imageMaxDpi?: number;
+  /** 広げた字の間の空き (字間・両端揃え・和欧の間の空き・フォントや行内の箱の変わる所) に、置き換えの文字列 (ActualText) を付けるか (PdfOptions.spacingActualText。既定 true) */
+  spacingActualText?: boolean;
   /**
    * PDF の作成日・更新日 (Info と XMP) と、添付ファイルの更新日 (PDF/A-3 の Params の ModDate) に書く日時 (秒より下は切り捨てる)。
    * 無ければ、書き出すときの時刻。同じ日時と同じ入力からは、同じバイトの PDF になる
@@ -489,6 +491,36 @@ interface TextSeg {
   oy: number;
   /** 縦書きの書体 (WMode 1) の字の並び: 原点 (x, y) は最初の字の縦書きの原点、pen は字の進む向き (文字空間の y の負の向き) の位置 */
   v?: boolean;
+  /**
+   * 最後の字までの、空白の字でない広い空きでつながった字の並び (joinAcross が、フォントの変わる所をまたいで囲む単位) の始まり:
+   * at は parts の中の最初の字の位置、t は並びの原点からの文字空間の位置、(x, y) はその字の原点、text は元の字の並び (分からなければ undefined)、
+   * chains・chain は、その字を足す前の chains の数と、最後の chains の写し
+   */
+  st?: { at: number; t: number; x: number; y: number; text?: string; chains: number; chain?: TextSeg['chains'][number] };
+  /** 置き換えの文字列の印の付いた内容 (TextRun.span) の中の字の並び: ひと続きの字の並びごとの置き換えの文字列を付けない (入れ子にしない) */
+  inSpan?: boolean;
+  /** 最後の字を置いた行の番号 (PdfPainter.line。行の外なら 0) */
+  line?: number;
+}
+
+/** ためている字の並び (同じフォント・大きさ・色・疑似太字。1 つのテキストの区切り BT…ET に書く) */
+interface TextRun {
+  key: string;
+  font: PdfFont;
+  size: number;
+  color: Color;
+  css: string;
+  fakeBold: boolean;
+  ops: PDFOperator[];
+  seg?: TextSeg;
+  vertical?: VerticalFont;
+  /** 同じテキストの区切りの、前に置く字の並び (フォントの変わる所の空きの両隣に置き換えの文字列を付けるために、まとめたもの) */
+  merged?: TextRun[];
+  /**
+   * フォントの変わる所をまたいで開いている、置き換えの文字列の印の付いた内容 (joinAcross): BDC の引数 (閉じるときに ActualText を書き入れる) と、
+   * 囲んだ字の元の字の並び
+   */
+  span?: { args: string[]; text: string };
 }
 
 /**
@@ -1251,6 +1283,18 @@ class PdfPainter implements Painter {
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   }
 
+  /** 描いている行の番号 (入れ子の行の、いちばん内側。行の外なら 0) */
+  private lineStack: number[] = [];
+  private lineCount = 0;
+  private get curLine(): number {
+    return this.lineStack.length ? this.lineStack[this.lineStack.length - 1] : 0;
+  }
+  /** 行の領域を描き始める・描き終える (Painter.line)。同じ行の字は、行内の箱の境をまたいで、広げた字の並びをつなげる (chain・joinAcross) */
+  line(open: boolean) {
+    if (open) this.lineStack.push(++this.lineCount);
+    else this.lineStack.pop();
+  }
+
   tag(t: PaintTag) {
     if (this.tags) this.tagWant = this.tags.tagger.resolve(t);
   }
@@ -1278,7 +1322,13 @@ class PdfPainter implements Painter {
 
   /** 開いている印の付いた内容を閉じる (EMC)。q・Q の前でも閉じて、印の付いた内容と描く状態の入れ子を、ずれないようにする */
   endTag() {
-    if (!this.tagOpen) return;
+    if (!this.tagOpen) {
+      // 印の外で置いておいた字の並びは、新しい印の前に書く (印をまたいでまとめない)
+      const prev = this.prevRun;
+      this.prevRun = undefined;
+      if (prev) this.emitRun(prev);
+      return;
+    }
     this.flushText();
     this.page.pushOperators(PDFOperator.of('EMC' as never));
     this.tagOpen = undefined;
@@ -1569,11 +1619,21 @@ class PdfPainter implements Painter {
    * 続けて描く字をためておき、同じ書体・大きさ・色・描き方の字を 1 つのテキストの区切り (BT…ET) にまとめて書く。
    * 字ごとの位置と向きは、テキストの行列 (Tm) で与える (これまでの cm と同じ行列)。字以外を描く前には書き出す
    */
-  private run?: { key: string; font: PdfFont; size: number; color: Color; css: string; fakeBold: boolean; ops: PDFOperator[]; seg?: TextSeg; vertical?: VerticalFont };
+  private run?: TextRun;
+  /**
+   * フォントなどが変わって閉じた字の並びのうち、まだ書き出していないもの (次の字の並びの最初の字との間に、空白の字でない広い空きが
+   * あれば、同じテキストの区切りにまとめて、空きの両隣の 2 字に置き換えの文字列を付ける。placeGlyph の joinAcross)
+   */
+  private prevRun?: TextRun;
   /** ページの資源の書体の名前 (書体ごとに 1 つ) */
   private fontKeys = new Map<PdfFont, PDFName>();
   /** ページの資源の、縦書きの書体 (WMode 1 の Type 0 書体) の名前 */
   private verticalFontKeys = new Map<PdfFont, PDFName>();
+  /**
+   * 広げた字の間の空きに、置き換えの文字列 (ActualText) を付けるか (PdfOptions.spacingActualText)。false なら、字の並びごとの囲み (flushSeg) も、
+   * フォントの変わる所をまたぐ囲み (joinAcross) も付けない (字の単位・縦中横・分綴のハイフンの ActualText は付ける)
+   */
+  spacingActualText = true;
   /** 文書の、縦書きの書体 (renderPdf が文書ごとに持つ)。無ければ、縦書きの字も横書きの書体で 1 字ずつ置く */
   verticalFonts?: Map<PdfFont, VerticalFont>;
 
@@ -1687,7 +1747,14 @@ class PdfPainter implements Painter {
     // 縦書きの書体の字は、OpenType の機能 (vert など。字形の番号を決めるだけ) が違っても同じ並びに続ける: 縦書きの行は、縦書き用の字形に
     // 替わる字 (かな・約物) と替わらない字 (漢字) が交じるので、分けると 1 行が細切れになる
     const key = `${g.fontFamily}|${g.fontWeight}|${vertical ? 'V' : (g.features ?? []).join(',')}|${g.fontSize}|${g.color}|${fakeBold}`;
-    if (this.run && this.run.key !== key) this.flushText();
+    if (this.run && this.run.key !== key) {
+      // 横書きの字の並びは、すぐに書き出さずに置いておく (次の字の並びの最初の字との間の空きを見てから書く。placeGlyph の joinAcross)
+      if (this.chainable(this.run)) {
+        if (this.prevRun) this.emitRun(this.prevRun);
+        this.prevRun = this.run;
+        this.run = undefined;
+      } else this.flushText();
+    }
     if (!this.run) this.run = { key, font, size: g.fontSize, color: toPdfColor(g.color, this.spots.cmyk, this.spots.rgbOnly), css: g.color, fakeBold, ops: [], vertical };
     const phi = (-g.rotation * Math.PI) / 180;
     const cos = Math.cos(phi);
@@ -1721,6 +1788,7 @@ class PdfPainter implements Painter {
         // 前後の字との間が空いて見え、空白を挟んでしまう。字形は位置を決めて置くので、書く順で見た目は変わらない
         const span = (list: typeof placed, actual: string) => {
           if (!list.length) return;
+          this.closeSpan(r);
           this.flushSeg(r);
           r.ops.push(PDFOperator.of('BDC' as never, ['/Span', `<</ActualText <${utf16Hex(actual)}>>>`] as never));
           put(list);
@@ -1836,6 +1904,87 @@ class PdfPainter implements Painter {
     const r = this.run!;
     let px = m[4] + m[0] * u + m[2] * v;
     let py = m[5] + m[1] * u + m[3] * v;
+    const prev = this.prevRun;
+    if (prev) {
+      this.prevRun = undefined;
+      if (vertical || r.ops.length || r.seg || !this.joinAcross(prev, r, m, size, px, py, text)) this.emitRun(prev);
+    }
+    this.placeOne(r, m, size, hex, ox, oy, text, px, py, vertical);
+  }
+
+  /** フォントの変わる所をまたいで開いている、置き換えの文字列の印の付いた内容を閉じる (ためている字を書いてから) */
+  private closeSpan(r: TextRun) {
+    const sp = r.span;
+    if (!sp) return;
+    this.flushSeg(r);
+    sp.args[1] = `<</ActualText <${utf16Hex(sp.text)}>>>`;
+    r.ops.push(PDFOperator.of('EMC' as never));
+    r.span = undefined;
+  }
+
+  /** 字の並び r を、閉じずに置いておけるか (次の字の並びと、1 つのテキストの区切りにまとめられる形か) */
+  private chainable(r: TextRun): boolean {
+    // 描く状態 (不透明度・ノセ・疑似太字の線) をテキストの区切りの中で変えない字の並びだけ (q・Q はテキストの区切りの中に置けない。
+    // ISO 32000-1 §9.4.1 の図 9)。透明を平らにする出力・縦中横などの枠の字・縦書きの書体の字も、まとめない
+    return this.spacingActualText && !r.vertical && !r.fakeBold && !this.fl && !this.cell && !this.blackOverprint && alphaOf(r.css) >= 1 && !!r.seg && !r.seg.v;
+  }
+
+  /**
+   * 前の字の並び prev の最後の字と、次の字の並び r の最初の字 (原点 (px, py)、元の字 text) の間が、同じ基線の上の、空白の字でない広い空き
+   * (字間・和欧の間の空き) なら、2 つの字の並びを 1 つのテキストの区切りにまとめ (r.merged)、空きでつながった字の並び (前の字の並びの、
+   * 広い空きでつながった字の始まりから。TextSeg.st) を、置き換えの文字列 (ISO 32000-1 §14.9.4。/Span の ActualText に、元の字の並び) の
+   * 印の付いた内容で囲み始める (囲みは、次の字の並びの、空きの無い所・空白の字・字の並びの終わりまで。placeOne・closeSpan)。
+   * 字を取り出す側は、フォントの変わる所の空きと、隣り合う囲みの間の空きから、空白を推測する。印の付いた内容は、テキストの区切りの中で始めたら
+   * 同じ区切りの中で閉じる (§14.6.1) ので、区切りをまとめる。タグ付き PDF の印 (MCID) は、区切りの外で変わる (印が変われば、ここに来る前に
+   * 書き出す) ので、交わらない。まとめたら true
+   */
+  private joinAcross(prev: TextRun, r: TextRun, m: number[], size: number, px: number, py: number, text: string | undefined): boolean {
+    const s = prev.seg;
+    const st = s?.st;
+    if (!s || !st || s.v || !s.join || !this.chainable(prev) || r.fakeBold || alphaOf(r.css) < 1) return false;
+    // 同じ行の字だけ (表の別のセル・ルビの字は、別の行)
+    if (!this.curLine || s.line !== this.curLine) return false;
+    if (text === undefined || st.text === undefined || !text || /^\s/.test(text) || /\s$/.test(st.text)) return false;
+    if (s.a !== m[0] || s.b !== m[1] || s.c !== m[2] || s.d !== m[3]) return false;
+    const det = s.a * s.d - s.b * s.c;
+    if (Math.abs(det) < 1e-9) return false;
+    const dx = px - s.x;
+    const dy = py - s.y;
+    const t = (dx * s.d - dy * s.c) / det;
+    const n = (s.a * dy - s.b * dx) / det;
+    // 空き (字の大きさに対する割合。小さいほうの字の大きさで): WIDE_GAP 以上で、2 em まで (それより離れた字は、別の段・表の欄などの字)
+    const gap = (t - s.pen) / Math.min(size, s.size);
+    if (Math.abs(n) >= 1e-4 || gap < WIDE_GAP - 5e-4 || gap > 2) return false;
+    if (prev.span) {
+      // 前の字の並びで開いた囲みを、そのまま続ける
+      this.flushSeg(prev);
+      r.span = prev.span;
+      prev.span = undefined;
+    } else {
+      // 前の字の並びを、空きでつながった字の始まりで分け、前を書いてから、後ろを囲みの中に書き直す
+      const tail = s.parts.slice(st.at);
+      if (st.at > 0) {
+        s.parts.length = st.at;
+        // 始まりの字の前の字送りの調整 (空き) は、分けた後ろの字の並びの原点で表すので、書かない
+        if (s.parts.length && !s.parts[s.parts.length - 1].startsWith('<')) s.parts.length--;
+        s.chains.length = st.chains;
+        if (st.chain) s.chains[st.chains - 1] = st.chain;
+        this.flushSeg(prev);
+      } else prev.seg = undefined;
+      const args = ['/Span', ''];
+      prev.ops.push(PDFOperator.of('BDC' as never, args as never));
+      prev.seg = { a: s.a, b: s.b, c: s.c, d: s.d, x: st.x, y: st.y, size: s.size, parts: tail, pen: s.pen - st.t, join: true, chains: [{ at: 0, text: st.text }], ox: s.ox, oy: s.oy, inSpan: true, line: s.line };
+      this.flushSeg(prev);
+      r.span = { args, text: st.text };
+    }
+    r.span.text += text;
+    r.merged = [...(prev.merged ?? []), prev];
+    prev.merged = undefined;
+    return true;
+  }
+
+  /** 字を、字の並び r に置く (placeGlyph。原点 (px, py) は、ずらしを足した字の原点) */
+  private placeOne(r: TextRun, m: number[], size: number, hex: PDFHexString, ox: number, oy: number, text: string | undefined, px: number, py: number, vertical?: VerticalFont) {
     // 文字列の送り (1/1000 em。PDF の W と同じ値)。分からなければまとめない
     const w = widthOfHex(hex);
     const s = r.seg;
@@ -1859,14 +2008,15 @@ class PdfPainter implements Painter {
         // 詰めた所 (続く約物の間など) を広い空きと見て、空白を挟む
         if (adj >= -VERTICAL_MAX_TIGHTEN) {
           if (adj !== 0) s.parts.push(decimal(adj));
-          this.chain(s, ox, oy, text, adj >= WIDE_GAP * 1000 - 0.5);
+          this.chain(s, ox, oy, text, adj >= WIDE_GAP * 1000 - 0.5, !!this.curLine && s.line === this.curLine);
+          s.line = this.curLine;
           s.parts.push(`<${hex.asString()}>`);
           s.pen -= (adj * size) / 1000 + size;
           return;
         }
       }
       this.flushSeg(r);
-      r.seg = { a: m[0], b: m[1], c: m[2], d: m[3], x: px, y: py, size, parts: [`<${hex.asString()}>`], pen: -size, join: true, chains: [{ at: 0, text }], ox, oy, v: true };
+      r.seg = { a: m[0], b: m[1], c: m[2], d: m[3], x: px, y: py, size, parts: [`<${hex.asString()}>`], pen: -size, join: true, chains: [{ at: 0, text }], ox, oy, v: true, line: this.curLine };
       return;
     }
     if (s && w !== undefined && s.join && !s.v && s.a === m[0] && s.b === m[1] && s.c === m[2] && s.d === m[3]) {
@@ -1880,31 +2030,49 @@ class PdfPainter implements Painter {
         if (Math.abs(n) < 1e-4) {
           // TJ の数は 1/1000 文字空間単位 (字の大きさ倍される前) で、正なら左 (前) へ戻す
           const adj = ((s.pen - t) * 1000) / size;
-          if (Math.abs(adj) >= 5e-5) s.parts.push(num(adj));
-          this.chain(s, ox, oy, text, adj <= -(WIDE_GAP * 1000 - 0.5));
-          s.parts.push(`<${hex.asString()}>`);
-          s.pen = t + (w * size) / 1000;
-          return;
+          const wide = adj <= -(WIDE_GAP * 1000 - 0.5);
+          // 前の字と、空白の字でない広い空きでつながるか (TextSeg.st)
+          const st = s.st;
+          const sameLine = !!this.curLine && s.line === this.curLine;
+          const connect = sameLine && wide && !!text && !/^\s/.test(text) && st?.text !== undefined && !/\s$/.test(st.text);
+          // フォントの変わる所をまたいだ囲み (joinAcross) は、つながらない字の前で閉じる (この字は新しい字の並びに置く)
+          if (r.span && !connect) this.closeSpan(r);
+          else {
+            if (Math.abs(adj) >= 5e-5) s.parts.push(num(adj));
+            if (connect) st!.text += text;
+            else s.st = { at: s.parts.length, t, x: px, y: py, text, chains: s.chains.length, chain: { ...s.chains[s.chains.length - 1] } };
+            if (r.span) r.span.text += text;
+            this.chain(s, ox, oy, text, wide, sameLine);
+            s.line = this.curLine;
+            s.parts.push(`<${hex.asString()}>`);
+            s.pen = t + (w * size) / 1000;
+            return;
+          }
         }
       }
     }
+    // 囲み (joinAcross) の中の字の並びを、ここで続けられなければ、囲みを閉じる (囲みを始めた直後の最初の字は、囲みの中に置く)
+    if (r.span && s) this.closeSpan(r);
     this.flushSeg(r);
-    r.seg = { a: m[0], b: m[1], c: m[2], d: m[3], x: px, y: py, size, parts: [`<${hex.asString()}>`], pen: w === undefined ? 0 : (w * size) / 1000, join: w !== undefined, chains: [{ at: 0, text }], ox, oy };
+    r.seg = { a: m[0], b: m[1], c: m[2], d: m[3], x: px, y: py, size, parts: [`<${hex.asString()}>`], pen: w === undefined ? 0 : (w * size) / 1000, join: w !== undefined, chains: [{ at: 0, text }], ox, oy, st: { at: 0, t: 0, x: px, y: py, text, chains: 0 }, line: this.curLine, ...(r.span ? { inSpan: true } : {}) };
   }
 
   /**
    * 字の並び s に、次の字 (親の領域の原点 (ox, oy)、元の字 text) を続けるときの、ひと続きの字の並び (chains) の更新。
    * wide は、前の字との間を WIDE_GAP より広げたか
    */
-  private chain(s: TextSeg, ox: number, oy: number, text: string | undefined, wide: boolean) {
+  private chain(s: TextSeg, ox: number, oy: number, text: string | undefined, wide: boolean, sameLine: boolean) {
     // 同じ親の領域に続けて置かれた字は、ひと続きの字の並び (字の間の空きは、字間・行の両端揃えで広げたもの)。親が変われば
-    // (別の行内の箱・別のセル・ルビなど)、並びを分ける: 間の空きは、字の並びの切れ目 (読む側が空白を推測してよい所)
+    // (別のセル・ルビなど)、並びを分ける: 間の空きは、字の並びの切れ目 (読む側が空白を推測してよい所)。ただし、同じ行の中の
+    // 行内の箱の境で、空白の字でない広い空きでつながる字 (字間を広げた行の <b>・両端揃えの最後の行の <span>) は、同じ並びに続ける
     const c = s.chains[s.chains.length - 1];
     if (Math.abs(ox - s.ox) > 1e-6 || Math.abs(oy - s.oy) > 1e-6) {
-      s.chains.push({ at: s.parts.length, text });
       s.ox = ox;
       s.oy = oy;
-      return;
+      if (!(sameLine && wide && text && c.text !== undefined && !/\s$/.test(c.text) && !/^\s/.test(text))) {
+        s.chains.push({ at: s.parts.length, text });
+        return;
+      }
     }
     // ほんものの空白の字の前後の空き (語の間を広げた両端揃え) は数えない: 空白の字が、そのまま取り出される
     if (wide && c.text !== undefined && text !== undefined && !/\s$/.test(c.text) && !/^\s/.test(text)) c.wide = true;
@@ -1937,7 +2105,7 @@ class PdfPainter implements Painter {
       if (s.v && first && parts.filter((part) => part.startsWith('<')).length > 1) this.lastColumn = { args, parts, x: s.x, y: s.y, size: s.size };
       else this.lastColumn = undefined;
     };
-    if (!s.chains.some((c) => c.wide && c.text !== undefined)) {
+    if (s.inSpan || !this.spacingActualText || !s.chains.some((c) => c.wide && c.text !== undefined)) {
       show(s.parts, true);
       return;
     }
@@ -1962,16 +2130,35 @@ class PdfPainter implements Painter {
 
   /** ためた字 (run) を書き出す */
   private flushRun() {
+    const prev = this.prevRun;
+    this.prevRun = undefined;
+    if (prev) this.emitRun(prev);
     const r = this.run;
     if (!r) return;
     this.run = undefined;
-    this.flushSeg(r);
+    this.emitRun(r);
+  }
+
+  /** ページの資源の、字の並び r のフォントの名前 */
+  private fontKey(r: TextRun): PDFName {
     const keys = r.vertical ? this.verticalFontKeys : this.fontKeys;
     let name = keys.get(r.font);
     if (!name) {
       name = r.vertical ? this.page.node.newFontDictionary(`${r.font.name}-V`, r.vertical.ref) : this.page.node.newFontDictionary(r.font.name, r.font.ref);
       keys.set(r.font, name);
     }
+    return name;
+  }
+
+  /** 字の並び r (と、r にまとめた前の字の並び) を、1 つのテキストの区切りとしてページに書く */
+  private emitRun(r: TextRun) {
+    this.closeSpan(r);
+    this.flushSeg(r);
+    const runs = r.merged ? [...r.merged, r] : [r];
+    const first = runs[0];
+    // フォントの名前は、書く順に取る (まとめた字の並びの、前のものから)
+    const names = runs.map((x) => this.fontKey(x));
+    r = first;
     this.page.pushOperators(
       pushGraphicsState(),
       // 半透明の字の色 (#rrggbbaa。CSS の color: rgba()): その濃さで重ねる (塗りと、疑似太字の輪郭)
@@ -1981,10 +2168,11 @@ class PdfPainter implements Painter {
       // 疑似太字: 塗りと輪郭。継ぎ目は丸 (Canvas の strokeText と同じ lineJoin = 'round')
       ...(r.fakeBold ? [setTextRenderingMode(TextRenderingMode.FillAndOutline), setLineWidth(r.size * FAKE_BOLD), PDFOperator.of(Ops.SetLineJoinStyle, [PDFNumber.of(1)]), ...colorOps(r.css, false, this.spots)] : []),
       beginText(),
-      ...colorOps(r.css, true, this.spots),
-      setFontAndSize(name, r.size),
     );
-    pushOps(this.page, r.ops);
+    runs.forEach((x, i) => {
+      this.page.pushOperators(...colorOps(x.css, true, this.spots), setFontAndSize(names[i], x.size));
+      pushOps(this.page, x.ops);
+    });
     this.page.pushOperators(endText(), popGraphicsState());
   }
 
@@ -3368,6 +3556,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   if (opts.output && (std || pdfa)) throw new KumioriOptionError(msg('PDF/X・PDF/A はストリームで書き出せません (typesetToPdf を使ってください)', 'PDF/X and PDF/A cannot be written as a stream (use typesetToPdf)'), opts.pdfx ? 'pdfx' : 'pdfa');
   // 暗号化は、PDF/X・PDF/A と一緒に使えない (どちらも暗号化を禁じる。ISO 15930-1 §6.1.11・ISO 15930-7 §6.1.13 (PDF/X)・ISO 19005-2 §6.1.3 (PDF/A) の Encrypt の決まり)
   if (opts.encrypt && (std || pdfa)) throw encryptIncompatible(std ? std.label : pdfa!.label);
+  if (opts.spacingActualText !== undefined && typeof opts.spacingActualText !== 'boolean') throw new KumioriOptionError(msg('spacingActualText は真偽値にしてください', 'spacingActualText must be a boolean'), 'spacingActualText');
   const pdf = rejoin(thisCall(), await PDFDocument.create());
   setDocumentInfo(pdf, src, opts, date);
   // PDF を書く途中の警告: opts.warnings があればそこに足す (同じ文は 1 度だけ)。無ければ console.warn
@@ -3578,6 +3767,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     painter.svgForms = svgForms;
     painter.pdfForms = pdfForms;
     painter.deflate = opts.deflate;
+    painter.spacingActualText = opts.spacingActualText !== false;
     if (cmykOf) painter.cmykOutput = cmykOf;
     if (std?.blackOverprint) painter.blackOverprint = std.blackOverprint;
     painter.colorGlyphs = colorGlyphs;

@@ -11,7 +11,7 @@ import type { Area, GlyphArea } from '../src/types';
  * デーヴァナーガリー以外のインド系の文字 (ベンガル・グルムキー・タミル・カンナダ・マラヤーラム・シンハラ) を組む。
  *  - 字の単位 (grapheme.ts の clusterUnits): UAX #29 の GB9c が効かない文字 (グルムキー・カンナダ・タミル・シンハラ) の結合子音を、
  *    1 つの単位にする (UAX #29 §3 の aksara のあつらえ・CSS Text 3 §1.4)
- *  - 書体の整形の補い (fontkitShaping.ts の 5〜10)
+ *  - 書体の整形 (fontkit 1.x のときに fontkitShaping.ts で補っていた所。3.0 で直っている。シンハラ文字の設定は fontkitShaping.ts の 3)
  *  - 字の単位の間の詰め (Measurer.kernUnits)
  * 字形の番号と位置は、手元で HarfBuzz と照合して確かめたもの (ここでは、直した誤りが戻らないことを、字形の数・種類で固定する)。
  * 書体: Noto Sans の各文字と Noto Serif Bengali (テストが取得する。helpers.ts の EXTRA_TEST_FONTS)
@@ -117,7 +117,7 @@ describe('結合子音が、書体の結合の字形になる (ヴィラーマ�
   });
 });
 
-describe('fontkit の整形の補い (fontkitShaping.ts の 5〜10)', () => {
+describe('fontkit の整形 (1.x のときの補いの 5〜10 の所。シンハラ文字は fontkitShaping.ts の 3)', () => {
   it('5: 合成済みの字 ড় (U+09DC) を組んだ後でも、ড + ヌクタ + 母音記号 に点線の丸が入らない', () => {
     const circle = nominal('Beng', '◌');
     expect(circle).toBeGreaterThan(0);

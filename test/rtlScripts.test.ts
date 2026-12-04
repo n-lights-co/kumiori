@@ -5,7 +5,6 @@ import { FontManager } from '../src/fontManager';
 import { Measurer } from '../src/measurer';
 import { LayoutEngine } from '../src/layoutEngine';
 import { renderSheetToCanvas } from '../src/canvasRenderer';
-import { reorderArabicMarks } from '../src/arabicMarks';
 import { joiningUnits } from '../src/inlineLayout';
 import { PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import type { Area, GlyphArea } from '../src/types';
@@ -52,34 +51,28 @@ const FATHA = 'َ';
 const KASRA = 'ِ';
 const DAMMA = 'ُ';
 const SHADDA = 'ّ';
-const SUKUN = 'ْ';
 const HAMZA_ABOVE = 'ٔ';
 const HAMZA_BELOW = 'ٕ';
-const MADDAH = 'ٓ';
 const ZWNJ = '‌';
 const LRM = '‎';
 const RLM = '‏';
 
-describe('アラビア文字の結合文字の順 (UTR #53 AMTRA)', () => {
-  it('シャッダ (ccc 33) を、母音記号 (ccc 27〜32) の前へ出す。正準順 (ファトハ・シャッダ) でも、逆の順でも同じ並びになる', () => {
-    expect(reorderArabicMarks(`م${FATHA}${SHADDA}د`)).toBe(`م${SHADDA}${FATHA}د`);
-    expect(reorderArabicMarks(`م${SHADDA}${FATHA}د`)).toBe(`م${SHADDA}${FATHA}د`);
-    expect(reorderArabicMarks(`ب${KASRA}${SHADDA}`)).toBe(`ب${SHADDA}${KASRA}`);
-    // 並べ替えた並びは、元の並びと正準等価
-    expect(reorderArabicMarks(`م${FATHA}${SHADDA}د`).normalize('NFC')).toBe(`م${FATHA}${SHADDA}د`.normalize('NFC'));
+/** 書体 family で 2 つの並びを組んだ字形と位置 (並びが正準等価で、書体に渡す順にすれば同じになるもの) */
+const shapeOf = (family: string, text: string) => {
+  const r = fonts.get(family, 400).fk.layout(text, { kern: false, liga: false, clig: false } as never);
+  return [r.glyphs.map((g) => g.id), r.positions.map((p) => [p.xAdvance, p.xOffset, p.yOffset])];
+};
+
+describe('アラビア文字の結合文字の順 (UTR #53 AMTRA。fontkit 3.0 が、書体に渡す前に並べ替える)', () => {
+  it('シャッダ (ccc 33) を、母音記号 (ccc 27〜32) の前へ出す。正準順 (ファトハ・シャッダ) でも、逆の順でも同じ字形になる', () => {
+    expect(shapeOf(ARABIC, `م${FATHA}${SHADDA}د`)).toEqual(shapeOf(ARABIC, `م${SHADDA}${FATHA}د`));
+    expect(shapeOf(ARABIC, `ب${KASRA}${SHADDA}`)).toEqual(shapeOf(ARABIC, `ب${SHADDA}${KASRA}`));
   });
   it('MCM (ハムザなど) は、ccc 230・220 の並びの先頭にあれば、シャッダより前へ出す (220 の MCM が最も前)', () => {
     // ダンマ (31)・ハムザ上 (230。MCM) → ハムザ上・ダンマ (UTR #53 §4.3 の例 1)
-    expect(reorderArabicMarks(`و${DAMMA}${HAMZA_ABOVE}`)).toBe(`و${HAMZA_ABOVE}${DAMMA}`);
-    expect(reorderArabicMarks(`ا${KASRA}${HAMZA_BELOW}`)).toBe(`ا${HAMZA_BELOW}${KASRA}`);
-    expect(reorderArabicMarks(`ب${SHADDA}${HAMZA_ABOVE}${HAMZA_BELOW}${FATHA}`)).toBe(`ب${HAMZA_BELOW}${HAMZA_ABOVE}${SHADDA}${FATHA}`);
-    // ccc 230 の並びが MCM でない字 (マッダ U+0653) で始まれば、その後ろの MCM は動かさない
-    expect(reorderArabicMarks(`ا${MADDAH}${HAMZA_ABOVE}${SHADDA}`)).toBe(`ا${SHADDA}${MADDAH}${HAMZA_ABOVE}`);
-  });
-  it('U+034F (CGJ) で区切った並びは、区切りをまたいで並べ替えない (§4.2)。アラビア文字の結合文字の無い文字列はそのまま', () => {
-    expect(reorderArabicMarks(`و${DAMMA}͏${HAMZA_ABOVE}`)).toBe(`و${DAMMA}͏${HAMZA_ABOVE}`);
-    expect(reorderArabicMarks('ệ')).toBe('ệ');
-    expect(reorderArabicMarks(`ب${FATHA}${SUKUN}`)).toBe(`ب${FATHA}${SUKUN}`);
+    expect(shapeOf(ARABIC, `و${DAMMA}${HAMZA_ABOVE}`)).toEqual(shapeOf(ARABIC, `و${HAMZA_ABOVE}${DAMMA}`));
+    expect(shapeOf(ARABIC, `ا${KASRA}${HAMZA_BELOW}`)).toEqual(shapeOf(ARABIC, `ا${HAMZA_BELOW}${KASRA}`));
+    expect(shapeOf(ARABIC, `ب${SHADDA}${HAMZA_ABOVE}${HAMZA_BELOW}${FATHA}`)).toEqual(shapeOf(ARABIC, `ب${HAMZA_BELOW}${HAMZA_ABOVE}${SHADDA}${FATHA}`));
   });
   it('組んだ結果: ファトハはシャッダの上に載る (シャッダを先に書体へ渡す)。カスラとシャッダは、書体の合字の字形になる', () => {
     const [{ g }] = glyphsOf([`مح${FATHA}${SHADDA}د`]);
@@ -123,7 +116,7 @@ describe('アラビア文字の字形 (語頭・語中・語尾・独立形、�
   });
 });
 
-describe('ヘブライ文字の記号の位置 (fontkit の文脈の規則の補い。src/fontkitShaping.ts)', () => {
+describe('ヘブライ文字の記号の位置 (前の文脈が 2 字形以上の規則。fontkit 1.x は補いが要った)', () => {
   it('Tinos: 母音記号とカンティレーションが 1 つの字に付くとき、前の文脈が 2 字形の規則で互いによける (HarfBuzz と同じ位置)', async () => {
     const f = new FontManager();
     await f.registerBuffer('Tinos', 400, await defaultFontBuffer('Tinos-Regular.ttf'), false);
@@ -135,40 +128,20 @@ describe('ヘブライ文字の記号の位置 (fontkit の文脈の規則の補
   });
 });
 
-describe('ヘブライ文字の点の順 (書体に渡す順。src/hebrewMarks.ts)', () => {
+describe('ヘブライ文字の点の順 (書体に渡す順)', () => {
   const DAGESH = '\u05BC';
   const SHEVA = '\u05B0';
   const QAMATS = '\u05B8';
   const SHIN_DOT = '\u05C1';
   const HOLAM = '\u05B9';
   const MERKHA = '\u05A5';
-  it('シン/スィンの点・ダゲシュを母音記号の前へ出す。カンティレーションなど、ほかの結合文字は動かさない', async () => {
-    const { reorderHebrewMarks } = await import('../src/hebrewMarks');
-    expect(reorderHebrewMarks(`ב${SHEVA}${DAGESH}`)).toBe(`ב${DAGESH}${SHEVA}`);
-    expect(reorderHebrewMarks(`ש${QAMATS}${SHIN_DOT}`)).toBe(`ש${SHIN_DOT}${QAMATS}`);
-    expect(reorderHebrewMarks(`ש${QAMATS}${DAGESH}${SHIN_DOT}`)).toBe(`ש${SHIN_DOT}${DAGESH}${QAMATS}`);
-    expect(reorderHebrewMarks(`י${HOLAM}${DAGESH}${MERKHA}`)).toBe(`י${DAGESH}${HOLAM}${MERKHA}`);
-    // 既にその順・点が 1 つ・点の無い文字列は、そのまま。並べ替えた並びは元と正準等価
-    expect(reorderHebrewMarks(`ב${DAGESH}${SHEVA}`)).toBe(`ב${DAGESH}${SHEVA}`);
-    expect(reorderHebrewMarks('שלום abc')).toBe('שלום abc');
-    expect(reorderHebrewMarks(`ב${SHEVA}${DAGESH}`).normalize('NFC')).toBe(`ב${SHEVA}${DAGESH}`.normalize('NFC'));
-  });
-  it('表に無い字 (上下の点・マカフ・CGJ など) で並びを区切り、その字を越えて点を動かさない', async () => {
-    const { reorderHebrewMarks } = await import('../src/hebrewMarks');
-    const PATAH = 'ַ';
-    const METEG = 'ֽ';
-    const MAQAF = '־';
-    const LOWER_PUNCTUM = 'ׅ';
-    const CGJ = '͏';
-    // 下の点 (ccc 220) の前と後ろを、それぞれ別に並べ替える
-    const punctum = `ש${QAMATS}${LOWER_PUNCTUM}${DAGESH}${SHIN_DOT}`;
-    expect(reorderHebrewMarks(punctum)).toBe(`ש${QAMATS}${LOWER_PUNCTUM}${SHIN_DOT}${DAGESH}`);
-    expect(reorderHebrewMarks(punctum).normalize('NFC')).toBe(punctum.normalize('NFC'));
-    // マカフ (ccc 0) は動かさない
-    expect(reorderHebrewMarks(`ב${SHEVA}${MAQAF}${DAGESH}${SHIN_DOT}`)).toBe(`ב${SHEVA}${MAQAF}${SHIN_DOT}${DAGESH}`);
-    // メテグを右に置く <meteg, CGJ, 母音> (Unicode §9.1) はそのまま。CGJ の無い並びは「母音 + メテグ」にする
-    expect(reorderHebrewMarks(`ב${METEG}${CGJ}${PATAH}`)).toBe(`ב${METEG}${CGJ}${PATAH}`);
-    expect(reorderHebrewMarks(`ב${METEG}${PATAH}`)).toBe(`ב${PATAH}${METEG}`);
+  it('シン/スィンの点・ダゲシュを母音記号の前へ出す (fontkit 3.0 が、書体に渡す前に並べ替える)。正準等価な並びは同じ字形になる', () => {
+    for (const fam of [HEBREW]) {
+      expect(shapeOf(fam, `ב${SHEVA}${DAGESH}`)).toEqual(shapeOf(fam, `ב${DAGESH}${SHEVA}`));
+      expect(shapeOf(fam, `ש${QAMATS}${SHIN_DOT}`)).toEqual(shapeOf(fam, `ש${SHIN_DOT}${QAMATS}`));
+      expect(shapeOf(fam, `ש${QAMATS}${DAGESH}${SHIN_DOT}`)).toEqual(shapeOf(fam, `ש${SHIN_DOT}${DAGESH}${QAMATS}`));
+      expect(shapeOf(fam, `י${HOLAM}${DAGESH}${MERKHA}`)).toEqual(shapeOf(fam, `י${DAGESH}${HOLAM}${MERKHA}`));
+    }
   });
   it('Tinos・Arimo: 正準順 (子音・母音・ダゲシュ) でも、ダゲシュ・シンの点が合成済みの字形になる。組版の字は元のまま', async () => {
     const f = new FontManager();

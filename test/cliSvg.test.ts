@@ -37,6 +37,12 @@ describe('--format・--pages', () => {
     expect(sameStatTarget({ dev: 0n, ino: 0n }, { dev: 0n, ino: 0n })).toBe(false);
   });
 
+  it('--spacing-actual-text・--no-spacing-actual-text (PDF だけ)', () => {
+    expect(parseArgs(['a.html']).spacingActualText).toBeUndefined();
+    expect(parseArgs(['a.html', '--no-spacing-actual-text']).spacingActualText).toBe(false);
+    expect(parseArgs(['a.html', '--spacing-actual-text']).spacingActualText).toBe(true);
+    expect(() => parseArgs(['a.html', '--no-spacing-actual-text', '--format', 'svg'])).toThrow(/--no-spacing-actual-text/);
+  });
   it('--image-max-dpi の数の書き方は --dpi と同じ (数字と小数点。前は 0x10・1e3 も通った)', () => {
     expect(parseArgs(['a.html', '--image-max-dpi', '300']).imageMaxDpi).toBe(300);
     expect(parseArgs(['a.html', '--image-max-dpi', '150.5']).imageMaxDpi).toBe(150.5);

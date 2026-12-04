@@ -6,7 +6,7 @@
  * Font Variations の概説 (領域の重み)、'HVAR'・'VVAR'・'VORG'。
  */
 import { describe, expect, it } from 'vitest';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { cffCharStrings, cffGidToCid, cffTable, readDict, readIndex, subsetCff } from '../src/cff';
 import { instantiateFont, readVariationInfo } from '../src/fontInstancer';

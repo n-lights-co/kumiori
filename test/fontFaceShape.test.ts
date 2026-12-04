@@ -122,6 +122,12 @@ describe('書体のファイルの傾き・幅を読む (fontFileStyle・splitFo
     expect(splitFontFile(f.I).map((u) => [u.family, u.weight, u.style])).toEqual([['Testa', 400, 'italic']]);
     expect(splitFontFile(f.R).map((u) => [u.family, u.weight, u.style])).toEqual([['Testa', 400, undefined]]);
   });
+
+  it('splitFontFile は、幅の違う書体を、幅を付けて nameID 16 のファミリーで取り出し、nameID 1 の名前を別名にする', () => {
+    const f = testa();
+    expect(splitFontFile(f.N).map((u) => [u.family, u.weight, u.style, u.width, u.alias?.family])).toEqual([['Testa', 400, undefined, 75, 'Testa Narrow']]);
+    expect(splitFontFile(f.N)[0].names).not.toContain('Testa Narrow');
+  });
 });
 
 describe('幅の照合 (CSS Fonts 4 §5.2 の font-width)', () => {
@@ -354,6 +360,19 @@ describe('公開の API の fonts と files: XSL-FO の font-style・font-stretc
     // 斜体の書体を渡さなければ、立体を傾けて描く
     const plain = await glyphsOf(fo(body), 'fo', {}, { files: files.slice(0, 1) });
     expect(plain.of('d')).toMatchObject({ font: 'Testa@400', slant: true });
+  });
+
+  it('文書と一緒に渡した書体 (files): 幅の狭い書体を font-stretch と名指し (nameID 1 の名前) で選ぶ (fonts で足した書体と同じ)', async () => {
+    const f = testa();
+    for (const order of [['NI', 'N', 'I', 'R'], ['R', 'I', 'N', 'NI']] as const) {
+      const files = order.map((k) => ({ name: `${k}.ttf`, data: new Uint8Array(f[k]) }));
+      const { of } = await glyphsOf(fo(body), 'fo', {}, { files });
+      expect(of('a').font).toBe('Testa@400');
+      expect(of('b').font).toBe('Testa{wdth=75}@400');
+      expect(of('c').font).toBe('Testa{wdth=75}@400');
+      expect(of('b').advance).toBeCloseTo(of('c').advance, 6);
+      expect(of('d')).toMatchObject({ font: 'Testa{ital=1}@400', slant: false });
+    }
   });
 });
 

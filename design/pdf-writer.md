@@ -79,7 +79,7 @@ src で pdf-lib を読み込むのは 12 ファイル。@pdf-lib/fontkit を読�
 
 0.7.0 で消えるのは 5 だけ。7 は P2 の土台として使い続ける。
 
-### 1.4 @pdf-lib/fontkit から上流の fontkit へ移れるか (見通し)
+### 1.4 @pdf-lib/fontkit から上流の fontkit へ移れるか (見通し。0.9.0 の束 C で移った: 15 節)
 
 @pdf-lib/fontkit 1.1.1 は、上流の fontkit 1.x を pdf-lib の作者が包み直したもので、2022 年から更新が無い。上流は 2.0.4 (2024-08) と 3.0.0 (2026-11-11) がある。
 3.0.0 の配布物 (dist/node) を読んで確かめたこと:
@@ -815,3 +815,71 @@ OS のフォント (`systemFonts`) を使わない文書で、組みながら描
   html-spec 22.7→22.9 秒・fo-spec 9.8→10.5 秒・css-print 19.7→19.5 秒・text 12.9→12.4 秒 (typesetToPdf。流す形も同じほど)。PDF を書く間の生きているヒープの山は
   どの文書も同じ (html-spec 210.5→210.4MB・fo-spec 167.5→167.5MB・css-print 231.8→232.8MB・text 92.1→92.1MB)。ヒープの山は片付けの時機で揺れ、
   text は前 213〜265MB・後 215〜260MB (3 回ずつ) で、違いは揺れの中。
+
+## 15. 上流の fontkit 3 へ移った (2026-11-26。0.9.0 の束 C。BACKLOG の P-04・台帳の PKG-72。決め D-099・D-115)
+
+@pdf-lib/fontkit 1.1.1 を、上流の fontkit 3.0.0 (npm で 3.0.0 が最新。直しの版は無い) に替えた。取りかかる前に、GitHub のリリースの説明と変更の記録を読んだ:
+主な版をまたぐ変更は、2.0.0 の `Buffer` → `Uint8Array`・部分フォントの書き出しが流れでなく `subset.encode()` (バイト列を返す)・`open` が Promise、
+3.0.0 の ES モジュールだけ (Node 向けとブラウザ向けの 2 つの配布物。既定の書き出しが無い)・Node 22 以上・字の並べ方の直し (ミャンマー文字の整形・
+HarfBuzz と同じ記号の位置・結合文字の並べ替え・Lookup が同じ字形に当たり直さない・USE の直しなど)。hflex の直しは次の版 (未公開) で、3.0.0 には無い。
+
+### 15.1 読み込みと型
+
+- `import * as fontkit from 'fontkit'` (既定の書き出しが無い)。Node は `dist/node` (zlib で Brotli・Deflate を展開)、ブラウザ向けのビルド (Vite) は `dist/browser` (brotli・fflate) を読む。
+  ライブラリのビルド (`vite.lib.config.ts`) は、`fontkit` と `fontkit/` で始まるものを取り込まない (前は `@pdf-lib/` で外していた)。Node の下限 22.12 は fontkit の Node 22 以上に入る。
+- fontkit は型の宣言を持たないので、使う所だけを `src/fontkitTypes.ts` (書体・字形の型) と `src/fontkit.d.ts` (`declare module 'fontkit'` と `fontkit/shapers/IndicShaper`) に書いた。
+  配る型の宣言は `fontkitTypes` を参照し、'fontkit' を参照しない (fontkit の型の無い利用者の環境で、`skipLibCheck: false` でも読める。`test/package.test.ts`)。
+- 部分フォントの書き出し (`pdfFont.ts` の `serializeSubset`) は `subset.encode()` を呼び、例外は Promise の拒否にする。字形の 4 バイトのそろえと、読めない字形を空にする差し替え
+  (`patchFontkitSubset`) は残る (3.0.0 の `TTFSubset._addGlyph` も、字形をそろえず、元のフォントの loca の形で書く)。空の字形・詰め物は `Uint8Array` で作る。
+- 3.0.0 の部分フォントは、loca の形を元のフォントのまま書く (1.x は short)。字形の輪郭・送り・hmtx は前と同じ (fontTools で表ごとに比べた)。そのため、TrueType の部分フォントを
+  埋め込む PDF のほとんどは、見た目が同じでバイトが変わる。
+- 3.0 は、同じ字形の番号でも、字ごとに別の字形の物を返す (1.x は字形の番号ごとに 1 つの物で、最初に作ったときの字を覚えていた)。`pdfFont.ts` の ToUnicode は、
+  その字形を最初に使ったときの字にする (後の物で上書きしない。空白と ZWJ・ZWNJ が同じ字形のフォント (MS 明朝など) で、空白が ZWJ にならない)。
+- 3.0 の `ascent`・`descent` は、OS/2 の `USE_TYPO_METRICS` の印があれば typo の値を返す (1.x は hhea)。`fontManager.ts` の説明 (「USE_TYPO_METRICS の書体では typo の値と同じ。Chromium が使う値」) に合う。
+
+### 15.2 補いを 1 つずつ確かめた結果
+
+補いを外せる仕掛け (一時的。コミットしていない) で 1 つずつ外し、試験 (`indicScripts`・`complexScripts`・`seaScripts`・`rtlScripts` ほか) と、
+試験と説明書から集めた 17 の用字の語を、手元の 19 のフォントで組んだ 814 語の HarfBuzz (uharfbuzz 0.57) との照合 (字形の番号と位置) で、結果が変わらないことを確かめた。
+最後の形で 788 語が HarfBuzz と同じ。違う 26 語は、ベンガル文字の語の全体を 1 度に渡したときの語の途中の語頭の形 (24 語。組版は字の単位ごとに渡し、語の途中の単位に印を付けるので、
+組んだ結果では起きない。下の 9) と、ミャンマー文字の 2 語の記号の横の位置 (11〜18 単位。字形は同じ)。
+
+| 補い | 3.0 で | どうした |
+|---|---|---|
+| `fontkitShaping.ts` の 1 (音節に分ける処理の regeneratorRuntime) | 変換していないジェネレータになり、落ちない | 外した |
+| 2・2' (タイ文字・ラオ文字の SARA AM) | ThaiShaper が分けて並べ替える | 外した |
+| 3 (記号を選んで飛ばす指定)・4 (前の文脈の並びの順) | 直っている (4 は、補いを当てると 2 重に逆になり、Tinos のヘブライ文字の記号の位置が崩れた) | 外した。3.0 は、どの用字にも当てる (CSS-27 の (10) の「補いの広げ」は、これで済んだ) |
+| 5 (字形の「表す字」) | 字ごとに字形の物を作る | 外した |
+| 6 (位置の無い記号の規則)・7・8 (汎用の整形の音節に入らない字形・レフ)・10 (字形を消す規則)・11 (字形を増やす規則)・12 (読めない Lookup) | 直っている | 外した (12 は、GSUB の種類 8 を読んで当てるので、モンゴル文字の字形が HarfBuzz と同じになった) |
+| 13 (ミャンマー文字の並べ替えと機能) | MyanmarShaper がある (補いを当てると 2 重に並べ替える) | 外した |
+| 15 (アラビア文字・ヘブライ文字の結合文字の順) | HarfBuzz と同じく並べ替える | 外した (`arabicMarks.ts`・`hebrewMarks.ts` を消した) |
+| 9 (ベンガル文字の語の途中の印)・14 (クメール文字の clig) | 組版の側の決め・呼ぶ側の指定の扱い | 残した (fontkitShaping.ts の 1・2) |
+| (新) シンハラ文字の設定 | 3.0 は、シンハラ文字をインド系の整形に回すが、設定の表にシンハラ文字が無く、レパヤ (ラ + アル・ラクナ + ZWJ) がレフにならない | HarfBuzz の設定 (ヴィラーマ U+0DCA・レフは明示の形・基底の字の後ろ) を `IndicShaper.planFeatures` の後に当てる (fontkitShaping.ts の 3)。51 語とも HarfBuzz と同じ |
+| `fontkitEmptyGlyph.ts` (輪郭の無い字形の外枠) | `_getCBox` が直っている | 外した (ファイルを消した) |
+| `fontManager.ts` の異体字の並びの引き方 | `getVariationSelector` が直っている | 外した (表の読み直しは、引くたびに 0.03ms ほど) |
+| `fontkitCffFlex.ts` の 1 (hflex・hflex1) | 直っていない (直しは次の版) | 残した |
+| `fontkitCffFlex.ts` の 2 (FDSelect の範囲) | 二分探索が直っている | 外した |
+| COLR の版 1 の読み (`colorGlyph.ts`)・ビットマップだけの色つきのフォント | 版 0 だけ・輪郭の表が無ければ null | 残した |
+| WOFF2 の Brotli の展開 (`webFont.ts`) | `_decompress` がある | そのまま使う |
+
+3.0.0 の新しい誤り: CFF の字形の算術の命令 (`sub`・`div`・`neg`・`put` など。`and` を先に実行しない字形) で、`switch` の中の `let` の一時的な死角のため
+「Cannot access 'a' before initialization」の例外になる。1.x からある引数の順の誤り (sub・div・put・ifelse・exch・index・roll) と、seac の重ねる字を描かない誤り (台帳の OUT-23 の (1)(2)) と一緒に、
+`fontkitCffFlex.ts` で、これらの命令を実行した字形は自前の読み (`psCff.ts`) の輪郭を返す (fontkit の読みが例外でも)。PDF の字は、字形の命令のバイト列を写すので変わらない。
+
+### 15.3 文書と一緒に渡すフォントの幅 (台帳の NC-32 の (2))
+
+XSL-FO の `files`・画面で読み込むフォントの登録 (`fontLoader.ts` の `splitFontFile`) は、傾きだけを渡し、幅と nameID 16 を見ていなかったので、Arial Narrow が
+別のファミリー「Arial Narrow」になり、`font-stretch` で選べなかった。公開の API の `fonts` (api.ts) と同じく、幅の違うフォントを nameID 16 のファミリーの幅の違うフォントとして登録し、
+nameID 1 の名前を、そのフォントだけを指す別名にした (`UserFont.width`・`alias`)。NC-32 の (1) (既定の総称のフォントに斜体・幅の狭いフォントが無い) は、取りまとめ役に尋ねた。
+
+### 15.4 確かめた結果
+
+- `npm run compare:base -- --base 8c99e21 --head .` (外の見本を含む 270 文書。MS のフォントと特色の値で組む): 変わった文書 6 (8 ページ)、見た目は同じでバイトの違う文書 264。
+  - バイトの違いは、TrueType の部分フォントの loca の形と head (fontTools で表ごとに比べた。字形の輪郭・送り・hmtx は同じ)。
+  - 対応仕様説明書 (日英の HTML・XSL-FO) のモンゴル文字の見本のページ (HTML 59・61 ページ、XSL-FO 42・45 ページ): 1 語の字形 (GSUB の種類 8 を 3.0 が当てる。35 語とも HarfBuzz と同じ)。
+    エリアツリーのフィンガープリントも、この 4 文書と、モンゴル文字の見本 (lang-mongolian) の 4 つだけが変わった。
+  - アンテナハウスの language-1 の 3 ページ (ウルドゥー語の 4 語の、ئ の上のハムザの位置。Times New Roman。前は 4 語とも HarfBuzz と違い、後は 35 語とも同じ) と
+    5 ページ (ラオ文字の字の無い Times New Roman で、SARA AM を 2 つの字形に分けない。豆腐が 2 つ減る。HarfBuzz は分ける。字のある Noto Sans Lao では 26 語とも HarfBuzz と同じ)。
+  - WeasyPrint の report の 8 ページ (`diagonal-fractions` の「421/42」が分数の字形になる。HarfBuzz と同じ。前は frac が当たらなかった)。
+  - 途中で見つけて直したもの: 3.0 は同じ字形でも字ごとに別の物を返すので、ToUnicode に後の字を書いていた (アンテナハウスの見本で、空白が ZWJ・ZWNJ として取り出された)。
+    最初の空でない字にした (1.x と同じ。15.1)。

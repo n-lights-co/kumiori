@@ -6,7 +6,7 @@
  *  - CBDT/CBLC (PNG のビットマップ。画像の形式 17・18・19、索引の形式 1〜5)
  *  - sbix (PNG・JPEG のビットマップ)
  *  - SVG (字形ごとの SVG の文書。図形にするのは colorGlyphSvg.ts)
- * @pdf-lib/fontkit は COLR の version 0 と sbix しか読めず、version 1 の書体では字形の layers・bbox が例外になり、輪郭の表を持たない
+ * fontkit (3.0 でも) は COLR の version 0 と sbix しか読めず、version 1 の書体では字形の layers・bbox が例外になり、輪郭の表を持たない
  * 書体 (CBDT だけの Noto Color Emoji) では字形そのものが null になるので、表は自前で読む (字形の輪郭と送りだけを fontkit から取る)。
  *
  * 描画の命令 (ColorOp) は、書体の単位 (unitsPerEm で 1 em)・y 上向き・原点は字形の原点 (基線の左端)。
@@ -1359,7 +1359,7 @@ export function colorFontOf(font: { fk: unknown; buffer: ArrayBuffer }): ColorFo
 
 /**
  * 書体を登録するときに呼ぶ (fontManager.ts の registerBuffer)。輪郭の表 (glyf・CFF・CFF2) を持たない、ビットマップだけの書体
- * (CBDT/CBLC の Noto Color Emoji など) を、@pdf-lib/fontkit で組めるようにする: fontkit の getGlyph は、輪郭の表が無いと null を返し、
+ * (CBDT/CBLC の Noto Color Emoji など) を、fontkit で組めるようにする: fontkit の getGlyph は、輪郭の表が無いと null を返し、
  * 字の並びを組む layout が例外で止まる。その書体の物 (インスタンス) の getGlyph だけを差し替えて、送り (hmtx・vmtx) を持つ、
  * 輪郭の空の字形を返す。ほかの書体 (輪郭の表のある書体。色つきの表の無い書体も含む) には、何もしない
  */

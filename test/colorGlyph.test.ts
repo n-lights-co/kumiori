@@ -10,7 +10,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { DOMParser } from '@xmldom/xmldom';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, decodePDFRawStream } from 'pdf-lib';
 import { defaultFontBuffer, doc, ensureFonts, extraTestFont, fontBuffer, FAMILY, fontDir } from './helpers';

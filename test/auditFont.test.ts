@@ -5,7 +5,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { defaultFontBuffer, ensureFonts, extraTestFont, loadCachedFont } from './helpers';
 import { Bytes, colr0, cpal, withTables } from './colorFontBuilder';
 import { DEFAULT_FONTS, typeset } from '../src/index';

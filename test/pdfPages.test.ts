@@ -246,7 +246,7 @@ describe('typesetToPdf (ページごとに書く PDF) は、typeset + toPdf と�
 
   it('色つきの字 (COLR の書体) の文書、PDF/X-3 の出力', async () => {
     const tinos = await defaultFontBuffer('Tinos-Regular.ttf');
-    const fk = (await import('@pdf-lib/fontkit')).default.create(new Uint8Array(tinos)) as unknown as { glyphForCodePoint(cp: number): { id: number } };
+    const fk = (await import('fontkit')).create(new Uint8Array(tinos)) as unknown as { glyphForCodePoint(cp: number): { id: number } };
     const gid = (ch: string) => fk.glyphForCodePoint(ch.codePointAt(0)!).id;
     const color = withTables(tinos, { COLR: colr0([{ gid: gid('A'), layers: [[gid('B'), 0], [gid('C'), 0xffff]] }]), CPAL: cpal([[[255, 0, 0, 255], [0, 128, 0, 255], [0, 0, 255, 255]]]) });
     const html = `<p style="font-family: Tinos">AAA ZZZ</p><p style="break-before: page">A again, 和文も</p>`;

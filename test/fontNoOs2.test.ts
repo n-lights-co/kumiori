@@ -3,7 +3,7 @@
  * (行の上端から LH/2 + (A − D)/2) になる比 0.5 + (A − D)/2 を使う
  */
 import { describe, expect, it } from 'vitest';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { FontManager } from '../src/fontManager';
 import { fontBuffer } from './helpers';
 

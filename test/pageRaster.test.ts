@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { PNG } from 'pngjs';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { encodePngStored } from '../src/pixels';
 import { DEFAULT_FONTS, typeset, type FontSpec } from '../src/index';
 import { colr1, cpal, paint, withTables } from './colorFontBuilder';

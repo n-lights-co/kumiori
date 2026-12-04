@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DOMParser } from '@xmldom/xmldom';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { readMathFont, type FkFont, type MathFont } from '../src/mathFont';
 import { layoutMathML, MAX_MATH_GLYPHS, type MNode } from '../src/mathLayout';
 import { mathFontBuffer } from './helpers';

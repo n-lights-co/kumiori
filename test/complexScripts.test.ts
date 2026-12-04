@@ -64,34 +64,12 @@ const nominal = (family: string, ch: string) => fonts.get(family, 400).fk.glyphF
 const cps = (s: string) => [...s].map((c) => c.codePointAt(0)!);
 
 describe('デーヴァナーガリー: 書体の整形で、音節ごとの字形になる', () => {
-  it('組んでも落ちない (regeneratorRuntime が無くても)。大域には何も残さない', () => {
+  it('組んでも落ちない (fontkit 1.x は regeneratorRuntime が無いと落ちた)。大域には何も残さない', () => {
     expect('regeneratorRuntime' in globalThis).toBe(false);
     const g = glyphAreas('हिन्दी', 'Deva');
     expect(g.map((a) => a.text)).toEqual(['हि', 'न्दी']);
     expect(g.every((a) => a.fontFamily === 'Deva' && (a.glyphIds?.length ?? 0) > 0 && !a.glyphIds!.includes(0))).toBe(true);
     expect('regeneratorRuntime' in globalThis).toBe(false);
-  });
-  it('大域に regeneratorRuntime が既にあれば、それを使い、消さない', () => {
-    const mark = vi.fn(<T>(f: T) => f);
-    const runtime = {
-      mark,
-      wrap(inner: (ctx: { prev: number; next: number; stop(): void }) => unknown) {
-        let done = false;
-        const ctx = { prev: 0, next: 0, stop: () => void (done = true) };
-        return {
-          next() {
-            if (done) return { done: true, value: undefined };
-            const value = inner(ctx);
-            return done ? { done: true, value: undefined } : { done: false, value };
-          },
-        };
-      },
-    };
-    vi.stubGlobal('regeneratorRuntime', runtime);
-    // ほかのテストで測っていない並び (測った結果は覚えているので)
-    expect(glyphAreas('ग्घ', 'Deva')[0].glyphIds?.length).toBeGreaterThan(0);
-    expect(mark).toHaveBeenCalled();
-    expect((globalThis as { regeneratorRuntime?: unknown }).regeneratorRuntime).toBe(runtime);
   });
   it('結合子音 क्ष (क + ्  + ष) は 1 つの字で、1 つの字形 (どの字の字形でもない合字)', () => {
     const [a] = glyphAreas('क्ष', 'Deva');

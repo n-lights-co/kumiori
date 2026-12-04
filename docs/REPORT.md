@@ -251,7 +251,7 @@ x_k = (fs − W·scale)/2 + Σ(width_j·scale)_{j<k},   y = (advance − fs)/2, 
 - 座標: `pdfY = sheetH − y`。文字はテキスト行列 `Tm = [sx·cosφ, sx·sinφ, −sinφ, cosφ, P.x, H − P.y]`（`φ = −rotation`）で置く。同じ行列で同じ基線に並ぶ文字 (横書きの 1 行、縦書きの横倒しの欧文) は 1 つの `TJ` にまとめ、文字の間隔 (字間・両端揃え・カーニング) は字送りの調整 (1/1000 em) で表す。基線の違う文字 (縦書きの正立の文字など) は文字ごとに `Tm` から書く。
 - ボックス: `MediaBox = Sheet`、`TrimBox = trimBox`、`BleedBox = bleedBox`、`ArtBox = trimBox`（PDF 座標へ y 反転済み。`pdfinfo -box` で確認）。
 - 色: `cmyk(c,m,y,k)` 指定を DeviceCMYK のまま出力（Canvas は RGB 近似）。特色 `spot(濃度,c,m,y,k,名前)` は Separation 色空間 (代わりの色空間は DeviceCMYK、濃度の変換は線形の FunctionType 2) で書く。
-- フォント: 使用フォントのみサブセット埋め込み。文字は、Area Tree の `GlyphArea.glyphIds` (組版で OpenType の機能 (vert・liga・kern など) を当てて決めた字形の番号) があればそれを符号にして書き、`text` は ToUnicode に使う (無ければ文字をフォントで組み直す。[`area-tree.md`](area-tree.md))。**`@pdf-lib/fontkit` の TTF サブセットは、グリフデータを 4 バイト境界に揃えず short 形式 loca を書くため、奇数長グリフ以降が化ける**（Noto で再現: 「KUMIORI」が「KU K」になる）。
+- フォント: 使用フォントのみサブセット埋め込み。文字は、Area Tree の `GlyphArea.glyphIds` (組版で OpenType の機能 (vert・liga・kern など) を当てて決めた字形の番号) があればそれを符号にして書き、`text` は ToUnicode に使う (無ければ文字をフォントで組み直す。[`area-tree.md`](area-tree.md))。**fontkit の TTF サブセット (1.x と 3.0.0) は、グリフデータを 4 バイト境界に揃えず short 形式 loca を書くため、奇数長グリフ以降が化ける**（Noto で再現: 「KUMIORI」が「KU K」になる）。
   `TTFSubset.prototype._addGlyph` をパッチして各グリフを 4 バイトにパディングし、5 ページ全体で 204KB（フルフォント埋め込みなら数 MB）。CFF の OpenType (OTF) は fontkit のサブセットが使えないので、埋め込みを差し替えて CFF の表だけを FontFile3 (CIDFontType0C) に入れ、使わない文字の字形を空にしたサブセットフォント (`cff.ts: subsetCff`) にする (CID 方式の CFF は、符号・W・ToUnicode を GID でなく CID で書く)。
 
 ## 9. 検証結果
