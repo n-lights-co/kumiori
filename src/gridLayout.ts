@@ -410,9 +410,15 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
       type: 'table',
       columns,
       gridTemplate,
+      // 右から左へ書く横書きの grid: 列の和が容器より広ければ、表を始めの側 (右) にそろえ、はみ出す分を左へ出す (CSS Grid 1 §10.5・CSS Box
+      // Alignment 3 §5.1: justify-content: normal は start。Chromium と同じ。前は左にそろえ、右へはみ出した)
+      ...(spec.rtl && !spec.vertical ? { flexOverflowStart: true } : {}),
       // 項目の無い行の空きは、行の帯の表の block の始めの側の余白 (縦書きの容器では、vertical-rl は右、vertical-lr は左)
       ...(pending > 0 ? { margin: { [spec.vertical === 'rl' ? 'right' : spec.vertical === 'lr' ? 'left' : 'top']: pending } } : {}),
       ...(spec.height !== undefined && spec.stretchRows && !anyFr && autoRow ? { flexGrow: 1 } : {}),
+      // 高さの決まらない容器の、auto の行を伸ばせる帯 (align-content: normal・stretch。CSS Grid 1 §11.8): 容器が項目として伸ばされたら
+      // (flex・grid の項目の stretch)、組版エンジンが帯の行も伸ばす (LTable.gridStretchRows → LNode.flexLineAuto)
+      ...(spec.height === undefined && spec.stretchRows && !anyFr && autoRow ? { gridStretchRows: true } : {}),
       ...(bb ? { breakBefore: bb } : {}),
       ...(ba ? { breakAfter: ba } : {}),
       ...(!bb && avB ? { keepWithPrevious: true } : {}),
@@ -491,6 +497,13 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
       children.push({ type: 'block-container', layered: true, gridLayers: true, ...(top ? { margin: { top } } : {}), children: ts } as LBlockContainer);
     }
     r = e;
+  }
+  // 項目の無い grid (列だけを書いた空の容器): 中身の無いセルの行の帯を 1 つ置き、列の幅を grid の列の指定から決める (CSS Grid 1 §11:
+  // 項目が無くても、列は決まった大きさ・minmax() の最小の大きさ・fr で決まる。Chromium と同じ。前は帯を作らず、容器の中身の幅が 0 になり、
+  // flex・grid の項目にした空の grid の箱が描かれなかった)。行が無ければ、高さの無い行にする
+  if (!tables.length && !spec.items.length && pending === 0) {
+    if (!rowFns.length) rowFns.push({ min: 0, max: 0 } as RowFn);
+    band([], 0, 1);
   }
   // 最初の帯の前・最後の帯の後ろの、項目の無い行の空き
   if (pending > 0) children.push({ type: 'block', [spec.vertical ? 'width' : 'height']: pending, children: [] } as LBlock);

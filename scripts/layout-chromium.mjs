@@ -19,7 +19,9 @@ if (!fs.existsSync(font)) throw new Error(`${font} が無い (npm test を 1 度
 const fontData = fs.readFileSync(font).toString('base64');
 
 const browser = await chromium.launch(chromiumLaunchOptions());
-const page = await browser.newPage({ viewport: { width: W, height: 2000 } });
+// 画面の高さは、Kumiori の見本のページの高さ (sampleHtml の @page の 2000pt = 2000 / 0.75 px) にそろえる (初期の包含ブロックの大きさ:
+// bottom で置く絶対配置の箱・百分率の高さ。CSS 2.1 §10.1)
+const page = await browser.newPage({ viewport: { width: W, height: Math.round(2000 / 0.75) } });
 const out = [];
 for (const s of SAMPLES) {
   // 字のファイルは data: の URL で渡す (setContent の文書 (about:blank) からは file: の URL を読めない)

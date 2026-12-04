@@ -136,7 +136,7 @@ Diagnostics with the same code and text but different locations are separate dia
 | `layout/condense-capped` | warning | inner containers of nested `overflow="condense"` were not condensed because of the measurement limit | — |
 | `layout/condense-height-unknown` | warning | `overflow="condense"` was not applied because the height is not determined | — |
 | `layout/marker-misplaced` | warning | `fo:retrieve-marker` or `fo:retrieve-table-marker` is written where it cannot be used | — |
-| `layout/table-header-not-repeated` | warning | the table header and footer are taller than the page and were not repeated on continuation pages | — |
+| `layout/table-header-not-repeated` | warning | the table header and footer are taller than the page (for CSS tables, either one is taller than a quarter of the page) and were not repeated on continuation pages | — |
 | `layout/missing-id` | warning | the id of a page number reference or bookmark destination is missing (gathered per kind in `warnings`) | `id`, `kind` |
 | `layout/index-key-missing` | warning | nothing has the index key (`ref-index-key`) | `key` |
 | `layout/not-converged` | warning | page number references, the index or the last-page master did not converge | `what` |

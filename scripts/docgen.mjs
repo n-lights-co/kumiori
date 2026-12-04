@@ -15,7 +15,8 @@
  *   role: 'overflow' の付いた要素の字は、性質の試験の字の確かめから除く (ページの外へ溢れうるもの: 書字方向の違うブロック
  *   (CSS Writing Modes 3 §7.3 の直交するフロー。ブロックの向きの大きさは中身で決まり、ページの幅を超えうる) と、大きさを決めた XSL-FO の
  *   block-container (中身が溢れても、XSL 1.1 §7.21.2 の overflow の既定 auto は、溢れた中身を見せるか切るかを処理系に任せる) と、
- *   XSL-FO の fo:float (ページより高い float を分けることを、XSL 1.1 §6.10.2 は定めない))。
+ *   XSL-FO の fo:float (ページより高い float を分けることを、XSL 1.1 §6.10.2 は定めない) と、CSS の絶対配置の箱 (流れの外の箱で、
+ *   包含ブロックの位置によってはページの外に出る。CSS 2.1 §9.6・CSS Position 3))。
  */
 import { seededRandom, seedOf } from './relayout-check-lib.mjs';
 
@@ -301,6 +302,8 @@ export function htmlDoc(seed, { profile = 'flow', size = 12 } = {}) {
   if (doc.columns) features.add('columns');
 
   /** 行内の中身 (字と行内の要素) */
+  // 表のセルの中 (inCell) には、極端な値を混ぜる形 (fuzz) のほか、折り返せない箱 (inline-block・SVG・数式) と長い親文字のルビを作らない (セルの最小の幅の和が
+  // 本文より広い表は、ページの外へはみ出してよい: CSS 2.1 §17.5.2。その字は PDF から失われる)
   const inline = (depth) => {
     const out = [];
     const n = int(1, 4);
@@ -318,16 +321,18 @@ export function htmlDoc(seed, { profile = 'flow', size = 12 } = {}) {
       } else if (u < 0.82) {
         out.push({ tag: 'br' });
       } else if (mixed && u < 0.88) {
-        // ルビ (字の順は確かめない)
-        out.push({ tag: 'ruby', role: 'aside', children: [{ text: t.word('ja') }, { tag: 'rt', children: [{ text: t.word('ja') }] }] });
+        // ルビ (字の順は確かめない)。表のセルの中 (極端な値を混ぜる形のほか) は、親文字を 2 字までにする (グループルビは行の中で分けない
+        // (JLREQ 3.3)。長い親文字はセルの最小の幅を広げ、狭いページで表がページの外へはみ出す)
+        const base = t.word('ja');
+        out.push({ tag: 'ruby', role: 'aside', children: [{ text: inCell && !extreme ? [...base].slice(0, 2).join('') : base }, { tag: 'rt', children: [{ text: t.word('ja') }] }] });
         features.add('ruby');
-      } else if (mixed && u < 0.92) {
+      } else if (mixed && (extreme || !inCell) && u < 0.92) {
         out.push({ tag: 'span', style: { display: 'inline-block', width: `${int(10, 80)}px`, height: `${int(8, 40)}px`, 'background-color': color(), 'vertical-align': pick(['baseline', 'middle', 'top', 'text-bottom']) } });
         features.add('inline-block');
-      } else if (mixed && u < 0.95) {
+      } else if (mixed && (extreme || !inCell) && u < 0.95) {
         out.push({ raw: inlineSvg(t, int(16, 60), int(12, 40)) });
         features.add('svg');
-      } else if (mixed && u < 0.97) {
+      } else if (mixed && (extreme || !inCell) && u < 0.97) {
         out.push({ raw: mathml(t.int(1, 1e9), { depth: 3 }) });
         features.add('mathml');
       } else out.push({ text: sentence(int(1, 4)) });
@@ -340,6 +345,8 @@ export function htmlDoc(seed, { profile = 'flow', size = 12 } = {}) {
   let sawH2 = false;
   /** 表のセルの中を作っている深さ */
   let inCell = 0;
+  /** 段組の区分の中の深さ */
+  let inColumns = 0;
   /** ブロックの中身 */
   const block = (depth) => {
     const u = t.r();
@@ -358,7 +365,9 @@ export function htmlDoc(seed, { profile = 'flow', size = 12 } = {}) {
       const tag = pick(['ul', 'ol']);
       return { tag, ...(chance(0.3) ? { style: { 'list-style-type': pick(['disc', 'decimal', 'lower-roman', 'cjk-ideographic', 'none', 'square']), 'list-style-position': pick(['inside', 'outside']) } } : {}), children: Array.from({ length: int(1, 5) }, () => ({ tag: 'li', children: chance(0.25) ? [block(depth + 1)] : inline(1) })) };
     }
-    if (u < 0.55) {
+    // 段組の本文には、表を作らない (極端な値を混ぜる形 (fuzz) は作る)。表の最小の幅が段より広いと、表は段の外へはみ出してよく (CSS 2.1 §17.5.2・
+    // CSS Multi-column 1 §8.1)、最後の段の外の字はページの外に出て、PDF から失われる。組版の誤りではない
+    if (u < 0.55 && (extreme || !doc.columns)) {
       features.add('table');
       return table(depth);
     }
@@ -369,18 +378,27 @@ export function htmlDoc(seed, { profile = 'flow', size = 12 } = {}) {
     if (mixed && u < 0.66) {
       features.add('float');
       // ページより高い CSS の float は、ページで分ける (CSS Fragmentation 3 §2)。字の順は、本文と並べ替わるので見ない
-      const fl = { tag: 'div', role: 'aside', style: { float: pick(['left', 'right', 'inline-start']), width: pick([`${int(20, 120)}px`, `${int(10, 45)}%`]), 'background-color': color(), ...(chance(0.4) ? { margin: pad() } : {}), ...(extreme && chance(0.2) ? { height: len() } : {}) }, children: inline(1) };
+      // 縦書きの文書では、行の向きの大きさ (height) を書く (width はブロックの向きの大きさで、長い文が箱から溢れ、段・ページの外へ出てよい)
+      // 表のセル・flex の項目の中 (inCell。極端な値を混ぜる形のほか) は、幅を百分率にする (長さの幅は、セル・項目の min-content を広げる)
+      const side = pick(['left', 'right', 'inline-start']);
+      const flw = pick([`${int(20, 120)}px`, `${int(10, 45)}%`]);
+      const fl = { tag: 'div', role: 'aside', style: { float: side, [doc.vertical ? 'height' : 'width']: inCell && !extreme && flw.endsWith('px') ? `${Math.min(45, parseInt(flw) / 3) | 0}%` : flw, 'background-color': color(), ...(chance(0.4) ? { margin: pad() } : {}), ...(extreme && chance(0.2) ? { height: len() } : {}) }, children: inline(1) };
       return { tag: 'div', children: [fl, ...Array.from({ length: int(1, 3) }, () => ({ tag: 'p', children: inline(0) }))] };
     }
     if (mixed && u < 0.72) {
       features.add('flex');
       const dir = pick(['row', 'row-reverse', 'column', 'column-reverse']);
       if (/reverse/.test(dir)) features.add('flex-reverse');
+      // 項目の中も、表のセルの中 (inCell) と同じく、折り返せない箱・float を作らない (項目の min-content の和が容器より広い行は、
+      // 狭い段の中などで容器の外へはみ出してよい: Flexbox 1 §4.5 の min-width: auto)
+      inCell++;
+      const kids = Array.from({ length: int(1, 5) }, () => ({ tag: 'div', style: { 'background-color': color(), ...(chance(0.5) ? { flex: pick(extreme ? ['1', '0 0 auto', '2 1 30px', 'none'] : ['1', '0 1 auto', '2 1 30px']) } : {}), ...(chance(0.2) ? { order: String(int(-2, 3)) } : {}) }, children: chance(0.2) ? [block(depth + 1)] : inline(1) }));
+      inCell--;
       return {
         tag: 'div',
         role: 'aside',
         style: { display: 'flex', 'flex-direction': dir, 'flex-wrap': pick(['nowrap', 'wrap', 'wrap-reverse']), gap: `${int(0, 10)}px`, 'justify-content': pick(['flex-start', 'center', 'space-between', 'flex-end']), 'align-items': pick(['stretch', 'flex-start', 'center', 'baseline']) },
-        children: Array.from({ length: int(1, 5) }, () => ({ tag: 'div', style: { 'background-color': color(), ...(chance(0.5) ? { flex: pick(['1', '0 0 auto', '2 1 30px', 'none']) } : {}), ...(chance(0.2) ? { order: String(int(-2, 3)) } : {}) }, children: chance(0.2) ? [block(depth + 1)] : inline(1) })),
+        children: kids,
       };
     }
     if (mixed && u < 0.77) {
@@ -389,7 +407,9 @@ export function htmlDoc(seed, { profile = 'flow', size = 12 } = {}) {
       return {
         tag: 'div',
         role: 'aside',
-        style: { display: 'grid', 'grid-template-columns': Array.from({ length: cols }, () => pick(['1fr', 'auto', `${int(20, 120)}px`, 'minmax(30px, 1fr)', 'min-content'])).join(' '), gap: `${int(0, 8)}px` },
+        // 長さの列は、極端な値を混ぜる形のほかでは fit-content(長さ) にする (中身の min-content まで縮む。CSS Grid 1 §7.2.4。
+        // 長さの列の和が置く場所 (段・セル・入れ子の箱) より広い grid は、外へはみ出してよい)
+        style: { display: 'grid', 'grid-template-columns': Array.from({ length: cols }, () => pick(['1fr', 'auto', `${int(20, 120)}px`, 'minmax(30px, 1fr)', 'min-content'])).map((v) => (!extreme && v.endsWith('px') && !v.startsWith('minmax') ? `fit-content(${v})` : v)).join(' '), gap: `${int(0, 8)}px` },
         children: Array.from({ length: int(1, 6) }, () => ({ tag: 'div', style: { 'background-color': color(), ...(chance(0.25) ? { 'grid-column': `span ${int(1, cols)}` } : {}) }, children: inline(1) })),
       };
     }
@@ -400,7 +420,7 @@ export function htmlDoc(seed, { profile = 'flow', size = 12 } = {}) {
         style: { position: 'relative', 'min-height': `${int(20, 80)}px` },
         children: [
           { tag: 'p', children: inline(0) },
-          { tag: 'div', role: 'aside', style: { position: 'absolute', top: `${int(0, 30)}px`, [pick(['left', 'right'])]: `${int(0, 40)}px`, width: `${int(20, 100)}px`, 'background-color': color() }, children: inline(2) },
+          { tag: 'div', role: 'overflow', style: { position: 'absolute', top: `${int(0, 30)}px`, [pick(['left', 'right'])]: `${int(0, 40)}px`, width: `${int(20, 100)}px`, 'background-color': color() }, children: inline(2) },
         ],
       };
     }
@@ -418,10 +438,18 @@ export function htmlDoc(seed, { profile = 'flow', size = 12 } = {}) {
       return { tag: 'div', role: 'overflow', style: { 'writing-mode': pick(['vertical-rl', 'horizontal-tb', 'vertical-lr']), [doc.vertical ? 'width' : 'height']: `${int(60, 200)}px`, ...(chance(0.5) ? { border: `1px solid ${color()}` } : {}) }, children: [{ tag: 'p', children: inline(1) }] };
     }
     // 入れ子の区分
-    const tag = pick(['div', 'section', 'article', 'blockquote']);
+    // 表のセル・flex の項目の中 (極端な値を混ぜる形のほか) では、blockquote を div にする (左右の 40px の余白が入れ子で重なり、
+    // セルの min-content を広げて、表がページの外へはみ出す)。乱数を引く順は変えない
+    const tag0 = pick(['div', 'section', 'article', 'blockquote']);
+    const tag = inCell && !extreme && tag0 === 'blockquote' ? 'div' : tag0;
+    // 段組の中の段組と、表のセル・flex の項目の中の段組は、極端な値を混ぜる形だけ (段がとても狭くなり、リストの字下げなどで内容の幅が 0 以下に
+    // なって、字が段の外へはみ出してよい。段組の min-content は段の数の倍で (CSS Multi-column 1)、セルの min-content を広げる)
+    const cols = chance(0.12) && (extreme || (!doc.columns && !inColumns && !inCell));
+    if (cols) inColumns++;
     const el = { tag, children: Array.from({ length: int(1, 4) }, () => block(depth + 1)) };
+    if (cols) inColumns--;
     if (chance(0.5)) el.style = blockStyle();
-    if (chance(0.12)) {
+    if (cols) {
       el.style = { ...el.style, 'column-count': String(int(2, 3)), 'column-gap': `${int(4, 20)}px`, ...(chance(0.4) ? { 'column-rule': `1px solid ${color()}` } : {}) };
       features.add('columns');
     }
@@ -455,11 +483,10 @@ export function htmlDoc(seed, { profile = 'flow', size = 12 } = {}) {
     // 行をまたぐセル (rowspan) は、極端な値を混ぜる形 (fuzz) だけ (下の行の列の数がそろわなくなる)
     const cell = (tag, left) => {
       let kids;
-      if (chance(0.15) && depth < 3 && budget > 0) {
-        inCell++;
-        kids = [block(depth + 1)];
-        inCell--;
-      } else kids = inline(1);
+      inCell++;
+      if (chance(0.15) && depth < 3 && budget > 0) kids = [block(depth + 1)];
+      else kids = inline(1);
+      inCell--;
       const el = { tag, style: { border: `${int(0, 3)}px solid ${color()}`, padding: `${int(0, 6)}px` }, children: kids };
       if (left > 1 && chance(0.12)) el.attrs = { colspan: String(int(2, left)) };
       else if (extreme && chance(0.08)) el.attrs = { rowspan: String(int(1, 3)) };
@@ -473,20 +500,28 @@ export function htmlDoc(seed, { profile = 'flow', size = 12 } = {}) {
     return {
       tag: 'table',
       role: 'aside',
-      style: { 'border-collapse': collapse ? 'collapse' : 'separate', ...(chance(0.5) ? { width: pick(['100%', `${int(100, 300)}px`, 'auto']) } : {}), ...(chance(0.2) ? { 'table-layout': 'fixed' } : {}) },
+      // 決まった長さの幅は、flow の形では書かない (ページより広い表は、ページの外へ溢れる: CSS 2.1 §17.5.2)
+      // 極端な値を混ぜる形 (fuzz) のほかの、決まった長さの幅は、どのページにも入る幅 (ページより広い表は、ページの外へ溢れてよい: CSS 2.1 §17.5.2)
+      style: { 'border-collapse': collapse ? 'collapse' : 'separate', ...(chance(0.5) ? { width: pick(['100%', 'auto', ...(mixed ? [`${int(40, extreme ? 300 : 110)}px`] : [])]) } : {}), ...(chance(0.2) ? { 'table-layout': 'fixed' } : {}) },
       children: [...(chance(0.4) ? [{ tag: 'thead', children: [tr('th')] }] : []), { tag: 'tbody', children: Array.from({ length: rows }, () => tr('td')) }],
     };
   };
 
   const body = { tag: 'body', children: [{ tag: 'h1', attrs: { id: 'h1' }, children: [{ text: sentence(int(2, 6)) }] }, ...Array.from({ length: size }, () => block(0))] };
-  const pageSize = pick(['A5', 'A6', '300pt 400pt', 'A5 landscape', '200pt 300pt']);
+  // flow の形は、行の短すぎるページを作らない (内容の幅が狭いと、表の最小の幅や長い語がページより広くなり、ページの外へ溢れる)
+  const pageSize = pick(['A5', 'A6', '300pt 400pt', 'A5 landscape', ...(mixed ? ['200pt 300pt'] : [])]);
   const css = [
-    `@page { size: ${pageSize}; margin: ${int(10, 25)}mm${chance(0.3) ? ` ; @bottom-center { content: counter(page) }` : ''} }`,
+    `@page { size: ${pageSize}; margin: ${extreme ? int(10, 25) : int(8, 15)}mm${chance(0.3) ? ` ; @bottom-center { content: counter(page) }` : ''} }`,
     `body { font-size: ${pick(['9pt', '10pt', '11pt'])}; line-height: ${pick(['1.5', '1.7', '1.4'])}${doc.vertical ? '; writing-mode: vertical-rl' : ''}${doc.justify ? '; text-align: justify' : ''}${doc.columns ? `; column-count: ${int(2, 3)}; column-gap: 1em` : ''} }`,
     // 脚注 (float: footnote。CSS GCPM 3 §2)
     '.fn { float: footnote }',
     mixed && chance(0.3) ? `h2::before { content: "§ " counter(h2) " "; counter-increment: h2 }` : '',
     extreme && chance(0.3) ? `p { hyphens: auto; overflow-wrap: anywhere }` : '',
+    // 極端な値を混ぜる形 (fuzz) のほかでは、表のセルと flex の容器の中の語をどこでも折り返し (overflow-wrap: anywhere。CSS Text 3 §5.5: min-content も字の幅になる)、
+    // pre の長い行を折り返す (pre-wrap。CSS Text 3 §3)。セルの中のリストの字下げは小さくする。列の min-content の和が本文より広い表 (入れ子・段組・縦書きの表、
+    // セルの中のリストの多い表)、項目の min-content の和が容器より広い flex の行 (段組の狭い段の中など。Flexbox 1 §4.5 の min-width: auto)、折り返さない pre の行は、
+    // 段・セル・ページの外へはみ出してよく、その字は PDF から失われる (組版の誤りではない)。縮めても消えないよう、要素の style でなく、ここに書く
+    extreme ? '' : 'table, [style*="display:flex"] { overflow-wrap: anywhere } pre { white-space: pre-wrap } td ul, td ol, th ul, th ol { padding-left: 1em }',
   ]
     .filter(Boolean)
     .join('\n');
@@ -609,7 +644,9 @@ export function foDoc(seed, { profile = 'flow', size = 12 } = {}) {
         tag: 'fo:table',
         role: 'aside',
         attrs: { 'table-layout': 'fixed', width: '100%', 'border-collapse': pick(['collapse', 'separate']) },
-        children: [...Array.from({ length: cols }, () => ({ tag: 'fo:table-column', attrs: { 'column-width': pick(['proportional-column-width(1)', `${int(20, 80)}pt`]) } })), { tag: 'fo:table-body', children: Array.from({ length: rows }, row) }],
+        // 長さの列は、極端な値を混ぜる形 (fuzz) のほかでは、入れ子でない表の 1 列だけにする (長さの列の和がセル・本文より広い固定の配置の表は、
+        // 外へはみ出してよい (XSL 1.1 §6.7.3)。その字は PDF から失われる (組版の誤りではない))
+        children: [...Array.from({ length: cols }, (_, k) => ({ tag: 'fo:table-column', attrs: { 'column-width': extreme || (depth === 0 && k === 0) ? pick(['proportional-column-width(1)', `${int(20, 80)}pt`]) : 'proportional-column-width(1)' } })), { tag: 'fo:table-body', children: Array.from({ length: rows }, row) }],
       };
     }
     if (u < 0.76) {
@@ -618,7 +655,9 @@ export function foDoc(seed, { profile = 'flow', size = 12 } = {}) {
     }
     if (mixed && u < 0.8) {
       features.add('float');
-      return { tag: 'fo:block', children: [{ tag: 'fo:float', role: 'overflow', attrs: { float: pick(['start', 'end', 'before']) }, children: [{ tag: 'fo:block-container', style: { width: `${int(20, 100)}pt`, 'background-color': color() }, children: [{ tag: 'fo:block', children: inline(1) }] }] }, ...inline(0)] };
+      // 極端な値を混ぜる形 (fuzz) のほかでは、float の中身は短い文 (ページより高い fo:float は溢れてよく (XSL 1.1 §6.10.2)、before の float は本文の領域を
+      // 占めて、後ろの本文をページの外へ押し出す。組版の誤りではない)
+      return { tag: 'fo:block', children: [{ tag: 'fo:float', role: 'overflow', attrs: { float: pick(['start', 'end', 'before']) }, children: [{ tag: 'fo:block-container', style: { width: `${int(20, 100)}pt`, 'background-color': color() }, children: [{ tag: 'fo:block', children: extreme ? inline(1) : [{ text: sentence(int(2, 5)) }] }] }] }, ...inline(0)] };
     }
     if (mixed && u < 0.84) {
       features.add('marker');

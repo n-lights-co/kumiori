@@ -21,8 +21,15 @@ import { spawnSync } from 'node:child_process';
  */
 export const ALLOWED_UA_RULES = {};
 
-/** 空白を除き、NFC にした字 (比べる形) */
-export const normalizeText = (s) => s.normalize('NFC').replace(/[\s­​]+/g, '');
+/**
+ * 空白を除き、NFC にした字 (比べる形)。欧文の合字の文字 (U+FB00〜U+FB06。エリアツリーの合字の字形の領域の字) と、数学用の英数字
+ * (U+1D400〜U+1D7FF。数式の mi の斜体の字。MathML Core §3.2.1.1) は、元の字に戻す
+ */
+export const normalizeText = (s) =>
+  s
+    .replace(/[\uFB00-\uFB06]|[\u{1D400}-\u{1D7FF}]/gu, (c) => c.normalize('NFKC'))
+    .normalize('NFC')
+    .replace(/[\s\u00ad\u200b]+/g, '');
 
 /** PDF から字を取り出す (pdftotext -raw。中身の流れの順)。Poppler が無ければ undefined */
 export function pdfText(file) {

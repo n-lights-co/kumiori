@@ -305,7 +305,15 @@ export function collapseTableBorders(table: LTable, wm: WritingMode): LTable {
     for (const side of ['top', 'right', 'bottom', 'left'] as const) {
       if (!t.has(side)) continue;
       const w = m[side];
-      if (!w) continue;
+      if (!w) {
+        // 罫線の無い外周のセルも、辺のいちばん太い線の内の半分の場所を取る (描かない)。表の罫線は、辺に沿ういちばん太い線の半分で、
+        // セルはその内側から始まる (CSS 2.1 §17.6.2・CSS Tables 3。Chromium と同じ。前は、罫線の無いセルの中身が、隣のセルの太い線の高さだけ上にずれた)
+        // (CSS の表だけ。XSL-FO の表は、セルの内容をグリッド線からそのセルの罫線の半分の内側とする: XSL 1.1 §6.7.10)
+        const css = !table.keepRowsSpec && !table.collapseToAfterCell;
+        const max = css && isEdge(p, side) && !tableOwns(side) && !open.get(p)?.has(side) ? edgeMax[side] : undefined;
+        if (max) out[side] = { width: max / 2, color: 'transparent', collapse: { noPaint: true, paintWidth: 0, tableEdge: true } };
+        continue;
+      }
       if (open.get(p)?.has(side)) {
         out[side] = { width: w.width, color: w.color, ...(w.style ? { style: w.style } : {}) };
         continue;

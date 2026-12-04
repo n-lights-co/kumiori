@@ -196,14 +196,21 @@ function lineMetricsAligned(
   }
   // 背の高い箱は行を広げる: 下に揃える箱は上へ、上に揃える箱は下へ。WeasyPrint の組み方 (lineAlignGrowDownWp) は、どちらも下へ
   // (WeasyPrint 70.0 の layout/inline.py line_box_verticality: 行の上端 (min_y) を残して、下端を min_y + いちばん高い箱にする)
+  // 行の箱の高さは、できるだけ小さくする (CSS 2.1 §10.8: 揃える部分木は、行の高さを最も小さくするように置く)。上に揃える箱で下へ広げた分は、
+  // 下に揃える箱にも使える: 下に揃える箱は、それでも足りない分だけ上へ広げる (前は別々に足し、上に揃える高い箱と下に揃える箱のある行が、
+  // 2 つの箱の高さの和だけ高くなった)
   let extraA = 0;
   let extraB = 0;
   for (const u of units.values()) {
     const over = u.above + u.below - (up + down);
     if (over <= 0) continue;
-    if (u.align === 'bottom' && !fallback.lineAlignGrowDownWp) extraA = Math.max(extraA, over);
-    else extraB = Math.max(extraB, over);
+    if (u.align === 'top' || fallback.lineAlignGrowDownWp) extraB = Math.max(extraB, over);
   }
+  if (!fallback.lineAlignGrowDownWp)
+    for (const u of units.values()) {
+      const over = u.above + u.below - (up + down + extraB);
+      if (u.align === 'bottom' && over > 0) extraA = Math.max(extraA, over);
+    }
   up += extraA;
   down += extraB;
   // shift は上向きが正。下に揃える箱の下端を行の下端 (基線の下 down) に、上に揃える箱の上端を行の上端 (基線の上 up) に。

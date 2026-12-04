@@ -1032,6 +1032,12 @@ export interface BoxStyle {
    * 'end' は終わり側、'start' は始まり側の余白に足す (包含ブロックの幅が読み込みのときに分からない flex の項目の中などで使う)
    */
   autoMargins?: 'start' | 'center' | 'end';
+  /**
+   * autoMargins が、flex の項目の交差軸の揃え (align-items・align-self の center・end など) を表すもの。箱が置く場所より広いときも、
+   * 揃えた位置を保ち、始めの側へもはみ出す (CSS Box Alignment 3 §4.4: overflow-position の指定が無い揃え。Chromium と同じ)。
+   * 印の無い auto の余白は、置く場所より広い箱では 0 (CSS 2.1 §10.3.3)
+   */
+  alignUnsafe?: boolean;
   /** はみ出した内容の扱い (fo の overflow)。hidden: padding の外端で切り抜く。既定 visible */
   overflow?: 'visible' | 'hidden';
   /**
@@ -2791,6 +2797,11 @@ export interface LTableColumn {
    */
   flexLate?: LFlexItemColumn;
   /**
+   * 折り返す flex の行 (flexItem・flexLate を持たない列) の項目の、中身の幅を測るときの寄与 (外側の幅)。flex-basis の長さと width を書いた項目の
+   * width の分 (LFlexItemColumn.prefOuter と同じ。行の表のセルからは主軸の大きさの指定を除くので、セルを測っても数えられない。Flexbox 1 §9.9.1)
+   */
+  flexWrapPref?: number;
+  /**
    * flex の項目の列で、主軸の大きさ (flex-basis か width) が百分率のもの: 外側の幅 = f × 容器の内容の幅 + edge (pt。長さの部分と、余白・枠・内側の余白)。
    * width は読み込みのときの容器の幅の見積もりで解いた幅。組版エンジンは、組むときの表の内容の幅で解き直す。中身の幅を測る組版では、
    * 循環する百分率なので、中身の幅 (max-content) の列として測る (CSS Sizing 3 §5.2.1)。flexItem か flexLate のある列にだけ付く。
@@ -2810,6 +2821,13 @@ export interface LTableColumn {
 export interface LFlexItemColumn {
   /** flex-shrink */
   shrink: number;
+  /**
+   * 基準の大きさを flex-basis の長さで決めた (width でない)。中身の幅を測る組版で、縮められる項目の寄与は、基準の大きさより狭い中身なら
+   * 中身の幅 (Flexbox 1 §9.9.1。width で決めた項目の寄与は width のまま)
+   */
+  fromBasis?: boolean;
+  /** flex-basis の長さと、主軸の大きさ (width) の両方を書いた項目の、width の外側の幅。中身の幅を測る組版での寄与 (Flexbox 1 §9.9.1。Chromium と同じ) */
+  prefOuter?: number;
   /** flex の基準の大きさ (内容の幅。縮める比の基準)。中身に合わせる列では、組むときに測った幅から edge を引いたもの (この値は使わない) */
   basis: number;
   /** 外側の幅のうち、内容の幅以外 (左右の余白・枠・内側の余白) */
@@ -2822,6 +2840,11 @@ export interface LFlexItemColumn {
    */
   minAuto?: boolean;
   minCap?: number;
+  /**
+   * minCap が幅の指定から決まった (width を書いた項目)。中身の幅を測る組版では、項目の min-content の寄与は書いた幅 (max-width で抑えたもの。
+   * CSS Sizing 3 §5.1) なので、縮める下限を minCap にする (flexShrinkColumns。flex の中の flex の min-content が、幅を書いた子の幅の和を下回らない)
+   */
+  minCapIsWidth?: boolean;
   /**
    * 項目が画像そのもの (置換要素) のときの自動の最小の大きさ (Flexbox 1 §4.5): 組むときに測った画像の幅 (指定の幅か本来の幅。セルの max-content) を、
    * cap (指定の幅・長さの max-width の外側の幅) で抑えたもの。max-width が百分率なら、その比 (maxPct) と外側の幅に足す分 (maxEdge) で、
@@ -3026,6 +3049,17 @@ export interface LTable extends BaseNode, BoxStyle {
   /** HTML の flex の容器の 1 行の表 (htmlImport の flexNoRect)。中身の幅を測るとき、比例の列は足す固定の長さだけを数える (LNode.flexContentI) */
   flexLine?: boolean;
   /**
+   * flex の 1 行の表 (flexLine) で、主軸の始めが行の向きの終わりの側 (横書きの row-reverse) で、項目を主軸の始めへ詰めるもの (justify-content が
+   * normal・flex-start・stretch、または余りが負なら flex-start として振る舞う space-between)。項目の幅の和が置く場所より広ければ、
+   * 始めの側 (右) にそろえ、はみ出す分は主軸の終わりの側 (左) へ出す (Flexbox 1 §8.2: flex-start は主軸の始めへ詰める)
+   */
+  flexOverflowStart?: boolean;
+  /**
+   * flex の 1 行の表 (flexLine) で、項目を主軸の中央へ寄せるもの (横書きの justify-content: center。space-around・space-evenly は含めない)。項目の幅の和が置く場所より広ければ、
+   * はみ出す分を両側へ半分ずつ出す (CSS Box Alignment 3 §4.4: overflow-position の指定が無い揃え。Chromium と同じ)
+   */
+  flexOverflowCenter?: boolean;
+  /**
    * HTML の grid の容器の行の帯の表 (gridLayout の buildGrid。列は LTableColumn.gridSpan・gridGap。行をまたぐ項目のある行は 1 つの表の行)。
    * 列の幅は、組版エンジンが、表を置くときの内容の幅 (容器の実際の内容の幅) W で gridTracks を呼んで決める (CSS Grid 1 §11 の Track Sizing
    * Algorithm。読み込みのときの幅の見積もりでなく)。tracks は、暗黙の列を含めて repeat() を展開した列の大きさの語の並び (相対の長さは px にしてある)。
@@ -3162,6 +3196,13 @@ export interface LTable extends BaseNode, BoxStyle {
    * 表の幅に足りなければ、残りを列の幅の比で配る。fitContent と同じく、列の幅の指定が無い表で使う
    */
   fillContent?: boolean;
+  /**
+   * fitContent の表を、組むときに置く場所の幅まで広げる (列の幅の比で配る)。grid の項目の表の justify-self: normal・stretch (CSS Grid 1 §10.3)。
+   * 中身の幅を測る組版では、中身の幅のまま
+   */
+  fitStretch?: boolean;
+  /** grid の行の帯の表で、高さの決まらない容器の auto の行を伸ばせる (align-content: normal・stretch)。容器が伸ばされたら、帯の行も伸ばす */
+  gridStretchRows?: boolean;
   /**
    * fitContent の表が入りきらないときの列の幅の配り方。
    * 'interpolate' (既定): 各列の最小と最大の長さの間を同じ比で配る (CSS のブラウザと同じ)。
