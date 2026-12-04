@@ -80,9 +80,9 @@
    "match": [
     "table"
    ],
-   "pattern": "border-collapse:collapse\"><tbody><tr>(?:<td[^>]*></td>){2,}</tr><tr><td style=\"border:[^\"]*\"></td></tr>",
-   "reason": "罫線を重ねる表 (border-collapse: collapse) で、後ろの行のセルが 1 行目より少なく、その行の端のセルに罫線があるとき: Kumiori は、表の左右の罫線の幅を 1 行目の端のセルの罫線から決め、後ろの行の太い罫線は margin の側へはみ出させる。Chromium は、後ろの行の端の罫線の半分も表の幅に数える",
-   "spec": "CSS 2.1 §17.6.2"
+   "pattern": "border-collapse:collapse\"><tbody><tr>(?:<td[^>]*>(?:<div[^>]*>[x ]*</div>)?</td>){2,}</tr><tr><td style=\"border:[^\"]*\"></td></tr>",
+   "reason": "罫線を重ねる表 (border-collapse: collapse) で、後ろの行のセルが 1 行目より少なく、その行の端のセルに罫線があるとき: Kumiori は、表の左右の罫線の幅を 1 行目の端のセルの罫線から決め、後ろの行の太い罫線は margin の側へはみ出させる。Chromium は、後ろの行の端の罫線の半分も表の幅に数える。また Chromium は、その行の欠けたセル (いちばん後ろのセルのすぐ後ろの列) に、そのセルの始めの辺の罫線の半分を max-content の幅として数え、幅を書いた表の余りをその列にも配る。仕様では、欠けたセルは罫線の無い無名のセルで (CSS 2.1 §17.5)、中身の無い列には余りを配らない (CSS Tables 3 §3.10)",
+   "spec": "CSS 2.1 §17.6.2・§17.5、CSS Tables 3 §3.10"
   },
   {
    "match": [

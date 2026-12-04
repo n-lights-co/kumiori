@@ -383,7 +383,11 @@ async function listDocs(revs) {
     for (const rel of repoFiles('samples', /\.(fo|x?html?)$/i)) {
       if (rel.endsWith('.fo'))
         for (const compat of ['spec', 'antenna']) add({ id: `${rel} (--compat ${compat})`, group: 'samples', input: (v) => inRev(v, rel), args: () => ['--compat', compat] });
-      else add({ id: rel, group: 'samples', input: (v) => inRev(v, rel), args: () => [] });
+      else {
+        // 特色の値 (spot-colors.json) を置いた HTML は、特色の rgb-icc() を読む --style ah で、その値を渡して組む (samples/check/pdfx/pdfx-check.html。scripts/doc-sources.mjs と同じ)
+        const spot = path.posix.join(path.posix.dirname(rel), 'spot-colors.json');
+        add({ id: rel, group: 'samples', input: (v) => inRev(v, rel), args: (v) => (inRev(v, spot) ? ['--style', 'ah', '--spot-colors', inRev(v, spot)] : []) });
+      }
     }
   }
 

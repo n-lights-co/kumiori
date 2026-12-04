@@ -2069,6 +2069,11 @@ interface FlowInit {
    * foreignAbs に集める (基準の箱はセルか、その外にある。セルを組む側が受け取る)
    */
   collectAbs?: boolean;
+  /**
+   * 直交する流れ (横書きの中の縦書きのブロックなど) の中で見つけた、位置の指定の無い (上下・左右とも static position の) ページを基準にする箱を、
+   * この流れの見つけた所に、流れの外の箱として置く (CSS 2.1 §10.3.7・§10.6.4。collectAbs の、static position の箱の扱いだけ)
+   */
+  staticAbs?: boolean;
   /** 祖先のブロックコンテナを基準にする絶対配置の箱 (positionInContainer) を集める所と、その内容の箱の大きさ */
   localAbs?: {
     /** sy・col: 見つけた所 (流れの block 方向の位置と、段組の段の番号。段組の容器を基準にする箱の静的な位置に使う) */
@@ -2427,6 +2432,8 @@ class Flow {
   private lineAbs?: Map<number, { node: LBlockContainer; st: ResolvedStyle }>;
   /** この流れ (表のセルの中) で見つけた、基準の箱がこの流れの外にある絶対配置の箱 (FlowInit.collectAbs) */
   private collectAbs: boolean;
+  /** FlowInit.staticAbs */
+  private staticAbs: boolean;
   foreignAbs: CbItem[] = [];
   /** 基準になるセル (LTableCell.containingBlock) の箱 → 中で見つけた絶対配置の箱 (行の高さが決まってから置く) */
   private cellAbs = new WeakMap<LNode, CbItem[]>();
@@ -2713,6 +2720,7 @@ class Flow {
     this.localAbs = init.localAbs;
     // XSL-FO の絶対配置の箱 (祖先の参照領域が基準) は、これまでどおりその場で置く
     this.collectAbs = !!init.collectAbs && !host.xslSpace;
+    this.staticAbs = !!init.staticAbs && !host.xslSpace;
     this.pages = init.pages;
     this.abs = init.abs;
     this.pageSize = init.pageSize;
@@ -4450,6 +4458,22 @@ class Flow {
       const t = only.length === 1 ? only[0] : undefined;
       if (t && t.kind === 'table' && t.flexLineAuto && t.wm === f.node.wm) growTableLine(t, f.contentStartB + d.minB - this.cursor);
     }
+    // block の大きさを書いた箱 (組版が書いた大きさ: 伸びる直交する flex の項目 (fillOrthogonal) の、伸ばした後の大きさなど) の中身が、
+    // 高さの決まらない flex の 1 行の表だけなら、同じに伸ばす (Flexbox 1 §9.4 の 11: 容器の交差軸の大きさが決まれば、行を伸ばして項目を揃える。
+    // 前は表を伸ばさず、伸びた縦書きの flex の容器の中の項目が中身の大きさのままだった)
+    else if (!this.host.xslSpace && d.bsizeExplicit != null && !f.node.cont && this.cursor < f.contentStartB + d.bsizeExplicit - EPS) {
+      const only = f.node.children.filter((c) => !c.outOfFlow && !c.float);
+      const t = only.length === 1 ? only[0] : undefined;
+      if (t && t.kind === 'table' && t.flexLineAuto && t.wm === f.node.wm) growTableLine(t, f.contentStartB + d.bsizeExplicit - this.cursor);
+      // 縦に並べる flex の容器で、伸びる項目 (flexGrowLate) があれば、余りを項目にその比で配る (Flexbox 1 §9.7・§9.8: 伸ばした直交する
+      // flex の項目の中の flex の容器は、伸ばした大きさを主軸の大きさとして組む。stretchCellBlock と同じ配り方。前は配らず、横に並べる flex の
+      // 中の、flex: 1 の縦書きの縦並びの容器の項目が伸びなかった)
+      else if (only.some((c) => (c.flexGrowLate ?? 0) > 0)) {
+        const ed = logicalEdges(f.node);
+        f.node.bsize = ed.bs + this.cursor - f.contentStartB + ed.be;
+        stretchCellBlock(f.node, f.node, f.contentStartB + d.bsizeExplicit - this.cursor);
+      }
+    }
     // CSS: ページをまたぐ箱の height・min-height は、断片の長さの合計に効く (Fragmentation 3 §5.3)。
     // 残りが今のページに入らなければ、この断片をページの終わりまで伸ばして、続きを次のページに置く
     if (!this.host.xslSpace && this.paginating && (d.bsizeExplicit != null || d.minB != null)) {
@@ -5263,7 +5287,7 @@ class Flow {
           // 行の途中で見つけた、基準の箱を組んでから置く箱は、見つけた所に目印 (幅 0 の箱) を入れ、組んだ後でその位置を static position にする
           // (CSS 2.1 §10.3.7・§10.6.4: 位置が static だったときの仮の箱の位置。行の中の箱は、行の中の見つけた所)
           const anchored = run.length > 0 && c.positionInContainer && (this.cbFor(c) || (this.collectAbs && !this.localAbs));
-          if (run.length > 0 && (this.pageStatic(c) || this.cellStatic(c, resolveStyle(style, c)))) {
+          if (run.length > 0 && (this.pageStatic(c) || this.cellStatic(c, resolveStyle(style, c)) || this.cellStaticX(c, resolveStyle(style, c)))) {
             // 読み込みが見つけた所に置いた目印 (LBlockContainer.inlineAnchor) が並びにあれば、それを使う
             let key = c.inlineAnchor !== undefined && anchorInRun(c.inlineAnchor, true) ? c.inlineAnchor : undefined;
             if (key === undefined) {
@@ -6276,6 +6300,12 @@ class Flow {
       const lo = estAdj(est.min);
       if (hi !== undefined || lo !== undefined) frame.node.intrinsicClamp = { ...(hi !== undefined ? { max: hi + desc.bpI } : {}), ...(lo !== undefined ? { min: lo + desc.bpI } : {}) };
     }
+    // 行の向きの下限 (BoxStyle.minInlineSize。内容の大きさ) も、測った中身の幅の底上げにする (CSS Sizing 3 §5.1。前は組む幅にだけ当て、
+    // 中身の幅を測る組版 (直交する根の fit-content など) では数えなかった。コンテナーは buildContainerIn)
+    if (this.intrinsic && !this.host.xslSpace && !node.inlineSizing && node.minInlineSize !== undefined) {
+      const cl = frame.node.intrinsicClamp;
+      frame.node.intrinsicClamp = { ...cl, min: Math.max(cl?.min ?? 0, node.minInlineSize + desc.bpI) };
+    }
     // 中の絶対配置の箱の基準になる箱 (CSS の position が static でない箱)・position: relative でずらす箱は、断片を集める
     const outerCb = this.cbAbs;
     const cb = node.containingBlock
@@ -6467,7 +6497,8 @@ class Flow {
       // 包含ブロックの幅から static position の左を引いた長さ。前は内容の箱の幅で、右の padding の分だけ狭く、字が折り返した)
       // left だけを書いた箱も同じ: 使える長さは、包含ブロックの右の端 (padding の箱の右の端) から left の位置まで (位置は内容の箱から測るので、
       // 内容の箱の幅に右の padding を足した長さを渡す)。前は内容の箱の幅で、右の padding の分だけ狭く、字が折り返した
-      const ltrFit = !this.host.xslSpace && f.wm === 'horizontal-tb' && node.right == null && node.width == null && it.st.direction !== 'rtl';
+      // (rtl の箱も、left を書いたものは同じ: 使える長さは、left の位置から基準の箱の右の端まで。CSS 2.1 §10.3.7)
+      const ltrFit = !this.host.xslSpace && f.wm === 'horizontal-tb' && node.right == null && node.width == null && (it.st.direction !== 'rtl' || node.left != null);
       // right だけを書いた箱 (left は auto): 使える長さは、含むブロックの左の端 (padding の箱の左の端) から right の位置まで。内容の箱の幅に
       // 左の padding を足した長さで組み、位置を左の padding の分だけ戻す (right は内容の箱の右の端から測る)
       const rightOnly = !this.host.xslSpace && f.wm === 'horizontal-tb' && node.left == null && node.right != null && node.width == null;
@@ -6482,7 +6513,10 @@ class Flow {
       const sb = sa ? bboxOf(n) : undefined;
       if (f.wm === 'horizontal-tb') {
         // 左右の位置の指定が無ければ、見つけた流れの行の頭 (static position。CSS 2.1 §10.3.7)
-        n.i = node.left == null && node.right == null ? (sa?.x !== undefined ? at.x + sa.x * (w - sb!.width) : at.x + sx) : at.x;
+        // 右から左へ書く流れ (direction: rtl) の箱は、行の頭 = 基準の箱の内容の右の端に、箱の右の端を合わせる (CSS 2.1 §10.3.7: right を static position
+        // にする。行の中の目印から見つけた箱は、目印の位置のまま)。前は左の端に置いた
+        const rtlStatic = !this.host.xslSpace && !sa && !mark && !it.anchor && it.st.direction === 'rtl';
+        n.i = node.left == null && node.right == null ? (sa?.x !== undefined ? at.x + sa.x * (w - sb!.width) : rtlStatic ? at.x + Math.max(w - bboxOf(n).width, 0) : at.x + sx) : at.x;
         n.b = node.top == null && node.bottom == null ? (sa?.y !== undefined ? at.y + sa.y * (h - sb!.height) : staticB) : at.y;
       } else if (sa) {
         const x = node.left == null && node.right == null ? at.x + (sa.x ?? (f.wm === 'vertical-rl' ? 1 : 0)) * (w - sb!.width) : at.x;
@@ -6519,17 +6553,17 @@ class Flow {
   private placeInlineAbs(nodes: LBlockContainer[], ps: ResolvedStyle) {
     this.flush();
     const host = this.containerNode();
-    const e = logicalEdges(host);
     const horiz = host.wm === 'horizontal-tb';
-    // host の内容の箱の、物理の幅 (vertical-rl は右から積むので、位置の変換に使う)
-    const hostW = horiz ? host.isize - e.is - e.ie : host.bsize - e.bs - e.be;
     for (const node of nodes) {
       const range = this.host.inlineCbRange?.(node.inlineCb!);
       const r = (range && inlineBoxRect(host, range[0], range[1])) ?? { i0: 0, b0: Math.max(this.cursor - this.contentStartB(), 0), i1: 0, b1: Math.max(this.cursor - this.contentStartB(), 0) };
       // 論理の矩形 → 物理の矩形 (host の内容の箱の左上から)
       const w = horiz ? r.i1 - r.i0 : r.b1 - r.b0;
       const h = horiz ? r.b1 - r.b0 : r.i1 - r.i0;
-      const x = horiz ? r.i0 : host.wm === 'vertical-rl' ? hostW - r.b1 : r.b0;
+      // (vertical-rl: 行を組む間は host の幅 (block の大きさ) が決まらないので、右の端から測り (LNode.physEnd)、領域の木にするときに幅を足す。
+      // 前は組む間の幅から引き、左の外へ置いた)
+      const rl = !horiz && host.wm === 'vertical-rl';
+      const x = horiz ? r.i0 : rl ? -r.b1 : r.b0;
       const y = horiz ? r.b0 : r.i0;
       const n = this.buildContainer(withCbPercent(node, Math.max(h, 0), Math.max(w, 0), !horiz), resolveStyle(ps, node), Math.max(w, 0), Math.max(h, 0));
       const at = n.phys ?? { x: 0, y: 0 };
@@ -6537,7 +6571,10 @@ class Flow {
       if (horiz) {
         n.i = x + at.x;
         n.b = y + at.y;
-      } else n.phys = { x: x + at.x, y: y + at.y };
+      } else {
+        n.phys = { x: x + at.x, y: y + at.y };
+        if (rl) n.physEnd = true;
+      }
       if (!this.host.xslSpace) n.outOfFlow = true;
       host.children.push(n);
       this.noteIds(n);
@@ -8024,6 +8061,15 @@ class Flow {
    * もの (layoutContainerIn の、流れの根の子として見つけた所に置く箱)。行の並びの途中で見つけたら、目印を含む行を置いた後で、その行の
    * 位置 (元の display がブロックの箱は、行の下端) に置く (placeLineAbs。CSS 2.1 §10.3.7・§10.6.4)。縦書きの流れも同じ (位置は論理の向き)
    */
+  /**
+   * 表のセルの中の流れの、ページを基準にする絶対配置の箱で、横の位置だけが static position (left・right が auto で、top か bottom を書いた) もの
+   * (横書き)。横の位置は見つけた所、縦の位置は書いたとおりのページの上 (LNode.pageY)。行の並びの途中で見つけたら、cellStatic と同じく、行を置いた後で置く
+   */
+  private cellStaticX(c: LBlockContainer, st: ResolvedStyle): boolean {
+    const pa = c.pageArea;
+    return !!c.absolutePosition && !!this.collectAbs && !this.host.xslSpace && !c.positionInContainer && c.inlineCb === undefined && !c.areaOffset && !!pa?.staticLeft && !pa.staticTop && c.right == null && st.wm === this.wm && this.wm === 'horizontal-tb';
+  }
+
   private cellStatic(c: LBlockContainer, st: ResolvedStyle): boolean {
     const pa = c.pageArea;
     return !!c.absolutePosition && !!this.collectAbs && !this.host.xslSpace && !c.positionInContainer && c.inlineCb === undefined && !c.areaOffset && !!pa?.staticTop && !!pa.staticLeft && c.bottom == null && c.right == null && st.wm === this.wm;
@@ -8070,6 +8116,8 @@ class Flow {
         const st = resolveStyle(a.st, a.node);
         const page = this.pageSize();
         const n = this.buildContainer(a.node.pageArea ? atPageArea(a.node, page) : a.node, st, page.width, page.height);
+        // 縦の位置を書いた箱 (cellStaticX): 縦の位置はページの上のまま (LNode.pageY)
+        if (this.cellStaticX(a.node, st) && n.phys) n.pageY = n.phys.y;
         delete n.phys;
         n.i = blockLike ? this.contentIOffset() : this.contentIOffset() + mark.i;
         n.b = blockLike ? this.cursor + line.bsize : this.cursor;
@@ -8412,9 +8460,12 @@ class Flow {
     const through = !!c.absThrough && !this.host.xslSpace;
     const lay = (contentI: number, host: FlowHost = this.host) => {
       // 中の脚注は、中の行に持たせる (holdFootnotes)。この箱を含む行が、自分の脚注として積む (heldFootnotes)
-      const sub = new Flow(host, { wm: wmC, rootI: Math.max(contentI, 0), abs: () => [], pageSize: this.pageSize, measure: true, referenceArea: true, footnotes: this.foot, holdFootnotes: true, ...(through ? { collectAbs: true } : {}) });
+      // 中で組んだ、ページを基準にする位置の決まった絶対配置の箱 (上下・左右とも書いた箱。流れの abs に置く) は、組み終えた組みのものを外の流れへ渡す
+      // (absSink。CSS 2.1 §10.1 の 2: 含むブロックは初めの含むブロック。前は捨てる置き場 (() => []) に置き、inline-block の中の箱が無くなった)
+      const absSink: LNode[] = [];
+      const sub = new Flow(host, { wm: wmC, rootI: Math.max(contentI, 0), abs: through ? () => absSink : () => [], pageSize: this.pageSize, measure: true, referenceArea: true, footnotes: this.foot, holdFootnotes: true, ...(through ? { collectAbs: true } : {}) });
       sub.layoutChildren(c.children, st);
-      return { sub, used: sub.finishAtomic() };
+      return { sub, used: sub.finishAtomic(), absSink };
     };
     let contentI = desc.isizeExplicit;
     // HTML の入力欄 (input) の、幅の指定の無い中身の幅 (LInlineContainer.fieldSize)
@@ -8495,6 +8546,7 @@ class Flow {
     if (c.overflow === 'hidden') node.clip = true;
     if (c.overflowAlign && lineWm === 'horizontal-tb' && wmC === 'horizontal-tb' && !c.rotation) node.ovAlign = c.overflowAlign;
     if (through && r.sub.foreignAbs.length) this.handOffAbs(r.sub.foreignAbs, node);
+    if (through) for (const n of r.absSink) this.abs().push(n);
     if (lineWm === 'horizontal-tb') {
       // 外側のマージンは行の中での寸法に含める (箱を余白の分ずらした入れ物で包む)
       const m = desc.marginP;
@@ -8682,6 +8734,8 @@ class Flow {
           },
         },
         abs: final ? this.abs : () => [],
+        // 位置の指定の無い (static position の) 絶対配置の箱は、中の流れの見つけた所に置く (FlowInit.staticAbs。CSS 2.1 §10.3.7・§10.6.4)
+        ...(!this.host.xslSpace ? { staticAbs: true } : {}),
         pageSize: this.pageSize,
         markerSink: final ? this.markerSink : [],
         // 中の脚注は、行に持たせて、断片を置くページの脚注領域に積む (placeBox の placeHeldFootnotes。表のセルと同じ)
@@ -8951,7 +9005,8 @@ class Flow {
     // 位置の指定の無い (static position の) 箱は、中の流れの見つけた所に置き (CSS 2.1 §10.3.7・§10.6.4)、基準の箱が外にある箱は、
     // 組み終えてから、この流れへ渡す (handOffAbs)。前は、ページの絶対配置の箱にして、ページの左上に置いた
     const collect = this.collectAbs && !this.host.xslSpace;
-    const sub = new Flow(this.host, { wm: wmC, rootI: childI, abs: this.abs, pageSize: this.pageSize, markerSink: this.markerSink, footnotes: this.foot, ...(collect ? { collectAbs: true } : {}) });
+    // (ページを持つ流れの中の直交する箱も、位置の指定の無い箱は、中の流れの見つけた所に置く: staticAbs)
+    const sub = new Flow(this.host, { wm: wmC, rootI: childI, abs: this.abs, pageSize: this.pageSize, markerSink: this.markerSink, footnotes: this.foot, ...(collect ? { collectAbs: true } : !this.host.xslSpace ? { staticAbs: true } : {}) });
     sub.layoutBlockLevel(inner, ps);
     let bsize = sub.finishAtomic();
     // CSS の、block の向きの大きさを書いた箱: 包む箱の大きさは、箱の外側の大きさ (中の float がはみ出しても伸ばさない。CSS 2.1 §10.6・§11.1。
@@ -9117,7 +9172,7 @@ class Flow {
       // (CSS 2.1 §10.3.7・§10.6.4。セルの中身と一緒に動く)。前はページの左上に置き、padding のある項目の中の箱が、項目の padding の外に出た
       // (位置の指定の無い箱は、読み込みが top・left を 0 にして pageArea.staticTop・staticLeft の印を付ける)
       const pa = node.pageArea;
-      if (this.collectAbs && !this.host.xslSpace && (node.top == null || pa?.staticTop) && (node.left == null || pa?.staticLeft) && node.bottom == null && node.right == null && st.wm === this.wm) {
+      if ((this.collectAbs || this.staticAbs) && !this.host.xslSpace && (node.top == null || pa?.staticTop) && (node.left == null || pa?.staticLeft) && node.bottom == null && node.right == null && st.wm === this.wm) {
         const n = this.buildContainer(src, st, page.width, page.height);
         delete n.phys;
         n.i = this.contentIOffset();
@@ -9141,6 +9196,23 @@ class Flow {
         const vert = this.wm !== 'horizontal-tb';
         n.i = vert ? this.contentIOffset() + dy : 0;
         n.b = this.cursor + this.pendingValue() + this.unopenedStart() + (vert ? 0 : dy);
+        n.outOfFlow = true;
+        this.root.children.push(n);
+        this.noteIds(n);
+        return;
+      }
+      // 同じく、上下の一方を書き (top・bottom)、横の位置は static position の箱: 横の位置は見つけた所の行の頭、縦の位置は書いたとおり
+      // (ページの上。CSS 2.1 §10.3.7・§10.6.4)。縦の位置は、ページを領域の木にするときに直す (LNode.pageY)。前は、ページの左の端に置き、
+      // inline-block の中身の中の箱は無くなった
+      // (行の並びの途中で見つけた箱 (staticKey) は、行を組む途中なので、これまでどおりページの絶対配置の箱にする: 行より先に流れの根に置くと、
+      // タグ付き PDF の構造の木の順が文書の順と変わる)
+      // (縦書きの流れ (セルの中の縦書きのブロック・縦書きの inline-block の中身・ページの流れの中の縦書きのブロック: staticAbs) も同じ: 横の位置
+      // (block の向き) は見つけた所、縦の位置 (行の向き) は書いたとおり)
+      if ((this.collectAbs || (this.staticAbs && this.wm !== 'horizontal-tb')) && !this.host.xslSpace && this.staticKey === undefined && pa?.staticLeft && !pa.staticTop && node.right == null && st.wm === this.wm && !node.positionInContainer && n.phys) {
+        n.pageY = n.phys.y;
+        delete n.phys;
+        n.i = this.contentIOffset();
+        n.b = this.cursor + this.pendingValue() + this.unopenedStart();
         n.outOfFlow = true;
         this.root.children.push(n);
         this.noteIds(n);
@@ -9192,8 +9264,9 @@ class Flow {
       // CSS の、block の向きの大きさを決め、余りを伸ばす子 (flex-grow: grid の auto の行・flex の行の表) を持つコンテナは、1 つの箱として
       // 組む (buildContainer が余りを子に分ける。CSS Grid 1 §11.8・Flexbox 1 §9.4 の 15。行の向きの大きさは buildContainerIn の
       // fit-content)。前はブロックに変えて組み、width を書いた縦書きの grid の auto の行が、容器の幅まで伸びなかった
-      // (折り返す縦並びの flex の justify-content (flexWrapColumns.justify) も同じ: buildContainer が段 (列) の中で配る。Flexbox 1 §9.5)
-      (this.host.xslSpace || desc.bsizeExplicit == null || !(node.children.some((c) => typeof c === 'object' && ((c as LBlock).flexGrow ?? 0) > 0) || (node.blockAlign && node.blockAlign !== 'start') || (node.flexWrapColumns?.justify && node.flexWrapColumns.justify !== 'start'))) &&
+      // (折り返す縦並びの flex (flexWrapColumns) も同じ: buildContainer が、主軸の大きさを超える所で列に分け (Flexbox 1 §9.3)、justify-content を列の中で
+      // 配る (§9.5)。前は justify-content のあるものだけで、ほかはブロックに変えて組み、縦書きの、幅を書いた折り返す縦並びの flex が折り返さなかった)
+      (this.host.xslSpace || desc.bsizeExplicit == null || !(node.children.some((c) => typeof c === 'object' && ((c as LBlock).flexGrow ?? 0) > 0) || (node.blockAlign && node.blockAlign !== 'start') || node.flexWrapColumns)) &&
       this.paginating &&
       !this.measureOnly &&
       (st.wm === 'horizontal-tb') !== (this.wm === 'horizontal-tb') &&
@@ -9775,12 +9848,20 @@ class Flow {
     // Chromium と同じ。前は親の内容の幅いっぱいにし、中身の無い縦書きの段組の箱が、横書きの本文の幅の高さになった
     // 段組でない容器 (高さを書いた grid・flex の容器など) も同じ fit-content (段の数 1)。前は親の内容の幅いっぱいにし、grid の項目 (表のセル) の
     // 中の、width を書いた縦書きの grid の容器が、セルの幅の高さになった
+    /** 親と直交するコンテナーの行の向きの大きさを、中身の fit-content にした (下の、折り返す縦並びの flex の列の和で広げる) */
+    let fitInline = false;
+    /** 中身の幅を測る組版で、折り返す縦並びの flex の列の和まで広げた (箱の大きさを中身の幅として数える) */
+    let colsFixedI = false;
     if (!this.host.xslSpace && (wmC === 'horizontal-tb') !== (this.wm === 'horizontal-tb') && contentI == null && pageW == null && pageH == null && !rot && !node.absolutePosition && !this.simplified()) {
       const multi = !!node.columns && node.columns.count > 1;
       const n = multi ? node.columns!.count : 1;
       const gap = multi ? (node.columns!.gap ?? 12) : 0;
       const availC = Math.max(this.orthogonalAvail(wmC) - desc.bpI - desc.m.is - desc.m.ie, 0);
       contentI = this.fitContent(availC, (r, min) => this.intrinsicWidth(node.children, st, r, min) * n + gap * (n - 1));
+      fitInline = true;
+      // 行の向きの下限 (BoxStyle.minInlineSize。CSS の min-height (縦書き)・min-width (横書き)) は、fit-content より強い (CSS 2.1 §10.4・§10.7。
+      // 前は見ず、縦書きの根の折り返す flex の容器 (読み込みが項目の寄与の和を下限にする) が、縮めた行の長さになった)
+      if (node.minInlineSize !== undefined) contentI = Math.max(contentI, node.minInlineSize);
     }
     // 本文の中の回転した箱 (90°・270°) で幅の指定が無いときは、中身の長さに合わせる (使える長さが上限。shrink-to-fit)。
     // 90° の表は、表の幅 (列の幅の合計 + 字下げ) の長さで本文の上から置く
@@ -9813,7 +9894,7 @@ class Flow {
       const availC = Math.max(fallbackI - desc.bpI, 0);
       contentI = this.contentSizedInline(node, st, availC, contentI ?? availC);
     }
-    const isize = (contentI ?? fallbackI - desc.bpI) + desc.bpI;
+    let isize = (contentI ?? fallbackI - desc.bpI) + desc.bpI;
     // 親と直交する書字方向のコンテナ (fillOrthogonal): block 方向の寸法の指定が無ければ、親の内容の幅いっぱいにする。
     // CSS の、中身の幅を測る組版 (flex の項目の min-content・max-content) では広げない (ブロックの fillOrthogonal と同じ。Flexbox 1 §9.2 の
     // 項目の大きさは、中身の大きさから。前は測る流れの幅いっぱいになり、縦書きの段組の項目が容器の幅まで広がった)
@@ -10017,7 +10098,11 @@ class Flow {
       const occ = (k: LNode) => lm(k).bs + k.bsize + lm(k).be;
       const cols: LNode[][] = [[]];
       let colH = 0;
-      for (const k of [...kids].sort((a, b) => a.b - b.b)) {
+      // column-reverse (mainReverse): 子は逆の順に並んでいるので、元の順に戻して列に分け、列の中を逆の順に戻す (LBlockContainer.flexWrapColumns)。
+      // 前は逆の順のまま分け、最後の項目から列を作った
+      const inOrder = [...kids].sort((a, b) => a.b - b.b);
+      if (wrapCols.mainReverse) inOrder.reverse();
+      for (const k of inOrder) {
         const cur = cols[cols.length - 1];
         if (cur.length && colH + occ(k) > contentB + EPS) {
           cols.push([]);
@@ -10026,6 +10111,7 @@ class Flow {
         cols[cols.length - 1].push(k);
         colH += occ(k);
       }
+      if (wrapCols.mainReverse) for (const col of cols) col.reverse();
       const cw = Math.max(isize - desc.bpI, 0);
       const widths = cols.map((col) => maxOf(col.map((k) => lm(k).is + k.isize + lm(k).ie)));
       // align-content: stretch (normal): 余った幅を列に等しく分ける
@@ -10079,6 +10165,19 @@ class Flow {
         x += w + wrapCols.gap;
       }
       used = Math.min(maxH, contentB);
+      // 行の向きの大きさを中身の fit-content にした直交するコンテナー: 折り返した列の幅の和 (と列の間) まで広げる (Flexbox 1 §9.4 の 8・15:
+      // 容器の交差軸の大きさは、行の交差軸の大きさの和。前は列に分ける前の中身の大きさのままで、2 つ目からの列が容器からはみ出した)。
+      // 列を終わりの側から並べるもの (wrap-reverse・rtl) は、置いた位置が広げる前の幅によるので除く
+      // 中身の幅を測る組版 (intrinsic) の、行の向きの大きさが auto の容器も同じ: 測る中身の幅は、列の幅の和 (Flexbox 1 §9.9.1。いちばん広い列の
+      // 幅でなく。前は、縦書きの根の中の折り返す縦並びの flex の、根の fit-content が 1 列の幅になった)。箱の大きさを中身の幅として数える (fixedI)
+      const measureCols = this.intrinsic && !this.host.xslSpace && desc.isizeExplicit == null && cols.length > 1;
+      if (fitInline && !wrapCols.reverse && st.direction !== 'rtl' && !node.inlineSizing) isize = Math.max(isize, x - wrapCols.gap + desc.bpI);
+      else if (measureCols && !node.inlineSizing) {
+        // (測る組版では、伸ばす子が測る長さいっぱいに広がるので、列の幅は子の中身の幅 (maxLineLength。外側の余白を含む) のいちばん大きいもの)
+        const sumW = cols.reduce((a, col) => a + maxOf(col.map((k) => maxLineLength(k, false, true, true))), 0) + wrapCols.gap * (cols.length - 1);
+        isize = sumW + desc.bpI;
+        colsFixedI = true;
+      }
     }
     // 中身が高さの決まった箱に入りきらなければ、flexShrink のある子 (縦並びの flex の項目) を縮める (Flexbox 1 §9.7): はみ出した分を
     // flexShrink × 子の箱の高さの比で分けて引き、下限 (flexMin。無ければ中身の高さ: min-height: auto。§4.5) で止め、後ろの子を上げる
@@ -10099,17 +10198,22 @@ class Flow {
         const order = [...kids].sort((a, b) => a.b - b.b);
         const items = order.flatMap((k) => {
           const x = k.ref !== undefined ? sh.get(k.ref) : undefined;
-          return x ? [{ k, s: x.s, base: k.bsize, floor: Math.min(k.bsize, x.min ?? extent(k)), cut: 0 }] : [];
+          // 縮める比の基準は、内容の箱の大きさ (内側の余白・枠を除く。Flexbox 1 §9.7 の 4 の c: scaled flex shrink factor は、flex-shrink × 内側の
+          // 基準の大きさ)。Chromium と同じ。前は枠を含む箱の大きさで比を取り、枠の太い項目が多く縮んだ
+          const lp = toLogical(k.padding, k.wm);
+          const lb = borderToLogicalWidths(k.border, k.wm);
+          const inner = Math.max(k.bsize - lp.bs - lp.be - lb.bs - lb.be, 0);
+          return x ? [{ k, s: x.s, base: k.bsize, inner, floor: Math.min(k.bsize, x.min ?? extent(k)), cut: 0 }] : [];
         });
         let over = used - contentB;
         const frozen = new Set<(typeof items)[number]>();
         for (let pass = 0; pass <= items.length && over > EPS; pass++) {
-          const act = items.filter((it) => !frozen.has(it) && it.base > 0);
-          const sum = act.reduce((a, it) => a + it.s * it.base, 0);
+          const act = items.filter((it) => !frozen.has(it) && it.inner > 0);
+          const sum = act.reduce((a, it) => a + it.s * it.inner, 0);
           if (!sum) break;
           let taken = 0;
           for (const it of act) {
-            const want = it.base - it.cut - (over * it.s * it.base) / sum;
+            const want = it.base - it.cut - (over * it.s * it.inner) / sum;
             const nb = Math.max(want, it.floor);
             if (want < it.floor) frozen.add(it);
             taken += it.base - it.cut - nb;
@@ -10172,11 +10276,27 @@ class Flow {
             const add = sum < 1 ? free * g : (free * g) / sum;
             // flex の 1 行の表 (align-content: stretch の行) は、行とセルも伸ばす
             if (k.kind === 'table') growTableLine(k, add);
+            // 伸ばした項目の中身が、高さの決まらない flex の 1 行の表・縦に並べる flex の容器なら、それも伸ばして揃えを当て直す (伸ばした項目は
+            // 大きさが決まる: Flexbox 1 §9.8 の 1・§9.4 の 11。stretchCellBlock と同じ。前は箱だけを伸ばし、中の項目が中身の高さのままだった)
+            else if (!this.host.xslSpace && k.kind === 'block') stretchCellBlock(k, k, add);
             else k.bsize += add;
             shift += add;
           }
         }
         used += shift;
+      }
+      // 伸ばす子も auto の余白も無く、中身が高さの決まらない flex の 1 行の表だけなら、その表を余りまで伸ばし、項目の揃え・stretch を当て直す
+      // (Flexbox 1 §9.4 の 11・§9.8: 外の flex が伸ばした直交する容器は、伸ばした大きさを交差軸の大きさとして組む。closeFrame の、block の大きさを
+      // 書いた箱と同じ。前は伸ばさず、横に並べる flex の中の、伸びる縦書きの容器の項目が、書いた幅のままだった)。外の flex が伸ばした容器
+      // (fillOrthogonal) だけで、行の揃え (align-content の center・end など。blockAlign) のある容器は除く
+      else if (slots === 0 && !this.host.xslSpace && node.fillOrthogonal && (!node.blockAlign || node.blockAlign === 'start')) {
+        const only = kids.filter((k) => !absKids.has(k) && !k.outOfFlow && !k.float);
+        const t = only.length === 1 ? only[0] : undefined;
+        if (t && t.kind === 'table' && t.flexLineAuto && t.wm === wmC) {
+          const add = contentB - used;
+          growTableLine(t, add);
+          used += add;
+        }
       }
     }
     // 固定の高さの中での内容の配置 (display-align)
@@ -10222,7 +10342,10 @@ class Flow {
     });
     // 中身の幅を測る組版: 行の進む向きの大きさを書いた箱は、中身によらず、その大きさ (と余白) を数える (CSS Sizing 3 §5.1。ブロックの
     // openFrame の fixedI と同じ。XSL-FO の表のセルの中の、幅を書いた fo:block-container で、列の幅を中身の字の幅にしていた)
-    if (this.intrinsic && desc.isizeExplicit != null && !rotOdd) out.fixedI = true;
+    if (this.intrinsic && (desc.isizeExplicit != null || colsFixedI) && !rotOdd) out.fixedI = true;
+    // CSS の行の向きの下限 (BoxStyle.minInlineSize。内容の大きさ) も、測った中身の幅の底上げにする (CSS Sizing 3 §5.1: 寄与は min-width で
+    // 底上げ。LNode.intrinsicClamp)。前は組む幅にだけ当て、縦書きの根の中の折り返す flex の容器の大きさ (項目の寄与の和) を、根の fit-content で数えなかった
+    else if (this.intrinsic && !this.host.xslSpace && !rotOdd && !node.inlineSizing && node.minInlineSize !== undefined) out.intrinsicClamp = { min: node.minInlineSize + desc.bpI };
     // 中身の幅を測る組版の CSS の段組 (column-count): 中身の幅は、段の数 × 段の中身の幅 + 段の間 (CSS Multi-column 1 §3.4 の column-count の段の幅の
     // 決め方の逆。Chromium と同じ)。前は 1 段の中身の幅にし、段組の float・inline-block・縦書きの段組が、1 段の幅に縮んだ
     if (this.intrinsic && !this.host.xslSpace && node.columns && node.columns.count > 1) out.multicol = { count: node.columns.count, gap: node.columns.gap ?? 12 };
@@ -10697,6 +10820,8 @@ class Flow {
    */
   /** 直前の measureColumns で、幅の指定のあるセルを含んでいた列 */
   private specifiedColumns: boolean[] = [];
+  /** measureColumns が控える、中身の無いセルだけの列 (表の幅の余りを配らない列。CSS Tables 3 §3.10) */
+  private emptyColumns: boolean[] = [];
 
   /**
    * 次に 1 つの箱に組む段組 (layoutBoxColumns) の、釣り合わせた段の高さの上限 (ページの残りの高さ)。ページをまたぐ段組 (layoutColumnsPaged) が、
@@ -10906,7 +11031,10 @@ class Flow {
         // ほかの、伸びる項目 (flex: 1 など) の自動の最小の大きさ (Flexbox 1 §4.5: 中身の min-content を、指定の大きさ (minCap) で抑えたもの)。
         // 伸ばした幅がそれより狭ければ、その幅で止めて、残りをほかの項目で分け直す (§9.7 の 4。Chromium と同じ。前は止めず、長い語・幅を書いた
         // 箱が項目からはみ出した)
-        else if (minAutoStar(c) && at) mins.set(k, Math.min(widthOf(at.cell, at.cst, true), (c.flexItem ?? c.flexLate)!.minCap ?? Infinity));
+        // (直交する項目 (fillOrthogonal。横書きの容器の中の縦書きの箱など) の中身の大きさの候補は、書いた block の大きさ (縦書きなら幅) を
+        // 除いた中身の大きさ。§4.5 の content size suggestion は指定の大きさによらない。前は書いた幅のまま測り、flex: 1 の縦書きの容器が、
+        // 書いた幅より縮まなかった)
+        else if (minAutoStar(c) && at) mins.set(k, Math.min(widthOf(withoutOrthoBlockSize(at.cell), at.cst, true), (c.flexItem ?? c.flexLate)!.minCap ?? Infinity));
       });
       for (let pass = 0; pass <= mins.size && mins.size; pass++) {
         const starOf = (k: number) => (isStar(table.columns[k]) && !frozenStar.has(k) ? parseFloat(table.columns[k].width as string) || 0 : 0);
@@ -11010,6 +11138,9 @@ class Flow {
     // 幅の指定のあるセルを含む列 (余りを配るとき、指定の無い列を先にする)
     const specified: boolean[] = [];
     this.specifiedColumns = specified;
+    // 中身の無いセルだけの列 (列をまたぐセルのある列は、中身があるとみなす)
+    const empty: boolean[] = [];
+    this.emptyColumns = empty;
     const rows = [...(table.header?.rows ?? []), ...table.body.rows, ...(table.footer?.rows ?? [])];
     const measure = (cell: LTableCell, rootI: number) => {
       const cst = resolveStyle(st, cell);
@@ -11034,8 +11165,12 @@ class Flow {
     // セルをグリッドに割り付ける (上の行から縦にまたがるセルの列は飛ばす)。計測では header・body・footer を通した 1 つの塊として割り付ける
     const spanning: { cell: LTableCell; col: number; span: number }[] = [];
     for (const { cell, c: col, cs: span } of placeCells([rows]).placed) {
-      if (span === 1) {
-        const d = describeBox(cell, resolveStyle(st, cell).wm);
+      // 中身の無いセル: 子が無く、行の方向の罫線と余白も無いもの (行の方向の罫線か余白があれば、max-content の幅が 0 でないので、
+      // 余りをその比で配る列になる。CSS Tables 3 §3.10。Chromium と同じ。前は罫線のある空のセルの列も空とみなし、余りを配らなかった)
+      const blank = !cell.children.some((x) => (typeof x === 'string' ? !!x.trim() : true));
+      const d = span === 1 ? describeBox(cell, resolveStyle(st, cell).wm) : undefined;
+      for (let k = col; k < col + span; k++) empty[k] = (empty[k] ?? true) && blank && span === 1 && d!.bpI <= EPS;
+      if (d) {
         const bp = d.bpI;
         const mn = measure(cell, 1) + bp;
         // セルの幅の指定 (W): W が中身の最小の幅 (MCW) より大きければ、W が最小の幅。最大の幅も W にする (CSS 2.1 §17.5.2.2)
@@ -11427,7 +11562,10 @@ class Flow {
       const stretch = stretchColumns(node, widths.length);
       const ns = stretch.filter(Boolean).length;
       // 幅の指定の無い列があれば、余りはそれらの列だけに、その幅の比で配る (CSS Tables 3 §3.9.3: 幅の指定のある列より先に auto の列へ)
-      const spec = this.specifiedColumns;
+      // 中身の無いセルだけの列には、ほかに配れる列があれば、余りを配らない (CSS Tables 3 §3.10。Chromium と同じ。前は配り、空の列が広がった)
+      const emptyCol = this.emptyColumns;
+      const spec = this.specifiedColumns.map((v, k) => v || (!!emptyCol[k] && widths.some((_, j) => !emptyCol[j] && !this.specifiedColumns[j])));
+      for (let k = 0; k < widths.length; k++) if (emptyCol[k] && !spec[k] && widths.some((_, j) => !emptyCol[j] && !this.specifiedColumns[j])) spec[k] = true;
       const autoTot = widths.reduce((a, w, k) => a + (spec[k] ? 0 : w), 0);
       const fill =
         tot < W && ns > 0
@@ -12453,7 +12591,7 @@ class Flow {
       /** 中身の幅を測る列: 伸びる項目の列 (比例の列) と、flex-basis で基準を決めた縮められる項目の列 */
       // 折り返す flex の行の、伸びる項目の比例の列は、flexItem・flexLate を持たない (読み込みの見積もりの行): その列も中身の幅を測る (Flexbox 1 §9.9.1。
       // 前は足す固定の長さ (flex: 1 1 0 なら 0) だけを数え、表のセルの中の折り返す flex の項目の幅が 0 になった。項目の無い空きの列は、測っても 0)
-      const measured = (c: LTableColumn | undefined) => !!c && (typeof c.width === 'string' || (typeof c.width === 'number' && !!(c.flexItem ?? c.flexLate)?.fromBasis && ((c.flexItem ?? c.flexLate)?.shrink ?? 0) > 0));
+      const measured = (c: LTableColumn | undefined) => !!c && (typeof c.width === 'string' || (typeof c.width === 'number' && (c.flexWrapBasis !== undefined || (!!(c.flexItem ?? c.flexLate)?.fromBasis && ((c.flexItem ?? c.flexLate)?.shrink ?? 0) > 0))));
       if (this.intrinsic && cols.some(measured)) {
         const rows = [...(node.header?.rows ?? []), ...node.body.rows, ...(node.footer?.rows ?? [])];
         for (const { cell, c: col, cs: span } of placeCells([rows]).placed) {
@@ -12480,8 +12618,8 @@ class Flow {
       // 表のセルの中の flex: 2 1 40px の項目のある容器の min-content が 0 になり、表の列の幅の配り方 (CSS Tables 3 §3.9.3) がずれた
       const measuredMin = this.minContent && this.intrinsic && cols.every((c, k) => typeof c.width === 'number' || spacer(k) || (!!(c.flexItem ?? c.flexLate)?.fromBasis && grown.has(k)));
       if (cols.some((c) => c.flexItem || c.flexLate) && (cols.every((c, k) => typeof c.width === 'number' || (this.intrinsic && spacer(k))) || prefMin || measuredMin)) frame.node.flexWhole = true;
-      frame.node.flexContentI =
-        sizes.reduce((a, w, k) => {
+      // 列ごとの寄与 (a に足した値を返す)
+      const contribOf = (a: number, w: number, k: number): number => {
           const c = cols[k];
           const fl = c?.flexItem ?? c?.flexLate;
           // 項目の寄与 (中身の幅、width を書いた項目はその幅): 基準の大きさより狭ければ縮められるとき、広ければ伸びるとき (比例の列) に、その寄与にする
@@ -12494,6 +12632,12 @@ class Flow {
             // min-content の寄与は、中身の min-content と書いた幅の大きい方。Chromium と同じ。前は縮めた列の幅で数え、幅の狭い表のセルの中の flex の
             // 容器の min-content が、書いた幅より狭くなった。百分率の幅は、中身の幅を測る間は auto と同じ (CSS Sizing 3 §5.2.1) なので数えない)
             const wc = this.intrinsic && typeof c?.width === 'number' && fl?.minCapIsWidth ? Math.max(w, c.width, c.percentWidth ? 0 : (fl.minCap ?? 0)) : w;
+            // 折り返す行の、width を書いた伸びない項目の列 (LTableColumn.flexWrapPref): 中身の幅を測る組版での寄与は、書いた幅を下回らない
+            // (Flexbox 1 §9.9.3。読み込みが行に分けたときに縮めた列の幅でなく。max-content の寄与も同じ)
+            if (this.intrinsic && !fl && typeof c?.width === 'number' && c.flexWrapPref !== undefined) return a + Math.max(w, c.flexWrapPref);
+            // 折り返す行の、flex-basis で基準を決めた縮められる項目の列 (LTableColumn.flexWrapBasis): 寄与は、基準の大きさと中身の幅の小さい方
+            // (Flexbox 1 §9.9.1。Chromium と同じ。前は基準の大きさで数え、中身の狭い項目のある折り返す容器の max-content が広くなった)
+            if (this.intrinsic && !fl && typeof c?.width === 'number' && c.flexWrapBasis !== undefined) return a + Math.max(c.flexWrapBasis, Math.min(w, grown.get(k) ?? 0));
             return a + (contrib !== undefined && this.intrinsic && fl!.shrink > 0 && contrib < wc ? contrib : wc);
           }
           const base = Math.min(c.widthExtra ?? 0, w);
@@ -12507,7 +12651,28 @@ class Flow {
           // 縮められる項目 (flex-shrink > 0) の、基準の大きさより狭い中身: 中身の幅 (Flexbox 1 §9.9.1: 項目の max-content の寄与が flex base size より
           // 小さく縮められるなら、縮めた大きさ。Chromium と同じ。前は基準の大きさのままで、セルの中の flex の容器が広くなった)
           return a + (g !== undefined && (c.flexItem ?? c.flexLate)?.fromBasis && ((c.flexItem ?? c.flexLate)?.shrink ?? 0) > 0 ? g : Math.max(base, g ?? 0));
-        }, 0) + (sp ? sp.i * spanCount(node, nC) : 0);
+      };
+      // 折り返す容器の行 (flexWrapLine) の min-content: 項目の列 (中身のあるセルの列) の寄与のいちばん大きいもの (Flexbox 1 §9.9.1: 複数行の容器の
+      // min-content は、項目の min-content の寄与のいちばん大きいもの)。Chromium と同じ。前は行の項目の寄与の和で、読み込みが 1 つの行に並べた
+      // 項目と文字の和になり、表のセルの中の折り返す flex の min-content が広く、表の列の幅の配り方 (CSS Tables 3 §3.9.3) が違った
+      const wrapMinCols = node.flexWrapLine && this.minContent && this.intrinsic
+        ? [...new Set(placeCells([[...(node.header?.rows ?? []), ...node.body.rows, ...(node.footer?.rows ?? [])]]).placed.filter(({ cell, cs }) => cs === 1 && cell.children.length).map(({ c }) => c))]
+        : undefined;
+      if (wrapMinCols?.length) frame.node.flexWhole = true;
+      frame.node.flexContentI =
+        (wrapMinCols?.length ? Math.max(0, ...wrapMinCols.map((k) => contribOf(0, sizes[k] ?? 0, k))) : sizes.reduce((a, w, k) => contribOf(a, w, k), 0)) + (sp ? sp.i * spanCount(node, nC) : 0);
+      // 折り返す flex の行 (項目の列がどれも、width を書いて伸びない項目の列: LTableColumn.flexWrapPref) の min-content: 容器の min-content は
+      // 項目の min-content の寄与のいちばん大きいもの (Flexbox 1 §9.9.1 の複数行の容器)。寄与は書いた幅を下回らない (§9.9.3。読み込みが行に
+      // 分けたときに縮めた列の幅でなく)。Chromium と同じ。前は縮めた列の幅で数え、幅の狭い表のセルの中の折り返す flex の容器の min-content が
+      // 書いた幅より狭くなった
+      if (this.minContent && this.intrinsic && cols.some((c) => c.flexWrapPref !== undefined)) {
+        const rows = [...(node.header?.rows ?? []), ...node.body.rows, ...(node.footer?.rows ?? [])];
+        const itemCols = new Set(placeCells([rows]).placed.filter(({ cell, cs }) => cs === 1 && cell.children.length).map(({ c: col }) => col));
+        if ([...itemCols].every((k) => cols[k]?.flexWrapPref !== undefined)) {
+          frame.node.flexWhole = true;
+          frame.node.flexContentI = Math.max(0, ...[...itemCols].map((k) => Math.max(cols[k].flexWrapPref!, typeof cols[k].width === 'number' ? (cols[k].width as number) : 0))) + (sp ? sp.i * 2 : 0);
+        }
+      }
     }
     // grid の行の表の中身の幅 (中身の幅を測る組版で、幅が決まらないとき: gridWhole): grid 全体の列と間隔の和 (CSS Grid 1 §11: min-content・
     // max-content の大きさで決めた列。CSS Sizing 3 §5)。どの行の表も、grid の中身の幅を返す (欠けた行が、項目の無い列を数えずに grid を狭くしない)。
@@ -14227,18 +14392,20 @@ function locateViaRoot(root: LNode, frags: readonly LNode[], target: LNode): { k
 }
 
 /**
- * 本文の木 root (ページの上の左の端が rx) の中の、ページの上の横の位置を持つ箱 (LNode.pageX) を、その位置に動かす。
+ * 本文の木 root (ページの上の左上が rx・ry) の中の、ページの上の横の位置を持つ箱 (LNode.pageX)・縦の位置を持つ箱 (LNode.pageY) を、その位置に動かす。
  * 箱の位置は親の内容の箱からなので、祖先の位置を足した物理の左の端 (toArea と同じ physPos の変換。縦書きの親の中では、横は block の向き)
  * との差を足す (横書きの親は i、vertical-lr の親は b に足し、vertical-rl の親は b から引く。物理の位置 (phys) を持つ箱は、その x に足す)
  */
-function fixPageX(root: LNode, rx: number) {
+function fixPageX(root: LNode, rx: number, ry: number) {
   const contentLeft = (n: LNode) => n.padding.left + (n.border.left?.width ?? 0);
-  const walk = (n: LNode, x: number) => {
+  const contentTop = (n: LNode) => n.padding.top + (n.border.top?.width ?? 0);
+  const walk = (n: LNode, x: number, y: number) => {
     const cw = physSize(n.isize, n.bsize, n.wm).width - contentLeft(n) - n.padding.right - (n.border.right?.width ?? 0);
     for (const c of n.children) {
       if (c.kind === 'glyph' || c.kind === 'image') continue;
       const pos = c.phys ?? physPos(n.wm, cw, c.i, c.b, physSize(c.isize, c.bsize, c.wm).width);
       let px = pos.x;
+      let py = pos.y;
       if (c.pageX !== undefined) {
         const d = c.pageX - (x + px);
         if (c.phys) c.phys = { x: c.phys.x + d, y: c.phys.y };
@@ -14248,10 +14415,19 @@ function fixPageX(root: LNode, rx: number) {
         px += d;
         delete c.pageX;
       }
-      if (c.children.length) walk(c, x + px + contentLeft(c));
+      // 縦の位置 (LNode.pageY): 横書きの親は b、縦書きの親は i (上から下へ進む行) に足す
+      if (c.pageY !== undefined) {
+        const d = c.pageY - (y + py);
+        if (c.phys) c.phys = { x: c.phys.x, y: c.phys.y + d };
+        else if (n.wm === 'horizontal-tb') c.b += d;
+        else c.i += d;
+        py += d;
+        delete c.pageY;
+      }
+      if (c.children.length) walk(c, x + px + contentLeft(c), y + py + contentTop(c));
     }
   };
-  walk(root, rx + contentLeft(root));
+  walk(root, rx + contentLeft(root), ry + contentTop(root));
 }
 
 function locateNode(frags: readonly LNode[], target: LNode): { k: number; i: number; b: number } | undefined {
@@ -14472,7 +14648,14 @@ function lineFootnotes(items: ReadonlyArray<{ fnRef?: LFootnote; box?: { node: L
  */
 function stretchCellBlock(cell: LNode, kid: LNode, add: number) {
   if ((kid.wm === 'horizontal-tb') === (cell.wm === 'horizontal-tb')) {
+    // 中身に配る余りは、伸ばした後の内容の箱から、中身の終わりを引いた長さ (箱が中身より小さかったとき (flex-basis 0 の項目など) は、
+    // 伸ばした分のうち中身で埋まっている分を除く。前は伸ばした分をそのまま配り、中の項目が伸び過ぎた)
+    const flow = kid.children.filter((c) => !c.outOfFlow && !c.float);
+    const ed = logicalEdges(kid);
+    const end = flow.reduce((a, c) => Math.max(a, c.b + c.bsize + Math.max(toLogical(c.margin, c.wm).be, 0)), 0);
+    const before = kid.bsize - ed.bs - ed.be;
     kid.bsize += add;
+    if (end > before + EPS) add = Math.max(kid.bsize - ed.bs - ed.be - end, 0);
     // 縦書きの項目 (block の向きは横): 項目を基準にする、右の端から置いた絶対配置の箱は、伸ばした分だけ右へ動かす (LNode.absEndX)
     if (kid.wm !== 'horizontal-tb') for (const c of kid.children) if (c.outOfFlow && c.absEndX && c.phys) c.phys = { x: c.phys.x + add, y: c.phys.y };
     // 項目を基準にする、下の端から置いた絶対配置の箱は、伸ばした分だけ下げる (CSS 2.1 §10.6.4: bottom は基準の箱の下の端から。
@@ -15069,6 +15252,18 @@ function columnSizes(table: LTable, avail: number, edges?: number[], offsets?: n
  * 画像そのものの flex の項目の、自動の最小の大きさ (外側の幅。Flexbox 1 §4.5): 置換要素の中身の大きさ own (指定の幅か本来の幅) を、
  * 指定の幅 (cap) と max-width (百分率は容器の内容の幅 avail が基準) で抑えたもの
  */
+/** セルの中のただ 1 つの直交する flex の項目 (fillOrthogonal) の、書いた block の大きさ (縦書きの箱なら width、横書きなら height) を除いたセル */
+function withoutOrthoBlockSize(cell: LTableCell): LTableCell {
+  const kids = cell.children;
+  const k = kids.length === 1 ? (kids[0] as LBlock) : undefined;
+  if (!k || typeof k !== 'object' || !k.fillOrthogonal) return cell;
+  const prop = k.writingMode && k.writingMode !== 'horizontal-tb' ? 'width' : 'height';
+  if (k[prop] === undefined) return cell;
+  const { [prop]: _drop, ...rest } = k;
+  void _drop;
+  return { ...cell, children: [rest as LBlock] };
+}
+
 function replacedMinWidth(rm: NonNullable<LFlexItemColumn['replacedMin']>, own: number, avail: number): number {
   return Math.min(own, rm.cap ?? Infinity, rm.maxPct !== undefined ? rm.maxPct * avail + (rm.maxEdge ?? 0) : Infinity);
 }
@@ -15308,7 +15503,7 @@ export function toArea(n: LNode, parentWm: WritingMode, PW: number): Area {
   const { width, height } = physSize(n.isize, n.bsize, n.wm);
   const rot = n.rot ?? 0;
   // 回転した箱の位置は外接矩形の左上。width / height は回転前の局所サイズのまま
-  const pos = n.phys ?? physPos(parentWm, PW, n.i, n.b, rot === 90 || rot === 270 ? height : width);
+  const pos = n.phys ? (n.physEnd ? { x: PW + n.phys.x, y: n.phys.y } : n.phys) : physPos(parentWm, PW, n.i, n.b, rot === 90 || rot === 270 ? height : width);
   if (n.kind === 'glyph' && plainGlyph(n, rot)) return plainGlyphArea(n, n.glyph!, pos, width, height);
   const bw = borderWidths(n.border);
   const contentPW = width - n.padding.left - n.padding.right - bw.left - bw.right;
@@ -20330,7 +20525,7 @@ export class LayoutEngine {
     const regionW = W - rx - mm(m.margins.right);
     const regionH = H - ry - mm(m.margins.bottom);
     // 上の位置が static position の、ページを基準にする箱 (LNode.pageX): 横の位置を、ページの上の位置に直す (領域の木にする前に)
-    if (p.root.wm === 'horizontal-tb') fixPageX(p.root, rx);
+    if (p.root.wm === 'horizontal-tb') fixPageX(p.root, rx, ry);
     const regionBody = toArea(p.root, wm, regionW) as RegionBodyArea;
     regionBody.x = rx;
     regionBody.y = ry;

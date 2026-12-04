@@ -245,6 +245,17 @@ describe('Node のコマンド', () => {
     expect([Math.round(width), Math.round(height)]).toEqual([420, 595]);
   }, 120_000);
 
+  it('--pdfx・--pdfa・--pdfua で、ライブラリの非推奨の書き方 (warnings の配列) を使わない (api/deprecated-option を出さない)', () => {
+    const dir = fs.mkdtempSync(path.join(work, 'std-'));
+    const html = path.join(dir, 'doc.html');
+    fs.writeFileSync(html, '<!doctype html><html lang="ja"><title>T</title><p>本文。</p></html>');
+    for (const args of [['--pdfx', 'x1a'], ['--pdfa', '2b'], ['--pdfua']]) {
+      const r = spawnSync(process.execPath, [path.join(root, 'dist-cli/cli.js'), html, '-o', path.join(dir, 'doc.pdf'), '--font-dir', fontDir, '--diagnostics', 'json', ...args], { encoding: 'utf8', env: JA_ENV });
+      expect(r.status, `${args.join(' ')}: ${r.stderr}`).toBe(0);
+      expect(r.stderr, args.join(' ')).not.toContain('api/deprecated-option');
+    }
+  }, 120_000);
+
   it('入力のディレクトリの CSS のうち、文書が参照しないものは当てずに知らせる (--css で名指ししたものは足す)', async () => {
     const dir = fs.mkdtempSync(path.join(work, 'unref-'));
     fs.writeFileSync(path.join(dir, 'style.css'), '@page { size: A5 }');
@@ -643,7 +654,9 @@ describe('Node のコマンド', () => {
     // PDF を書く間が長い文書 (ページが多い)。一時のファイルが出来た所で止める
     fs.writeFileSync(path.join(dir, 'big.html'), `<p>${'組み織りの見本の段落。'.repeat(40)}</p>`.repeat(6000));
     // 2 つの合図を、別の子のプロセスで並べて試す (組む間が長いので、続けて試すと倍の時間がかかる。一時のファイルの名前は合図ごとに違う)
-    const check = async (sig: 'SIGINT' | 'SIGTERM') => {
+    // 1 回の試し。合図を送る前に子のプロセスが書き終えていたら (一時のファイルがある間は、負荷の無い機械で約 5 秒。機械の負荷が重いと、
+    // この試験のプロセスの見回りが何秒も遅れ、見つけたのが書き終える直前になることがある)、合図で止める試しにならないので 'finished' を返す
+    const attempt = async (sig: 'SIGINT' | 'SIGTERM'): Promise<'ok' | 'finished'> => {
       const out = path.join(dir, `big-${sig}.pdf`);
       const child = spawn(process.execPath, [cli, path.join(dir, 'big.html'), '-o', out, '--font-dir', fontDir], { stdio: 'ignore', env: JA_ENV });
       let done = false;
@@ -663,12 +676,22 @@ describe('Node のコマンド', () => {
       expect(seen, `${sig}: 一時のファイルが出来ないうちに終わった`).toBe(true);
       child.kill(sig);
       const r = await exited;
+      if (r.code === 0 && r.signal === null && fs.existsSync(out) && parts().length === 0) {
+        fs.rmSync(out);
+        return 'finished';
+      }
       expect(r.signal, `${sig}: ${JSON.stringify(r)}`).toBe(sig);
       expect(parts()).toEqual([]);
       expect(fs.existsSync(out)).toBe(false);
+      return 'ok';
+    };
+    // 合図より先に書き終えた試しは数えずにやり直す (3 回まで。3 回とも書き終えたら、合図で止める所を試せていないので落とす)
+    const check = async (sig: 'SIGINT' | 'SIGTERM') => {
+      for (let i = 0; i < 3; i++) if ((await attempt(sig)) === 'ok') return;
+      expect.fail(`${sig}: 3 回とも、合図を送る前に書き終えた`);
     };
     await Promise.all([check('SIGINT'), check('SIGTERM')]);
-  }, 300_000);
+  }, 600_000);
 
   // 読み取り専用の前の出力は、名前を替えて置き換えずに、前のとおり書けない誤りにする。root では読み取り専用のファイルにも書けるので、
   // 子のプロセスを別の利用者 (nobody) で動かす (root の Linux でだけ試せる)

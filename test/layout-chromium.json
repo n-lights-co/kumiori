@@ -3,6 +3,219 @@
  "width": 480,
  "samples": [
   {
+   "name": "折り返す flex: 表のセルの中の、項目と文字の折り返す容器の min-content は、項目の寄与のいちばん大きいもの (表の列の幅の配り方)",
+   "body": "<div><table style=\"width:210px;border-collapse:separate\"><tbody><tr><td style=\"background:#000301\">x xx x</td><td style=\"background:#000302\"><div style=\"width:115px\"></div></td><td style=\"background:#000303\"><div style=\"display:flex;flex-wrap:wrap;gap:3px\"><div style=\"background:#ce71ea;height:16px;margin:4px;flex:2 1 40px\"></div>xx xxx xx</div></td></tr></tbody></table></div>",
+   "boxes": {
+    "#000301": [
+     [1.5, 1.5, 23.43, 50.25]
+    ],
+    "#000302": [
+     [26.43, 1.5, 86.25, 50.25]
+    ],
+    "#000303": [
+     [114.18, 1.5, 41.82, 50.25]
+    ],
+    "#ce71ea": [
+     [117.18, 4.5, 35.82, 12]
+    ]
+   }
+  },
+  {
+   "name": "表: 罫線を重ねる表の、上の行にセルの無い列の行の境目の線は、半分だけを行の高さに入れる",
+   "body": "<div><table style=\"background:#b119df;border-collapse:collapse\"><tbody><tr><td></td></tr><tr><td></td><td style=\"border:3px solid #222\"></td></tr></tbody></table></div>",
+   "boxes": {
+    "#b119df": [
+     [0, 0, 4.5, 3.38]
+    ]
+   }
+  },
+  {
+   "name": "表: 罫線を重ねる表の、下の行にセルの無い列の行の境目の線は、半分だけを行の高さに入れる",
+   "body": "<div><table style=\"background:#b119de;border-collapse:collapse\"><tbody><tr><td></td><td style=\"border:3px solid #222\"></td></tr><tr><td></td></tr></tbody></table></div>",
+   "boxes": {
+    "#b119de": [
+     [0, 0, 4.5, 3.38]
+    ]
+   }
+  },
+  {
+   "name": "折り返す flex: 縦書きの column-reverse の容器は、元の順で行に分け、行の中を逆に並べる",
+   "body": "<div><div style=\"writing-mode:vertical-lr\"><div style=\"width:113px;display:flex;flex-direction:column-reverse;flex-wrap:wrap\"><div style=\"border:6px solid #888;flex:2 1 40px\"></div><div style=\"background:#d8c297;width:94px;height:48px\"></div></div></div></div>",
+   "boxes": {
+    "#d8c297": [
+     [14.25, 9, 70.5, 36]
+    ]
+   }
+  },
+  {
+   "name": "表: 幅を書いた表の余りは、中身の無いセルだけの列に配らない",
+   "body": "<div><table style=\"width:343px;border-collapse:separate\"><tbody><tr><td></td><td><div style=\"background:#9b5532;border:3px solid #888\"></div></td><td></td></tr></tbody></table></div>",
+   "boxes": {
+    "#9b5532": [
+     [3, 1.5, 251.25, 4.5]
+    ]
+   }
+  },
+  {
+   "name": "表: 行の方向の罫線のある空のセルの列は、中身のある列とみなし、余りを max-content の比で配る",
+   "body": "<div><table style=\"width:343px;border-collapse:separate\"><tbody><tr><td><div style=\"background:#d21f70;padding:7px\"></div></td></tr><tr><td></td><td style=\"border:3px solid #222\"><div style=\"background:#000011;height:3px\"></div></td></tr></tbody></table></div>",
+   "boxes": {
+    "#d21f70": [
+     [1.5, 1.5, 176.92, 10.5]
+    ],
+    "#000011": [
+     [182.17, 15.75, 71.33, 2.25]
+    ]
+   }
+  },
+  {
+   "name": "表: 罫線をつぶした表の上端で、表の罫線より太い罫線のセルがあっても、ほかのセルの中身は自分の罫線の半分の下から",
+   "body": "<div><table style=\"border:1px solid #444;border-collapse:collapse\"><tbody><tr><td><div style=\"background:#81910d;width:77px;height:49px\"></div></td><td style=\"border:4px solid #222\"><div style=\"background:#000012;height:5px\"></div></td></tr></tbody></table></div>",
+   "boxes": {
+    "#81910d": [
+     [0.75, 1.88, 57.75, 36.75]
+    ],
+    "#000012": [
+     [61.5, 18.38, 0, 3.75]
+    ]
+   }
+  },
+  {
+   "name": "折り返す flex: flex: 1 1 0 の表の項目の自動の最小の大きさ (表の min-content。中の fr の列の grid の min-content) で、行に分ける",
+   "body": "<div style=\"width:387px\"><div style=\"display:flex;flex-wrap:wrap\"><div style=\"writing-mode:vertical-rl;display:grid;gap:5px\"><div style=\"width:7px\"></div><div style=\"height:29px;margin:5px\">xxxx xx x x</div><div style=\"padding:6px\"><div style=\"width:19px\"></div></div><div style=\"height:10px\">xx x x xxx xx</div></div><table style=\"flex:1 1 0;border-collapse:separate\"><tbody><tr><td><div style=\"padding:10px;display:grid;grid-template-columns:1fr 2fr 1fr\"><div style=\"background:#edd447;width:111px\"></div>xxx xx xxx xxxx x</div></td></tr></tbody></table></div></div>",
+   "boxes": {
+    "#edd447": [
+     [9, 38.25, 83.25, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex: 縦に並べる (縦書きの column-reverse) 容器の縮める比は、項目の内容の大きさ (枠を除く) で取る",
+   "body": "<div><div style=\"writing-mode:vertical-lr\"><div style=\"width:113px;display:flex;flex-direction:column-reverse\"><div style=\"border:6px solid #888;flex:2 1 40px\"></div><div style=\"background:#d8c297;width:94px\"></div></div></div></div>",
+   "boxes": {
+    "#d8c297": [
+     [0, 0, 53.13, 9]
+    ]
+   }
+  },
+  {
+   "name": "折り返す flex: 表のセルの中の、flex: 2 1 40px の項目の折り返す容器の min-content (表の列の幅の配り方)",
+   "body": "<div><table style=\"width:210px;border-collapse:separate\"><tbody><tr><td>x x</td><td><div style=\"width:115px\"></div></td><td><div style=\"display:flex;flex-wrap:wrap\"><div style=\"background:#ce71ea;flex:2 1 40px\">xxx x xxxx x xx xx</div></div></td></tr></tbody></table></div>",
+   "boxes": {
+    "#ce71ea": [
+     [100.86, 1.5, 55.14, 30]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置の箱: 縦書き (vertical-rl) のブロックの中の、top だけを書いた箱の横の static position (右の端から)",
+   "body": "<div><div style=\"writing-mode:vertical-rl\"><div style=\"background:#9874e5;width:47px;height:26px;position:absolute;top:34px\"></div></div></div>",
+   "boxes": {
+    "#9874e5": [
+     [-35.25, 25.5, 35.25, 19.5]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置の箱: rtl の流れの、padding のある relative の基準の中の、left だけを書いた幅が auto の箱の使える幅",
+   "body": "<div><div style=\"direction:rtl\"><div style=\"width:118px\"><div style=\"padding:6px;position:relative\"><div style=\"background:#3ba94f;position:absolute;left:37px\">xx xx xxxx xxx</div></div></div></div></div>",
+   "boxes": {
+    "#3ba94f": [
+     [299.25, 4.5, 60.75, 30]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置の箱: 表のセルの中の縦書きのブロックの中の、bottom だけを書いた箱の横の static position",
+   "body": "<div><table style=\"border-collapse:separate\"><tbody><tr><td><div style=\"writing-mode:vertical-lr\"><div style=\"background:#ba5667;width:40px;height:58px;position:absolute;bottom:13px\"></div></div></td></tr></tbody></table></div>",
+   "boxes": {
+    "#ba5667": [
+     [1.5, 1947, 30, 43.5]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置の箱: 縦書きの inline-block の中の、bottom だけを書いた箱 (横の static position・縦はページの下から)",
+   "body": "<div><div style=\"writing-mode:vertical-lr\"><div style=\"display:inline-block\"><div style=\"background:#4a9aa6;width:49px;height:40px;position:absolute;bottom:17px\"></div></div></div></div>",
+   "boxes": {
+    "#4a9aa6": [
+     [7.5, 1957.5, 36.75, 30]
+    ]
+   }
+  },
+  {
+   "name": "折り返す flex: flex-basis が中身の min-content より狭い伸びない項目は、min-content まで広がる (自動の最小の大きさ)",
+   "body": "<div style=\"width:300px\"><div style=\"display:flex;flex-wrap:wrap\"><div style=\"height:10px;flex:0 1 40px;background:#0000ff\">xxxxxxxxxxxxxx</div></div></div>",
+   "boxes": {
+    "#0000ff": [
+     [0, 0, 84, 7.5]
+    ]
+   }
+  },
+  {
+   "name": "折り返す flex: 縦に並べる flex の中の、伸ばさない (align-items: center) 折り返す容器の幅は fit-content (項目の和を使える幅で抑えたもの)",
+   "body": "<div style=\"width:288px\"><div style=\"display:flex;flex-direction:column-reverse;align-items:center\"><div style=\"display:flex;flex-wrap:wrap\"><div style=\"width:66px;margin:5px\"></div><div style=\"width:119px\"></div><div style=\"background:#e67151;width:100px;height:20px\"></div></div></div></div>",
+   "boxes": {
+    "#e67151": [
+     [0, 7.5, 75, 15]
+    ]
+   }
+  },
+  {
+   "name": "折り返す flex: 縦書きの grid (gap のある 1 列) の項目と、span 2 の項目の grid を持つ表の項目の、行の分け方 (幅の見積もり)",
+   "body": "<div style=\"width:387px\"><div style=\"display:flex;flex-wrap:wrap\"><div style=\"writing-mode:vertical-rl;display:grid;gap:5px\"><div style=\"width:7px\"></div><div style=\"height:29px;margin:5px\">xxxx xx x x</div><div style=\"padding:6px\"><div style=\"width:19px\"></div></div><div style=\"height:10px\">xx x x xxx xx</div></div><table style=\"border-collapse:separate\"><tbody><tr><td><div style=\"display:grid\"><div style=\"background:#edd447;width:111px;height:9px;grid-column:span 2\"></div>xxx xx xxx xxxx x</div></td></tr></tbody></table></div></div>",
+   "boxes": {
+    "#edd447": [
+     [1.5, 30.75, 83.25, 6.75]
+    ]
+   }
+  },
+  {
+   "name": "折り返す flex: 幅の狭い表のセルの中の、幅を書いた項目の容器の min-content は、書いた幅 (表を広げる)",
+   "body": "<div><table style=\"background:#30db77;width:219px;border-collapse:separate\"><tbody><tr><td><div style=\"display:flex;flex-wrap:wrap\"><div style=\"width:359px\"></div></div></td></tr></tbody></table></div>",
+   "boxes": {
+    "#30db77": [
+     [0, 0, 272.25, 3]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置の箱: 縦書き (vertical-rl) のブロックの中の、位置の指定の無い箱の static position (右の端から)",
+   "body": "<div><div style=\"writing-mode:vertical-rl\"><div style=\"background:#9874e5;width:47px;height:26px;position:absolute\"></div></div></div>",
+   "boxes": {
+    "#9874e5": [
+     [-35.25, 0, 35.25, 19.5]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置の箱: rtl の流れの relative の基準の中の、左右が auto の箱の static position は右の端",
+   "body": "<div><div style=\"direction:rtl\"><div style=\"position:relative\"><div style=\"background:#3ba94f;position:absolute\">x</div></div></div></div>",
+   "boxes": {
+    "#3ba94f": [
+     [354, 0, 6, 15]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置の箱: 表のセルの中の、bottom だけを書いた箱の横の static position",
+   "body": "<div><table style=\"border-collapse:separate\"><tbody><tr><td><div style=\"background:#ba5667;width:40px;height:58px;position:absolute;bottom:13px\"></div></td></tr></tbody></table></div>",
+   "boxes": {
+    "#ba5667": [
+     [1.5, 1947, 30, 43.5]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置の箱: inline-block の中の、bottom だけを書いた箱 (横の static position・縦はページの下から)",
+   "body": "<div><div style=\"display:inline-block\"><div style=\"background:#4a9aa6;width:49px;height:40px;position:absolute;bottom:17px\"></div></div></div>",
+   "boxes": {
+    "#4a9aa6": [
+     [0, 1957.5, 36.75, 30]
+    ]
+   }
+  },
+  {
    "name": "折り返す flex: 横書きの中の縦書きの折り返す容器の高さは、項目の min-height を下回らない (1 行に並ぶ)",
    "body": "<div><div style=\"writing-mode:vertical-lr;display:flex;flex-wrap:wrap\"><div style=\"background:#3fdb20;min-height:28px\"></div><div style=\"width:111px\"></div></div></div>",
    "boxes": {
@@ -5656,6 +5869,219 @@
     ],
     "#cb4c6a": [
      [354.75, 19.5, 5.25, 33]
+    ]
+   }
+  },
+  {
+   "name": "flex: 伸びた flex の項目が flex の容器なら、その中の行も伸ばして項目を揃える (縦書きの伸びる容器も、高さの決まった縦並びの中の flex: 1 の容器も。Flexbox 1 §9.4 の 11・§9.8)",
+   "body": "<div style=\"display:flex\"><div style=\"writing-mode:vertical-rl;display:flex;flex:1\"><div style=\"background:#4d6aef;border:3px solid #888\"></div></div></div><div style=\"display:flex;flex-direction:column;height:100px\"><div style=\"display:flex;flex:1\"><div style=\"background:#0000c0;border:3px solid #888\"></div></div><div style=\"display:flex;flex-direction:column;flex:1;justify-content:flex-end\"><div style=\"background:#00a000;height:10px\"></div></div></div>",
+   "boxes": {
+    "#4d6aef": [
+     [0, 0, 360, 4.5]
+    ],
+    "#0000c0": [
+     [0, 4.5, 4.5, 37.5]
+    ],
+    "#00a000": [
+     [0, 72, 360, 7.5]
+    ]
+   }
+  },
+  {
+   "name": "flex: 折り返す縦並びの flex の列の幅に、縦書きの項目の中の字の行の高さを数え、隣り合うブロックの margin は畳む (Flexbox 1 §9.4 の 8・CSS 2.1 §8.3.1)",
+   "body": "<div style=\"padding:4px;display:flex;flex-direction:column-reverse;flex-wrap:wrap;align-items:center\"><div style=\"writing-mode:vertical-lr\"><div style=\"width:241px\"></div><div style=\"padding:3px\">x<div style=\"margin:6px\">x</div><div style=\"width:111px;margin:5px\"></div><div style=\"background:#2852ad;width:52px\"></div></div></div></div>",
+   "boxes": {
+    "#2852ad": [
+     [313.88, 5.25, 39, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex: 折り返す容器の、flex-basis で決めた縮められる項目の max-content の寄与は、基準の大きさと中身の小さい方。項目が 1 つの行では、行より大きい項目を縮める (Flexbox 1 §9.9.1・§9.3・§9.7)",
+   "body": "<div style=\"display:inline-block;vertical-align:top;background:#ccc\"><div style=\"display:flex;flex-wrap:wrap\"><div style=\"height:10px;flex:0 1 40px;background:#00f\"></div><div style=\"background:#d8c297;width:48px;height:10px\"></div></div></div><div style=\"writing-mode:vertical-rl;display:flex;flex-wrap:wrap\"><div style=\"background:#4d6aef;border:3px solid #888;flex:2 1 40px\"></div></div>",
+   "boxes": {
+    "#cccccc": [
+     [0, 0, 36, 15]
+    ],
+    "#0000ff": [
+     [0, 0, 30, 7.5]
+    ],
+    "#d8c297": [
+     [0, 7.5, 36, 7.5]
+    ],
+    "#4d6aef": [
+     [0, 15, 4.5, 4.5]
+    ]
+   }
+  },
+  {
+   "name": "flex: 縦書きの根の中の折り返す容器は、根の fit-content (項目の寄与の和) で行に分ける。縦書きの項目の幅の見積もりに、列を書いていない grid の中の箱を数える (CSS Writing Modes 3 §7.3・Flexbox 1 §9.9.1)",
+   "body": "<div style=\"writing-mode:vertical-lr\"><div style=\"width:113px;display:flex;flex-wrap:wrap\"><div style=\"width:44px;flex:2 1 40px;background:#cccccc\"></div><div style=\"background:#d8c297;height:48px\"></div></div></div><div style=\"width:373px;margin-top:20px\"><div style=\"padding:4px;display:flex;flex-direction:column-reverse;flex-wrap:wrap;align-items:center\"><div style=\"writing-mode:vertical-lr\"><div style=\"display:grid\"><div style=\"width:241px\"></div></div><div style=\"padding:3px\">x<div style=\"width:111px\"></div><div style=\"background:#2852ad;width:52px\"></div></div></div></div></div>",
+   "boxes": {
+    "#cccccc": [
+     [0, 0, 33, 36]
+    ],
+    "#d8c297": [
+     [58.88, 0, 25.88, 36]
+    ],
+    "#2852ad": [
+     [284.25, 56.25, 39, 6]
+    ]
+   }
+  },
+  {
+   "name": "flex: 縦書きの根の中の折り返す容器の項目の寄与は、主軸の min・max の大きさで挟む。直交する段組みの項目の自動の最小の大きさは、書いた幅と、中身を段の数で割った大きさの小さい方 (Flexbox 1 §9.9.1・§4.5・Multicol 1 §7.1)",
+   "body": "<div><div style=\"writing-mode:vertical-lr;display:flex;flex-wrap:wrap\"><div style=\"min-height:28px\"></div><div style=\"background:#a31135;border:4px solid #888\"></div></div></div><div style=\"width:235px\"><div style=\"display:flex;flex-wrap:wrap\"><div style=\"background:#d0dd19;writing-mode:vertical-lr;width:391px;column-count:3;flex:2 1 40px\"><div></div></div></div></div><div style=\"width:235px\"><div style=\"display:flex\"><div style=\"background:#2a7fd0;writing-mode:vertical-lr;width:391px;column-count:3\"><div style=\"width:20px\"></div><div style=\"width:116px\"></div><div style=\"width:117px\"></div></div></div></div>",
+   "boxes": {
+    "#a31135": [
+     [0, 21, 6, 6]
+    ],
+    "#d0dd19": [
+     [0, 27, 176.25, 24]
+    ],
+    "#2a7fd0": [
+     [0, 51, 176.25, 24]
+    ]
+   }
+  },
+  {
+   "name": "flex: 縦書きの根の中の折り返す容器の行の向きの大きさは、折り返した行でなく項目の寄与の和。横に並べる flex の中の、伸びた縦書きの縦並びの容器の項目は、伸ばした大きさの中で flex-grow で伸びる (Flexbox 1 §9.9.1・§9.7・§9.8)",
+   "body": "<div><div style=\"writing-mode:vertical-lr\"><div style=\"display:flex;flex-wrap:wrap;background:#123456\"><div style=\"background:#911785;border:6px solid #888;flex:2 1 40px\"></div><div style=\"margin:5px\"></div></div></div></div><div><div style=\"writing-mode:vertical-lr\"><div style=\"width:113px;display:flex;flex-wrap:wrap;background:#5a3e8c\"><div style=\"background:#2d8c5a;border:6px solid #888;flex:2 1 40px\"></div><div style=\"margin:1px\"></div></div></div></div><div style=\"display:flex\"><div style=\"writing-mode:vertical-lr;display:flex;flex-direction:column;flex:1;background:#8c7a2d\"><div style=\"background:#4d6aef;border:3px solid #888;flex:1 1 40px\"></div><div style=\"background:#aa0000;width:20px;flex:1\"></div></div></div>",
+   "boxes": {
+    "#123456": [
+     [0, 0, 16.5, 16.5]
+    ],
+    "#911785": [
+     [0, 0, 9, 16.5]
+    ],
+    "#5a3e8c": [
+     [0, 16.5, 84.75, 10.5]
+    ],
+    "#2d8c5a": [
+     [0, 16.5, 46.13, 10.5]
+    ],
+    "#8c7a2d": [
+     [0, 27, 360, 4.5]
+    ],
+    "#4d6aef": [
+     [0, 27, 197.25, 4.5]
+    ],
+    "#aa0000": [
+     [197.25, 27, 162.75, 4.5]
+    ]
+   }
+  },
+  {
+   "name": "flex: 高さの決まらない折り返す縦並びの容器の、容器より広い直交する項目は、寄せずに列の始めに置く。横に並べる flex の中の、伸びる縦書きの容器の行は、伸ばした大きさまで伸びる (Flexbox 1 §9.4 の 8・§8.4・§9.8)",
+   "body": "<div style=\"width:373px\"><div style=\"padding:4px;border:2px solid #444;display:flex;flex-direction:column-reverse;flex-wrap:wrap;align-items:center\"><div style=\"writing-mode:vertical-lr;background:#7a1f5c\"><div style=\"width:380px;height:20px\"></div></div></div></div><div style=\"display:flex\"><div style=\"writing-mode:vertical-rl;width:127px;display:flex;flex:1;background:#1f7a5c\"><div style=\"background:#4d6aef;border:3px solid #888\"></div></div></div><div style=\"display:flex\"><div style=\"writing-mode:vertical-rl;width:127px;display:flex;align-items:center;flex:1;background:#5c1f7a\"><div style=\"background:#ef6a4d;border:3px solid #888\"></div></div></div>",
+   "boxes": {
+    "#7a1f5c": [
+     [4.5, 4.5, 285, 15]
+    ],
+    "#1f7a5c": [
+     [0, 24, 360, 4.5]
+    ],
+    "#4d6aef": [
+     [0, 24, 360, 4.5]
+    ],
+    "#5c1f7a": [
+     [0, 28.5, 360, 4.5]
+    ],
+    "#ef6a4d": [
+     [177.75, 28.5, 4.5, 4.5]
+    ]
+   }
+  },
+  {
+   "name": "flex: 伸びる直交する項目の自動の最小の大きさは、書いた block の大きさを除いた中身の大きさ。縦書きの根の中の折り返す容器の寄与に文字の項目を数え、1 行でも容器の大きさは寄与の和 (Flexbox 1 §4.5・§4・§9.9.1)",
+   "body": "<div style=\"width:250px;display:flex\"><div style=\"flex:2 1 40px;background:#00aa00;height:5px\"></div><div style=\"writing-mode:vertical-rl;width:127px;display:flex;flex-wrap:wrap;flex:1;background:#123456\"><div style=\"background:#4d6aef;border:3px solid #888\"></div></div></div><div><div style=\"background:#8ceef1;writing-mode:vertical-rl;display:flex;flex-wrap:wrap\"><div style=\"border:3px solid #888\"></div>x</div></div><div><div style=\"background:#c08a2e;writing-mode:vertical-rl;width:127px;display:flex;flex-wrap:wrap\"><div style=\"border:3px solid #888;flex:2 1 40px\"></div>x</div></div>",
+   "boxes": {
+    "#00aa00": [
+     [0, 0, 135, 3.75]
+    ],
+    "#123456": [
+     [135, 0, 52.5, 4.5]
+    ],
+    "#4d6aef": [
+     [135, 0, 52.5, 4.5]
+    ],
+    "#8ceef1": [
+     [0, 4.5, 15, 10.5]
+    ],
+    "#c08a2e": [
+     [0, 15, 95.25, 10.5]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置: inline-block の中の、ページを基準にする位置の決まった箱を落とさない。位置を指定した縦書きの inline-block を基準にし、vertical-rl の行内の基準の箱は右の端から置く (CSS 2.1 §10.1・§10.3.7・CSS Writing Modes 3 §7)",
+   "body": "<div><div style=\"display:inline-block\"><div style=\"background:#9874e5;width:47px;height:26px;position:absolute;top:34px;left:9px\"></div></div></div><div><table style=\"border-spacing:0\"><tbody><tr><td style=\"padding:0\"><div style=\"writing-mode:vertical-lr;position:relative;display:inline-block\"><div style=\"background:#ba5667;width:40px;height:58px;position:absolute\"></div></div></td></tr></tbody></table></div><div><div style=\"writing-mode:vertical-lr\"><div style=\"position:relative;display:inline-block\"><div style=\"background:#4a9aa6;width:49px;height:40px;position:absolute\"></div></div></div></div><div style=\"writing-mode:vertical-rl;width:200px;background:#eeeeee\">aa<span style=\"position:relative\">bb<span style=\"background:#2e8a5c;width:20px;height:20px;position:absolute;left:0;top:0\"></span></span></div><div style=\"writing-mode:vertical-rl;width:200px\"><div style=\"position:relative;display:inline-block;background:#00aa00;width:10px;height:10px\"><div style=\"background:#a05c2e;width:20px;height:20px;position:absolute\"></div></div></div>",
+   "boxes": {
+    "#9874e5": [
+     [6.75, 25.5, 35.25, 19.5]
+    ],
+    "#ba5667": [
+     [0, 26.25, 30, 43.5]
+    ],
+    "#4a9aa6": [
+     [7.5, 30, 36.75, 30]
+    ],
+    "#eeeeee": [
+     [0, 30, 150, 26.7]
+    ],
+    "#2e8a5c": [
+     [136.5, 43.35, 15, 15]
+    ],
+    "#00aa00": [
+     [138.75, 56.7, 7.5, 7.5]
+    ],
+    "#a05c2e": [
+     [131.25, 56.7, 15, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex: 縦並びの容器の、直下の文字の項目の揃えを容器そのものの揃えにしない。折り返す縦並びの列の幅に、中身で広くなる縦書きの項目を数える。縦書きの grid の幅は行ごとの最大の和。幅を書いた縦書きの折り返す縦並びの flex は折り返し、容器の大きさは列の和 (Flexbox 1 §4・§9.4 の 8・15・§9.3・CSS Grid 1 §11)",
+   "body": "<div style=\"display:flex;flex-direction:column\"><div style=\"background:#d71f19;display:flex;flex-direction:column;align-items:center\"><span style=\"background:#22aa22\">xx</span>yy</div></div><div style=\"width:373px\"><div style=\"padding:4px;border:2px solid #444;display:flex;flex-direction:column-reverse;flex-wrap:wrap;align-items:center\"><div style=\"writing-mode:vertical-lr\"><div style=\"padding:3px\">xx<div style=\"margin:6px\">xx</div><div style=\"width:111px;margin:5px\"></div><div style=\"width:252px\"></div></div></div><div style=\"background:#2271a8\">xx</div></div></div><div style=\"width:373px\"><div style=\"border:2px solid #444;display:flex;flex-wrap:wrap\"><div style=\"writing-mode:vertical-lr;background:#111111\"><div style=\"display:grid;grid-template-columns:2fr 55px\"><div style=\"width:101px\"></div><div style=\"width:118px\"></div></div><div style=\"width:111px\"></div></div><div style=\"background:#9f127c;flex:2 1 40px;min-height:1px\"></div></div></div><div><div style=\"background:#8ceef1;writing-mode:vertical-rl;width:127px;display:flex;flex-direction:column;flex-wrap:wrap\"><div style=\"border:3px solid #888\"></div><div style=\"background:#aa3333;height:15px;padding:8px\">xxx x xx xx xx xx</div></div></div>",
+   "boxes": {
+    "#d71f19": [
+     [0, 0, 360, 30]
+    ],
+    "#22aa22": [
+     [174, 0, 12, 15]
+    ],
+    "#2271a8": [
+     [158.25, 34.5, 12, 15]
+    ],
+    "#111111": [
+     [1.5, 81, 171.75, 41.25]
+    ],
+    "#9f127c": [
+     [173.25, 81, 105, 41.25]
+    ],
+    "#8ceef1": [
+     [0, 123.75, 95.25, 27.75]
+    ],
+    "#aa3333": [
+     [-6.75, 128.25, 102, 23.25]
+    ]
+   }
+  },
+  {
+   "name": "flex: 縦書きの根の中の折り返す容器の、伸びる項目の寄与は基準の大きさで抑えない。縦書きの根の中の、幅を書いた折り返す縦並びの flex の大きさは列の幅の和 (Flexbox 1 §9.9.1・§9.4 の 8)",
+   "body": "<div><div style=\"writing-mode:vertical-rl;display:flex;flex-wrap:wrap;background:#111111\"><div style=\"flex:1;background:#2222aa\">x</div><div style=\"background:#345a81;padding:8px\"></div></div></div><div><div style=\"writing-mode:vertical-lr\"><div style=\"background:#5430a3;width:113px;display:flex;flex-direction:column-reverse;flex-wrap:wrap\"><div style=\"border:6px solid #888;flex:2 1 40px\"></div><div style=\"width:94px;margin:1px\"></div></div></div></div>",
+   "boxes": {
+    "#111111": [
+     [0, 0, 15, 18]
+    ],
+    "#2222aa": [
+     [0, 0, 15, 6]
+    ],
+    "#345a81": [
+     [0, 6, 15, 12]
+    ],
+    "#5430a3": [
+     [0, 18, 84.75, 10.5]
     ]
    }
   }

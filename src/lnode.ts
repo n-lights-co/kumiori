@@ -91,6 +91,8 @@ export interface LNode {
   ref?: number;
   /** 物理座標を直接指定 (縦中横の内部横組みグリフ用) */
   phys?: { x: number; y: number };
+  /** phys.x を、親の内容の箱の右の端から測る (負の値。vertical-rl の親で、組む間は親の幅が決まらないとき。toArea が親の内容の幅を足す) */
+  physEnd?: boolean;
   /** 中身の幅を測る組版 (Flow の intrinsic) で、inline 方向の大きさの指定のある箱 (内容による大きさの計測で、箱の幅そのものを数える) */
   fixedI?: boolean;
   /** 行の向きの大きさを書いた箱 (CSS)。直交する項目を交差軸に伸ばすとき (growFilledInline)、中のこの箱は広げない */
@@ -109,6 +111,8 @@ export interface LNode {
    * 置いた箱の、ページの上の横の位置 (border の箱の左の端。pt)。ページを領域の木にするとき (buildSheetOf の fixPageX)、この位置に動かす
    */
   pageX?: number;
+  /** pageX の縦の向き: left・right の一方は static position で、top か bottom を書いた、ページを基準にする箱の、ページの上の縦の位置 (border の箱の上の端。pt) */
+  pageY?: number;
   // fragmentation
   cont?: boolean;
   contNext?: boolean;

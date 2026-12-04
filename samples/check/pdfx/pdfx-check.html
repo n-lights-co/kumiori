@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>PDF/X の確かめの文書</title>
+<!--
+  PDF/X の出力を、利用者の手元のプリフライト (Acrobat Pro など) と出力プレビューで確かめるための自作の文書。
+  scripts/pdfx-preflight-set.mjs が、PDF/X-1a:2001・PDF/X-1a:2003・PDF/X-3:2003・PDF/X-4 で組む
+  (--style ah で組む。特色の rgb-icc() を読むため。特色の代わりの CMYK は spot-colors.json)。
+  各節の「見る所」は、出力プレビュー (版の分版・オーバープリントのシミュレーション) で確かめることを書いたもの。
+-->
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+  body { font-family: serif; font-size: 10pt; line-height: 1.6; color: #000; }
+  h1 { font-size: 18pt; margin: 0 0 4mm; }
+  h2 { font-size: 12pt; margin: 6mm 0 2mm; border-bottom: 0.5pt solid #000; break-after: avoid; }
+  .sec { break-inside: avoid; }
+  .note { font-size: 8.5pt; color: #444; }
+  .row { display: flex; gap: 4mm; align-items: flex-start; }
+  .sw { width: 22mm; height: 12mm; }
+  .stack { position: relative; width: 60mm; height: 30mm; }
+  .stack div { position: absolute; width: 30mm; height: 20mm; }
+  .big { font-size: 14pt; }
+  .small { font-size: 7pt; }
+  .rule-thin { border-top: 0.25pt solid #000; margin: 2mm 0; }
+  .rule-1 { border-top: 1pt solid #000; margin: 2mm 0; }
+  .rule-3 { border-top: 3pt solid #000; margin: 2mm 0; }
+  table { border-collapse: collapse; }
+  td { border: 0.5pt solid #000; padding: 1mm 2mm; }
+  .bleed { position: absolute; left: -19mm; right: -19mm; height: 8mm; background: rgb(0, 120, 200); }
+</style>
+</head>
+<body>
+<h1>PDF/X の確かめの文書</h1>
+<p class="note">
+  Kumiori の PDF/X の出力 (X-1a:2001・X-1a:2003・X-3:2003・X-4) を、プリフライトと出力プレビューで確かめるための文書です。
+  節ごとに、出力プレビューで見る所を書いています。
+</p>
+
+<h2>1. RGB の色 (文字・塗り・線・グラデーション)</h2>
+<p>見る所: 版は C・M・Y・K だけ (RGB の色空間が残らない)。X-3 と X-4 は出力の ICC プロファイルで、X-1a は印刷条件の登録名で CMYK にします。</p>
+<div class="row">
+  <div class="sw" style="background: rgb(220, 30, 40)"></div>
+  <div class="sw" style="background: rgb(30, 160, 60)"></div>
+  <div class="sw" style="background: rgb(30, 70, 200)"></div>
+  <div class="sw" style="background: linear-gradient(to right, rgb(255, 200, 0), rgb(200, 0, 120))"></div>
+  <div class="sw" style="border: 2pt solid rgb(0, 150, 160)"></div>
+</div>
+<p style="color: rgb(200, 0, 0)">赤い文字 (RGB の 200, 0, 0)。</p>
+
+<h2>2. 灰色 (K だけの CMYK)</h2>
+<p>見る所: 灰色の文字・塗り・線は K の版だけに出て、C・M・Y の版は空。</p>
+<div class="row">
+  <div class="sw" style="background: #808080"></div>
+  <div class="sw" style="background: #c0c0c0"></div>
+  <div class="sw" style="border: 1pt solid #606060"></div>
+</div>
+<p style="color: #666">灰色の文字 (#666)。</p>
+
+<h2>3. 黒の小さい文字と細い線 (ノセ)</h2>
+<p>
+  見る所: K だけの黒の 12pt 未満の文字と 2pt 未満の線にはノセ (オーバープリント) が付き、下の色が抜けない。
+  12pt 以上の文字と 2pt 以上の線には付かない。
+</p>
+<div style="background: rgb(255, 230, 0); padding: 2mm">
+  <p>黄色の上の 10pt の黒の文字 (ノセが付く)。</p>
+  <p class="small">黄色の上の 7pt の黒の文字 (ノセが付く)。</p>
+  <p class="big">黄色の上の 14pt の黒の文字 (ノセが付かない)。</p>
+  <div class="rule-thin"></div>
+  <div class="rule-1"></div>
+  <div class="rule-3"></div>
+  <p class="note" style="color: #000">上から 0.25pt・1pt の線 (ノセが付く)、3pt の線 (付かない)。</p>
+</div>
+<table>
+  <tr><td>表の罫線 0.5pt</td><td>ノセが付く</td></tr>
+</table>
+
+<div class="sec">
+<h2>4. 透明 (半透明の重なり)</h2>
+<p>
+  見る所: X-4 は透明のまま (透明のグループの色空間は DeviceCMYK)。X-1a と X-3 は透明をフラット化し、重なった所は CMYK の不透明な色か、CMYK の画像になる。
+  フラット化した所の見た目が、X-4 を出力プレビューで見たものと合うか。
+</p>
+<div class="row">
+  <div class="stack">
+    <div style="left: 0; top: 0; background: rgba(0, 160, 230, 0.6)"></div>
+    <div style="left: 15mm; top: 8mm; background: rgba(230, 0, 120, 0.6)"></div>
+    <div style="left: 30mm; top: 2mm; background: rgb(255, 220, 0); opacity: 0.5"></div>
+  </div>
+  <svg width="40mm" height="30mm" viewBox="0 0 40 30" role="img" aria-label="グラデーションの上の半透明の円と文字">
+    <defs>
+      <linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#0090d0"/><stop offset="1" stop-color="#e00070"/></linearGradient>
+    </defs>
+    <rect x="0" y="0" width="40" height="30" fill="url(#g)"/>
+    <circle cx="20" cy="15" r="10" fill="#ffffff" fill-opacity="0.5"/>
+    <text x="4" y="27" font-size="5" fill="#000" fill-opacity="0.7">半透明の文字</text>
+  </svg>
+</div>
+</div>
+
+<h2>5. 特色</h2>
+<p>
+  見る所: 「Kumiori Check Orange」の版が出る (Separation。代わりの色は DeviceCMYK の 0, 60, 100, 0)。濃度 100% と 50% の 2 つ。
+  特色の名前と値は、この確かめのための作り物です (色見本帳の色ではありません)。
+</p>
+<div class="row">
+  <div class="sw" style="background: rgb-icc(255, 102, 0, #Separation, 'Kumiori Check Orange', 1)"></div>
+  <div class="sw" style="background: rgb-icc(255, 178, 127, #Separation, 'Kumiori Check Orange', 0.5)"></div>
+  <div class="sw" style="position: relative; background: rgb-icc(255, 102, 0, #Separation, 'Kumiori Check Orange', 1)">
+    <div style="position: absolute; inset: 3mm; background: rgba(0, 0, 0, 0.4)"></div>
+  </div>
+</div>
+<p class="note">3 つ目は、特色の上に半透明の黒を重ねたもの (X-1a・X-3 では、特色の版を持つ DeviceN の画像になる)。</p>
+
+<h2>6. RGB の画像</h2>
+<p>見る所: 画像も CMYK になる (DeviceRGB の画像が残らない)。置いた大きさで約 300ppi (120 × 120 ピクセルを 10mm 角)。</p>
+<p><img src="rgb-gradient.png" style="width: 10mm; height: 10mm" alt="RGB のグラデーションの画像"></p>
+
+<h2>7. リンクとしおり</h2>
+<p>
+  見る所: PDF/X では、ページの中のリンク (<a href="https://example.com/">外のリンク</a>・<a href="#s8">内のリンク</a>) は書かない (情報に件数が出る)。
+  しおり (見出し) は残り、動作 (Action) は書かない。
+</p>
+
+<h2 id="s8">8. ページのボックスと塗り足し</h2>
+<p>
+  見る所: どのページも TrimBox だけを書き (ArtBox は無い)、トンボと塗り足し 3mm を付けて組んだもの (--print) は BleedBox が TrimBox の 3mm 外にある。
+  下の青い帯は、本文の領域の左右の外へ、仕上がりの端を越えて塗り足し (3mm) まで伸ばしたもの (トンボの内側の塗り足しの所まで色が出る)。
+</p>
+<div style="position: relative; height: 10mm"><div class="bleed"></div></div>
+</body>
+</html>
