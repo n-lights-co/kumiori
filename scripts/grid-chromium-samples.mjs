@@ -22,6 +22,13 @@ const COLORS = ['#c00000', '#00c000', '#0000c0', '#c0c000', '#c000c0', '#00c0c0'
 const items = (n, inner = (k) => `x${k}`, style = () => '') => Array.from({ length: n }, (_, k) => item(COLORS[k], inner(k), style(k))).join('');
 const grid = (style, body) => `<div style="display:grid;${style}">${body}</div>`;
 
+/** 表の項目 (Kumiori の既定のスタイルの表の罫線・セルの余白・上下の余白を、ブラウザの既定と同じにする) */
+const td = (t) => `<td style="padding:1px;border:0">${t}</td>`;
+/** Kumiori の既定のスタイルの表 (border-collapse: collapse・セルの罫線と余白。上下の余白は 0。罫線は Chromium が画素に丸めない 1px (0.75pt)) */
+const tdc = (t) => `<td style="border:0.75pt solid #000;padding:0.2em 0.5em">${t}</td>`;
+const TABLE_C = `<table style="margin:0;border-collapse:collapse"><tr>${tdc('alpha beta')}${tdc('gamma')}</tr><tr>${tdc('de')}${tdc('epsilon zeta')}</tr></table>`;
+const TABLE = `<table style="margin:0;border-collapse:separate;border-spacing:2px"><tr>${td('alpha beta')}${td('gamma')}</tr><tr>${td('de')}${td('epsilon zeta')}</tr></table>`;
+
 export const SAMPLES = [
   {
     name: '行の大きさ: 決まった長さ・minmax()・auto',
@@ -179,5 +186,25 @@ export const SAMPLES = [
   {
     name: 'justify-content: end と、列をまたぐ項目',
     body: grid('grid-template-columns:60px 60px 60px;justify-content:end;column-gap:6px', items(2, (k) => `x${k}`, (k) => (k === 0 ? 'grid-column:span 2' : ''))),
+  },
+  {
+    name: '行の fr と、行をまたぐ背の高い項目 (行の高さを fr の比で分ける)',
+    body: grid('grid-template-columns:100px 100px;grid-template-rows:1fr 2fr', items(3, (k) => (k === 0 ? blk(40, 90) : `x${k}`), (k) => (k === 0 ? 'grid-row:span 2' : ''))),
+  },
+  {
+    name: '高さの決まった grid の行の fr と、行をまたぐ項目',
+    body: grid('grid-template-columns:100px 100px;grid-template-rows:1fr 1fr 2fr;height:200px', items(4, (k) => (k === 0 ? blk(40, 50) : `x${k}`), (k) => (k === 0 ? 'grid-row:span 2' : ''))),
+  },
+  {
+    name: 'min-content の列の表の項目',
+    body: grid('grid-template-columns:min-content 1fr', items(2, (k) => (k === 0 ? TABLE : 'y'))),
+  },
+  {
+    name: 'min-content の列の字の項目 (幅の端数)',
+    body: grid('grid-template-columns:min-content min-content min-content min-content 1fr', items(5, (k) => ['abc defg', 'Wij klm', 'nopqrs', 'tu vw xyz', 'y'][k])),
+  },
+  {
+    name: 'min-content の列の border-collapse: collapse の表の項目',
+    body: grid('grid-template-columns:min-content 1fr', items(2, (k) => (k === 0 ? TABLE_C : 'y'))),
   },
 ];

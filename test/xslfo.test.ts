@@ -1443,12 +1443,12 @@ describe('XSL-FO 変換: page-sequence の reference-orientation (I-01)', () => 
 describe('XSL-FO 変換: font-stretch (I-06)', () => {
   it('キーワード・百分率・wider / narrower', () => {
     const b = (attr: string, inner = '') => (seq(fo(`<fo:block ${attr}>a${inner}</fo:block>`)).flow.children[0] as LBlock);
-    // 互換モード (既定): 1 段ごとに 1.2 倍
-    expect(b('font-stretch="condensed"').fontStretch).toBeCloseTo(1 / 1.44);
-    expect(b('font-stretch="ultra-expanded"').fontStretch).toBeCloseTo(1.2 ** 4);
+    // 互換モード (既定) も、CSS の比率 (アンテナハウスの組んだ PDF の字幅も、この比で伸縮している)
+    expect(b('font-stretch="condensed"').fontStretch).toBe(0.75);
+    expect(b('font-stretch="ultra-expanded"').fontStretch).toBe(2);
     expect(b('font-stretch="120%"').fontStretch).toBe(1.2);
     const inner = b('font-stretch="condensed"', '<fo:inline font-stretch="wider">b</fo:inline>').children[1] as { fontStretch?: number };
-    expect(inner.fontStretch).toBeCloseTo(1 / 1.2);
+    expect(inner.fontStretch).toBeCloseTo(0.875);
     // 仕様モード: CSS の比率
     const spec = (seq2: string) => (importXslFo(fo(`<fo:block ${seq2}>a</fo:block>`), parse, { compat: 'spec' }).document.sequences[0].flow.children[0] as LBlock).fontStretch;
     expect(spec('font-stretch="condensed"')).toBe(0.75);

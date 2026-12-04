@@ -346,6 +346,8 @@ export interface LayoutOptions {
 }
 
 const EPS = 0.01;
+/** 覚えの鍵にページの左右を入れない、計測の覚え (LayoutEngine の memoKey) */
+const SIDELESS_MEMO = new Set(['gridsz', 'gridszx', 'gridfr']);
 /**
  * 入れ子の詰め込みで、いちばん外の容器 1 つの測りの中で、中の容器が中身を測る回数の既定の上限の下限 (LayoutOptions.maxCondenseMeasures の
  * 既定は、これと、その容器の中の節の数の 40 倍の大きい方。計測の覚えを切ったときは、葉の容器の数 × CONDENSE_LEAF_MEASURES とも比べる。condenseLimit)。
@@ -2474,6 +2476,9 @@ class Flow {
     const area = newNode('block', this.wm, { isize: this.rootI, bsize: this.footReserve, i: 0, b: this.limit - this.footReserve });
     const sep = this.foot.makeSeparator(this.wm, this.rootI);
     let b = this.foot.sepHeight;
+    // 領域の背景 (@footnote の background-color): 区切りと脚注の背面
+    const bgNode = this.foot.makeBackground(this.wm, this.rootI, this.footReserve);
+    if (bgNode) area.children.push(bgNode);
     if (sep) area.children.push(sep);
     this.footnotes.forEach((e, k) => {
       if (k > 0) b += this.foot!.gapAfter(this.footnotes[k - 1]);
@@ -4504,7 +4509,9 @@ class Flow {
   /** memoMeasure の鍵 (計測の場所・条件・ページの大きさ・左右) */
   private memoKey(site: string, parts: ReadonlyArray<string | number | boolean | undefined>): string {
     const page = this.pageSize();
-    const side = this.sideNumber();
+    // grid の列の大きさへの項目の寄与・fr の行の高さ (SIDELESS_MEMO) は、ページの左右で変えない (CSS Grid 1 §12: grid の列と行の大きさは、
+    // 分割する前の grid として 1 度決める)。左右の違うページに続く grid で、項目を測り直さない
+    const side = SIDELESS_MEMO.has(site) ? undefined : this.sideNumber();
     return `${site}|${parts.join('|')}|${page.width}|${page.height}|${side === undefined ? '' : side % 2}`;
   }
   private memoFind<T>(m: Map<string, MeasureEntry[]> | undefined, key: string, st: ResolvedStyle, foot: FootnoteCtx | undefined): { v: T } | undefined {
@@ -7603,13 +7610,26 @@ class Flow {
         ...(contentB != null && !this.host.xslSpace ? { afterAt: contentB } : {}),
         ...(roomB !== undefined && !rot ? { blockRoom: roomB } : {}),
       });
-      sub.layoutChildren(node.children, st);
-      if (dropTrailing) {
-        const fin = sub.finishWithTrailing();
-        used = fin.height;
-        if (trailing) trailing.after = fin.after;
-      } else used = sub.finishAtomic();
-      kids = sub.root.children;
+      if (node.layered) {
+        // 子を重ねて置く箱 (LBlockContainer.layered。grid の同じ領域の項目): 子ごとに、内容の箱の上端から組み、高さはいちばん高い子
+        // (CSS Grid 1 §9.1: 重なる項目。後の子が上に描かれる)
+        used = 0;
+        kids = [];
+        for (const child of node.children) {
+          const one = new Flow(this.host, { wm: wmC, markerSink: this.markerSink, footnotes: this.foot, rootI: Math.max(isize - desc.bpI, 0), abs: this.abs, pageSize: this.pageSize, referenceArea: true });
+          one.layoutChildren([child], st);
+          used = Math.max(used, one.finishAtomic());
+          kids.push(...one.root.children);
+        }
+      } else {
+        sub.layoutChildren(node.children, st);
+        if (dropTrailing) {
+          const fin = sub.finishWithTrailing();
+          used = fin.height;
+          if (trailing) trailing.after = fin.after;
+        } else used = sub.finishAtomic();
+        kids = sub.root.children;
+      }
       // 内容の箱の中の位置 (buildContainer が phys に入れた値) を、子の位置にする
       for (const { n: a, node: an } of localAbs?.list ?? []) {
         const at = a.phys ?? { x: 0, y: 0 };
@@ -8599,7 +8619,9 @@ class Flow {
     if (sum(mx) <= avail) return mx;
     // (最小の幅の合計は 1 度だけ足す。列ごとに足し直すと列の数の 2 乗: colspan="1000" のセルの並ぶ表は列が数万本になる)
     const sumMn = sum(mn);
-    if (sumMn >= avail) return sumMn > 0 && !this.gridItemMin ? mn.map((w) => (w * avail) / sumMn) : mn;
+    // 最小の幅の和が使える幅を超えるとき: 組むときは、使える幅に縮める。中身の最も狭い幅を測るとき (min-content。grid の項目の下限も) は、
+    // 最小の幅のまま (はみ出す): 表の min-content の寄与は、列の最小の幅の和 (CSS 2.1 §17.5.2.2・CSS Sizing 3 §5.1)
+    if (sumMn >= avail) return sumMn > 0 && !this.gridItemMin && !this.minContent ? mn.map((w) => (w * avail) / sumMn) : mn;
     // 中身の短い列 (最大の長さが均等割りの半分以下) は最大の長さのまま (短い列を折り返さない)。
     // 残りの列に、最小と最大の間を比例で配る
     const fixed = mx.map((w) => w <= avail / n / 2);
@@ -8639,7 +8661,9 @@ class Flow {
    */
   private gridItemMinContent(cell: LTableCell, cst: ResolvedStyle): number {
     const w = this.intrinsicMemo('gridmin', cell.children, cst, [], 1, { intrinsic: true, minContent: true, gridItemMin: true }, true, false);
-    return Math.ceil(w * 100) / 100 + 0.01 + describeBox(cell, cst.wm).bpI;
+    // 0.01pt に切り上げるだけで、余裕は足さない (列ごとに足すと、並ぶ列の位置が 0.01pt ずつずれていく。行の折り返しは、行の長さを
+    // EPS (0.01pt) の内で収まるものとして扱うので、切り上げた幅で同じに折り返す)
+    return Math.ceil(w * 100) / 100 + describeBox(cell, cst.wm).bpI;
   }
 
   /**
@@ -8677,7 +8701,8 @@ class Flow {
         // 中身による最小の大きさ (§6.6 の content size suggestion。max-width で抑える)
         const mn = this.gridItemMinContent(it.cell, cst);
         const minc = Math.max(Math.min(mn, hi), lo);
-        const maxc = needMax ? Math.max(Math.min(Math.max(this.cellContentI(it.cell, cst, false), mn), hi), lo) : minc;
+        // (max-content も、cellContentI の 0.01pt の余裕を除く: gridItemMinContent と同じ)
+        const maxc = needMax ? Math.max(Math.min(Math.max(this.cellContentI(it.cell, cst, false) - 0.01, mn), hi), lo) : minc;
         out.push({ a, b, minimum: lo, ...(it.floor === undefined ? { autoMin: Math.min(mn, hi) } : {}), minc, maxc });
       }
       return out;
@@ -8693,7 +8718,7 @@ class Flow {
    * 余りは 0・無限。百分率の列は auto: §7.2.1・CSS Sizing 3 §5.2.1)、grid 全体の幅 (whole: 列と間隔の和) を返す (どの行の表も、grid の
    * 中身の幅を返す。欠けた行が、項目の無い列を 0 と数えて、grid を狭くしない)。組むときに、この幅を内容の幅として決め直すと、同じ列の幅になる
    */
-  private gridLineColumns(node: LTable, desc: BoxDesc, st: ResolvedStyle): { columns: LTableColumn[]; whole?: number } {
+  private gridLineColumns(node: LTable, desc: BoxDesc, st: ResolvedStyle): { columns: LTableColumn[]; whole?: number; lead?: number } {
     const g = node.gridTemplate!;
     const measuring = this.intrinsic && this.percentBase() === undefined;
     const constraint = measuring ? (this.minContent ? 'min' : 'max') : undefined;
@@ -8720,23 +8745,39 @@ class Flow {
       byKey.set(key, hit);
     }
     const { tracks, spans } = hit;
+    // justify-content (CSS Box Alignment 3 §5.1・CSS Grid 1 §10.5): 列の幅の和が容器の内容の幅より狭ければ、余りを列の前 (lead) と、
+    // 列の間 (間隔に足す extra) に配る。中身の幅を測る組版では配らない (余りが無い)
+    const live = tracks.length - (g.collapse?.length ?? 0);
+    const free = measuring || !g.justify ? 0 : W - hit.whole;
+    let lead = 0;
+    let extra = 0;
+    if (free > EPS && live > 0) {
+      const jc = g.justify!;
+      if (jc === 'center') lead = free / 2;
+      else if (jc === 'end') lead = free;
+      else if (jc === 'space-between') extra = live > 1 ? free / (live - 1) : 0;
+      else if (jc === 'space-around') ((extra = free / live), (lead = extra / 2));
+      else if (jc === 'space-evenly') ((extra = free / (live + 1)), (lead = extra));
+    }
+    const gapE = gap + extra;
     return {
       columns: node.columns.map((c): LTableColumn => {
-        if (c.gridGap) return { ...c, width: gap };
+        if (c.gridGap) return { ...c, width: gapE };
         if (!c.gridSpan) return c;
         const [from, to] = c.gridSpan;
         // 項目の占める列の幅の和は、grid の列の幅と範囲だけで決まるので、範囲ごとに 1 度だけ足す (行の表ごとに足し直すと、
         // 行の数 × 占める列の数の手間になる。足す順は同じ)
-        const k = `${from},${to}`;
+        const k = `${from},${to}|${extra}`;
         let w = spans.get(k);
         if (w === undefined) {
-          w = gap * Math.max(to - from - 1, 0);
+          w = gapE * Math.max(to - from - 1, 0);
           for (let t = from; t < to; t++) w += tracks[t] ?? 0;
           spans.set(k, w);
         }
         return { ...c, width: Math.max(w, 0) };
       }),
       ...(measuring ? { whole: hit.whole } : {}),
+      ...(lead > EPS ? { lead } : {}),
     };
   }
 
@@ -8783,7 +8824,9 @@ class Flow {
       if (node.autoMargins && !this.intrinsic) {
         // collapse の表が持つ外枠の罫線は、半分が余白の側へ出る (後で余白から引く)。表の箱 (罫線の中心の線まで) を寄せる。
         // アンテナハウス互換 (collapseSpillAh) では、外へ出る半分も表の内側に置くので、罫線の外側までを寄せる
-        const spill = node.borderCollapse === 'collapse' && !node.collapseSpillAh ? (desc.bw.is ? out.is : 0) + (desc.bw.ie ? out.ie : 0) : 0;
+        // CSS の表 (layoutTable の cssAuto) は、外へ出る半分を余白から引かないので、足さない
+        const cssAuto = node.borderCollapse === 'collapse' && !this.host.xslSpace && !node.collapseSpillAh && !node.writingMode;
+        const spill = node.borderCollapse === 'collapse' && !node.collapseSpillAh && !cssAuto ? (desc.bw.is ? out.is : 0) + (desc.bw.ie ? out.ie : 0) : 0;
         const free = this.contentI() - desc.m.is - desc.m.ie - desc.bpI - desc.isizeExplicit! + spill;
         const am = node.autoMargins;
         autoFree = free;
@@ -9186,17 +9229,20 @@ class Flow {
    * fr の行のある grid の帯の表 (gridLayout の gridRowFrOf): fr の行の高さを決める (CSS Grid 1 §11.7 Expand Flexible Tracks。行の帯を 1 本の行として
    * 数える)。帯の中身の高さ (fr の行の基準の大きさ) を測るだけ組んで求め、容器の高さが決まっていれば、その残り (fr でない帯の高さと間を引いたもの) を
    * fr の係数で分け (§11.7.1 Find the Size of an fr。基準の大きさより小さくなる帯は、fr でないものとして除く)、決まらなければ、帯の高さ ÷ 係数
-   * (係数が 1 以下なら帯の高さ) の最大を fr の 1 つ分にする。1 つの行だけの帯は、行の高さの最小をその高さにする (行をまたぐ項目のある帯は、中身の高さのまま)。
-   * 測った高さは、grid ごと・内容の幅ごとに 1 度だけ求める (memoMeasure)
+   * (係数が 1 以下なら帯の高さ) の最大を fr の 1 つ分にする。行の高さの最小を、fr の 1 つ分 × その行の係数にする。行をまたぐ項目のある帯 (行が 2 つ以上) は、
+   * 帯の中身の高さから決まった高さの行と間隔を引いたものを、帯の fr の行の係数の和で分けたものを、帯の基準にする (§11.7.1: fr の行をまたぐ項目の
+   * 大きさは、またぐ fr の行の係数で分ける)。測った高さは、grid ごと・内容の幅ごとに 1 度だけ求める (memoMeasure)
    */
   private gridFrRows(table: LTable, ps: ResolvedStyle): LTable {
     const info = gridRowFrOf(table)!;
     const { group, index } = info;
     const fr = group.fr[index];
-    if (!(fr > 0) || table.body.rows.length !== 1) return table;
+    const multi = group.rows[index];
+    if (!(fr > 0) || (!multi && table.body.rows.length !== 1)) return table;
     const ci = Math.max(this.contentI(), 1);
     const f = this.memoMeasure('gridfr', group, ps, [ci], undefined, () => {
-      const nat = group.tables.map((t) => this.measureSub([{ ...t, margin: undefined }], ps, ci).used);
+      // 帯の fr の行の基準の大きさ (行が 2 つ以上の帯は、決まった高さの行と間隔を除く)
+      const nat = group.tables.map((t, i) => Math.max(this.measureSub([{ ...t, margin: undefined }], ps, ci).used - (group.fr[i] > 0 ? (group.rows[i]?.fixed ?? 0) : 0), 0));
       if (group.height === undefined) {
         let x = 0;
         group.fr.forEach((w, i) => {
@@ -9207,7 +9253,7 @@ class Flow {
       // 容器の高さの残りを、fr の係数で分ける (基準の大きさ (帯の高さ) ÷ 係数 の大きい帯から、fr でないものとして除く)
       let left = group.height - group.gaps;
       const act: number[] = [];
-      group.fr.forEach((w, i) => (w > 0 ? act.push(i) : (left -= nat[i])));
+      group.fr.forEach((w, i) => (w > 0 ? (act.push(i), (left -= group.rows[i]?.fixed ?? 0)) : (left -= nat[i])));
       act.sort((a, b) => nat[b] / group.fr[b] - nat[a] / group.fr[a]);
       let fsum = act.reduce((a, i) => a + group.fr[i], 0);
       for (let k = 0; ; k++) {
@@ -9220,6 +9266,16 @@ class Flow {
         return hyp;
       }
     });
+    if (multi) {
+      let changed = false;
+      const rows = table.body.rows.map((row, j) => {
+        const h = f * (multi.fr[j] ?? 0);
+        if (!(h > (row.minHeight ?? 0) + EPS)) return row;
+        changed = true;
+        return { ...row, minHeight: h };
+      });
+      return changed ? withRef(table, { ...table, body: { ...table.body, rows } }) : table;
+    }
     const h = f * fr;
     const row = table.body.rows[0];
     if (!(h > (row.minHeight ?? 0) + EPS)) return table;
@@ -9310,6 +9366,8 @@ class Flow {
     if (node.gridTemplate) {
       const g = this.gridLineColumns(node, desc, st);
       gridWhole = g.whole;
+      // justify-content の列の前の余り: 表の始めの余白に足す (列の間の余りは、間隔の列の幅に入れてある)
+      if (g.lead) desc = { ...desc, m: { ...desc.m, is: desc.m.is + g.lead }, ...(desc.isizeExplicit != null ? { isizeExplicit: Math.max(desc.isizeExplicit - g.lead, 0) } : {}) };
       const resolved: LTable = { ...node, columns: g.columns };
       copySourceRef(node, resolved);
       node = resolved;
@@ -9325,7 +9383,10 @@ class Flow {
     // 親と違う書字方向の表 (横書きの中の縦書きの表。LTable.writingMode) は、行の向きの大きさを、外へ出る半分を余白に重ねる組み方で先に測ってある
     // (直交するフローの大きさ) ので、これまでどおりにする
     const cssBox = node.borderCollapse === 'collapse' && !this.host.xslSpace && !node.collapseSpillAh && !node.writingMode ? out : undefined;
-    if (cssBox && (cssBox.is || cssBox.ie)) {
+    // 幅が auto の CSS の表 (cssAuto): 外周のセルが外枠の罫線を丸ごと持ち (tableBorders の tableEdge)、列の幅の合計が表の箱の幅になるので、
+    // 外へ出る半分を余白に足し引きしない (足すと、使える幅が罫線の半分だけ狭まり、中身に合わせた幅は、その分だけ広く測られる)
+    const cssAuto = !!cssBox && desc.isizeExplicit == null;
+    if (cssBox && !cssAuto && (cssBox.is || cssBox.ie)) {
       const dI = desc.bw.is - cssBox.is + desc.bw.ie - cssBox.ie;
       desc = { ...desc, m: { ...desc.m, is: desc.m.is + cssBox.is, ie: desc.m.ie + cssBox.ie }, ...(desc.isizeExplicit != null ? { isizeExplicit: Math.max(0, desc.isizeExplicit + dI) } : {}) };
     }
@@ -9334,6 +9395,19 @@ class Flow {
     const explicitI = desc.isizeExplicit != null;
     if (explicitI && (out.is || out.ie))
       desc = { ...desc, isizeExplicit: Math.max(0, desc.isizeExplicit! + out.is + out.ie - (node.borderCollapse === 'collapse' ? desc.bw.is + desc.bw.ie : 0)) };
+    // CSS: 表の罫線の箱は、同じブロック整形文脈の float に重ならない (CSS 2.1 §9.5)。上端の高さで float の横に入れば、その幅に縮めて
+    // 横に置き、入らなければ float の下へ下げる (新しいブロック整形文脈を作るブロック (LBlock.bfc) と同じ。入るかは、幅の決まった表は
+    // その幅、幅が auto の表は字の 2 つ分で見る)。続きのページから組む表は、もう置き場所が決まっている
+    if (!resuming && !this.host.xslSpace && this.floats.length && this.wm === 'horizontal-tb') {
+      const y0 = this.cursor + Math.max(this.pendingValue(), desc.m.bs);
+      const r = this.lineRange(y0, y0 + 1);
+      if (r.intruded) {
+        const cI = this.contentI();
+        const need = desc.isizeExplicit != null ? desc.isizeExplicit + desc.bpI : Math.min(st.fontSize * 2, cI);
+        if (r.width + EPS >= need) desc = { ...desc, m: { ...desc.m, is: Math.max(desc.m.is, r.shift + (cssBox && !cssAuto ? cssBox.is : 0)), ie: Math.max(desc.m.ie, cI - r.shift - r.width + (cssBox && !cssAuto ? cssBox.ie : 0)) } };
+        else this.pendMin = Math.max(this.pendMin, r.clearTo - this.cursor);
+      }
+    }
     // 罫線を分ける表のセルの間隔 (border-separation / border-spacing) の、列の数ぶんの合計 (表の端の分も含む)
     const spI = node.borderCollapse !== 'collapse' && node.borderSpacing ? node.borderSpacing.i : 0;
     const gaps = spI > 0 ? spI * (columnSizes(node, 0).length + 1) : 0;
@@ -9347,9 +9421,9 @@ class Flow {
     // 見出しを包む箱の幅は、表の外枠のはみ出しを足す前の表の幅で決める (下の見出しも上の見出しと同じ幅にそろえる。
     // はみ出しを足した後の値で計算すると、下の見出しだけ中央がずれる)
     // (CSS の表で余白に足した表の罫線の半分 (cssBox) は、包む箱の幅に入れる)
-    const capIs = desc.m.is - (cssBox?.is ?? 0);
+    const capIs = desc.m.is - (cssBox && !cssAuto ? cssBox.is : 0);
     // (幅の決まった表の desc.isizeExplicit は、上の explicitI で外へ出る半分まで含む幅にしてある)
-    const capTableI = desc.isizeExplicit != null ? desc.isizeExplicit + desc.bpI : Math.max(this.contentI() - desc.m.is - desc.m.ie + (cssBox ? cssBox.is + cssBox.ie : 0), 0);
+    const capTableI = desc.isizeExplicit != null ? desc.isizeExplicit + desc.bpI : Math.max(this.contentI() - desc.m.is - desc.m.ie + (cssBox && !cssAuto ? cssBox.is + cssBox.ie : 0), 0);
     if (caps.some((c) => c.side === 'top')) {
       this.placeTableCaptions(caps, 'top', { bs: desc.m.bs, be: 0 }, st, capIs, capTableI);
       desc = { ...desc, m: { ...desc.m, bs: 0 } };
@@ -9364,7 +9438,7 @@ class Flow {
     const bottomMargin = desc.m.be;
     const bottomCaptions = caps.some((c) => c.side === 'bottom');
     if (bottomCaptions) desc = { ...desc, m: { ...desc.m, be: 0 } };
-    if (out.is || out.ie) {
+    if ((out.is || out.ie) && !cssAuto) {
       desc = {
         ...desc,
         // アンテナハウス互換 (collapseSpillAh): 始めの側の外へ出る半分を余白に重ねず、表全体を内側に置く (幅は同じ。終わりの側へ
@@ -15009,6 +15083,8 @@ export class LayoutEngine {
         if (r.placed.length) {
           const area = newNode('block', wm, { isize: g.rootI, bsize: r.b, i: 0, b: g.limit - r.b });
           const sepNode = foot.makeSeparator(wm, g.rootI);
+          const bgNode = foot.makeBackground(wm, g.rootI, r.b);
+          if (bgNode) area.children.push(bgNode);
           if (sepNode) area.children.push(sepNode);
           for (const e of r.placed) area.children.push(e.node);
           pg.root.children.push(area);

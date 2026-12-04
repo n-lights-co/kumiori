@@ -1924,6 +1924,8 @@ export interface FootnoteOptions {
       };
   /** 脚注どうしの間隔 pt (既定 2) */
   spacing?: number;
+  /** 脚注の領域の背景の色 (CSS の @footnote の background-color)。区切りの前の空き (spaceBefore) の後ろから、領域の終わりまで塗る */
+  areaBackground?: string;
   /** 脚注の領域の行の始め側・終わり側の内側の空き pt (CSS の @footnote の padding-left・padding-right など) */
   inset?: { start?: number; end?: number };
   /**
@@ -2046,6 +2048,11 @@ export interface LTateChuYoko extends BaseNode {
 }
 
 export interface LBlockContainer extends BaseNode, BoxStyle {
+  /**
+   * 子を重ねて置く (子ごとに、内容の箱の上端から組む。高さはいちばん高い子。後の子が上に描かれる)。HTML の grid の、同じ領域を占める項目
+   * (CSS Grid 1 §8.5・§9.1)
+   */
+  layered?: boolean;
   type: 'block-container';
   /**
    * 中身が収める高さを超えたら、字の大きさ・行の高さを詰めて収める (アンテナハウスの拡張の overflow="condense" と axf:overflow-condense)。
@@ -2401,7 +2408,11 @@ export interface LTable extends BaseNode, BoxStyle {
    * どの帯でも同じ列の幅)。repeat は使わない (前の作りの auto-fill の回数)。
    * 中身の幅を測る組版では、min-content・max-content の大きさで列を決め (§11.6・§11.7。百分率の列は auto: §7.2.1)、grid 全体の幅を中身の幅にする
    */
-  gridTemplate?: { tracks: string; gap: number; gapPct?: number; items?: GridItemFloor[]; repeat?: number; collapse?: number[] };
+  /**
+   * justify: grid の容器の justify-content (CSS Box Alignment 3 §5.1・CSS Grid 1 §10.5)。列の幅の和が容器の内容の幅より狭いとき、余りを
+   * 列の前 (start は無し・center は半分・end は全部) か、列の間 (space-between・space-around・space-evenly) に配る
+   */
+  gridTemplate?: { tracks: string; gap: number; gapPct?: number; items?: GridItemFloor[]; repeat?: number; collapse?: number[]; justify?: 'center' | 'end' | 'space-between' | 'space-around' | 'space-evenly' };
   /** HTML のリスト (ul・ol と display: list-item) を組む表 (記号の列と本文の列)。中身の幅を測るとき、本文の列は置く場所いっぱいでなく、本文の中身の幅を数える (LNode.listContentI) */
   listTable?: boolean;
   type: 'table';

@@ -11,6 +11,9 @@ import { matchSupports, validPagedValue } from '../src/htmlPaged';
 
 /** 性質 → [読める値, 読めない値] */
 const CASES: Record<string, [string[], string[]]> = {
+  'background-position': [['center', 'left top', '10px 20%', 'right 10px bottom 5px', '0 0, center', 'calc(50% - 2px) top'], ['zzz', 'zzz qq 12qq', 'left left', '10px zzz', 'center 10px 20px', 'top 10px']],
+  'justify-items': [['normal', 'stretch', 'center', 'start', 'end', 'left', 'right', 'safe center', 'first baseline', 'legacy', 'legacy center', 'right legacy'], ['zzz', 'auto', 'legacy start', 'safe stretch', 'center end']],
+  'justify-self': [['auto', 'normal', 'stretch', 'center', 'end', 'self-start', 'left', 'unsafe right', 'baseline'], ['zzz', 'legacy', 'safe auto', 'center end']],
   'caption-side': [['top', 'bottom', 'inline-start', 'inline-end'], ['zzz', 'top bottom', '12qq', '-5']],
   'flex-direction': [['row', 'row-reverse', 'column', 'column-reverse'], ['zzz', 'row column', '1']],
   'flex-wrap': [['nowrap', 'wrap', 'wrap-reverse'], ['zzz', 'wrap nowrap', '"str"']],
@@ -108,6 +111,11 @@ describe('PKG-19 読めない値の宣言は捨てて、前の宣言・継いだ
     expect(expand('text-decoration', 'underline zzz')).toEqual([]);
     expect(expand('flex', '1 2 3 4 5 6 7')).toEqual([]);
     expect(expand('flex', '1 1 0')).toEqual([['flex-grow', '1'], ['flex-shrink', '1'], ['flex-basis', '0%']]);
+    // place-items・place-self (CSS Box Alignment 3 §7.3・§6.3): 後ろを省くと前と同じ値。2 語の値 (safe center・first baseline) は 1 つの値
+    expect(expand('place-items', 'center end')).toEqual([['align-items', 'center'], ['justify-items', 'end']]);
+    expect(expand('place-items', 'center')).toEqual([['align-items', 'center'], ['justify-items', 'center']]);
+    expect(expand('place-self', 'safe center start')).toEqual([['align-self', 'safe center'], ['justify-self', 'start']]);
+    expect(expand('place-items', 'first baseline')).toEqual([['align-items', 'first baseline'], ['justify-items', 'first baseline']]);
     expect(expand('columns', '2 3')).toEqual([]);
     expect(expand('list-style', 'disc circle')).toEqual([]);
     expect(expand('text-decoration', 'underline dotted red 2px')).toEqual([['text-decoration-line', 'underline'], ['text-decoration-style', 'dotted'], ['text-decoration-color', 'red'], ['text-decoration-thickness', '2px']]);

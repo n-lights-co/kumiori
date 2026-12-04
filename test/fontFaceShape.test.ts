@@ -480,8 +480,8 @@ describe('@font-face の斜体・幅の face (CSS Fonts 4 §4.4・§5.2)', () =>
     const { of } = await glyphsOf(html, 'html', {}, { files: data });
     expect(of('a')).toMatchObject({ font: 'css:F@400', slant: false });
     expect(of('b')).toMatchObject({ font: 'css:F{ital=1}@400', slant: false });
-    // 斜体の書体の無いファミリー (既定の書体) は、立体を傾けて描く
-    expect(of('c')).toMatchObject({ font: 'Tinos@400', slant: true });
+    // 既定の書体 (Tinos) は、イタリック体のファイルで組む (傾けて描かない)
+    expect(of('c')).toMatchObject({ font: 'Tinos{ital=1}@400', slant: false });
     // 斜体の face を書かなければ、今までと同じ (立体を傾ける)
     const plain = await glyphsOf(html.replace(/@font-face \{ font-family: F; src: url\(i\.ttf\)[^}]*\}/, ''), 'html', {}, { files: data });
     expect(plain.of('b')).toMatchObject({ font: 'css:F@400', slant: true });
