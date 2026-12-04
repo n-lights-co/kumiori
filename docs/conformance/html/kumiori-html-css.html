@@ -1528,7 +1528,7 @@ coffee&#9;10&#9;1200</pre>
     <tr><td>draw.io</td><td>draw.io (diagrams.net) の図のファイル (.drawio・.dio。mxGraph の XML。中身を圧縮したページも)。図のページを SVG にし、PDF に図形と文字のまま描画する。描画するのは最初のページで、ほかのページは参照の # の後ろ (#page=2・ページの名前など) で選ぶ。標準の形・パッケージの形 (AWS・GCP・Cisco など)・draw.io が JavaScript で描画する形・線と矢印・HTML の書式の付いた文字・影・手書き風を、draw.io の公開のソースを移して描画する。図形ライブラリ (mxgraph.*) の形は、図形ライブラリのファイルを渡すか、ネットワークから取得するのを許したときだけ描画する (既定では取得せず、その形は文字だけ描画して警告する)。v24.7.5 より後に draw.io に追加された形と style のキーは読まない。文字の幅は Kumiori が描画に使うフォントで測るので、折り返す所が draw.io の画面と違うことがある。詳しくは Kumiori のリポジトリの docs/drawio.md。</td></tr>
   </tbody>
 </table>
-<p>制限 (SVG): Node で filter を描画するときに、次の違いが残っています。光の効果 (feDiffuseLighting・feSpecularLighting) と feConvolveMatrix の結果が、計算の解像度 (置く大きさと dpi) で変わる。画像・パターンに色を変える filter (feColorMatrix など) を付けた SVG は、プレースホルダーで描画する。</p>
+<p>制限 (SVG): Node で filter を描画するときに、画像・パターンに色を変える filter (feColorMatrix など) を付けた SVG は、プレースホルダーで描画する。</p>
 <!--kumiori-sample id="images"-->
 <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 4pt; font-size: 7pt; text-align: center;">
   <div><img src="images/woven.png" style="width: 32mm" alt=""><br>PNG (透明の角)</div>

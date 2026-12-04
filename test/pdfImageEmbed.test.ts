@@ -9,6 +9,7 @@ import { DEFAULT_FONTS, typeset, typesetToPdf } from '../src/index';
 import { pdfImageMatrix, withoutMcids } from '../src/pdfImageEmbed';
 import { ensureFonts, loadCachedFont, pageOps } from './helpers';
 import { makePdf } from './pdfImageFixtures';
+import { expectWithin } from './timing';
 
 beforeAll(async () => {
   await ensureFonts(DEFAULT_FONTS.base);
@@ -119,9 +120,9 @@ describe('PDF の出力に埋め込む', () => {
   it('ページの範囲は、並べるページの数を上限 pdfImageRangePages までにし、同じ中身の流れを共有するページは 1 つの Form にする', async () => {
     // 3,000 ページが、解くと 1MB の中身の流れを共有する小さな PDF (前は、範囲のページごとに解いて写したので、時間と出力がページの数の倍になった)
     const src = await rangePdf(3000, 1_000_000, true);
-    const t0 = Date.now();
-    const r = await typesetToPdf(rangeFo('a.pdf#page=1-'), { kind: 'fo', compat: 'antenna', files: [{ name: 'a.pdf', data: src }], loadFont });
-    expect(Date.now() - t0).toBeLessThan(30_000);
+    // 時間は、止まらないことだけを見る (CPU の時間。ふだん 16 秒ほど。負荷に耐える幅にする)。範囲のページごとに解いて写す戻りは、
+    // 下の Form の数 (1 つ) と出力の大きさが捕まえる (範囲を 64 ページで止めるので、時間はページの数の倍にはならない)
+    const r = await expectWithin(60_000, () => typesetToPdf(rangeFo('a.pdf#page=1-'), { kind: 'fo', compat: 'antenna', files: [{ name: 'a.pdf', data: src }], loadFont }), { label: '3,000 ページの範囲の PDF' });
     const reached = r.diagnostics.filter((d) => d.code === 'limit/reached').map((d) => d.args?.limit);
     expect(reached).toEqual(['pdfImageRangePages']);
     expect(r.diagnostics.filter((d) => d.code === 'image/pdf-page-range')).toHaveLength(1);

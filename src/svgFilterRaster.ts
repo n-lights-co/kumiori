@@ -1249,14 +1249,20 @@ function rasterFilter0(req: FilterRasterRequest): FilterRasterResult | null {
         const ty = Math.trunc(num(a('targetY'), Math.floor(oy / 2)));
         const edge = a('edgeMode') ?? 'duplicate';
         const keepA = a('preserveAlpha') === 'true';
+        // 核の升目の間隔 (kernelUnitLength。要素の座標の長さ。無ければ 1) を画素に直す (計算の解像度に依らない絵にする。§9.9)。
+        // 画素の間に当たる升目は、いちばん近い画素の値を使う。解像度 1 で kernelUnitLength の無いときは、1 画素の升目で前と同じ
+        // (kernelUnitLength は primitiveUnits の長さ)
+        const ku = nums2(a('kernelUnitLength'));
+        const sx = ku[0] > 0 ? lenX(ku[0]) : kx;
+        const sy = ku[1] > 0 ? lenY(ku[1]) : ky;
         out = newImg(W, H, linear);
         for (let y = 0; y < H; y++)
           for (let x = 0; x < W; x++) {
             const acc = [0, 0, 0, 0];
             for (let j = 0; j < oy; j++)
               for (let i = 0; i < ox; i++) {
-                let xx = x - tx + i;
-                let yy = y - ty + j;
+                let xx = x + Math.round((i - tx) * sx);
+                let yy = y + Math.round((j - ty) * sy);
                 if (edge === 'duplicate') {
                   xx = Math.min(W - 1, Math.max(0, xx));
                   yy = Math.min(H - 1, Math.max(0, yy));
@@ -1285,7 +1291,7 @@ function rasterFilter0(req: FilterRasterRequest): FilterRasterResult | null {
       case 'fediffuselighting':
       case 'fespecularlighting': {
         charge(meter, W * H * (e.name === 'fespecularlighting' ? 80 : 30));
-        out = lighting(e, get('in'), W, H, kx, ky, R, linear, lenX, num);
+        out = lighting(e, get('in'), W, H, kx, ky, R, linear, lenX, num, lenY);
         break;
       }
       case 'fetile': {
@@ -1342,7 +1348,16 @@ function rasterFilter0(req: FilterRasterRequest): FilterRasterResult | null {
   return { width: W, height: H, rgba };
 }
 
-/** 光の効果 (§9.10 feDiffuseLighting・§9.19 feSpecularLighting)。面の高さは入力の不透明度 × surfaceScale、法線は Sobel の式 (端の画素は、端を延ばして求める) */
+/** kernelUnitLength などの 1〜2 つの数 (無い・読めない所は 0) */
+function nums2(v: string | undefined): [number, number] {
+  const p = (v ?? '').trim().split(/[\s,]+/).map(Number).filter((x) => Number.isFinite(x));
+  return [p[0] ?? 0, p[1] ?? p[0] ?? 0];
+}
+
+/**
+ * 光の効果 (§9.10 feDiffuseLighting・§9.19 feSpecularLighting)。面の高さは入力の不透明度 × surfaceScale、法線は Sobel の式 (端の画素は、端を延ばして求める)。
+ * 差分の間隔は kernelUnitLength (要素の座標の長さ。無ければ 1) を画素に直したもので、計算の解像度 (置く大きさ・dpi) を変えても同じ絵になる
+ */
 function lighting(
   e: FilterRasterRequest['prims'][number],
   src: Img,
@@ -1354,6 +1369,7 @@ function lighting(
   linear: boolean,
   lenX: (v: number) => number,
   num: (v: string | undefined, d: number) => number,
+  lenY: (v: number) => number = lenX,
 ): Img {
   const a = e.attr;
   const spec = e.name === 'fespecularlighting';
@@ -1367,7 +1383,25 @@ function lighting(
   const out = newImg(W, H, linear);
   if (!light) return out;
   const la = light.attr;
-  const A = (x: number, y: number) => src.d[(Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))) * 4 + 3];
+  // 法線を求める差分の間隔 (kernelUnitLength。要素の座標の長さ。無ければ 1)。画素の間隔に直し (計算の解像度に依らない絵にする)、
+  // 傾きは要素の座標の 1 単位あたりにする。解像度 1 で kernelUnitLength の無いときは、1 画素の Sobel の式と同じ
+  // (kernelUnitLength は primitiveUnits の長さ: objectBoundingBox なら外接矩形の割合)
+  const ku = nums2(a('kernelUnitLength'));
+  const dx = ku[0] > 0 ? lenX(ku[0]) : kx;
+  const dy = ku[1] > 0 ? lenY(ku[1]) : ky;
+  // 間隔の、要素の座標の長さ (傾きを、この長さあたりにする)
+  const ux = dx / kx;
+  const uy = dy / ky;
+  const A0 = (x: number, y: number) => src.d[(Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))) * 4 + 3];
+  // 画素の間の位置の不透明度 (双一次の補間。端は延ばす)
+  const A = (x: number, y: number) => {
+    const x0 = Math.floor(x);
+    const y0 = Math.floor(y);
+    const fx = x - x0;
+    const fy = y - y0;
+    if (!fx && !fy) return A0(x0, y0);
+    return (A0(x0, y0) * (1 - fx) + A0(x0 + 1, y0) * fx) * (1 - fy) + (A0(x0, y0 + 1) * (1 - fx) + A0(x0 + 1, y0 + 1) * fx) * fy;
+  };
   // 光の位置は要素の座標 → 画素 (z は x の倍率で)
   const lx = (num(la('x'), 0) - R.x) * kx;
   const ly = (num(la('y'), 0) - R.y) * ky;
@@ -1385,15 +1419,16 @@ function lighting(
   S = S.map((v) => v / sl);
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
-      const nx = -ss * 0.25 * (A(x + 1, y - 1) + 2 * A(x + 1, y) + A(x + 1, y + 1) - A(x - 1, y - 1) - 2 * A(x - 1, y) - A(x - 1, y + 1));
-      const ny = -ss * 0.25 * (A(x - 1, y + 1) + 2 * A(x, y + 1) + A(x + 1, y + 1) - A(x - 1, y - 1) - 2 * A(x, y - 1) - A(x + 1, y - 1));
+      const nx = (-ss * 0.25 * (A(x + dx, y - dy) + 2 * A(x + dx, y) + A(x + dx, y + dy) - A(x - dx, y - dy) - 2 * A(x - dx, y) - A(x - dx, y + dy))) / ux;
+      const ny = (-ss * 0.25 * (A(x - dx, y + dy) + 2 * A(x, y + dy) + A(x + dx, y + dy) - A(x - dx, y - dy) - 2 * A(x, y - dy) - A(x + dx, y - dy))) / uy;
       const nl = Math.hypot(nx, ny, 1);
       const N = [nx / nl, ny / nl, 1 / nl];
       let L: number[];
       let col = lc;
       if (light.name === 'fedistantlight') L = [Math.cos(az) * Math.cos(el), Math.sin(az) * Math.cos(el), Math.sin(el)];
       else {
-        const z = ss * A(x, y);
+        // 面の高さ (要素の座標の長さ) も画素に直す (光の位置と同じ単位)
+        const z = ss * A0(x, y) * kx;
         L = [lx - x, ly - y, lz - z];
         const ll = Math.hypot(L[0], L[1], L[2]) || 1;
         L = L.map((v) => v / ll);

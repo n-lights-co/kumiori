@@ -1141,7 +1141,22 @@ export interface PageMaster {
    * 本文でない領域へ流す流れ (LPageSequence.regionFlows) の領域。名前ごとに、仕上がりの左上からの位置と大きさ (mm)。
    * XSL-FO の fo:flow-map などで、region-before・region-start などへ割り当てた fo:flow の置き場所
    */
-  regions?: Record<string, { x: number; y: number; width: number; height: number; /** 領域の reference-orientation (XSL 1.1 §7.21.3。0 は書かない) */ rotation?: 90 | 180 | 270 }>;
+  regions?: Record<
+    string,
+    {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      /** 領域の reference-orientation (XSL 1.1 §7.21.3。0 は書かない) */
+      rotation?: 90 | 180 | 270;
+      /**
+       * 流れを 2 つ以上の本文でない領域につなぐとき (fo:flow-target-list。§6.4.26) の、領域ごとの矩形 (mm。x・y・width・height は、つなぐ領域を
+       * すべて囲む矩形)。組版は、囲む矩形を本文にした仮のページマスターの bodyChain にする
+       */
+      chain?: NonNullable<PageMaster['bodyChain']>;
+    }
+  >;
   /** ページ全体の背景 (塗り足しまで届く)。ブロックの背景とは別 */
   backgroundColor?: string;
   /** ページ全体の背景画像 (塗り足しを含む範囲に、背景色の上・本文の下に描く。CSS の @page・根元の要素の背景) */
@@ -1407,6 +1422,11 @@ export interface LFootnoteCitation {
 export interface LBlock extends BaseNode, BoxStyle {
   type: 'block';
   /**
+   * XSL-FO の fo:table-caption の intrusion-displace が auto (XSL 1.1 §7.19.3): 見出しは参照領域 (§6.7.5) なので、block と同じにする
+   * (LBlockContainer.displaceAsBlock と同じ)。中の要素の intrusionDisplace は変えない
+   */
+  displaceAsBlock?: boolean;
+  /**
    * 親と書字方向が直交するブロック (横書きの flex の行の中の縦書きの項目など) の block の大きさ (親の行の向きの大きさ) を、
    * 置く場所の幅いっぱいにする (flex の項目の主軸の大きさは、列の幅。Flexbox 1 §9.7)。中身の幅を測るときは効かない
    */
@@ -1585,8 +1605,12 @@ export interface LInline extends BaseNode {
    *  - alignment: 親の表のどの基線にそろえるか (無ければ親の主な基線)
    *  - adjust: この inline のそろえる点。基線の名前か、主な基線からの長さ (pt。正の値は、そろえる点を下に取るので、箱は上がる)。無ければ alignment と同じ名前の基線
    * 基線の位置は、書体の基線の表を読まず、最初に使える書体の上下の高さから CSS Inline 3 の付録 A.2 のとおりに作る
+   *  - box: 包む中身が画像 (fo:external-graphic・fo:instream-foreign-object) の箱。そろえる点 (adjust) は、箱から作る基線の表で決める
+   *    (画像には基線の表が無いので、無い基線は推し量ってよい: XSL 1.1 §7.14.1 の auto。箱の端から作る):
+   *    before-edge・text-before-edge・hanging は箱の上端、after-edge・text-after-edge・ideographic・alphabetic と主な基線は下端、
+   *    central・middle・mathematical は上下の中ほど。長さは下端からの距離、adjustPct は箱の高さ (§7.14.1 の <percentage> の、画像の height) に対する比
    */
-  baselineAlign?: { dominant?: BaselineName | 'reset-size'; alignment?: BaselineName; adjust?: BaselineName | number };
+  baselineAlign?: { dominant?: BaselineName | 'reset-size'; alignment?: BaselineName; adjust?: BaselineName | number; box?: true; adjustPct?: number };
   /**
    * CSS の vertical-align のキーワード (置き換えでない行内の箱。CSS 2.1 §10.8.1。横書きの行だけ)。行内の箱は、line-height の高さの箱
    * (最初に使える書体の上下に半行間を足したもの):
@@ -1972,6 +1996,8 @@ export interface LImage extends BaseNode {
   border?: BorderInput;
   padding?: EdgesInput;
   backgroundColor?: string;
+  /** 背景の色を塗る範囲 (padding の箱。罫線の下が見える XSL-FO の画像: XSL 1.1 §4.9.4)。無ければ罫線の箱まで */
+  backgroundClip?: 'padding-box';
   /**
    * 行の中の画像の外側の余白 (CSS の margin。上下左右の向き)。画像 (罫線・余白があればその外) のまわりを空け、行の中の送りと行の高さに入れる
    * (置換要素の行内の箱の高さは margin の箱の高さ。CSS 2.1 §10.8)。基線に揃える画像は、下の余白の外側の端を基線に置く (同 §10.8.1)。
@@ -2112,9 +2138,26 @@ export interface LFloat extends BaseNode, BoxStyle {
    * inside / outside は綴じ側 / 小口側 (奇数ページは start / end、偶数ページは逆)。
    * after: 段 (段組でなければページ) の block-end 側 (横書き=下) に、脚注の上に積む (アンテナハウスの float: bottom)。
    * center: 段の inline 方向の中央に置き、その高さの範囲には本文を置かない (本文は下へ続く)。
-   * alternate: 最初の段では end、ほかの段では start (段の間に寄せる。アンテナハウスの float: alternate)
+   * alternate: 最初の段では end、最後の段では start、間の段と段組でないところでは center (段の間に寄せる。アンテナハウスの float: alternate)。
+   * column-outside: 最後の段では end、ほかの段では start (アンテナハウスの axf:float-x="column-outside")
    */
-  float: 'start' | 'end' | 'before' | 'after' | 'center' | 'alternate' | 'inside' | 'outside';
+  float: 'start' | 'end' | 'before' | 'after' | 'center' | 'alternate' | 'inside' | 'outside' | 'column-outside';
+  /** 前方 float (before) を、段組のページでも全段を貫く上端の領域でなく、いまの段の上に置く (アンテナハウスの axf:float-reference="column") */
+  beforeInColumn?: boolean;
+  /**
+   * 横の回り込み (start・end・center など) を、アンカーの高さでなく、段 (段組でなければページ) の上端・中央・下端に置く
+   * (アンテナハウスの axf:float-y="top"・"center"・"bottom" と axf:float-x の組み合わせ。段の角に置く)。
+   * もう本文を置いた高さより上に来るなら、次の段・ページの同じ位置に送る
+   */
+  atY?: 'top' | 'center' | 'bottom';
+  /**
+   * アンテナハウスのフロートの拡張の、置き方の細かい指定 (横の回り込みだけ)。next: いつも次の段・ページへ送る (axf:float-move="next")。
+   * skip: float の高さの範囲に本文を置かない (axf:float-wrap="skip")。marginX: 横の本文との間 (axf:float-margin-x の、本文の側の値)。
+   * marginB・marginA: 前 (上)・後 (下) の本文との間 (axf:float-margin-y)。offsetX・offsetY: 寄せる端からのずれ (axf:float-offset-x・-y。
+   * 内側へ。下端に置く float は上へ)。minWrapX: 横に回り込む本文の幅の下限 (axf:float-min-wrap-x。狭ければ横に本文を置かない)。
+   * centerX: 横に回り込む本文の幅がこの値より狭ければ、float を段の中央に置き、横に本文を置かない (axf:float-centering-x)
+   */
+  ahPlace?: { next?: true; skip?: true; marginX?: number; marginB?: number; marginA?: number; offsetX?: number; offsetY?: number; minWrapX?: number; centerX?: number };
   /**
    * 段落の最初の字を大きくして数行に沈める指定 (CSS の initial-letter。CSS Inline 3 §7.3)。float: 'start' と一緒に使い、子は、字を入れた
    * ブロック 1 つ。size は字の大きさ (行の数)、sink は沈める行の数 (1 なら沈めず、上へ突き出す)。align は、まわりの文字のどこに
@@ -2723,6 +2766,11 @@ export interface SubgridOwnGroup {
 }
 
 export interface LTableCell extends BaseNode, BoxStyle {
+  /**
+   * XSL-FO のセルの intrusion-displace が auto (XSL 1.1 §7.19.3): セルは参照領域 (§6.7.10) なので、block と同じにする
+   * (行の上端で回り込みに重なるセルの内容の端を、重ならないだけ狭める)。中の要素の intrusionDisplace は変えない
+   */
+  displaceAsBlock?: boolean;
   /** 罫線の優先順位 (LTable.collapsePrecedence) */
   borderPrecedence?: BorderPrecedence;
   type: 'table-cell';
@@ -2776,6 +2824,17 @@ export interface LTableCell extends BaseNode, BoxStyle {
    * 中身の高さは負の余白で縮まないので、伸ばす量にこの分を足して、項目を領域から余白を引いた大きさにする (CSS Grid 2 §9.2)
    */
   stretchBonus?: number;
+  /**
+   * grid の行の帯の表のセル (subgrid の中の項目) の、subgrid の端の仮の項目 (CSS Grid 2 §9 の subgrid-edge-placeholders): 項目の無い端の行まで
+   * またぐ仮の項目として、行の高さを決める。start はセルの行からの表の行の差 (0 以下)、span は表の行の数、extra は足す高さ (subgrid の
+   * その端の margin・border・padding の和。pt)。行 [セルの行 + start, + span) の高さの和を、セルの高さ + extra 以上にする
+   */
+  gridEdgeSpans?: Array<{ start: number; span: number; extra: number }>;
+  /**
+   * ページをまたぐ、行をまたぐセルの、組んだ断片 (組版が作る。Flow の splitSpanGroup)。node はこのセルとして置く組んだセルの箱 (LNode)、
+   * rest は後ろのページで続けて置く断片、fill は、続きのあるとき、ページの終わりまで伸ばすセルの高さ (pt)。中身 (children) は空にしてある
+   */
+  presplit?: { node: unknown; rest: unknown[]; fill?: number };
   stretchMax?: number;
   /**
    * collapse の表で、改ページの境目の罫線を決め直すのに使う、このセルの前側・後ろ側の罫線 (セル・行・行グループの指定から選んだもの。
@@ -2866,6 +2925,8 @@ export interface GridItemFloor {
   size?: number;
   floor?: number;
   cap?: number;
+  /** subgrid の端の仮の項目 (CSS Grid 2 §9 の subgrid-edge-placeholders): 項目の寄与に足す、subgrid のその端の margin・border・padding の和 (pt) */
+  extra?: number;
 }
 
 export interface LTable extends BaseNode, BoxStyle {
@@ -2888,6 +2949,8 @@ export interface LTable extends BaseNode, BoxStyle {
    * rtl: 右から左へ書く grid の容器の表 (終わり (左) の側に、残りを取る空きの列がある)。列の前の余りは、右の側に空ける
    */
   gridTemplate?: { tracks: string; gap: number; gapPct?: number; items?: GridItemFloor[]; repeat?: number; collapse?: number[]; justify?: 'center' | 'end' | 'space-between' | 'space-around' | 'space-evenly'; rtl?: boolean;
+    /** auto の列を伸ばさない (justify-content が normal・stretch でない容器。CSS Grid 1 §11.8・CSS Box Alignment 3 §5.1) */
+    noStretch?: true;
     /**
      * 絶対配置の子の grid の領域 (CSS Grid 2 §9.1) を求めるための、行の線の値: 項目の無い行 (帯の表にせず、空きに畳んだ行) の決まった高さ
      * (暗黙の grid の始めの行から)・行の間隔・右から左へ書く容器か
@@ -3010,9 +3073,10 @@ export interface LTable extends BaseNode, BoxStyle {
    * fitContent の表が入りきらないときの列の幅の配り方。
    * 'interpolate' (既定): 各列の最小と最大の長さの間を同じ比で配る (CSS のブラウザと同じ)。
    * 'max-ratio': 最大の長さが均等割りの半分以下の列は最大の長さのまま。残りの列は、各列の最大の長さ (使える幅で頭打ち) の比で配る
-   * (XSL-FO の表と、HTML の入力のアンテナハウス互換)
+   * (XSL-FO の表と、HTML の入力のアンテナハウス互換)。
+   * 'interpolate-all': 中身の短い列も最大の長さに留めず、どの列も最小と最大の長さの間を同じ比で配る (XSL-FO の互換モードの、幅の指定のある自動レイアウトの表)
    */
-  fitContentRule?: 'interpolate' | 'max-ratio';
+  fitContentRule?: 'interpolate' | 'max-ratio' | 'interpolate-all';
   body: LTableBody;
 }
 

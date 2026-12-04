@@ -588,10 +588,19 @@ function makeLine(items: Atom[], last: boolean, indent: number): RawLine {
  *  - ルビのはみ出し (rubyOverhang): 親文字より長いルビを、前後の仮名・約物にルビ文字 1 字分まで掛ける
  *  - ペアカーニング (kerning): 横書きの欧文の字の組に、フォントのカーニングを足す
  */
+/** 全角の仮名・漢字の用字 (kanaKern の並び): 1 平仮名、2 片仮名 (長音符・片仮名の拡張を含む)、3 漢字 (CJK 統合漢字と拡張 A・互換漢字)、ほかは 0 */
+function kanaClass(ch: string): number {
+  const c = ch.codePointAt(0) ?? 0;
+  if (c >= 0x3041 && c <= 0x309f) return 1;
+  if ((c >= 0x30a1 && c <= 0x30ff && c !== 0x30fb) || (c >= 0x31f0 && c <= 0x31ff)) return 2;
+  if ((c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff)) return 3;
+  return 0;
+}
+
 /**
  * kernAh: アンテナハウス互換。字の組を詰めるのは、同じ inline の中の字どうしだけ (要素の境目では詰めない)
  */
-export function adjustJapaneseSpacing(atoms: Atom[], kern?: (a: Atom, b: Atom) => number, kernAh = false) {
+export function adjustJapaneseSpacing(atoms: Atom[], kern?: (a: Atom, b: Atom) => number, kernAh = false, kanaKern = false) {
   for (const a of atoms) widenKoreanMiddleDot(a);
   for (let k = 0; k < atoms.length; k++) {
     const a = atoms[k];
@@ -622,17 +631,33 @@ export function adjustJapaneseSpacing(atoms: Atom[], kern?: (a: Atom, b: Atom) =
       }
     }
   }
+  // kanaKern で詰めた、いまの同じ用字の並びの中の量の合計 (並びの終わりの字で返す)
+  let kanaRun = 0;
   for (let k = 0; k + 1 < atoms.length; k++) {
     const a = atoms[k];
     const b = atoms[k + 1];
-    if (a.kind !== 'glyph' || b.kind !== 'glyph') continue;
-    if (!sameWarichuText(a, b)) continue;
+    if (a.kind !== 'glyph' || b.kind !== 'glyph' || !sameWarichuText(a, b)) {
+      if (kanaRun && a.kind === 'glyph') a.advance -= kanaRun;
+      kanaRun = 0;
+      continue;
+    }
     const fa = a.st.fontSize;
     const fb = b.st.fontSize;
     // 字の組の詰め (kern): 書式が同じなら、inline の境目をまたいでも詰める (CSS Text 3 §7.3: 書式の実際の変化が無い境目では、
     // 字形の処理を切ってはならない)。上げ下げ (vertical-align) の違う境目では切る。余白・枠のある境目は間に箱の atom が入るので、隣り合わない
     const sameBox = kernAh ? a.st === b.st : (a.shift ?? 0) === (b.shift ?? 0);
     if (kern && a.st.kerning && b.st.kerning && fa === fb && sameBox && kernablePair(a.last, b.first)) a.advance += kern(a, b);
+    else if (kanaKern && kern && a.st.kerning && b.st.kerning && fa === fb && sameBox && kanaClass(a.last) !== 0 && kanaClass(a.last) === kanaClass(b.first)) {
+      // 全角の仮名・漢字の組 (アンテナハウス互換の kanaKern): 同じ用字 (片仮名・平仮名・漢字) の並びの中だけ詰め、並びの終わりで詰めた分を
+      // 返す (並びの後ろの字は全角の升目の位置のまま。『CSSページ組版入門』第 4 版の見本の「プロパティは」「ページ媒体」と同じ)
+      const d = kern(a, b);
+      a.advance += d;
+      kanaRun += d;
+    }
+    if (kanaRun && !(b.kind === 'glyph' && kanaClass(b.first) !== 0 && kanaClass(a.last) === kanaClass(b.first) && sameWarichuText(a, b))) {
+      a.advance -= kanaRun;
+      kanaRun = 0;
+    }
     if (a.st.punctuationSqueeze !== false) {
       // 詰めたときの間隔 (axf:punctuation-spacing。既定は二分)
       const sp = a.st.punctuationSpacing;
@@ -698,6 +723,11 @@ export function adjustJapaneseSpacing(atoms: Atom[], kern?: (a: Atom, b: Atom) =
         if (a.st.textAutospaceUnicode) a.autospaceAfter = s;
       }
     }
+  }
+  // 終わりまで続いた並びの詰めは、最後の字で返す
+  if (kanaRun) {
+    const last = atoms[atoms.length - 1];
+    if (last?.kind === 'glyph') last.advance -= kanaRun;
   }
   autospaceReplaceAndPunct(atoms);
 }
@@ -1145,7 +1175,11 @@ function breakOneAt(atoms: Atom[], start: number, L: number, indent: number, han
       tabX += atoms[k].advance;
       tabAt = k + 1;
     }
-    const w = atoms[k].advance;
+    // XSL-FO の fo:leader は、行に収まるかを最小の長さ (leader-length.minimum) で数える (XSL 1.1 §7.22.4: 行を作るときの長さは
+    // minimum〜maximum の間。置くとき (positionLine の fillLeaders) に、行の余りで最適の長さへ伸ばし、溢れれば最小まで縮める)。
+    // CSS の leader() は、これまでどおり送り幅で数える
+    const ld = atoms[k].kind === 'leader' && !atoms[k].leader?.css ? atoms[k].leader : undefined;
+    const w = ld ? Math.min(ld.min, atoms[k].advance) : atoms[k].advance;
     // 和欧間アキ・字の後ろの letter-spacing は行末なら捨てるので、それを除いて収まれば行に入れる
     // 行末の終わり括弧類・句読点の後ろのアキも、行末なら捨てる
     if (k >= fitUntil && x + w - (atoms[k].trail ?? 0) - (atoms[k].lsTrail ?? 0) - endTrimOf(atoms[k]) + (atoms[k].ovR ?? 0) > avail + FIT_EPS && k > start) {
@@ -1315,8 +1349,10 @@ function breakOneAt(atoms: Atom[], start: number, L: number, indent: number, han
     }
     // 控えた斜線の後ろの改行の機会 (lbSoft): ほかに改行できる位置が無ければ使う (表の列の最小の幅の「PDF/A-1a」など)
     for (let q = k; q > lead; q--) if (atoms[q].lbSoft) return { line: makeLine(atoms.slice(start, q), false, indent), next: q };
-    // CSS の overflow-wrap: normal: 語の途中では分けず、次の分割点まではみ出す (Text 3 §5.5)
-    if (cand.st.overflowWrap === 'normal' || (cand.st.overflowWrap === 'break-word' && cand.intrinsic)) {
+    // CSS の overflow-wrap: normal: 語の途中では分けず、次の分割点まではみ出す (Text 3 §5.5)。
+    // break-word と、XSL-FO の、語が収まらないときに語の途中で分ける組み方 (overflowWrap を持たない) は、中身の最小の幅を測るときは分けない
+    // (Text 3 §5.5: break-word で生まれる分割点は、min-content の大きさに数えない)
+    if (cand.st.overflowWrap === 'normal' || ((cand.st.overflowWrap === 'break-word' || cand.st.overflowWrap === undefined) && cand.intrinsic)) {
       // はみ出すときも、控えた斜線の後ろ (lbSoft) が先にあれば、そこまでにする
       let e = k + 1;
       while (e < n && atoms[e].kind !== 'break' && !canBreakAtoms(atoms[e - 1], atoms[e]) && !atoms[e].lbSoft) e++;
@@ -1666,7 +1702,8 @@ export function markWordSqueeze(atoms: Atom[], st: { wordSqueezeJustifiedOnly?: 
 function wordSpaceSqueeze(a: Atom, last: boolean): number {
   // 残す空白 (pre・pre-wrap・white-space-collapse="false") は詰めない (コードの表示の字下げが縮まない)
   // アンテナハウス互換 (noSpaceSqueeze) でも、-ah-text-justify-trim の inter-word の指定があれば詰める
-  if (a.kind !== 'glyph' || a.first !== ' ' || a.st.wordSpaceShrink === false || a.st.collapseSpaces === false || (noSpaceSqueeze(a) && !a.st.textJustifyTrim?.interWord)) return 0;
+  // (互換モードでも、word-spacing.minimum を書いた語間は、その幅まで詰める: wordSpaceShrinkLimit が正)
+  if (a.kind !== 'glyph' || a.first !== ' ' || a.st.wordSpaceShrink === false || a.st.collapseSpaces === false || (noSpaceSqueeze(a) && !a.st.textJustifyTrim?.interWord && !((a.st.wordSpaceShrinkLimit ?? 0) > 0))) return 0;
   // 両端揃えで組まない行の語間は詰めない (markWordSqueeze)
   if (a.noWordSqueeze && a.noWordSqueeze & (last ? WSQ_LAST : WSQ_BODY)) return 0;
   const room = Math.max(a.advance - (a.lsLead ?? 0) - (a.lsTrail ?? 0), 0);

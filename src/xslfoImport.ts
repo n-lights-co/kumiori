@@ -1147,7 +1147,8 @@ class Importer {
    *  - 縮める限り = .optimum − .minimum (inlineLayout の wordSpaceShrinkLimit。.minimum を書かなければ 0: 縮めない)
    *  - 広げる限り = .maximum − .optimum (wordSpaceStretchLimit)。.maximum を書かなければ限り無し ('none'): normal も <length> も
    *    .maximum = .optimum だが、両端揃えの行は語間を広げて埋める (§7.16.9 の justify: 行の中の箱を伸ばしてよい。Kumiori の今までの動き)
-   * 互換モードは読まない (今までどおり、未対応の指定として報告する)
+   * 互換モード (アンテナハウスの組み方は、語間を詰めず、両端揃えの行は語間を広げて埋める) は、.minimum・.maximum を書いたときだけ、その限りを使う
+   * (一括の値・.optimum だけなら、限りは互換モードの既定のまま)
    */
   private readWordSpacingRange(el: XEl, s: TextStyle, opt: number, fs: number): void {
     const short = this.attr(el, 'word-spacing');
@@ -1155,6 +1156,7 @@ class Importer {
     const mxA = this.attr(el, 'word-spacing.maximum');
     const optA = this.attr(el, 'word-spacing.optimum');
     if (short === undefined && mnA === undefined && mxA === undefined && optA === undefined) return;
+    if (!this.spec && mnA === undefined && mxA === undefined) return;
     const comp = (a: string | undefined, name: string): number | undefined => {
       if (a === undefined) return undefined;
       const v = a === 'normal' ? 0 : this.len(a, fs);
@@ -1163,8 +1165,8 @@ class Importer {
     };
     const mn = comp(mnA, 'word-spacing.minimum');
     const mx = comp(mxA, 'word-spacing.maximum');
-    s.wordSpaceShrinkLimit = mn === undefined ? 0 : Math.max(opt - Math.min(mn, opt), 0);
-    s.wordSpaceStretchLimit = mx === undefined ? 'none' : Math.max(Math.max(mx, opt) - opt, 0);
+    if (this.spec || mn !== undefined) s.wordSpaceShrinkLimit = mn === undefined ? 0 : Math.max(opt - Math.min(mn, opt), 0);
+    if (this.spec || mx !== undefined) s.wordSpaceStretchLimit = mx === undefined ? 'none' : Math.max(Math.max(mx, opt) - opt, 0);
   }
 
   attrInh(n: XNode, k: string): string | undefined {
@@ -2423,6 +2425,10 @@ class Importer {
   }
   private boundedNoted = false;
   private chainOrientNoted = false;
+  /** region-body でない領域へつないだ流れの脚注を知らせたか */
+  private chainFootNoted = false;
+  /** 回した領域のつなぎを知らせたか */
+  private chainRotNoted = false;
 
   private pageSequence(ps: XEl, masters: Map<string, MasterInfo>, seqMasters: Map<string, XEl>, root: XEl): LPageSequence | undefined {
     const ref = this.attr(ps, 'master-reference') ?? '';
@@ -2583,23 +2589,40 @@ class Importer {
     // 本文でない領域へ流せるのは、使うページマスターのすべてに、その名前の大きさのある領域があるとき
     const isRegion = (name: string) => !isBody(name) && usedMasters.every((i) => { const r = i.regionRects.get(name); return !!r && r.w > 0 && r.h > 0; });
     const bodyFlows: XEl[] = [];
-    const regionAssigned: Array<{ region: string; flows: XEl[] }> = [];
-    /** 本文の流れをつなぐ region-body の名前の並び (fo:flow-target-list に、ページマスターの region-body が 2 つ以上あるとき。PageMaster.bodyChain) */
+    const regionAssigned: Array<{ region: string; flows: XEl[]; /** つなぐ本文でない領域の名前の並び (2 つ以上のとき) */ chain?: string[] }> = [];
+    /** 本文の流れをつなぐ領域の名前の並び (fo:flow-target-list に、region-body を含む 2 つ以上の領域があるとき。PageMaster.bodyChain) */
     let chain: string[] | undefined;
+    // region-body でない領域につないだ流れの脚注 (案 a。design/region-chaining.md): その領域には脚注の領域が無い (§6.4.14〜§6.4.18 の領域は
+    // region-reference-area だけを作る) ので、仕様に定めが無い。参照を置いた領域の下に置き、知らせる
+    const noteChainFootnotes = (names: string[], flows: XEl[]) => {
+      if (this.chainFootNoted || !names.some((t) => !isBody(t))) return;
+      const hasFoot = (e: XEl): boolean => this.els(e).some((c) => (this.isFo(c) && this.name(c) === 'footnote') || hasFoot(c));
+      if (!flows.some(hasFoot)) return;
+      this.chainFootNoted = true;
+      this.note(msg('region-body でない領域へつないだ流れの脚注は、参照を置いた領域の下に置きました (その領域には脚注の領域が無く、仕様に定めがありません)', 'footnotes in a flow chained into regions other than region-body were placed below the region holding the reference (such regions have no footnote area, and the specification does not define this)'));
+    };
     for (const a of assignments) {
       if (!a.flows.length) continue;
-      // 2 つ以上の region-body をつないで流す (§6.4.26: 領域の並びの順に埋める)。region-body でない領域は、つなぎに入れない
-      // (ページマスターに無い領域は飛ばす。どのページマスターにも無い名前は、つなぎに入れない)
-      const bodyTargets = a.targets.filter(isBody);
-      if (bodyTargets.length > 1 && !chain) {
-        chain = bodyTargets;
-        bodyFlows.push(...a.flows);
-        if (a.targets.some((t) => !isBody(t) && isRegion(t))) this.note(msg('fo:flow-target-list の、region-body でない領域は、つなぎに入れませんでした', 'regions other than region-body in fo:flow-target-list were left out of the chain'));
-        continue;
+      // 2 つ以上の領域をつないで流す (§6.4.26: 領域の並びの順に埋める)。ページマスターに無い領域は飛ばす (どのページマスターにも無い名前は、つなぎに入れない)
+      const targets = a.targets.filter((t) => isBody(t) || isRegion(t));
+      if (targets.length > 1) {
+        // region-body を含むつなぎは、本文の流れにする (本文の流れのつなぎは 1 つだけ)
+        if (targets.some(isBody) && !chain) {
+          chain = targets;
+          bodyFlows.push(...a.flows);
+          noteChainFootnotes(targets, a.flows);
+          continue;
+        }
+        // region-body でない領域だけのつなぎ: 最初の領域の仮の page-sequence で、つなぐ領域の矩形を段にして組む (組版の addRegionFlows)
+        if (!targets.some(isBody) && !regionAssigned.some((r) => targets.includes(r.region) || r.chain?.some((t) => targets.includes(t)))) {
+          regionAssigned.push({ region: targets[0], flows: [...a.flows], chain: targets });
+          noteChainFootnotes(targets, a.flows);
+          continue;
+        }
       }
       const target = a.targets.find(isBody) ?? a.targets.find(isRegion);
       // (どのページマスターにも無い名前は飛ばすので、知らせない)
-      if (a.targets.filter((t) => isBody(t) || isRegion(t)).length > 1) this.note(msg(`fo:flow-target-list の、region-body でない領域をつないで流すことには未対応なので、${target ? `"${target}"` : '最初の領域'} だけへ流しました`, `chaining regions other than region-body in fo:flow-target-list is not supported; the flow was placed only in ${target ? `"${target}"` : 'the first region'}`));
+      if (targets.length > 1) this.note(msg(`fo:flow-target-list の領域の並びが、ほかの流れのつなぎと重なるので、${target ? `"${target}"` : '最初の領域'} だけへ流しました`, `the regions in fo:flow-target-list overlap the chain of another flow; the flow was placed only in ${target ? `"${target}"` : 'the first region'}`));
       if (target === undefined) {
         // 本文へ割り当てた流れが無いときだけ、本文へ流す (下の bodyFlows が空のとき)
         a.fallback = true;
@@ -2722,7 +2745,7 @@ class Importer {
     // 本文の流れをつなぐ region-body (chain): 本文の領域を、つなぐ領域を囲む矩形にし、領域ごとの矩形と段組を PageMaster.bodyChain に持つ
     // (段の総数を columns.count にして、段組の流れで組む)。ページマスターに無い領域は飛ばす
     const chained = (m: PageMaster, info: MasterInfo): PageMaster => {
-      const rs = (chain ?? []).map((nm) => info.bodyRects?.find((r) => r.name === nm)).filter((r): r is NonNullable<MasterInfo['bodyRects']>[number] => !!r);
+      const rs = chainRectsOf(chain ?? [], info);
       if (!rs.length) return m;
       // 向き (writing-mode・reference-orientation) の違う領域をつないだとき: 最初の領域の向きで組み、知らせる
       if (rs.some((r) => r.orient !== rs[0].orient) && !this.chainOrientNoted) {
@@ -2735,6 +2758,7 @@ class Importer {
       const y1 = Math.max(...rs.map((r) => r.y + r.h));
       const margins = { top: y0 / PT_PER_MM, left: x0 / PT_PER_MM, right: (info.pageW - x1) / PT_PER_MM, bottom: (info.pageH - y1) / PT_PER_MM };
       const total = rs.reduce((t, r) => t + Math.max(1, r.columns), 0);
+      // (本文の段組は、最初の領域が region-body でなくても、本文の段の値 (間隔・段罫など) を引き継ぐ)
       const { columns: cols, bodyChain: _bc, ...rest } = m;
       void _bc;
       if (total === 1) return { ...rest, margins };
@@ -2751,6 +2775,31 @@ class Importer {
       if (!regionAssigned.length) return m;
       const regions: NonNullable<PageMaster['regions']> = {};
       for (const ra of regionAssigned) {
+        // 本文でない領域だけのつなぎ: つなぐ領域を囲む矩形と、領域ごとの矩形 (向きは最初の領域のもの)
+        const rs = ra.chain ? chainRectsOf(ra.chain, info) : [];
+        if (rs.length > 1) {
+          if (rs.some((c) => c.orient !== rs[0].orient) && !this.chainOrientNoted) {
+            this.chainOrientNoted = true;
+            this.note(msg('fo:flow-target-list でつないだ領域の書字方向・reference-orientation が違うので、最初の領域の向きで組みました', 'the regions chained by fo:flow-target-list differ in writing-mode or reference-orientation; they were laid out in the orientation of the first region'));
+          }
+          const x0 = Math.min(...rs.map((c) => c.x));
+          const y0 = Math.min(...rs.map((c) => c.y));
+          const x1 = Math.max(...rs.map((c) => c.x + c.w));
+          const y1 = Math.max(...rs.map((c) => c.y + c.h));
+          // 回した領域 (reference-orientation が 0 でない) のつなぎは、回さずに組む (段の矩形を回した向きに置き換えないため)
+          if (info.regionRects.get(ra.region)?.ro && !this.chainRotNoted) {
+            this.chainRotNoted = true;
+            this.note(msg('fo:flow-target-list でつないだ、reference-orientation が 0 でない領域は、回さずに組みました', 'regions with a non-zero reference-orientation chained by fo:flow-target-list were laid out without rotation'));
+          }
+          regions[ra.region] = {
+            x: x0 / PT_PER_MM,
+            y: y0 / PT_PER_MM,
+            width: (x1 - x0) / PT_PER_MM,
+            height: (y1 - y0) / PT_PER_MM,
+            chain: rs.map((c) => ({ x: (c.x - x0) / PT_PER_MM, y: (c.y - y0) / PT_PER_MM, width: c.w / PT_PER_MM, height: c.h / PT_PER_MM, columns: c.columns })),
+          };
+          continue;
+        }
         const r = info.regionRects.get(ra.region)!;
         // 領域の reference-orientation (§7.21.3): 流れを、回した領域の中に組む (組版の addRegionFlows が、仮の page-sequence の bodyRotation にする)
         regions[ra.region] = { x: r.x / PT_PER_MM, y: r.y / PT_PER_MM, width: r.w / PT_PER_MM, height: r.h / PT_PER_MM, ...(r.ro ? { rotation: r.ro as 90 | 180 | 270 } : {}) };
@@ -3379,7 +3428,7 @@ class Importer {
         wordSpacing = v;
       }
     }
-    if (this.spec) this.readWordSpacingRange(el, s, wordSpacing ?? 0, fs);
+    this.readWordSpacingRange(el, s, wordSpacing ?? 0, fs);
     // glyph-orientation-vertical (§7.29.3): 縦書きの字の向き。auto は全角の字を立てて、ほかの字を 90 度倒す (組版の mixed)。
     // 0deg はすべての字を立てる (upright)、90deg はすべての字を時計回りに 90 度倒す (sideways)。180deg は立てた字を、270deg は倒した字を、
     // さらに 180 度回す (TextStyle.glyphFlip)。継承される
@@ -4408,7 +4457,8 @@ class Importer {
    * 画像 (fo:external-graphic・fo:instream-foreign-object) と fo:inline-container の、行の中の揃え (alignment-baseline・alignment-adjust・
    * dominant-baseline。XSL 1.1 §7.14.1・§7.14.2・§7.14.5)。字でない領域のそろえる点は、既定で after-edge (箱の下端。§7.14.1 の auto)。
    * - 仕様モード: 箱を、揃えだけの行内の要素 (LInline.baselineAlign) で包む。箱の下端が包む要素の基線に乗るので、alignment-baseline の
-   *   基線に箱の下端が来る。alignment-adjust の長さ・百分率は箱を上げ下げし、基線の名前は、包む要素の書体の基線の表の位置をそろえる点にする
+   *   基線に箱の下端が来る。alignment-adjust の長さ・百分率は箱を上げ下げする。基線の名前は、画像なら画像の箱から作る基線の表
+   *   (上端・中ほど・下端。LInline.baselineAlign.box) の位置を、fo:inline-container なら包む要素の書体の基線の表の位置を、そろえる点にする
    * - 互換モード: alignment-baseline の central・before-edge・after-edge は、箱の中央・上端・下端を字の中央・字面の上端・下端にそろえる
    *   (アンテナハウスの組み方。組版の alignmentBaseline。fo:inline-container は inlineContainer が読む)。alignment-adjust は仕様モードと同じ
    */
@@ -4435,6 +4485,17 @@ class Importer {
       if (target.type === 'inline-container') delete target.alignmentBaseline;
       // そろえる点の既定は箱の下端 (§7.14.1 の auto)。包む要素の基線 (alignment-adjust の baseline) に、箱の下端が乗っている
       if (ba.alignment && ba.adjust === undefined) ba.adjust = 0;
+    }
+    // 画像 (どのモードでも): そろえる点を、画像の箱から作る基線の表で決める (LInline.baselineAlign.box)。alignment-adjust の百分率は、
+    // 画像の高さに対する比 (§7.14.1 の <percentage>。行の高さに対する長さで読んだ値は捨てる)
+    if (target.type === 'image') {
+      ba.box = true;
+      const aa = this.attrInh(n, 'alignment-adjust')?.trim();
+      const pm = aa && /^([+-]?(?:\d+\.?\d*|\.\d+))%$/.exec(aa);
+      if (pm && typeof ba.adjust === 'number') {
+        delete ba.adjust;
+        ba.adjustPct = Number(pm[1]) / 100;
+      }
     }
     return [{ v: { type: 'inline', baselineAlign: ba, children: [v as LInlineLevel] } as LInline, block: false }];
   }
@@ -4826,7 +4887,9 @@ class Importer {
         return this.withClear(n, one(this.blockContainer(n, ctx), true));
       case 'float': {
         // float="none" (初期値) は、浮動しない普通のブロックにする (§7.19.2 の float の none の説明)。互換モードは start の浮動
-        if (this.spec && (this.attr(n, 'float') ?? 'none') === 'none') return this.children(n, this.textStyle(n, ctx).ctx).map((v) => ({ v, block: true }));
+        // アンテナハウスのフロートの拡張 (axf:float-x・-y が none でない) で浮かせるものは、float="none" でも浮かせる
+        const ahf = this.ahFloatFloats(n);
+        if (this.spec && (this.attr(n, 'float') ?? 'none') === 'none' && !ahf) return this.children(n, this.textStyle(n, ctx).ctx).map((v) => ({ v, block: true }));
         return one(this.float(n, ctx), true);
       }
       case 'footnote':
@@ -5734,6 +5797,10 @@ class Importer {
     if (box.border) img.border = box.border;
     if (box.padding) img.padding = box.padding;
     if (box.backgroundColor) img.backgroundColor = box.backgroundColor;
+    // 背景の色は padding の矩形までに塗る (XSL 1.1 §4.9.4。ブロックの背景と同じく、罫線の下が見える箱だけ)
+    const clip: { backgroundColor?: string; border?: BorderInput; backgroundClip?: 'padding-box' | 'content-box' | 'text' } = { ...(img.backgroundColor ? { backgroundColor: img.backgroundColor } : {}), ...(img.border ? { border: img.border } : {}) };
+    this.clipBackground(clip);
+    if (clip.backgroundClip === 'padding-box') img.backgroundClip = 'padding-box';
     return img;
   }
   private instream = 0;
@@ -5951,14 +6018,152 @@ class Importer {
   }
 
   // ── float ──
+  /**
+   * アンテナハウスのフロートの拡張 (axf:float と axf:float-x・-y・-reference・-move・-wrap。design/ah-float-extensions.md)。
+   * 接頭辞の付いた名前なので、どのモードでも読む。一括指定 axf:float の語は、種類で個別の指定に振り分け、個別の指定が勝つ。
+   * 物理の値は、before・after・anchor があれば x へ、start・end・alternate・column-outside があれば y へ。どちらも無ければ、
+   * left・right・inside・outside は x、top・bottom は y、center は空いている側 (アンテナハウスの公開の説明書のフロートの拡張の頁)
+   */
+  private ahFloatMemo = new WeakMap<XEl, { x?: string; y?: string; ref?: string; move?: string; wrap?: string } | null>();
+  private ahFloat(n: XEl): { x?: string; y?: string; ref?: string; move?: string; wrap?: string } | undefined {
+    const hit = this.ahFloatMemo.get(n);
+    if (hit !== undefined) return hit ?? undefined;
+    const r = this.ahFloatRead(n);
+    this.ahFloatMemo.set(n, r ?? null);
+    return r;
+  }
+  private ahFloatRead(n: XEl): { x?: string; y?: string; ref?: string; move?: string; wrap?: string } | undefined {
+    const o: { x?: string; y?: string; ref?: string; move?: string; wrap?: string } = {};
+    const sh = this.attr(n, 'axf:float')?.trim().toLowerCase();
+    if (sh && sh !== 'none') {
+      const ts = sh.split(/\s+/);
+      const abs: string[] = [];
+      for (const t of ts) {
+        if (/^(before|after|anchor)$/.test(t)) o.y = t;
+        else if (/^(start|end|alternate|column-outside)$/.test(t)) o.x = t;
+        else if (/^(auto|normal|page|multicol|column)$/.test(t)) o.ref = t;
+        else if (/^(next|auto-next|auto-move|keep|keep-float|after-edge|\d+)$/.test(t)) o.move = t;
+        else if (/^(wrap|skip)$/.test(t)) o.wrap = t;
+        else if (/^(left|right|top|bottom|center|inside|outside)$/.test(t)) abs.push(t);
+        else if (t !== 'none') this.miss(`axf:float="${t}"`);
+      }
+      for (const t of abs) {
+        if (o.y !== undefined && o.x === undefined) o.x = t;
+        else if (o.x !== undefined && o.y === undefined) o.y = t;
+        else if (/^(top|bottom)$/.test(t) && o.y === undefined) o.y = t;
+        else if (o.x === undefined) o.x = t;
+        else if (o.y === undefined) o.y = t;
+      }
+    }
+    const lx = this.attr(n, 'axf:float-x')?.trim().toLowerCase();
+    const ly = this.attr(n, 'axf:float-y')?.trim().toLowerCase();
+    const lr = this.attr(n, 'axf:float-reference')?.trim().toLowerCase();
+    const lm = this.attr(n, 'axf:float-move')?.trim().toLowerCase();
+    const lw = this.attr(n, 'axf:float-wrap')?.trim().toLowerCase();
+    if (lx) o.x = lx;
+    if (ly) o.y = ly;
+    if (lr) o.ref = lr;
+    if (lm) o.move = lm;
+    if (lw) o.wrap = lw;
+    return o.x === undefined && o.y === undefined && o.ref === undefined && o.move === undefined && o.wrap === undefined ? undefined : o;
+  }
+
+  /** アンテナハウスのフロートの拡張で浮かせるか (axf:float-x か axf:float-y が none でない) */
+  private ahFloatFloats(n: XEl): boolean {
+    const a = this.ahFloat(n);
+    return !!a && ((!!a.x && a.x !== 'none') || (!!a.y && a.y !== 'none'));
+  }
+
   private float(n: XEl, ctx: Ctx): LFloat {
     this.report.counts.floats++;
     const f = this.attr(n, 'float') ?? 'none';
-    const side: LFloat['float'] = f === 'before' ? 'before' : f === 'end' || f === 'right' ? 'end' : f === 'inside' || f === 'outside' ? f : 'start';
-    if (f === 'none') this.note(msg('float="none" は start として扱いました', 'float="none" was treated as start'));
+    let side: LFloat['float'] = f === 'before' ? 'before' : f === 'end' || f === 'right' ? 'end' : f === 'inside' || f === 'outside' ? f : 'start';
+    const ah = this.ahFloat(n);
+    let columnBefore = false;
+    let atY: LFloat['atY'];
+    const place: NonNullable<LFloat['ahPlace']> = {};
+    if (ah && ((ah.x && ah.x !== 'none') || (ah.y && ah.y !== 'none'))) {
+      // アンテナハウスのフロートの拡張: float-y が none・anchor なら、アンカーの高さの横の回り込み (float-x の側)。
+      // float-x が none で float-y が before・top なら段・ページの上、after・bottom なら下 (参照領域が column なら段、page・multicol なら
+      // 全段を貫く領域。下端は段の下)。どちらも none 以外の組み合わせ (参照領域の角) は、まだ組まないので、float-x の横の回り込みにして件数に出す
+      const x = ah.x ?? 'none';
+      const y = ah.y ?? 'none';
+      const rtl = ctx.rtl;
+      const xSide = (v: string): LFloat['float'] | undefined =>
+        v === 'start' || v === 'end' || v === 'inside' || v === 'outside' || v === 'center' || v === 'alternate' || v === 'column-outside'
+          ? v
+          : v === 'left'
+            ? rtl ? 'end' : 'start'
+            : v === 'right'
+              ? rtl ? 'start' : 'end'
+              : undefined;
+      if (y === 'none' || y === 'anchor') {
+        const xs = xSide(x);
+        if (xs) side = xs;
+        else if (x !== 'none') this.miss(`axf:float-x="${x}"`);
+      } else if (x === 'none' && (y === 'before' || y === 'top' || y === 'after' || y === 'bottom')) {
+        side = y === 'before' || y === 'top' ? 'before' : 'after';
+        if (ah.ref === 'column' && side === 'before') columnBefore = true;
+      } else if (x !== 'none' && /^(before|top|after|bottom|center)$/.test(y) && xSide(x)) {
+        // 参照領域の角 (上端・中央・下端の、float-x の側)。段組のページでも、いまの段の角に置く (page・multicol の参照領域の全体の角は組まない)
+        side = xSide(x)!;
+        atY = y === 'before' || y === 'top' ? 'top' : y === 'center' ? 'center' : 'bottom';
+      } else {
+        this.miss(`axf:float-y="${y}"${x !== 'none' ? ` (axf:float-x="${x}")` : ''}`);
+        const xs = xSide(x);
+        if (xs) side = xs;
+      }
+      // 送り方: auto・auto-next は、入らなければ次の段・ページへ (組版の既定)。auto-move (アンカーと前後の本文も動く) は auto-next と
+      // 同じに組む。next は、いつも次へ。keep・keep-float (入らなければアンカーの前で区切る)・after-edge・ページ番号は、まだ組まない
+      const sideways = side !== 'before' && side !== 'after';
+      if (ah.move === 'next' && sideways) place.next = true;
+      else if (ah.move && !/^(auto|auto-next|auto-move)$/.test(ah.move)) this.miss(`axf:float-move="${ah.move}"`);
+      if (ah.wrap === 'skip' && sideways) place.skip = true;
+      // 本文との間 (1 つか 2 つの値。margin-x は start・end、margin-y は before・after)、寄せる端からのずれ、回り込む幅の下限と、
+      // 中央に置く幅 (長さだけ。百分率 (包含ブロックに対して) は、まだ組まない)
+      const fs = ctx.fontSize;
+      const lens = (k: string): number[] | undefined => {
+        const raw = this.attr(n, k)?.trim();
+        if (!raw || raw === 'normal' || raw === 'none') return undefined;
+        const vs = raw.split(/\s+/).map((t) => (/%$/.test(t) ? undefined : this.len(t, fs)));
+        if (!sideways || vs.length > 2 || vs.some((v) => v === undefined)) {
+          this.miss(`${k}="${raw.slice(0, 20)}"`);
+          return undefined;
+        }
+        return vs as number[];
+      };
+      const textStart = side === 'end' || side === 'outside' || side === 'inside';
+      const mx = lens('axf:float-margin-x');
+      if (mx) place.marginX = textStart ? mx[0] : (mx[1] ?? mx[0]);
+      const my = lens('axf:float-margin-y');
+      if (my) {
+        place.marginB = my[0];
+        place.marginA = my[1] ?? my[0];
+      }
+      const ofx = lens('axf:float-offset-x')?.[0];
+      if (ofx) place.offsetX = ofx;
+      const ofy = lens('axf:float-offset-y')?.[0];
+      if (ofy) place.offsetY = ofy;
+      const mwx = lens('axf:float-min-wrap-x')?.[0];
+      if (mwx) place.minWrapX = mwx;
+      const cxRaw = this.attr(n, 'axf:float-centering-x')?.trim();
+      if (cxRaw === 'auto') {
+        if (mwx) place.centerX = mwx;
+      } else {
+        const cx = lens('axf:float-centering-x')?.[0];
+        if (cx) place.centerX = cx;
+      }
+      // 組み直しの要る指定は、まだ組まない: 前後の本文の高さの下限 (min-wrap-y)、前後が狭いときに中央に置く (centering-y)、
+      // ページ・段で分ける float (breaking-y)、float どうしの間を本文との間より狭くする指定 (float-float-margin。auto は本文との間と同じで、
+      // 積んだ float の間は、もう本文との間 (margin-y) が空く)
+      for (const k of ['axf:float-min-wrap-y', 'axf:float-centering-y', 'axf:float-breaking-y', 'axf:float-float-margin-x', 'axf:float-float-margin-y']) {
+        const raw = this.attr(n, k)?.trim();
+        if (raw && raw !== 'auto' && raw !== 'none' && raw !== 'normal') this.miss(`${k}="${raw.slice(0, 20)}"`);
+      }
+    } else if (f === 'none') this.note(msg('float="none" は start として扱いました', 'float="none" was treated as start'));
     const { style, ctx: c2 } = this.textStyle(n, ctx);
     const kids = this.children(n, c2);
-    const out: LFloat = { type: 'float', float: side, anchorIsContent: true, ...style, children: kids };
+    const out: LFloat = { type: 'float', float: side, anchorIsContent: true, ...style, children: kids, ...(columnBefore ? { beforeInColumn: true } : {}), ...(atY ? { atY } : {}), ...(Object.keys(place).length ? { ahPlace: place } : {}) };
     // clear (§7.19.1): fo:float も、その側の先の float の下に置く (組版の FloatBox.clear)
     const clr = this.clearOf(n);
     if (clr) out.clear = clr;
@@ -6303,6 +6508,9 @@ class Importer {
     // 互換モード: 見出し (table-caption) の space-before・space-after は使わない
     const captionBlocks = () => {
       const cap = this.element(caption!, c2);
+      // intrusion-displace の auto (§7.19.3): fo:table-caption は参照領域 (§6.7.5) なので block と同じ (LBlock.displaceAsBlock)
+      if ((this.inheritedAttr(caption!, 'intrusion-displace')?.trim() ?? 'auto') === 'auto')
+        for (const o of cap) if (typeof o.v !== 'string' && o.v.type === 'block') (o.v as LBlock).displaceAsBlock = true;
       if (!this.spec)
         for (const o of cap)
           if (typeof o.v !== 'string' && o.v.type === 'block') {
@@ -6493,9 +6701,11 @@ class Importer {
       tbl.fitContent = true;
       tbl.fitContentRule = 'max-ratio';
     } else if (box.width !== undefined && this.attr(n, 'table-layout') !== 'fixed' && columns.every((c) => c.width === undefined)) {
-      // 幅の指定があっても、table-layout が auto (初期値) なら自動レイアウト (§6.7.3): 列の幅は中身から決める
+      // 幅の指定があっても、table-layout が auto (初期値) なら自動レイアウト (§6.7.3): 列の幅は中身から決める。
+      // 入りきらないときの配り方は、互換モードでは、どの列も最小と最大の長さの間を同じ比で配る (中身の短い列も最大の長さに留めない)。
+      // アンテナハウスの見本 axf-justify-rowspan-height-1 (width="80%" の表の 1 列目「Table Header1」を、最小の長さの近くまで狭めて 2 行に折る) と合う
       tbl.fillContent = true;
-      tbl.fitContentRule = 'max-ratio';
+      tbl.fitContentRule = this.spec ? 'max-ratio' : 'interpolate-all';
     }
     // border-collapse の初期値は collapse (§7.28.3。継承する性質なので、祖先の値を受け継ぐ: table の separateTable)
     tbl.borderCollapse = this.separateTable ? 'separate' : 'collapse';
@@ -6807,6 +7017,9 @@ class Importer {
     const cellKids: Array<LBlockLevel | LInlineLevel> = si || ei ? [{ type: 'block', margin: { [sP]: si, [eP]: ei }, children: inner }] : inner;
     const cell: LTableCell = { type: 'table-cell', ...this.idOf(c), ...style, children: cellKids as LTableCell['children'] };
     if (box.padding) cell.padding = box.padding;
+    // intrusion-displace の auto (§7.19.3): セルは参照領域 (§6.7.10) なので block と同じ (LTableCell.displaceAsBlock。fo:block-container と同じ)。
+    // 表 (§6.7.3: 参照領域でない block-area) の auto は line のまま (表のボックスは回り込みを避けない)
+    if ((this.inheritedAttr(c, 'intrusion-displace')?.trim() ?? 'auto') === 'auto') cell.displaceAsBlock = true;
     const cp = this.borderPrecedence(c, c2.wm, c2.rtl);
     if (cp) cell.borderPrecedence = cp;
     // empty-cells="hide" (継承される。罫線を分ける表で): 中身の無いセルは、罫線と背景を描かない (§7.28.10・CSS2 §17.6.1.1)
@@ -7005,6 +7218,26 @@ class Importer {
 }
 
 /** XML 文字列 (FO) を Kumiori の論理ツリーへ変換する。parse には DOMParser / xmldom を包んだ関数を渡す */
+/**
+ * fo:flow-target-list でつなぐ領域の名前の並びを、ページマスターの領域の矩形 (pt。ページの左上から) にする。region-body は段の数・段の間隔を、
+ * region-body でない領域 (region-before など) は 1 段とする。向き (orient) は、書字方向と reference-orientation (向きの違う領域のつなぎを見つける)。
+ * ページマスターに無い領域・大きさの無い領域は飛ばす
+ */
+function chainRectsOf(names: string[], info: MasterInfo): Array<{ x: number; y: number; w: number; h: number; columns: number; gap?: number; orient: string }> {
+  const norm = (o: string) => (o.startsWith('|') ? `horizontal-tb${o}` : o);
+  const out: Array<{ x: number; y: number; w: number; h: number; columns: number; gap?: number; orient: string }> = [];
+  for (const nm of names) {
+    const b = info.bodyRects?.find((r) => r.name === nm);
+    if (b) {
+      out.push({ ...b, orient: norm(b.orient) });
+      continue;
+    }
+    const r = info.regionRects.get(nm);
+    if (r && r.w > 0 && r.h > 0) out.push({ x: r.x, y: r.y, w: r.w, h: r.h, columns: 1, orient: `${r.wm ?? 'horizontal-tb'}|${r.ro ?? 0}` });
+  }
+  return out;
+}
+
 export function importXslFo(xml: string, parse: (xml: string) => XNode, opts: ImportOptions = {}): ImportResult {
   const importer = new Importer(opts);
   importer.parseXml = parse;

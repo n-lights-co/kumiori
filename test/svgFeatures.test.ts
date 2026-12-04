@@ -775,6 +775,44 @@ describe('SVG の filter を画素で計算する (図形で近似できない�
     expect(r.at(10, 10)).toEqual([255, 128, 0, 255]);
   });
 
+  /** 解像度 res で計算した結果を、1 単位 = 1 画素の格子 (各単位の真ん中の画素) で取り出す */
+  const runAt = (body: string, res: number) => {
+    const d = parseSvg(svg(body), parse, { approximateFilters: true, rasterFilter, filterResolution: res })!;
+    const px = d.shapes.find((x) => x.image?.pixels)!.image!.pixels!;
+    const k = px.width / 40;
+    const at = (x: number, y: number) => {
+      const o = (Math.floor((y + 0.5) * k) * px.width + Math.floor((x + 0.5) * k)) * 4;
+      return Array.from(px.rgba.subarray(o, o + 4));
+    };
+    return { at };
+  };
+  it('光の効果と feConvolveMatrix は、計算の解像度を変えても同じ絵になる (差分・核の升目は要素の座標の 1 単位。§9.9・§9.10・§9.19)', () => {
+    // 仕様の例の形 (ぼかした不透明度に、点の光の鏡面反射)。前は解像度 4 で、縁の明暗がほとんど無くなっていた
+    const spec = (prim: string) =>
+      `<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="40" height="40" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceAlpha" stdDeviation="3"/>${prim}</filter><circle cx="20" cy="20" r="12" fill="#c00" filter="url(#f)"/>`;
+    const cases = [
+      '<feSpecularLighting surfaceScale="5" specularConstant=".75" specularExponent="20" lighting-color="#bbbbbb"><fePointLight x="-50" y="-100" z="200"/></feSpecularLighting>',
+      '<feDiffuseLighting surfaceScale="5" diffuseConstant="1" lighting-color="#ffffff"><feDistantLight azimuth="45" elevation="30"/></feDiffuseLighting>',
+      '<feConvolveMatrix order="3" kernelMatrix="1 0 0 0 0 0 0 0 -1" bias="0.5" preserveAlpha="false"/>',
+    ];
+    for (const c of cases) {
+      const a = runAt(spec(c), 1);
+      const b = runAt(spec(c), 4);
+      let worst = 0;
+      for (const [x, y] of [[8, 14], [12, 9], [20, 8], [28, 12], [31, 20], [20, 31], [14, 26], [20, 20]])
+        for (let ch = 0; ch < 4; ch++) worst = Math.max(worst, Math.abs(a.at(x, y)[ch] - b.at(x, y)[ch]));
+      expect(worst, c).toBeLessThan(24);
+    }
+  });
+
+  it('feSpecularLighting: 光の当たる側の縁が明るく、反対の側は暗い (§9.19)', () => {
+    const r = run(
+      '<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="40" height="40" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceAlpha" stdDeviation="3"/><feSpecularLighting surfaceScale="5" specularConstant="1" specularExponent="10" lighting-color="#ffffff"><feDistantLight azimuth="225" elevation="45"/></feSpecularLighting></filter><circle cx="20" cy="20" r="12" filter="url(#f)"/>',
+    );
+    // 光は左上から: 左上の縁は明るく (不透明度も高い)、右下の縁は暗い
+    expect(r.at(11, 11)[3]).toBeGreaterThan(r.at(29, 29)[3] + 50);
+  });
+
   it('feTurbulence は seed で決まる模様を作る (§9.21)。同じ seed は同じ結果', () => {
     const body = (seed: number) => `<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="32" height="32"><feTurbulence type="fractalNoise" baseFrequency="0.1" numOctaves="2" seed="${seed}"/></filter><rect width="32" height="32" filter="url(#f)"/>`;
     const a = run(body(1));

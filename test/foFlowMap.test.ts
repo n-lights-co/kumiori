@@ -76,12 +76,17 @@ describe('fo:flow-map の読み込み', () => {
     expect(b.report.notes).toEqual(['flow-map-reference "nothing" に合う fo:flow-map が無いので、各 fo:flow を、flow-name と同じ名前の領域へ流しました']);
   });
 
-  it('region-body と、region-body でない領域をつなぐ並びは未対応: 最初の使える領域へ流して注意に出す (region-body どうしは test/foRegionChain.test.ts)', () => {
+  it('region-body と、region-body でない領域をつなぐ並びは、本文の流れのつなぎにする (組みは test/foRegionChain.test.ts)', () => {
     const map = `<fo:flow-map flow-map-name="fm"><fo:flow-assignment><fo:flow-source-list><fo:flow-name-specifier flow-name-reference="a"/></fo:flow-source-list>` +
       `<fo:flow-target-list><fo:region-name-specifier region-name-reference="xsl-region-body"/><fo:region-name-specifier region-name-reference="xsl-region-start"/></fo:flow-target-list></fo:flow-assignment></fo:flow-map>`;
     const r = importXslFo(fo(flow('a', '<fo:block>AAA</fo:block>'), map, 'fm'), parse, { compat: 'spec' });
-    expect(JSON.stringify(r.document.sequences[0].flow.children)).toContain('AAA');
-    expect(r.report.notes).toEqual(['fo:flow-target-list の、region-body でない領域をつないで流すことには未対応なので、"xsl-region-body" だけへ流しました']);
+    const seq = r.document.sequences[0];
+    expect(JSON.stringify(seq.flow.children)).toContain('AAA');
+    expect(r.report.notes ?? []).toEqual([]);
+    // 囲む矩形 (region-start の左端 5mm から region-body の右端 95mm) を本文にし、領域ごとの矩形を段にする
+    expect(seq.master.margins.left).toBeCloseTo(5, 3);
+    expect(seq.master.bodyChain?.map((c) => Math.round(c.x))).toEqual([40, 0]);
+    expect(seq.master.columns?.count).toBe(2);
   });
 });
 

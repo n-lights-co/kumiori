@@ -190,8 +190,12 @@ function paintImage(I: Interp, G: Graphics, s: ImageSpec) {
   }
   if (jp) I.warn(msg('JPEG の画像 (CMYK など)', 'JPEG images (CMYK and others)'));
   // 画素 (RGBA) は、メモリの合計の勘定に積む (PS_MAX_MEMORY_BYTES。JPEG のまま持つ画像は、読みためた分を VM に積んである)
-  I.memAlloc(w * h * 4);
-  const rgba = new Uint8Array(w * h * 4);
+  // InterleaveType 2 でマスクの行の数が画像の整数倍なら、画像の 1 行にマスクの行が mratio 行ずつ当たる (PLRM §4.10.6 の表 4.23)。
+  // 画素は、マスクの行の細かさで作る (画像の行を mratio 回繰り返し、行ごとに、当たるマスクの行で抜く)
+  const subRows = em0 && em0.interleave === 2 ? Math.max(1, Math.round(em0.h / h)) : 1;
+  const outH = h * subRows;
+  I.memAlloc(w * outH * 4);
+  const rgba = new Uint8Array(w * outH * 4);
   const maxv = (1 << bpc) - 1;
   // 1 行の成分を読む
   const rowBits = (n: number) => Math.ceil((w * n * bpc) / 8);
@@ -237,10 +241,18 @@ function paintImage(I: Interp, G: Graphics, s: ImageSpec) {
   let maskAlpha: Uint8Array | undefined;
   if (s.explicitMask && il === 3 && s.explicitMask.source) maskAlpha = readMask(I, s.explicitMask.w, s.explicitMask.h, s.explicitMask.source, s.explicitMask.decode);
   const em = s.explicitMask;
-  let maskRowBuf: Uint8Array | undefined;
-  if (em && il === 2) maskRowBuf = new Uint8Array(Math.ceil(em.w / 8));
   const ratio = em && il === 2 ? Math.max(1, Math.round(h / em.h)) : 1;
-  const mratio = em && il === 2 ? Math.max(1, Math.round(em.h / h)) : 1;
+  const mratio = subRows;
+  // マスクの行 (InterleaveType 2。画像の 1 行に当たる mratio 行)
+  const maskRows = em && il === 2 ? Array.from({ length: mratio }, () => new Uint8Array(Math.ceil(em.w / 8))) : undefined;
+  /** マスクの行 mr の、画像の x 列の所を描くか */
+  const maskPaints = (mr: Uint8Array, x: number) => {
+    const mx = Math.min(em!.w - 1, Math.floor((x * em!.w) / w));
+    const bit = (mr[mx >> 3] >> (7 - (mx & 7))) & 1;
+    return maskOne ? bit === 1 : bit === 0;
+  };
+  /** マスクで抜く前の不透明度 (mratio が 2 以上のとき、2 行目からのマスクの行に使う) */
+  const preAlpha = mratio > 1 ? new Uint8Array(w) : undefined;
   let curMask: Uint8Array | undefined;
   // よくある形 (DeviceGray・DeviceRGB の 1 つの元、マスク・MaskColor 無し) は、成分の値ごとの結果 (下の一般の形と同じ式の
   // Math.round(clamp01(Decode で写した値) * 255)) を先に表にして引く。画素ごとに配列を作る一般の形は、2,500 万画素で 1 秒あまりかかった
@@ -267,11 +279,11 @@ function paintImage(I: Interp, G: Graphics, s: ImageSpec) {
     return;
   }
   for (let y = 0; y < h; y++) {
-    if (em && il === 2 && maskRowBuf) {
-      // 行ごとの組: マスクの行のあとに画像の行 (§4.10.6 interleave 2)
+    if (em && il === 2 && maskRows) {
+      // 行ごとの組: マスクの行のあとに画像の行 (§4.10.6 interleave 2)。マスクの行が少なければ、画像の ratio 行に 1 行
       if (y % ratio === 0) {
-        for (let r = 0; r < mratio; r++) if (!readRow(readers[0], 1, maskRowBuf)) break;
-        curMask = maskRowBuf.slice();
+        for (let r = 0; r < mratio; r++) if (!readRow(readers[0], 1, maskRows[r])) break;
+        curMask = maskRows[0];
       }
     }
     let ok: boolean;
@@ -281,7 +293,7 @@ function paintImage(I: Interp, G: Graphics, s: ImageSpec) {
     } else ok = readRow(readers[0], compsInRow, single);
     if (!ok) break;
     for (let x = 0; x < w; x++) {
-      const o = (y * w + x) * 4;
+      const o = (y * mratio * w + x) * 4;
       const comps: number[] = [];
       let alpha = 255;
       if (s.multi) for (let k = 0; k < ncomp; k++) comps.push(sample(multiRows[k], x));
@@ -294,10 +306,8 @@ function paintImage(I: Interp, G: Graphics, s: ImageSpec) {
         } else for (let k = 0; k < ncomp; k++) comps.push(sample(single, base + k));
       }
       if (curMask && em) {
-        const mx = Math.min(em.w - 1, Math.floor((x * em.w) / w));
-        const bit = (curMask[mx >> 3] >> (7 - (mx & 7))) & 1;
-        const paint = maskOne ? bit === 1 : bit === 0;
-        if (!paint) alpha = 0;
+        if (preAlpha) preAlpha[x] = alpha;
+        if (!maskPaints(curMask, x)) alpha = 0;
       }
       if (maskAlpha && em) {
         const mx = Math.min(em.w - 1, Math.floor((x * em.w) / w));
@@ -346,8 +356,17 @@ function paintImage(I: Interp, G: Graphics, s: ImageSpec) {
       rgba[o + 2] = Math.round(rgb[2] * 255);
       rgba[o + 3] = alpha;
     }
+    // 2 行目からのマスクの行: 画像の行を写し、その行のマスクで抜く
+    if (preAlpha && maskRows && curMask) {
+      const row0 = y * mratio * w * 4;
+      for (let r = 1; r < mratio; r++) {
+        const at = row0 + r * w * 4;
+        rgba.copyWithin(at, row0, row0 + w * 4);
+        for (let x = 0; x < w; x++) rgba[at + x * 4 + 3] = maskPaints(maskRows[r], x) ? preAlpha[x] : 0;
+      }
+    }
   }
-  G.emit({ k: 'image', width: w, height: h, rgba, mat, interpolate: s.interpolate, clip: G.g.clip });
+  G.emit({ k: 'image', width: w, height: outH, rgba, mat: outH !== h ? mul(mat, [1, 0, 0, h / outH, 0, 0]) : mat, interpolate: s.interpolate, clip: G.g.clip });
 }
 
 function isDefaultDecode(d: number[]): boolean {

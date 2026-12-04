@@ -102,6 +102,28 @@ describe('画像・fo:inline-container の揃え', () => {
     expect(ah.y - spec.y).toBeGreaterThan(3);
     expect(ah.y - spec.y).toBeLessThan(7);
   });
+  it('画像の alignment-adjust の基線の名前は、画像の箱から作る基線の表 (上端・中ほど・下端) の位置をそろえる点にする', () => {
+    const base = imgTop('');
+    const edge = (v: string) => imgTop(`alignment-adjust="${v}"`);
+    // 上端 (before-edge・hanging) をいまの基線にそろえると、画像は高さ (10pt) だけ下がる。中ほど (central・middle・mathematical) は半分 (5pt)
+    for (const v of ['before-edge', 'text-before-edge', 'hanging']) expect(edge(v).y - base.y).toBeCloseTo(10, 3);
+    for (const v of ['central', 'middle', 'mathematical']) expect(edge(v).y - base.y).toBeCloseTo(5, 3);
+    for (const v of ['after-edge', 'text-after-edge', 'ideographic', 'alphabetic', 'baseline']) expect(edge(v).y - base.y).toBeCloseTo(0, 3);
+    // 互換モードも同じ
+    expect(imgTop('alignment-adjust="central"', 'antenna').y - imgTop('', 'antenna').y).toBeCloseTo(5, 3);
+  });
+  it('画像の alignment-adjust の百分率は、画像の高さに対する比 (§7.14.1)', () => {
+    const base = imgTop('');
+    const r = imgTop('alignment-adjust="50%"');
+    expect(r.unsupported).toEqual({});
+    expect(base.y - r.y).toBeCloseTo(5, 3);
+    expect(imgTop('alignment-adjust="-20%"').y - base.y).toBeCloseTo(2, 3);
+  });
+  it('alignment-baseline="central" と alignment-adjust="central": 画像の中ほどを、字の中央の基線にそろえる', () => {
+    const a = imgTop('alignment-baseline="central"');
+    const b = imgTop('alignment-baseline="central" alignment-adjust="central"');
+    expect(b.y - a.y).toBeCloseTo(5, 3);
+  });
 });
 
 describe('書体の BASE の表', () => {

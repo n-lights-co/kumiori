@@ -406,6 +406,23 @@ describe('トンボ・塗り足しの辺ごとの指定 (axf:bleed-top・axf:cro
     expect(Object.keys(im.report.unsupported).some((k) => k.includes('line-length'))).toBe(true);
     expect(Object.keys(importXslFo(withMaster('axf:printer-marks-line-length="5mm 1mm" axf:printer-marks-over-content="true"'), parse).report.unsupported)).toEqual([]);
   });
+  it('センタートンボの十字の棒の長さは、その辺の外へ伸ばす線の長さ (紙の端までに収めたもの) の 2 倍', async () => {
+    // アンテナハウスの見本と同じ形: 既定の 10mm で 20mm、35mm を紙の端までの 25mm に収めて 50mm、紙の端まで 7mm の辺は 14mm
+    const { trimMarkLines } = await import('../src/paint');
+    const bars = async (attrs: string) => {
+      const s = (await typeset(withMaster(attrs), { loadFont: loadCachedFont })).areaTree.sheets[0];
+      const t = s.trimBox;
+      const mx = t.x + t.width / 2;
+      const my = t.y + t.height / 2;
+      const ls = trimMarkLines(s);
+      const top = ls.find((l) => l.y1 === l.y2 && l.y1 < t.y && Math.abs((l.x1 + l.x2) / 2 - mx) < 1e-6)!;
+      const left = ls.find((l) => l.x1 === l.x2 && l.x1 < t.x && Math.abs((l.y1 + l.y2) / 2 - my) < 1e-6)!;
+      return [Math.round(((top.x2 - top.x1) / MM) * 100) / 100, Math.round(((left.y2 - left.y1) / MM) * 100) / 100];
+    };
+    expect(await bars('axf:bleed="4mm" axf:crop-offset="20mm 14mm"')).toEqual([20, 20]);
+    expect(await bars('axf:bleed="5mm" axf:crop-offset="3cm" axf:printer-marks-line-length="35mm 40mm"')).toEqual([50, 50]);
+    expect(await bars('axf:bleed="4mm" axf:crop-offset="11mm 14mm"')).toEqual([14, 20]);
+  });
   it('spine-width で、上下のセンタートンボを背幅トンボ (背の両端の 2 本) にする', async () => {
     const r = await typeset(withMaster('axf:bleed="3mm" axf:printer-marks-spine-width="10mm"'), { loadFont: loadCachedFont });
     const s = r.areaTree.sheets[0];

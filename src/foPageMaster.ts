@@ -49,8 +49,8 @@ export interface MasterInfo {
   pageW: number;
   pageH: number;
   /**
-   * fo:region-body が 2 つ以上あるときの、すべての region-body の名前・矩形 (pt。ページの左上から)・段の数・段の間隔 (pt)。
-   * fo:flow-map で 2 つ以上の領域をつないで流すとき (PageMaster.bodyChain) に使う。1 つなら付けない
+   * すべての fo:region-body の名前・矩形 (pt。ページの左上から)・段の数・段の間隔 (pt)。
+   * fo:flow-map で 2 つ以上の領域をつないで流すとき (PageMaster.bodyChain) に使う
    */
   bodyRects?: Array<{ name: string; x: number; y: number; w: number; h: number; columns: number; gap?: number; /** 書字方向と reference-orientation (向きの違う領域のつなぎを見つける) */ orient: string }>;
   /** page-width・page-height が indefinite (XSL 1.1 §7.27.15・§7.27.13: 大きさを中身で決める)。media-usage が bounded-in-one-dimension のときに使う */
@@ -318,7 +318,7 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
     bodyWmAttr,
     bodyRtl,
     bodyName,
-    ...(bodyRects.length > 1 ? { bodyRects } : {}),
+    ...(bodyRects.length ? { bodyRects } : {}),
     ...(footStacking ? { footnoteStacking: footStacking } : {}),
     pageW: W,
     pageH: H,

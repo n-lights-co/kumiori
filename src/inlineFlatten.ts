@@ -1188,7 +1188,9 @@ function flattenInlineElement(c: LInline, cx: FlattenCtx): void {
   if (xa) {
     const own = s2.baselineTable ?? parentTable;
     const target = xa.alignment ?? parentTable.dom;
-    const point = typeof xa.adjust === 'number' ? baselinePosition(own.dom, own.st, m, wm) - xa.adjust : baselinePosition(xa.adjust ?? target, own.st, m, wm);
+    // 画像の箱 (LInline.baselineAlign.box): そろえる点は、箱の端から作る基線の表で決める (いま箱の下端が、この inline の基線に乗っている)
+    const img = xa.box ? kids.find((k) => k.kind === 'box' && !k.idMark && !k.edgeGap)?.box : undefined;
+    const point = img ? imageAlignPoint(xa, img.above, img.below) : typeof xa.adjust === 'number' ? baselinePosition(own.dom, own.st, m, wm) - xa.adjust : baselinePosition(xa.adjust ?? target, own.st, m, wm);
     const d = baselinePosition(target, parentTable.st, m, wm) - point;
     if (Math.abs(d) > 1e-9) shiftAtoms(kids, d);
   }
@@ -1274,6 +1276,29 @@ function contentAreas(kids: Atom[]): Set<InlineContentArea> {
     for (const f of a.frames ?? []) if (f.area) areas.add(f.area);
   }
   return areas;
+}
+
+/**
+ * 画像の箱のそろえる点 (pt。いまの基線から上が正)。画像には基線の表が無い (XSL 1.1 §7.14.1) ので、箱の端から作る:
+ * 上端 (before-edge・text-before-edge・hanging)、下端 (after-edge・text-after-edge・ideographic・alphabetic・主な基線。§7.14.1 の auto も下端)、
+ * 上下の中ほど (central・middle・mathematical)。長さ・百分率 (箱の高さに対する比) は、主な基線 (下端) からの距離 (正の値は点を下に取る)
+ */
+function imageAlignPoint(xa: NonNullable<LInline['baselineAlign']>, above: number, below: number): number {
+  const a = xa.adjust;
+  if (xa.adjustPct !== undefined) return -below - xa.adjustPct * (above + below);
+  if (typeof a === 'number') return -below - a;
+  switch (a) {
+    case 'before-edge':
+    case 'text-before-edge':
+    case 'hanging':
+      return above;
+    case 'central':
+    case 'middle':
+    case 'mathematical':
+      return (above - below) / 2;
+    default:
+      return -below;
+  }
 }
 
 /** inline の中身を d だけ上げる (負なら下げる): 字と、行内の箱 (画像・数式など。枠の始まり・終わりの空きは除く) と、内容の領域 */

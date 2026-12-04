@@ -120,3 +120,87 @@ describe('つないだ領域の脚注と向き (D-179)', () => {
   });
 });
 
+
+describe('region-body でない領域へのつなぎ', () => {
+  // 100mm × 60mm、余白 5mm。region-before (高さ 15mm)・region-after (高さ 15mm)・region-body (上下 15mm を空ける)
+  const doc = (targets: string[], flows: string, extra = '') =>
+    `<?xml version="1.0"?><fo:root ${NS} font-size="10pt"><fo:layout-master-set><fo:simple-page-master master-name="m" page-width="100mm" page-height="60mm" margin="5mm">` +
+    `<fo:region-body margin-top="15mm" margin-bottom="15mm"/><fo:region-before extent="15mm" ${extra}/><fo:region-after extent="15mm"/></fo:simple-page-master>` +
+    `<fo:flow-map flow-map-name="F"><fo:flow-assignment><fo:flow-source-list><fo:flow-name-specifier flow-name-reference="x"/></fo:flow-source-list><fo:flow-target-list>` +
+    targets.map((t) => `<fo:region-name-specifier region-name-reference="${t}"/>`).join('') +
+    `</fo:flow-target-list></fo:flow-assignment>` +
+    `<fo:flow-assignment><fo:flow-source-list><fo:flow-name-specifier flow-name-reference="y"/></fo:flow-source-list><fo:flow-target-list><fo:region-name-specifier region-name-reference="xsl-region-body"/></fo:flow-target-list></fo:flow-assignment>` +
+    `</fo:flow-map></fo:layout-master-set><fo:page-sequence master-reference="m" flow-map-reference="F">${flows}</fo:page-sequence></fo:root>`;
+  /** ページごとの、行の字と y (pt。ページの上から。本文と、絶対配置の箱の中) */
+  const lines = (src: string) => {
+    const r = importXslFo(src, parse, { compat: 'spec' });
+    const t = E.engine.layout(r.document);
+    return {
+      notes: r.report.notes ?? [],
+      pages: t.sheets.map((sh) => {
+        const out: Array<{ p: string; y: number }> = [];
+        const walk = (a: Area, x0: number, y0: number) => {
+          const g = a as unknown as { type: string; x: number; y: number; text?: string; children?: Area[] };
+          const x = x0 + (g.x ?? 0);
+          const y = y0 + (g.y ?? 0);
+          if (g.type === 'line') {
+            let s2 = '';
+            const collect = (c: Area) => {
+              const cg = c as unknown as { type: string; text?: string; children?: Area[] };
+              if (cg.type === 'glyph') s2 += cg.text ?? '';
+              for (const cc of cg.children ?? []) collect(cc);
+            };
+            collect(a);
+            out.push({ p: s2, y });
+            return;
+          }
+          for (const c of g.children ?? []) walk(c, x, y);
+        };
+        walk(sh.page.regionBody, 0, 0);
+        for (const ab of sh.page.absoluteAreas) walk(ab, 0, 0);
+        return out;
+      }),
+    };
+  };
+  const flowOf = (name: string, tag: string, n: number) => `<fo:flow flow-name="${name}">${Array.from({ length: n }, (_, k) => `<fo:block line-height="12pt">${tag}${k + 1}</fo:block>`).join('')}</fo:flow>`;
+
+  it('region-body から region-after へ: 本文を埋めてから region-after へ、埋まったら次のページへ (報告しない)', () => {
+    const r = lines(doc(['xsl-region-body', 'xsl-region-after'], flowOf('x', 'P', 12)).replace(/<fo:flow-assignment><fo:flow-source-list><fo:flow-name-specifier flow-name-reference="y"\/>.*?<\/fo:flow-assignment>/, ''));
+    expect(r.notes).toEqual([]);
+    const p1 = r.pages[0];
+    // 本文 (上端 20mm・高さ 20mm = 56.7pt で 4 行)、region-after (上端 40mm・高さ 15mm = 42.5pt で 3 行)
+    expect(p1.map((l) => l.p)).toEqual(['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7']);
+    expect(p1[0].y).toBeGreaterThan(19 * MM);
+    expect(p1[0].y).toBeLessThan(22 * MM);
+    expect(p1[4].y).toBeGreaterThan(39 * MM);
+    expect(p1[4].y).toBeLessThan(42 * MM);
+    expect(r.pages[1][0].p).toBe('P8');
+  });
+  it('region-body でない領域だけのつなぎ (region-before から region-after へ): 本文と別にページを送り、領域を順に埋める', () => {
+    const r = lines(doc(['xsl-region-before', 'xsl-region-after'], flowOf('y', 'B', 2) + flowOf('x', 'S', 8)));
+    expect(r.notes).toEqual([]);
+    const p1 = r.pages[0];
+    const s1 = p1.filter((l) => l.p.startsWith('S'));
+    expect(s1.map((l) => l.p)).toEqual(['S1', 'S2', 'S3', 'S4', 'S5', 'S6']);
+    // S1〜S3 は region-before (上端 5mm)、S4〜S6 は region-after (上端 40mm)
+    expect(s1[0].y).toBeLessThan(8 * MM);
+    expect(s1[3].y).toBeGreaterThan(39 * MM);
+    expect(p1.filter((l) => l.p.startsWith('B')).map((l) => l.p)).toEqual(['B1', 'B2']);
+    expect(r.pages[1].filter((l) => l.p.startsWith('S')).map((l) => l.p)).toEqual(['S7', 'S8']);
+  });
+  it('region-body でない領域につないだ流れの脚注は、参照を置いた領域の下に置き、知らせる', () => {
+    const fn = '<fo:block line-height="12pt">S1<fo:footnote><fo:inline>*</fo:inline><fo:footnote-body><fo:block line-height="12pt">FN</fo:block></fo:footnote-body></fo:footnote></fo:block>';
+    const r = lines(doc(['xsl-region-before', 'xsl-region-after'], flowOf('y', 'B', 1) + `<fo:flow flow-name="x">${fn}</fo:flow>`));
+    expect(r.notes).toEqual(['region-body でない領域へつないだ流れの脚注は、参照を置いた領域の下に置きました (その領域には脚注の領域が無く、仕様に定めがありません)']);
+    const f = r.pages[0].find((l) => l.p === 'FN');
+    // region-before (5mm〜20mm) の下端の近く
+    expect(f).toBeDefined();
+    expect(f!.y).toBeGreaterThan(10 * MM);
+    expect(f!.y).toBeLessThan(20 * MM);
+  });
+  it('回した領域のつなぎは、回さずに組み、知らせる', () => {
+    const r = lines(doc(['xsl-region-before', 'xsl-region-after'], flowOf('y', 'B', 1) + flowOf('x', 'S', 2), 'reference-orientation="180"'));
+    expect(r.notes).toContain('fo:flow-target-list でつないだ、reference-orientation が 0 でない領域は、回さずに組みました');
+    expect(r.pages[0].filter((l) => l.p.startsWith('S')).map((l) => l.p)).toEqual(['S1', 'S2']);
+  });
+});

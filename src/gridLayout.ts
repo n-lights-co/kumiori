@@ -89,6 +89,8 @@ export interface GridBuildSpec {
   vertical?: 'rl' | 'lr';
   /** justify-content (LTable.gridTemplate.justify。start に寄せる値は省く) */
   justify?: NonNullable<LTable['gridTemplate']>['justify'];
+  /** auto の列を伸ばさない (justify-content が normal・stretch でない。CSS Grid 1 §11.8) */
+  noStretch?: boolean;
   /** 列だけの subgrid で行を自分で持つもの: 列の幅を親の grid の列から引く (gridTemplate.inherit) */
   inheritCols?: NonNullable<NonNullable<LTable['gridTemplate']>['inherit']>;
   /** keep-together の行が新しいページにも入らないとき、緩める (LTableRow.keepTogetherYields) */
@@ -262,13 +264,13 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
   }
   const plan = gridTrackPlan(tracks, W, colGap);
   // 列の幅の見積もり (組版エンジンが、組むときの幅で決め直す)
-  const est = gridTracks(tracks, W, colGap, undefined, undefined, collapse ? { collapse } : undefined);
+  const est = gridTracks(tracks, W, colGap, undefined, undefined, collapse || spec.noStretch ? { ...(collapse ? { collapse } : {}), ...(spec.noStretch ? { stretch: false } : {}) } : undefined);
   const spanW = (a: number, b: number) => {
     let w = colGap * Math.max(b - a - 1, 0);
     for (let k = a; k < b; k++) w += est[k] ?? 0;
     return w;
   };
-  const gridTemplate: NonNullable<LTable['gridTemplate']> = { tracks, gap: spec.colGap, ...(spec.colGapPct !== undefined ? { gapPct: spec.colGapPct } : {}), ...(collapse ? { collapse } : {}), ...(spec.justify ? { justify: spec.justify, ...(spec.rtl ? { rtl: true } : {}) } : {}), ...(spec.inheritCols ? { inherit: spec.inheritCols } : {}) };
+  const gridTemplate: NonNullable<LTable['gridTemplate']> = { tracks, gap: spec.colGap, ...(spec.colGapPct !== undefined ? { gapPct: spec.colGapPct } : {}), ...(collapse ? { collapse } : {}), ...(spec.justify ? { justify: spec.justify, ...(spec.rtl ? { rtl: true } : {}) } : {}), ...(spec.inheritCols ? { inherit: spec.inheritCols } : {}), ...(spec.noStretch ? { noStretch: true as const } : {}) };
   // 項目の寄与を測る列があれば (百分率の列も、中身の幅を測るときは auto: §7.2.1)、項目を組版エンジンに渡す
   const gridItems: GridItemFloor[] | undefined = !plan || gridNeedsItems(plan) || plan.fns.some((f) => f.pct) ? [] : undefined;
   if (gridItems) setGridItems(gridTemplate, gridItems);
@@ -285,6 +287,13 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
       cross[b.r1]--;
     }
   });
+  // subgrid の端の仮の項目も、またぐ行を 1 つの帯にする (行の高さを、帯の表の中で決めるため)
+  for (const h of SG?.edgeHyp.values() ?? [])
+    for (const [a, b] of h.r ?? [])
+      if (b - a > 1) {
+        cross[a + 1]++;
+        cross[b]--;
+      }
   for (let r = 1; r <= P.rows; r++) cross[r] += cross[r - 1];
   // 帯: [s, e) の行。行の始まりごとの項目
   const byRow = new Map<number, number[]>();
@@ -343,10 +352,14 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
       const j1 = rowAt(b.r1 - 1) + 1;
       const colSpan = c1 - c0;
       const rowSpan = j1 - j0;
-      const cell = colSpan > 1 || rowSpan > 1 ? { ...it.cell, ...(colSpan > 1 ? { colSpan } : {}), ...(rowSpan > 1 ? { rowSpan } : {}) } : it.cell;
+      const hyp = SG?.edgeHyp.get(k);
+      // 項目の無い端の行までまたぐ仮の項目 (表の行の区間に直す)
+      const edgeSpans = hyp?.r?.map(([a, b, extra]) => ({ start: rowAt(a) - j0, span: rowAt(b - 1) + 1 - rowAt(a), extra }));
+      const cell = colSpan > 1 || rowSpan > 1 || edgeSpans ? { ...it.cell, ...(colSpan > 1 ? { colSpan } : {}), ...(rowSpan > 1 ? { rowSpan } : {}), ...(edgeSpans ? { gridEdgeSpans: edgeSpans } : {}) } : it.cell;
       starts[j0].set(c0, cell);
       for (let j = j0; j < j1; j++) for (let c = c0; c < c1; c++) filled[j][c] = 1;
       if (!it.ownTrack) gridItems?.push({ col: b.c0, ...(b.c1 - b.c0 > 1 ? { end: b.c1 } : {}), cell, ...it.sizes });
+      if (!it.ownTrack) for (const [a, z, extra] of hyp?.c ?? []) gridItems?.push({ col: a, ...(z - a > 1 ? { end: z } : {}), cell, ...it.sizes, extra });
       if (b.r0 === s) {
         bb = mergeBreaks(bb, it.breaks?.before);
         avB ||= !!it.breaks?.avoidBefore;
@@ -492,8 +505,9 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
  * (§9.4: subgrid の余白・枠・内側の余白は、端の項目の余白として数える)。入れ子の subgrid は、外の subgrid の領域が決まってから置く
  * (中の項目は subgrid の後ろに並ぶ)。P0 は subgrid の中でない項目の配置。返す並びは spec.items と同じ順
  */
-function placeSubgridItems(spec: GridBuildSpec, P0: GridPlacement, max: number, pinp: GridPlacementInput): { items: GridPlacement['items']; subAbs: Map<number, SubgridAbsArea> } {
+function placeSubgridItems(spec: GridBuildSpec, P0: GridPlacement, max: number, pinp: GridPlacementInput): { items: GridPlacement['items']; subAbs: Map<number, SubgridAbsArea>; edgeHyp: Map<number, SubgridEdgeHyp> } {
   const subAbs = new Map<number, SubgridAbsArea>();
+  const edgeHyp = new Map<number, SubgridEdgeHyp>();
   const out: GridPlacement['items'] = new Array(spec.items.length);
   let j = 0;
   spec.items.forEach((it, k) => {
@@ -675,9 +689,33 @@ function placeSubgridItems(spec: GridBuildSpec, P0: GridPlacement, max: number, 
       if (spec.items[c].subgrid) carried.set(c, add);
       addItemMargins(spec.items[c], add, !!v);
     });
+    // 項目の無い端の列・行 (CSS Grid 2 §9 の subgrid-edge-placeholders): subgrid の端の線に接する項目が無ければ、端にいちばん近い項目ごとに、
+    // その項目から端までまたぐ仮の項目を足す (大きさは項目の寄与に、その端の margin・border・padding の和を足したもの)。同じ数をまたぐ項目の
+    // いちばん大きいものだけを仮の項目にする決まりは、項目ごとに足しても、列・行の大きさは同じ (大きい方が勝つ)
+    const real = ks.filter((c) => !spec.items[c].ownTrack && out[c]);
+    if (real.length) {
+      for (const t of ['c', 'r'] as const) {
+        if (!on[t]) continue;
+        const [k0, k1] = t === 'c' ? (['c0', 'c1'] as const) : (['r0', 'r1'] as const);
+        const sideS = t === 'c' ? cS : rS;
+        const sideE = t === 'c' ? cE : rE;
+        const hi = Math.max(...real.map((c) => out[c][k1]));
+        const lo = Math.min(...real.map((c) => out[c][k0]));
+        const put = (c: number, a: number, b: number, extra: number) => {
+          if (!(extra > 0)) return;
+          const h = edgeHyp.get(c) ?? edgeHyp.set(c, {}).get(c)!;
+          (h[t] ??= []).push([a, b, extra]);
+        };
+        if (hi < area[k1]) for (const c of real) if (out[c][k1] === hi) put(c, out[c][k0], area[k1], edge[sideE]);
+        if (lo > area[k0]) for (const c of real) if (out[c][k0] === lo) put(c, area[k0], out[c][k1], edge[sideS]);
+      }
+    }
   });
-  return { items: out, subAbs };
+  return { items: out, subAbs, edgeHyp };
 }
+
+/** subgrid の端の仮の項目 (placeSubgridItems の edgeHyp): 軸ごとの、いちばん外の grid の線の区間 [a, b) と、足す大きさ (pt) */
+type SubgridEdgeHyp = { c?: Array<[number, number, number]>; r?: Array<[number, number, number]> };
 
 /** 項目の箱の余白に、四方の値を足す (subgrid の端の分)。列の大きさへの寄与 (sizes) にも、列の向きの両側 (横書きは左右、縦書きは上下) の分を足す */
 function addItemMargins(it: GridBuildItem, add: { top: number; right: number; bottom: number; left: number }, vertical = false) {

@@ -101,6 +101,31 @@ export function strText(s: PSString): string {
   return r;
 }
 export const strBytes = (s: PSString): Uint8Array => s.b.subarray(s.o, s.o + s.n);
+
+/**
+ * 符号化した数の並び (encoded number string。PLRM §3.14.5) を数の並びにする。形は、1 バイト目が 149 (同種の数の配列の印)、
+ * 2 バイト目が数の表し方 r、3・4 バイト目が数の個数、その後ろに数。r が 0〜31 は 32 ビットの固定小数点 (小数点の右に r ビット)、
+ * 32〜47 は 16 ビットの固定小数点 (小数点の右に r − 32 ビット)、48・49 は 32 ビットの IEEE の実数 (49 は処理系の実数。ここでは同じに読む)。
+ * r に 128 を足したものは、下位のバイトが先 (個数も同じ並び)。形が合わなければ undefined (呼ぶ側が typecheck にする)
+ */
+export function decodeNumString(s: PSString): number[] | undefined {
+  const b = strBytes(s);
+  if (b.length < 4 || b[0] !== 149) return undefined;
+  const r0 = b[1];
+  const le = r0 >= 128;
+  const r = r0 & 127;
+  if (r > 49) return undefined;
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const n = dv.getUint16(2, le);
+  const size = r < 32 ? 4 : r < 48 ? 2 : 4;
+  if (4 + n * size > b.length) return undefined;
+  const out: number[] = new Array(n);
+  for (let k = 0; k < n; k++) {
+    const at = 4 + k * size;
+    out[k] = r < 32 ? dv.getInt32(at, le) / 2 ** r : r < 48 ? dv.getInt16(at, le) / 2 ** (r - 32) : dv.getFloat32(at, le);
+  }
+  return out;
+}
 export const arrItems = (a: PSArray): PSObj[] => a.a.slice(a.o, a.o + a.n);
 
 /** 実行できる属性を持つか (§3.3.2) */
