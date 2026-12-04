@@ -87,6 +87,7 @@
 import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
+import v8 from 'node:v8';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
@@ -1027,6 +1028,8 @@ async function convert(input: string, output: string, args: Args, text: string) 
     // 出さない診断 (--ignore-warning)
     ...(args.ignoreWarnings.length ? { diagnostics: { ignore: args.ignoreWarnings } } : {}),
     files,
+    // 組版の進み (フォントの読み込み・ページ・PDF の書き出し) のたびに、メモリを見る (watchMemory)
+    onProgress: () => checkMemory?.(),
     // 入力のディレクトリの CSS のうち、文書が参照していないものは当てない (--css で名指ししたものは、参照していなくても利用者のスタイルシートとして足す)
     ...(cssNames ? {} : { unreferencedCss: 'ignore' as const }),
     fonts: args.fontFiles.map((f) => lazy(f, path.basename(f))),
@@ -2136,6 +2139,62 @@ export function planJobs(args: Pick<Args, 'inputs' | 'output' | 'watch'> & { for
   });
 }
 
+/** メモリの警告を出す割合 (Node のヒープの上限・使えるメモリに対する、使っている量) */
+const MEMORY_WARN_RATIO = 0.85;
+/** メモリを見る間隔 (ミリ秒) */
+const MEMORY_WATCH_MS = 500;
+
+/**
+ * 組む間のメモリを見て、足りなくなりそうなら 1 度だけ警告を出す (標準エラー出力)。メモリが足りずに止まるとき、Node のヒープの上限なら
+ * V8 の「JavaScript heap out of memory」、機械・コンテナーのメモリなら OS が何も言わずに止める (終了ステータス 137 など) ので、その前に知らせる。
+ * ヒープ (v8.getHeapStatistics の used_heap_size と heap_size_limit) と、プロセスのメモリ (RSS。画像・フォントのバイト列などヒープの外も含む)
+ * を、使えるメモリ (cgroup などで制限されていれば process.constrainedMemory、無ければ os.totalmem) と比べる。
+ * 診断を JSON で出すとき (--diagnostics json) は、行の形を変えないために出さない
+ */
+/** 組む間にメモリを見る関数 (watchMemory が作る。組版の進み (onProgress) のたびに呼ぶ: 組版は同期で長く走り、間隔のタイマーが動かないため) */
+let checkMemory: (() => void) | undefined;
+
+function watchMemory(diagnostics: string | undefined): void {
+  if (diagnostics === 'json') return;
+  let heapWarned = false;
+  let rssWarned = false;
+  const MB = 1024 * 1024;
+  const constrained = (process as { constrainedMemory?: () => number | undefined }).constrainedMemory?.();
+  // 制限の無いとき、constrainedMemory は 0 か、とても大きな値を返す
+  const avail = constrained && constrained > 0 && constrained < os.totalmem() ? constrained : os.totalmem();
+  const check = () => {
+    if (heapWarned && rssWarned) return;
+    const h = v8.getHeapStatistics();
+    if (!heapWarned && h.used_heap_size > h.heap_size_limit * MEMORY_WARN_RATIO) {
+      heapWarned = true;
+      const used = Math.round(h.used_heap_size / MB);
+      const limit = Math.round(h.heap_size_limit / MB);
+      process.stderr.write(
+        msg(
+          `警告: メモリの使用が Node のヒープの上限に近づいています (${used}MB / ${limit}MB)。足りずに止まるときは、node --max-old-space-size=<MB> で上限を上げるか、--low-memory を付けてください (docs/cli.md の「上限とメモリ」)\n`,
+          `warning: memory use is approaching the Node heap limit (${used}MB / ${limit}MB). If it runs out, raise the limit with node --max-old-space-size=<MB> or add --low-memory (see "Limits and memory" in docs/en/cli.md)\n`,
+        ),
+      );
+    }
+    const rss = process.memoryUsage.rss();
+    if (!rssWarned && rss > avail * MEMORY_WARN_RATIO) {
+      rssWarned = true;
+      process.stderr.write(
+        msg(
+          `警告: プロセスのメモリ (${Math.round(rss / MB)}MB) が、使えるメモリ (${Math.round(avail / MB)}MB) の ${MEMORY_WARN_RATIO * 100}% を超えました。足りなくなると、OS がメッセージを出さずにプロセスを止める (終了ステータス 137 など) ことがあります (docs/cli.md の「上限とメモリ」)\n`,
+          `warning: the process memory (${Math.round(rss / MB)}MB) exceeds ${MEMORY_WARN_RATIO * 100}% of the available memory (${Math.round(avail / MB)}MB). If it runs out, the OS may stop the process without a message (exit status 137 and so on) (see "Limits and memory" in docs/en/cli.md)\n`,
+        ),
+      );
+    }
+  };
+  checkMemory = check;
+  const t = setInterval(() => {
+    check();
+    if (heapWarned && rssWarned) clearInterval(t);
+  }, MEMORY_WATCH_MS);
+  t.unref();
+}
+
 async function main() {
   setMessageLang(detectMessageLang(process.env));
   let args: Args;
@@ -2207,6 +2266,7 @@ async function main() {
     console.error(msg('組み終える前に処理が止まりました (読み込んだプラグインが終わらないなど)。PDF は書いていません', 'processing stopped before typesetting finished (for example, a loaded plugin never completed); no PDF was written'));
     process.exitCode = 1;
   });
+  watchMemory(args.diagnostics);
   let ok = true;
   for (const job of jobs) ok = (await run(job)) && ok;
   finished = true;

@@ -67,7 +67,7 @@ export interface LineBreakOptions {
    * 全角に解決される字。欧文の書体で半角に組む字は AL のまま)
    */
   aiWide?: boolean;
-  /** アンテナハウス互換: 小書き仮名・長音記号の前で改行してよい (axf:line-break="normal") */
+  /** 小書き仮名・長音記号 (CJ) の前で改行してよい (アンテナハウス互換の axf:line-break="normal"・CSS の line-break: normal の日本語・中国語の文) */
   looseLineStart?: boolean;
   /** アンテナハウス互換の HTML の line-break: auto: 繰返し記号 (々〻ゝゞヽヾ) の前でも改行してよい */
   looseIterationMarks?: boolean;

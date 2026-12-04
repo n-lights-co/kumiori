@@ -8,7 +8,7 @@
  * 合字の組 (LigatureSet) は最初の字形ごとにあり、その中の合字は「優先する順」に並ぶ (同じ字で始まる長い並びを先に置く)。
  * 組む側は、その順に見て最初に合ったものを使う
  */
-import type { LoadedFont } from './fontManager';
+import { fontTables, type LoadedFont } from './fontManager';
 import { withLayoutBudget } from './fontSanity';
 
 /** 合字の機能 (CSS Fonts 4 §6.4: 標準の合字 liga・clig、任意の合字 dlig、歴史的な合字 hlig) */
@@ -73,7 +73,10 @@ export function ligatureTable(font: LoadedFont, features: readonly string[]): Li
   if (t === undefined) {
     try {
       // 整形の表の読みの予算の中で読む (fontSanity.ts。壊れた・細工した表の読みが、上限なしに大きくならないように)
-      t = withLayoutBudget(font.fk, () => readLigatureTable(font, features));
+      // 遅延の登録で、まだ作っていない書体は、TTC のまま開いた書体で読む (fontTables。同じ表なので同じ結果。読み込んだ全部の書体の
+      // 表を見る所 (Measurer.hasExtendedLigatures) が、使わない書体を作らないように)
+      const fk = fontTables(font);
+      t = withLayoutBudget(fk, () => readLigatureTable(fk, features));
     } catch {
       t = null;
     }
@@ -82,8 +85,8 @@ export function ligatureTable(font: LoadedFont, features: readonly string[]): Li
   return t;
 }
 
-function readLigatureTable(font: LoadedFont, features: readonly string[]): LigatureTable | null {
-  const fk = font.fk as unknown as { GSUB?: FkGsub; glyphForCodePoint(cp: number): { id: number }; hasGlyphForCodePoint(cp: number): boolean };
+function readLigatureTable(font: LoadedFont['fk'], features: readonly string[]): LigatureTable | null {
+  const fk = font as unknown as { GSUB?: FkGsub; glyphForCodePoint(cp: number): { id: number }; hasGlyphForCodePoint(cp: number): boolean };
   const gsub = fk.GSUB;
   if (!gsub?.featureList || !gsub.lookupList) return null;
   const lookups = new Set<number>();

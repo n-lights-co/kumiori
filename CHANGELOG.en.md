@@ -4,6 +4,22 @@
 
 Version numbers follow [Semantic Versioning](https://semver.org/). During 0.x, incompatible changes may also be released in a minor version (such as 0.2.0).
 
+## Unreleased
+
+- **line-break: normal and loose allow a break before small kana and the prolonged sound mark in Japanese and Chinese**: as in CSS Text 3 §5.2, text in Japanese or Chinese (`lang` is `ja` or `zh`) with `line-break: normal` or `loose` can now break before small kana (such as 「っ」 and 「ゃ」) and the prolonged sound mark 「ー」 (previously only `loose` did).
+  The default `auto` and `strict` are unchanged and do not place them at the start of a line. **Documents that specify `line-break: normal` may typeset differently** (documents that do not specify it are unchanged).
+- **Ideographic spaces in SVG text are no longer collapsed**: when collapsing white space in SVG `text`, ideographic spaces (U+3000), no-break spaces (U+00A0) and similar characters were collapsed too. Now only spaces (U+0020), tabs and line feeds are collapsed (SVG 2 §11.11, CSS Text 3 §4.1). The same applies to the approximation of HTML text in `foreignObject`.
+- **SVG images referenced by an SVG `image` are drawn**: an `image` in an SVG (an inline `svg`, or an SVG file in `img` and so on) that referenced an SVG image was not drawn and produced the warning `image/reference-not-found`.
+  The referenced SVG is now processed as a separate document (SVG 2 §12.3) and drawn in the `image`'s box, fitted with `preserveAspectRatio`. `data:image/svg+xml` URLs are read too. References inside the referenced SVG are resolved relative to that SVG's location.
+  SVG images inside SVG images are followed up to 8 levels, and an image that refers back to itself (a cycle) is not drawn. The elements and path segments of the referenced SVG count toward the limits of the outer SVG (`svgElements`, `svgPathSegments`).
+- **Smaller CFF (OTF, TTC) subset fonts**: the CFF subset fonts embedded in PDFs copied all the glyph subroutines (Subrs: global ones and local ones per FD). Now only the subroutines called by the glyphs used are kept, and the others are emptied (subroutine numbers are unchanged; Adobe TN 5176, TN 5177).
+  An 11-page document typeset with the Noto Sans CJK and Noto Serif CJK TTCs (4 files) went from a 4.77MB PDF to 1.04MB (rendering is the same). The bytes of PDFs that embed CFF fonts change.
+- **Sizes of display: block images with percentage widths and limits are fixed**: the percentages of `width`, `max-width` and `min-width` of `display: block` images were resolved not against the containing block but against a box with the image width estimated at import.
+  `width: 60%` became 60% of 60% of the containing block, and an image with `max-width: 100%` in a table cell did not have a zero min-content contribution, so it widened the table beyond the text area. They are now resolved against the containing block at layout, and in table cells the image is treated as a compressible replaced element (CSS 2.1 §10.2, §10.4, §17.5.2; CSS Sizing 3 §5.2.2). **Documents with `display: block` images that have percentage widths or limits may typeset differently** (the default style's `img { max-width: 100% }` is a percentage limit too).
+- **Fonts in a TTC are extracted and read when used**: all the fonts inside a TTC given in `fonts` (`--font` in the command) were extracted and read, so with four Noto Sans CJK and Noto Serif CJK TTCs (whose fonts share tables), the copies and parsing of unused regional and monospaced fonts took more than 1GB of memory.
+  The fonts inside are now registered with only their names, weights and so on read, and are extracted and read when the document first uses them (layout results and PDFs are the same). For a document typeset with the four TTCs above, the peak RSS went from about 1.2GB to about 540MB.
+- **The command warns when memory is about to run out**: while typesetting, it prints a warning once when the process memory (RSS) exceeds 85% of the available memory (the limit of the container or similar), or when the heap exceeds 85% of the Node heap limit (the OS may stop the process without a message). Memory estimates and `--max-old-space-size` are in "Limits and memory" in [`docs/en/cli.md`](docs/en/cli.md).
+
 ## 0.9.0 (2026-12-04)
 
 The last major version before 1.0. The main changes are as follows (see the entries below for details).

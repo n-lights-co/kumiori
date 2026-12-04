@@ -9200,6 +9200,32 @@ class HtmlImporter {
           if (ml || mr) bs.autoMargins = ml && mr ? 'center' : ml ? 'start' : 'end';
         }
       }
+      // 百分率の幅・上限・下限のある画像 (LImage.percentSize): 箱の幅を、読み込みのときの見積もりの長さにすると、組むときに百分率を、
+      // 包含ブロックでなくその長さの箱で解き (width: 60% が 60% の 60% になる)、中身の幅を測る組版 (表のセル・float など) でも、
+      // 長さで書いた幅の箱として、min-content の寄与が 0 にならない (表が広がり、版面の外へ出た)。
+      // 百分率の幅・上限・下限を箱へ移し (BoxStyle.percent。組むときに包含ブロックで解き、測る組版では循環する百分率として扱う。
+      // CSS 2.1 §10.2・§10.4・CSS Sizing 3 §5.2.1・§5.2.2)、画像は箱いっぱいにする。箱の幅は、百分率の幅か、無ければ画像の幅
+      // (長さの指定・高さと縦横比・本来の幅) を、移した上限・下限で抑えたもの (CSS 2.1 §10.3.4 → §10.3.2・§10.4) で、罫線・背景は画像の箱に付く
+      const ps = img?.type === 'image' ? img.percentSize : undefined;
+      if (ps && [ps.width, ps.maxWidth, ps.minWidth].some((v) => !!v && v.pct !== 0)) {
+        let W = ps.width;
+        if (!W) {
+          const nat = this.imageNatural(el, img!.src);
+          if (nat && nat.width > 0 && nat.height > 0) {
+            const ratio = (nat.noRatio || img!.ratioForced) && img!.attrRatio ? img!.attrRatio : nat.height / nat.width;
+            W = { pct: 0, len: ps.height !== undefined ? ps.height / ratio : nat.width * PT_PER_PX };
+          }
+        }
+        if (W) {
+          const side = (s: 'left' | 'right') => ((bs.border as Partial<Record<string, BorderSide>> | undefined)?.[s]?.width ?? 0) + (typeof bs.padding === 'number' ? bs.padding : ((bs.padding as Partial<Record<string, number>> | undefined)?.[s] ?? 0));
+          // 画像の percentSize は内容の大きさ。箱の percent は box-sizing の箱の大きさ
+          const add = bs.boxSizing === 'border-box' ? side('left') + side('right') : 0;
+          const shift = (v: PercentLength): PercentLength => ({ pct: v.pct, len: v.len + add });
+          bs.percent = { ...bs.percent, width: shift(W), ...(ps.maxWidth ? { maxWidth: shift(ps.maxWidth) } : {}), ...(ps.minWidth ? { minWidth: shift(ps.minWidth) } : {}) };
+          const { width: _w, maxWidth: _mx, minWidth: _mn, ...rest } = ps;
+          img!.percentSize = { ...rest, width: { pct: 1, len: 0 } };
+        }
+      }
       // ブロックレベルの置換要素の箱は、float に重ならない (CSS 2.1 §9.5): 新しい整形文脈の箱 (bfc) と同じに、箱ごと float の横に置き、
       // 入らなければ下げる。前は箱の中の行だけを float の横へずらし、画像が箱からはみ出した
       return { type: 'block', ...bs, noStrut: true, textIndent: 0, bfc: true, ...(align ? { textAlign: align } : {}), children: kids };
