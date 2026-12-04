@@ -925,6 +925,8 @@ function flattenText(c: string, cx: FlattenCtx): void {
         g = measure(ust);
       }
     }
+    // glyph-orientation-horizontal (XSL 1.1 §7.29.2) の 90・270 度の字: 字の領域の幅は、字の縦の幅 (1 em)
+    if (wm === 'horizontal-tb' && (st.glyphOrientationHorizontal === 90 || st.glyphOrientationHorizontal === 270)) g = { ...g, advance: st.fontSize };
     // 分けたクラスタの 2 つ目以降の字 (どの書体も並び全体を持たないとき。字ごとに組む): 前の字と同じ字の単位なので、前の字との間で改行せず、字間も空けない
     const cont = unitKind === UNIT_CONT;
     // 結合文字 (Mn・Me) の前には字間を空けない (letter-spacing は字の単位 (書記素クラスタ) の間に空ける。CSS Text 3 §8.2)
@@ -958,7 +960,8 @@ function flattenText(c: string, cx: FlattenCtx): void {
       g.spacing = (g.spacing ?? 0) + st.letterSpacing;
     }
     // word-spacing: 語を分ける字 (空白・ノーブレークスペースなど。Text 3 §7.1) の幅に足す
-    if (st.wordSpacing && (ch === ' ' || ch === '\u00a0' || ch === '\u1361' || ch === '\u{10100}' || ch === '\u{10101}' || ch === '\u{1039F}' || ch === '\u{1091F}')) {
+    // XSL-FO の treat-as-word-space (§7.17.7): true の字は語を分ける字として、false の字は字として扱う
+    if (st.wordSpacing && (st.treatAsWordSpace ?? (ch === ' ' || ch === '\u00a0' || ch === '\u1361' || ch === '\u{10100}' || ch === '\u{10101}' || ch === '\u{1039F}' || ch === '\u{1091F}'))) {
       g.advance += st.wordSpacing;
       g.spacing = (g.spacing ?? 0) + st.wordSpacing;
     }
@@ -968,7 +971,8 @@ function flattenText(c: string, cx: FlattenCtx): void {
       first: ch,
       last: ch,
       advance: g.advance,
-      isSpace: isWrapSpace(ch),
+      // XSL-FO の suppress-at-line-break (§7.17.3): suppress の字は行の始め・終わりで捨て (空白と同じ)、retain の字は捨てない
+      isSpace: st.suppressAtBreak ? st.suppressAtBreak === 'suppress' : isWrapSpace(ch),
       runId: state.run,
       st: ust,
       bg,
@@ -1105,6 +1109,7 @@ function flattenInlineElement(c: LInline, cx: FlattenCtx): void {
   if ((hasBox || frameBg || c.link || c.annotation || c.outline) && kids.length) {
     const frame: InlineFrame = { id: ++frameSeq, border: normBorder(c.border), padding: normEdges(c.padding), bg: c.backgroundColor, ...(c.backgroundClip ? { bgClip: c.backgroundClip } : {}), ...(c.backgroundImage && state.bgImage?.(c.backgroundImage) ? { bgImage: state.bgImage(c.backgroundImage) } : {}), ...(bimg ? { borderImage: bimg } : {}), box: hasBox || frameBg, ...(c.borderRadius ? { radius: c.borderRadius } : {}), ...(hasBox && c.boxDecorationBreak === 'clone' ? { clone: true } : {}), ...(hasBox && c.paintEffect ? { fx: c.paintEffect } : {}) };
     if (textClip) frame.textClip = frame.id;
+    if (s2.relShift) frame.relShift = s2.relShift;
     if (c.link) frame.link = c.link;
     if (c.annotation) frame.annot = c.annotation;
     if (c.link || c.annotation) {
@@ -1177,8 +1182,10 @@ function flattenInlineElement(c: LInline, cx: FlattenCtx): void {
     kids.push({ kind: 'box', idMark: true, first: '\uFFFC', last: '\uFFFC', advance: 0, isSpace: false, runId: ++state.run, st: s2, glue: true, src: c.id, box: { node: newNode('block', wm, { isize: 0, bsize: 0 }), adv: 0, cross: 0, above: 0, below: 0 } });
   // keep-together.within-line: inline の中では改行しない (2 つ目以降の atom の前で改行させない)
   if (c.noBreak) for (let q = 1; q < kids.length; q++) kids[q].glue = true;
-  // alignment-baseline・alignment-adjust (XSL 1.1 §7.14.1・§7.14.2): この inline のそろえる点を、親の表の基線にそろえる (横書きの行だけ)
-  if (xa && wm === 'horizontal-tb') {
+  // alignment-baseline・alignment-adjust (XSL 1.1 §7.14.1・§7.14.2): この inline のそろえる点を、親の表の基線にそろえる。
+  // 縦書きの行も同じ (基線の位置は、行の上の側 (縦書きは右、vertical-lr は左) への距離。em の箱を回したものなので、差は横書きと同じ。
+  // BASE の表は縦の軸の値を使う)
+  if (xa) {
     const own = s2.baselineTable ?? parentTable;
     const target = xa.alignment ?? parentTable.dom;
     const point = typeof xa.adjust === 'number' ? baselinePosition(own.dom, own.st, m, wm) - xa.adjust : baselinePosition(xa.adjust ?? target, own.st, m, wm);
@@ -1278,8 +1285,14 @@ function contentAreas(kids: Atom[]): Set<InlineContentArea> {
 function baselinePosition(name: import('./types').BaselineName, st: ResolvedStyle, m: Measurer, wm: WritingMode): number {
   if (name === 'alphabetic') return 0;
   const f = m.glyph(primaryChar(st), runStyleOf(st), wm).font;
-  const br = fontBaselineRatio(st, m, wm) ?? f.baselineRatio;
   const fs = st.fontSize;
+  // 書体の BASE の表 (OpenType の BASE。基線の位置の表) があれば、その値を使う (XSL 1.1 §7.14.5: 基線の表は、書体の基線の表から作る)
+  const base = baseTableBaselines(f, wm);
+  if (base) {
+    const v = name === 'ideographic' ? base.ideo : name === 'hanging' ? base.hang : name === 'mathematical' ? base.math : name === 'central' && base.ideo !== undefined && base.idtp !== undefined ? (base.ideo + base.idtp) / 2 : undefined;
+    if (v !== undefined) return v * fs;
+  }
+  const br = fontBaselineRatio(st, m, wm) ?? f.baselineRatio;
   const asc = br * fs;
   const desc = (1 - br) * fs;
   switch (name) {
@@ -1299,6 +1312,47 @@ function baselinePosition(name: import('./types').BaselineName, st: ResolvedStyl
       return ((xh && xh > 0 ? xh / f.unitsPerEm : 0.5) * fs) / 2;
     }
   }
+}
+
+/**
+ * 書体の BASE の表 (OpenType 1.9 の BASE。横書きは horizAxis、縦書きは vertAxis) の、既定の用字 (DFLT。無ければ latn・最初の用字) の基線の位置
+ * (em に対する比。romn (欧文の基線) からの上向きの距離)。表が無ければ undefined。書体ごとに覚える
+ */
+const baseCache = new WeakMap<object, Map<string, Partial<Record<'ideo' | 'idtp' | 'hang' | 'math', number>> | null>>();
+export function baseTableBaselines(f: { fk: unknown; unitsPerEm: number }, wm: WritingMode): Partial<Record<'ideo' | 'idtp' | 'hang' | 'math', number>> | undefined {
+  const key = wm === 'horizontal-tb' ? 'h' : 'v';
+  let byAxis = baseCache.get(f);
+  if (!byAxis) baseCache.set(f, (byAxis = new Map()));
+  if (byAxis.has(key)) return byAxis.get(key) ?? undefined;
+  let out: Partial<Record<'ideo' | 'idtp' | 'hang' | 'math', number>> | null = null;
+  try {
+    type Coord = { coordinate: number } | null;
+    type Axis = { baseTagList?: string[]; baseScriptList?: Array<{ tag: string; script?: { baseValues?: { baseCoords: Coord[] } | null } | null }> } | null;
+    const table = (f.fk as { BASE?: { horizAxis?: Axis; vertAxis?: Axis } }).BASE;
+    const axis = key === 'h' ? table?.horizAxis : table?.vertAxis;
+    const tags = axis?.baseTagList;
+    const scripts = axis?.baseScriptList;
+    const rec = scripts?.find((x) => x.tag === 'DFLT') ?? scripts?.find((x) => x.tag === 'latn') ?? scripts?.[0];
+    const coords = rec?.script?.baseValues?.baseCoords;
+    if (tags && coords && coords.length === tags.length) {
+      const at = (t: string) => {
+        const k = tags.indexOf(t);
+        const c = k >= 0 ? coords[k] : null;
+        return c ? c.coordinate : undefined;
+      };
+      const romn = at('romn') ?? 0;
+      const o: Partial<Record<'ideo' | 'idtp' | 'hang' | 'math', number>> = {};
+      for (const t of ['ideo', 'idtp', 'hang', 'math'] as const) {
+        const v = at(t);
+        if (v !== undefined) o[t] = (v - romn) / f.unitsPerEm;
+      }
+      if (Object.keys(o).length) out = o;
+    }
+  } catch {
+    out = null;
+  }
+  byAxis.set(key, out);
+  return out ?? undefined;
 }
 
 function shiftAtoms(kids: Atom[], d: number): void {

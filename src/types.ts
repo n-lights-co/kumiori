@@ -117,6 +117,13 @@ export interface HyphenLimits {
   maxLines?: number;
   /** 段落の最後の行の 1 つ前の行 (最後の、行長いっぱいの行) を分綴しない (hyphenate-limit-last: always)。段落のブロックの値を使う */
   noLast?: boolean;
+  /**
+   * 段・ページを分ける直前の行を分綴しない区切りの種類 (分綴した語の前と後を、同じ段・ページ・見開きに置く)。column: 段とページの区切り、
+   * page: ページの区切り (同じページの次の段へは分けてよい)、spread: 見開きの区切り (次のページが左ページ (偶数) になる区切り)。
+   * XSL-FO の hyphenation-keep (XSL 1.1 §7.16.1) の column・page と、CSS の hyphenate-limit-last (CSS Text 4 §6.3.5) の column・page・spread。
+   * 分けるときに直前の行が分綴した行なら、その行を次の段・ページへ送る (行を分け直さない)。段落のブロックの値を使う
+   */
+  noBreakAfter?: 'column' | 'page' | 'spread';
   /** 分綴せずに語を次の行へ送ったときの行末の空きがこの長さ (pt) 以下なら、分綴しない (hyphenate-limit-zone)。段落のブロックの値を使う */
   zone?: number;
   /** zone を行の長さに対する割合 (0〜1) で指定したもの (hyphenate-limit-zone の百分率) */
@@ -482,6 +489,21 @@ export interface TextStyle {
   /** 縦書きの字の向き (CSS の text-orientation。Writing Modes 3 §5.1)。mixed は UAX #50 の Vertical_Orientation で決める */
   textOrientation?: 'mixed' | 'upright' | 'sideways';
   /**
+   * 横書きの字の向き (XSL-FO の glyph-orientation-horizontal。XSL 1.1 §7.29.2。継承される)。字ごとに、時計回りに回す角度。
+   * 90・270 度の字の送りは、字の縦の送り (1 em) にする (§7.29.2: 字の領域の幅は、字の縦の幅)。縦書きでは効かない
+   */
+  glyphOrientationHorizontal?: 0 | 90 | 180 | 270;
+  /**
+   * 縦書きの字を、textOrientation の向きから、さらに 180 度回す (XSL-FO の glyph-orientation-vertical の 180deg (upright と組む)・
+   * 270deg (sideways と組む)。XSL 1.1 §7.29.3。継承される)。字の送りは回す前と同じ
+   */
+  glyphFlip?: boolean;
+  /**
+   * 行内の要素の relative-position のずらし (pt。物理の向きで右・下が正。XSL-FO の relative-position="relative" の fo:inline など。
+   * XSL 1.1 §7.13.5・§7.6.2〜§7.6.5)。行を組んだ後で、この要素の字・箱・枠を動かし、行の組み方は変えない。LInline だけに付ける (子孫は足し合わせて受け継ぐ)
+   */
+  relativeShift?: { x: number; y: number };
+  /**
    * 行の中を、書字方向の逆の向きに進める (CSS の writing-mode: sideways-lr。Writing Modes 4 §3.2: 行は左から右へ積み、行の中は下から上)。
    * 縦書き (vertical-lr) に字を横倒しにして組んだ行を、行の箱ごとに 180° 回して描く。行の中の画像・行内のブロックは、向きを戻す。子へ引き継がれる
    */
@@ -609,6 +631,21 @@ export interface TextStyle {
    * auto は line と同じ
    */
   intrusionDisplace?: 'auto' | 'none' | 'line' | 'indent' | 'block';
+  /**
+   * 行の始め・終わりで、この字を捨てるか (XSL-FO の fo:character の suppress-at-line-break。XSL 1.1 §7.17.3。継承しない)。suppress は空白と同じく捨て、
+   * retain は空白でも捨てない。無ければ字による (U+0020 などの空白は捨てる)
+   */
+  suppressAtBreak?: 'suppress' | 'retain';
+  /** この字に word-spacing を足すか (XSL-FO の fo:character の treat-as-word-space。XSL 1.1 §7.17.7。継承しない)。無ければ字による (空白・ノーブレークスペースなど) */
+  treatAsWordSpace?: boolean;
+  /**
+   * 行の高さを決めるときの、字の上の高さ・下の深さ (pt。XSL-FO の text-altitude・text-depth。XSL 1.1 §7.29.4・§7.29.5。継承しない)。
+   * ブロックに書けばブロックの字 (nominal-font) の、字 (fo:character) に書けばその字の、書体の値に代える。XSL-FO の行の積み方 (仕様モード) と横書きだけ
+   */
+  textAltitude?: number;
+  textDepth?: number;
+  /** false: 空白の字には、下線・上線・取り消し線を引かない (XSL-FO の score-spaces。XSL 1.1 §7.30.15。子へ引き継がれる)。true (既定) は引く */
+  scoreSpaces?: boolean;
   /** 字下げを掛ける行を逆にする (1 行目以外を字下げする。CSS の text-indent の hanging。Text 3 §8.1) */
   textIndentHanging?: boolean;
   /** 強制改行の後の行も、1 行目と同じに扱う (CSS の text-indent の each-line。Text 3 §8.1) */
@@ -626,6 +663,8 @@ export interface TextStyle {
   fixedLetterSpacing?: boolean;
   /** fixedLetterSpacing のとき、両端揃えで字間を広げてよい上限 (pt, 1 字間あたり)。letter-spacing.maximum − .optimum。無ければ広げない */
   letterSpacingStretch?: number;
+  /** 両端揃えの行で字間を詰めてよい量 (pt, 1 字間あたり)。XSL-FO の letter-spacing.optimum − .minimum (§7.17.2)。無ければ詰めない */
+  letterSpacingShrink?: number;
   /** ルビ文字サイズ比 (fontSize に対する比。既定 0.5) */
   rubyScale?: number;
   /** ぶら下げ組み (行末の 、。 を行からはみ出して配置) 既定 true */
@@ -726,9 +765,10 @@ export interface PaintEffect {
   /**
    * 切り抜きの矩形 (CSS の clip: rect(top, right, bottom, left)。CSS 2.1 §11.1.2・CSS Masking 1 付録 A)。絶対配置の箱だけ。
    * 4 つの値は、箱の罫線の箱の左上からの距離 (pt。right・bottom も、左・上の端から測る)。無い辺は auto (罫線の箱のその辺)。
+   * fromSides の付いたもの (XSL-FO の clip。CSS2 §11.1.2 の定義) は、4 つとも、罫線の箱のそれぞれの辺から内へ測る (right は右の端から、bottom は下の端から)。
    * この節の箱の中身 (背景・罫線・輪郭線・子孫) を、この矩形で切り抜く
    */
-  clip?: { top?: number; right?: number; bottom?: number; left?: number };
+  clip?: { top?: number; right?: number; bottom?: number; left?: number; fromSides?: true };
   /**
    * transform-style: preserve-3d (CSS Transforms 2 §8): 子の変換を、この要素の 3D の空間に置く (平らにしない)。
    * 重ね合わせをまとめる性質 (opacity が 1 より小さいなど。§8 の grouping property) のある要素では付けない (使う値は flat)
@@ -999,6 +1039,11 @@ export interface BoxStyle {
    * 高さが中身で決まる横書きの段組の箱では、段の取れる高さの上限にする (箱の高さは抑えない。CSS Multi-column 1 §7.1)
    */
   maxBlockSize?: number;
+  /**
+   * 高さの決まらない箱の、block 方向の内容の寸法の上限 (pt)。中身が多くても箱はここで止まり、中身ははみ出す。下限 (minBlockSize) が勝つ。
+   * XSL-FO の max-height (縦書きは max-width) と block-progression-dimension.maximum (XSL 1.1 §5.3.3・§7.15.3・§7.15.9)
+   */
+  blockSizeMax?: number;
   /** inline 方向の内容の寸法の最小値・最大値 (pt。横書きの min-width・max-width。aspect-ratio の箱でだけ使う。CSS Sizing 4 §5.1) */
   minInlineSize?: number;
   maxInlineSize?: number;
@@ -1051,6 +1096,10 @@ export interface PageMaster {
   trimMarkColor?: string;
   /** トンボの線を塗り足しの端から外へ伸ばす長さ (mm。axf:printer-marks-line-length)。無ければ 10mm (紙の端まで) */
   trimMarkLength?: number;
+  /** 仕上がりの線のトンボを、塗り足しの端から仕上がりの側へはみ出させる長さ (mm。axf:printer-marks-line-length の 2 つ目の値。辺ごとの塗り足しの幅まで) */
+  trimMarkBleedExtend?: number;
+  /** 見開きの背表紙の幅 (mm。axf:printer-marks-spine-width)。0 より大きければ、上下のセンタートンボを背幅トンボ (背の両端の 2 本) にする */
+  trimMarkSpineWidth?: number;
   /** 塗り足しの無い辺で、仕上がりとトンボの間に空ける幅 (mm。axf:printer-marks-zero-margin)。無ければ角のトンボは空けず、センタートンボの棒は 3mm */
   trimMarkZeroMargin?: number;
   /** 仕上がり (塗り足し) の外にはみ出した内容も描く (axf:crop-area-visibility="visible")。無ければ塗り足しの端で切る */
@@ -1076,6 +1125,12 @@ export interface PageMaster {
     fill?: 'balance' | 'auto';
   };
   /**
+   * 本文の流れを、2 つ以上の領域につないで流す (XSL-FO の fo:flow-map の fo:flow-target-list。XSL 1.1 §6.4.22〜§6.4.27)。
+   * 領域ごとの矩形 (mm。margins の内側 (つなぐ領域をすべて囲む矩形) の左上から) と、その領域の段の数・段の間隔 (mm)。
+   * 1 ページの中で、並びの順に領域の段を埋め、埋まったら次のページの最初の領域へ進む (段組の段と同じ。columns.count は段の総数)
+   */
+  bodyChain?: Array<{ x: number; y: number; width: number; height: number; columns?: number; gap?: number }>;
+  /**
    * 傍注の領域 (アンテナハウスの axf:footnote-position="outside")。本文領域の内容の左端からの位置 x と幅 (mm)。
    * 奇数ページは end (右)、偶数ページは start (左) の領域に置く。そのページの領域が無ければ、ふだんの脚注
    */
@@ -1086,7 +1141,7 @@ export interface PageMaster {
    * 本文でない領域へ流す流れ (LPageSequence.regionFlows) の領域。名前ごとに、仕上がりの左上からの位置と大きさ (mm)。
    * XSL-FO の fo:flow-map などで、region-before・region-start などへ割り当てた fo:flow の置き場所
    */
-  regions?: Record<string, { x: number; y: number; width: number; height: number }>;
+  regions?: Record<string, { x: number; y: number; width: number; height: number; /** 領域の reference-orientation (XSL 1.1 §7.21.3。0 は書かない) */ rotation?: 90 | 180 | 270 }>;
   /** ページ全体の背景 (塗り足しまで届く)。ブロックの背景とは別 */
   backgroundColor?: string;
   /** ページ全体の背景画像 (塗り足しを含む範囲に、背景色の上・本文の下に描く。CSS の @page・根元の要素の背景) */
@@ -1292,6 +1347,12 @@ export interface LPageSequence extends BaseNode {
   spanAreas?: boolean;
   /** 既定のページマスター (alternatives のどれにも一致しないページで使う) */
   master: PageMaster;
+  /**
+   * 1 ページだけを作り、ページの一方の大きさ (行を積む向き: 横書きは height、縦書きは width) を中身で決める
+   * (XSL-FO の media-usage="bounded-in-one-dimension"。XSL 1.1 §7.27.11)。master のその大きさは、測るときの仮の値。
+   * LayoutEngine が、組版の前に、仮の大きさを大きくして組んで測り、中身の大きさ (と、本文の領域の外の余白) にする
+   */
+  boundedPage?: 'width' | 'height';
   /** ページマスターの部分列 (page-sequence-master)。指定すると masterAlternatives より優先 */
   masterSequence?: PageMasterSequenceItem[];
   /**
@@ -1441,7 +1502,7 @@ export interface LBlock extends BaseNode, BoxStyle {
    */
   breakDistance?: { len?: number; pct?: number };
   /** 回り込み (float) の下へ回り込ませず、指定側の float が終わるまで下げる */
-  clear?: 'start' | 'end' | 'both';
+  clear?: 'start' | 'end' | 'both' | 'inside' | 'outside';
   /**
    * 行グリッド (アンテナハウスの axf:baseline-grid / -ah-baseline-grid)。new: この箱の字の大きさと line-height で作る。
    * root: 根元の書式で作る。none: 解除する。中の行のベースラインを行グリッドの位置に揃える。
@@ -1729,6 +1790,12 @@ export const TOTAL_PAGES_ID = '\u0000kumiori-total-pages';
  * 組版は、参照先の画像 (id のある LImage) に当てた倍率に intrinsic-scale-value を掛け、整数のパーセントにして format の書式で出す
  */
 export const SCALE_CITATION_KEY = '\u0000kumiori-scale\u0000';
+/**
+ * page-citation-strategy (XSL-FO。XSL 1.1 §7.30.10) の all・non-blank で引く fo:page-number-citation-last の refId の印。
+ * refId は「id + PCS_SEP + 戦略 (all・non-blank)」。組版は、その id の普通の領域のページに加え、外に置く領域 (脚注の続き・送った float) のページ
+ * (all・non-blank) と、要素が生んだ白ページ (all) を、この鍵のページに数える。normal (普通の領域だけ) は印を付けない
+ */
+export const PCS_SEP = '\u0000kumiori-pcs\u0000';
 
 export interface LPageNumberCitation extends BaseNode {
   type: 'page-number-citation';
@@ -1813,7 +1880,7 @@ export interface LImage extends BaseNode {
    * (XSL-FO の allowed-width-scale・allowed-height-scale。XSL 1.1 §7.15.1・§7.15.2)。values は倍率 (1 が 100%)、any は制約なしを許すか。
    * 組版は、枠に収まる倍率のうち、使ってよい最大の倍率を使う (§7.15.5 の「the largest scaling-factor permitted」)。any は、ほかの値で収まらないときだけ使う
    */
-  allowedScale?: { width?: { values: number[]; any: boolean }; height?: { values: number[]; any: boolean } };
+  allowedScale?: { width?: { values: number[]; any: boolean }; height?: { values: number[]; any: boolean }; /** 枠に収まる値も any も無いときに、使ってよい最大の値を使う (アンテナハウス互換。無ければ最小の値) */ unfitLargest?: boolean };
   /** 表のセルの最小の幅を測るとき、前後で改行しない (HTML の互換モードの、幅が auto のセルの中の img。Quirks Mode Standard §3.8) */
   noWrapInCellMin?: boolean;
   type: 'image';
@@ -2112,7 +2179,7 @@ export interface LFloat extends BaseNode, BoxStyle {
    */
   inlineAnchor?: number;
   /** CSS の clear (cssPlacement のとき): その側の先の float の下に置く (CSS 2.1 §9.5.2) */
-  clear?: 'start' | 'end' | 'both';
+  clear?: 'start' | 'end' | 'both' | 'inside' | 'outside';
   /** CSS の min-width・max-width (pt。内容の幅。cssPlacement で幅の指定が無いとき、shrink-to-fit の幅を抑える。下限が勝つ) */
   minWidth?: number;
   maxWidth?: number;
@@ -2358,6 +2425,11 @@ export interface LTateChuYoko extends BaseNode {
 
 export interface LBlockContainer extends BaseNode, BoxStyle {
   /**
+   * 回り込みの食い込みに、コンテナーの端が重ならないだけ、コンテナーの端をずらす (XSL-FO の intrusion-displace の auto は、参照領域では block と同じ。
+   * XSL 1.1 §7.19.3)。中の要素の intrusionDisplace は変えない
+   */
+  displaceAsBlock?: boolean;
+  /**
    * 子を重ねて置く (子ごとに、内容の箱の上端から組む。高さはいちばん高い子。後の子が上に描かれる)。HTML の grid の、同じ領域を占める項目
    * (CSS Grid 1 §8.5・§9.1)
    */
@@ -2475,6 +2547,11 @@ export interface LBlockContainer extends BaseNode, BoxStyle {
   fillOrthogonal?: boolean;
   /** 絶対配置の重なり順。behind は本文の背面 (リージョンの背景色など)。既定は本文の前面 */
   layer?: 'behind' | 'front';
+  /**
+   * 絶対配置の箱の重なりの順 (XSL-FO の z-index の、親の値を足した値。XSL 1.1 §7.30.18・§5.4.5)。同じ層 (layer) の中で、値の小さい箱から描く
+   * (同じ値は文書の順)。コンテナの中の箱は、コンテナの中で並べ替える。0 なら付けない
+   */
+  zIndex?: number;
   /**
    * 回転 (反時計回り、reference-orientation)。width / height は回転前の寸法。top / left / right / bottom は回転後の外接矩形の辺。
    * 回転した箱 (90・270) で幅の指定が無いときは、本文領域の block 方向いっぱい (ページの高さ) を回転前の幅にする。
@@ -2872,7 +2949,7 @@ export interface LTable extends BaseNode, BoxStyle {
    */
   borderCollapse?: 'collapse' | 'separate';
   /** 回り込み (float) の横に置かず、指定側の float が終わるまで下げる (CSS の clear・XSL-FO の clear。CSS 2.1 §9.5.2・XSL 1.1 §7.19.1) */
-  clear?: 'start' | 'end' | 'both';
+  clear?: 'start' | 'end' | 'both' | 'inside' | 'outside';
   /**
    * 罫線を重ねる表 (collapse) で、線分ごとに、優先順位 (borderPrecedence) のいちばん高い罫線を選ぶ (XSL-FO の border-collapse="collapse-with-precedence"。
    * XSL 1.1 §7.28.3・§6.7.10)。同じ優先順位なら collapse の決め方。優先順位の初期値は、表 6・セル 5・列 4・行 3・本体 2・ヘッダー 1・フッター 0 (§7.28.1)。
@@ -3090,8 +3167,8 @@ export interface GlyphArea extends AreaBase {
    */
   baselineX: number;
   baselineY: number;
-  /** 描画時に原点まわりに時計回りで回す角度 (deg)。縦書き横倒し字は 90 */
-  rotation: 0 | 90;
+  /** 描画時に原点まわりに時計回りで回す角度 (deg)。縦書き横倒し字は 90。横書きの glyph-orientation-horizontal (XSL-FO) の字は 90・180・270 */
+  rotation: 0 | 90 | 180 | 270;
   /** 疑似斜体 (描画時に傾斜させる) */
   italic?: boolean;
   /** 疑似太字 (太字を求めたが、書体に太字が無い。描画時に字の輪郭を太らせる) */
@@ -3302,6 +3379,9 @@ export interface SheetArea extends AreaBase {
   /** トンボの線の色・長さ (pt)・塗り足しの無い辺のマージン (pt)・仕上がりの外の表示 (PageMaster の同じ名前の欄) */
   trimMarkColor?: string;
   trimMarkLength?: number;
+  /** 仕上がりの線のトンボを塗り足しへはみ出させる長さ (pt)・背表紙の幅 (pt) (PageMaster の同じ名前の欄) */
+  trimMarkBleedExtend?: number;
+  trimMarkSpineWidth?: number;
   trimMarkZeroMargin?: number;
   cropAreaVisible?: boolean;
   backgroundColor?: string;

@@ -289,14 +289,13 @@ describe('分綴の制限 (CSS)', () => {
     expect(r.lines[0]).toBe('inter\u2010');
   });
 
-  it('hyphenate-limit-last の column・page・spread は読まない: 未対応の値として警告に出す (none と同じに組む)', async () => {
-    const rep = unsupportedCssReport(parseCss('p { hyphenate-limit-last: page } div { hyphenate-limit-last: column; hyphenate-limit-last: spread } a { hyphenate-limit-last: always; hyphenate-limit-lines: 2; hyphenate-character: "-"; hyphenate-limit-chars: 6 3; hyphenate-limit-zone: 10% }'));
-    expect(rep.unsupported).toEqual({ 'hyphenate-limit-last: page': 1, 'hyphenate-limit-last: spread': 1 });
+  it('hyphenate-limit-last の column・page・spread は、未対応の値として警告に出さない (段落の最後の 1 つ前の行は制限しない)', async () => {
+    const rep = unsupportedCssReport(parseCss('p { hyphenate-limit-last: page } div { hyphenate-limit-last: column; hyphenate-limit-last: spread }'));
+    expect(rep.unsupported).toEqual({});
     expect(rep.unknown).toEqual({});
-    const base = await run('');
     const page = await run('hyphenate-limit-last: page');
-    expect(page.lines).toEqual(base.lines);
-    expect(page.warnings.join('\n')).toMatch(/hyphenate-limit-last: page/);
+    expect(page.lines).toEqual((await run('')).lines);
+    expect(page.warnings.join('\n')).not.toMatch(/hyphenate-limit-last/);
   });
 
   it('行末の字は、ほかの字と同じ字形の箱 (glyph) として Area Tree に入る (PDF と Canvas は同じ箱を描く)', async () => {
@@ -414,12 +413,9 @@ describe('分綴の特性 (XSL-FO)', () => {
     expect(b.some((x, k) => k > 0 && x - b[k - 1] === 1)).toBe(true);
   });
 
-  it('hyphenation-keep の column・page は読まない: 未対応として警告に出す (auto と同じに組む)', async () => {
-    const base = await run('');
-    const page = await run('hyphenation-keep="page"');
-    expect(page.lines).toEqual(base.lines);
-    expect(page.warnings.join('\n')).toMatch(/hyphenation-keep:page/);
-    expect((await run('hyphenation-keep="auto"')).warnings.join('\n')).not.toMatch(/hyphenation-keep/);
+  it('hyphenation-keep の値の誤りだけを警告に出す', async () => {
+    expect((await run('hyphenation-keep="page"')).warnings.join('\n')).not.toMatch(/hyphenation-keep/);
+    expect((await run('hyphenation-keep="x"')).warnings.join('\n')).toMatch(/hyphenation-keep:x/);
   });
 
   it('country (§7.10.1): language と組で規則を選ぶ (language="en" country="GB" は英国式)', async () => {
@@ -440,5 +436,82 @@ describe('分綴の特性 (XSL-FO)', () => {
     expect(await lang('language="eng" country="GBR"')).toEqual(gb);
     expect(await lang('language="en" country="USA"')).toEqual(us);
     expect(gb).not.toEqual(us);
+  });
+});
+
+describe('分綴した語を段・ページで分けない (XSL 1.1 §7.16.1 の hyphenation-keep・CSS Text 4 §6.3.5 の hyphenate-limit-last)', () => {
+  const LONG = Array.from({ length: 6 }, () => TEXT).join(' ');
+  /** ページごとの行 */
+  const pagesOf = (tree: AreaTree) => tree.sheets.map((sh) => linesOf({ ...tree, sheets: [sh] }));
+  const fo = (h: number, attrs: string, cols = '') =>
+    `<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format"><fo:layout-master-set><fo:simple-page-master master-name="p" page-width="${cols ? 300 : 140}pt" page-height="${h}pt" margin="20pt"><fo:region-body ${cols}/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="p"><fo:flow flow-name="xsl-region-body" font-family="Arimo" font-size="10pt"><fo:block xml:lang="en" hyphenate="true" text-align="start" widows="1" orphans="1" hyphenation-character="-" ${attrs}>${LONG}</fo:block></fo:flow></fo:page-sequence></fo:root>`;
+  const runFo = async (h: number, attrs: string, cols = '') => pagesOf((await typesetFo(fo(h, attrs, cols), { name: 't.fo', loadFont })).areaTree);
+  /** ページの最後の行が分綴した行になる、ページの高さ (既定の組み方で) */
+  const hyphenAtPageEnd = async (cols = '') => {
+    for (let h = 100; h < 300; h += 3) {
+      const ps = await runFo(h, '', cols);
+      if (ps.length > 1 && ps[0][ps[0].length - 1].endsWith('-')) return { h, ps };
+    }
+    throw new Error('ページの終わりで分綴する高さが見つからない');
+  };
+
+  it('hyphenation-keep="page": ページの最後の行を分綴した行にしない (その行を次のページへ送る)', async () => {
+    const { h, ps } = await hyphenAtPageEnd();
+    const kept = await runFo(h, 'hyphenation-keep="page"');
+    for (const p of kept.slice(0, -1)) expect(p[p.length - 1].endsWith('-')).toBe(false);
+    // 行は分け直さない: 全体の行は同じで、最初のページの行が 1 つ以上減る
+    expect(kept.flat()).toEqual(ps.flat());
+    expect(kept[0].length).toBeLessThan(ps[0].length);
+  });
+
+  it('hyphenation-keep="page" は段の区切りでは送らず、"column" は送る', async () => {
+    const cols = 'column-count="2" column-gap="20pt"';
+    /** 1 ページ目の最初の段の行 (段の箱の x で分ける) と、次の段があるか */
+    const firstColumn = async (h: number, attrs: string) => {
+      const tree = (await typesetFo(fo(h, attrs, cols), { name: 't.fo', loadFont })).areaTree;
+      const xs: Array<{ x: number; s: string }> = [];
+      const walkX = (a: Area, x0: number) => {
+        const g = a as unknown as { type: string; x: number; children?: Area[] };
+        const x = x0 + (g.x ?? 0);
+        if (g.type === 'line') {
+          let s = '';
+          walk(a, (c) => {
+            if (c.type === 'glyph') s += (c as unknown as { text: string }).text;
+          });
+          xs.push({ x, s });
+          return;
+        }
+        for (const c of g.children ?? []) walkX(c, x);
+      };
+      walkX(tree.sheets[0].page.regionBody as Area, 0);
+      return { col0: xs.filter((l) => l.x < 100).map((l) => l.s), more: xs.some((l) => l.x >= 100) };
+    };
+    let found: { h: number; col0: string[] } | undefined;
+    for (let h = 100; h < 300 && !found; h += 3) {
+      const { col0, more } = await firstColumn(h, '');
+      if (col0.length && col0[col0.length - 1].endsWith('-') && more) found = { h, col0 };
+    }
+    expect(found).toBeDefined();
+    expect((await firstColumn(found!.h, 'hyphenation-keep="page"')).col0).toEqual(found!.col0);
+    const col = (await firstColumn(found!.h, 'hyphenation-keep="column"')).col0;
+    expect(col).toEqual(found!.col0.slice(0, col.length));
+    expect(col.length).toBeLessThan(found!.col0.length);
+    expect(col[col.length - 1].endsWith('-')).toBe(false);
+  });
+
+  it('CSS の hyphenate-limit-last: page・always も、ページの最後の行を分綴した行にしない', async () => {
+    const html = (h: number, style: string) =>
+      `<!DOCTYPE html><html lang="en"><head><title>t</title><style>@page { size: 140pt ${h}pt; margin: 20pt } body { margin: 0; font: 10pt Arimo, sans-serif } p { margin: 0; hyphens: auto; widows: 1; orphans: 1; hyphenate-character: "-"; ${style} }</style></head><body><p>${LONG}</p></body></html>`;
+    const runH = async (h: number, style: string) => pagesOf((await typesetHtml(html(h, style), { name: 't.html', loadFont })).areaTree);
+    let h = 100;
+    for (; h < 300; h += 3) {
+      const ps = await runH(h, '');
+      if (ps.length > 1 && ps[0][ps[0].length - 1].endsWith('-')) break;
+    }
+    expect(h).toBeLessThan(300);
+    for (const v of ['page', 'always']) {
+      const kept = await runH(h, `hyphenate-limit-last: ${v}`);
+      for (const p of kept.slice(0, -1)) expect(p[p.length - 1].endsWith('-')).toBe(false);
+    }
   });
 });

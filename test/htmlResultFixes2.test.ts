@@ -181,8 +181,8 @@ describe('PKG-16 @supports の答え (Conditional 3 §6.1)', () => {
     expect([...UNSUPPORTED_CSS_PROPERTIES].filter((p) => matchSupports(`(${p}: initial)`))).toEqual([]);
   });
 
-  it('対応している性質の、読まない値は、対応していないと答える (!important・大文字も同じ)', () => {
-    for (const c of ['hyphenate-limit-last: page', 'hyphenate-limit-last: column', 'hyphenate-limit-last: page !important', 'HYPHENATE-LIMIT-LAST: SPREAD']) expect(matchSupports(`(${c})`), c).toBe(false);
+  it('対応している性質の値に答える (!important・大文字も同じ。hyphenate-limit-last の column・page・spread も、0.9.0 で読むようになった)', () => {
+    for (const c of ['hyphenate-limit-last: page', 'hyphenate-limit-last: column', 'hyphenate-limit-last: page !important', 'HYPHENATE-LIMIT-LAST: SPREAD']) expect(matchSupports(`(${c})`), c).toBe(true);
     for (const c of ['position: relative', 'display: block', 'writing-mode: vertical-rl', 'position: absolute !important']) expect(matchSupports(`(${c})`), c).toBe(true);
     // 変換: 透視 (perspective()・透視の成分を持つ matrix3d()) も真 (ボックスを画像にして射影する)。透視の無い 3D の関数・3D になる rotate・translate・scale は平らにして描くので真
     for (const c of ['transform: translate(1px) perspective(10px)', 'transform: matrix3d(1,0,0,0.5,0,1,0,0,0,0,1,0,0,0,0,1)']) expect(matchSupports(`(${c})`), c).toBe(true);
@@ -213,15 +213,15 @@ describe('PKG-16 @supports の答え (Conditional 3 §6.1)', () => {
   });
 
   it('not・and・or と、@supports の規則・@import の supports() に効く', async () => {
-    expect(matchSupports('not (hyphenate-limit-last: page)')).toBe(true);
-    expect(matchSupports('(display: block) and (hyphenate-limit-last: column)')).toBe(false);
-    expect(matchSupports('(hyphenate-limit-last: page) or (display: block)')).toBe(true);
-    expect(supportsCssDeclaration('hyphenate-limit-last', 'page')).toBe(false);
-    const css = '@supports (hyphenate-limit-last: page) { .t { color: red } } @supports not (hyphenate-limit-last: page) { .nt { color: red } } @supports (hyphenate-limit-last: column) { .s { color: red } } @supports (display: grid) { .g { color: red } } p { color: blue; @supports (hyphenate-limit-last: spread) { margin: 0 } }';
+    expect(matchSupports('not (display: foo)')).toBe(true);
+    expect(matchSupports('(display: block) and (color: notacolor)')).toBe(false);
+    expect(matchSupports('(display: foo) or (display: block)')).toBe(true);
+    expect(supportsCssDeclaration('display', 'foo')).toBe(false);
+    const css = '@supports (display: foo) { .t { color: red } } @supports not (display: foo) { .nt { color: red } } @supports (color: notacolor) { .s { color: red } } @supports (display: grid) { .g { color: red } } p { color: blue; @supports (opacity: red) { margin: 0 } }';
     const rules = parseCss(css).rules;
     expect(rules.map((r) => r.selector)).toEqual(['.nt', '.g', 'p']);
     const files = { 't.css': '.t { color: red }', 'g.css': '.g { color: red }', 's.css': '.s { color: red }' };
-    expect(await selectors('<style>@import "t.css" supports(hyphenate-limit-last: page); @import "g.css" supports(display: grid); @import "s.css" supports((hyphenate-limit-last: column));</style>', A4, files)).toEqual(['.g']);
+    expect(await selectors('<style>@import "t.css" supports(display: foo); @import "g.css" supports(display: grid); @import "s.css" supports((color: notacolor));</style>', A4, files)).toEqual(['.g']);
   });
 });
 

@@ -63,3 +63,99 @@ describe('alignment-baseline・dominant-baseline・alignment-adjust', () => {
     expect(small('alignment-baseline="top" dominant-baseline="before-edge" alignment-adjust="x"').unsupported).toEqual({ 'alignment-baseline="top"': 1, 'dominant-baseline="before-edge"': 1, 'alignment-adjust="x"': 1 });
   });
 });
+
+describe('画像・fo:inline-container の揃え', () => {
+  const SVG = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="10pt" height="10pt"/>')}`;
+  /** 画像の上端の y と、字 A の上端の y */
+  const imgTop = (attrs: string, compat: 'spec' | 'antenna' = 'spec', tag = 'graphic') => {
+    const box = tag === 'graphic' ? `<fo:external-graphic src="${SVG}" content-width="10pt" content-height="10pt" ${attrs}/>` : `<fo:inline-container width="10pt" height="10pt" ${attrs}><fo:block/></fo:inline-container>`;
+    const r = importXslFo(fo(`<fo:block>A${box}</fo:block>`), parse, { compat });
+    const t = E.engine.layout(r.document);
+    let img: number | undefined;
+    let a: number | undefined;
+    const walk = (x: Area, y0: number) => {
+      const g = x as unknown as { type: string; y: number; text?: string; width?: number; children?: Area[] };
+      const y = y0 + (g.y ?? 0);
+      if (g.type === 'glyph' && g.text === 'A') a = y;
+      if ((g.type === 'image' || (g.type === 'block' && Math.abs((g.width ?? 0) - 10) < 0.01)) && img === undefined) img = y;
+      for (const c of g.children ?? []) walk(c, y);
+    };
+    walk(t.sheets[0].page.regionBody, 0);
+    return { y: img!, a: a!, unsupported: r.report.unsupported };
+  };
+  it('alignment-adjust の長さは、画像・fo:inline-container を上げる (正の値)', () => {
+    for (const tag of ['graphic', 'container']) {
+      const base = imgTop('', 'spec', tag);
+      const up = imgTop('alignment-adjust="3pt"', 'spec', tag);
+      expect(up.unsupported).toEqual({});
+      expect(base.y - up.y).toBeCloseTo(3, 3);
+    }
+  });
+  it('仕様モードの alignment-baseline="central": 画像の下端 (そろえる点 after-edge) を、字の中央の基線にそろえる。互換モードは画像の中央', () => {
+    const base = imgTop('');
+    const spec = imgTop('alignment-baseline="central"');
+    const ah = imgTop('alignment-baseline="central"', 'antenna');
+    expect(spec.unsupported).toEqual({});
+    // 仕様モード: 基線から中央の基線まで上がる (画像の高さによらない)。互換モード: 画像の中央を字の中央にそろえるので、上がる量が
+    // 画像の高さの半分 (5pt) ほど少ない (字の中央の位置の決め方が違うので、ちょうど 5pt にはならない)
+    expect(base.y - spec.y).toBeGreaterThan(3);
+    expect(ah.y - spec.y).toBeGreaterThan(3);
+    expect(ah.y - spec.y).toBeLessThan(7);
+  });
+});
+
+describe('書体の BASE の表', () => {
+  it('BASE の表の基線 (romn からの距離。em に対する比) を読む。表の無い書体は undefined', async () => {
+    const fs = await import('node:fs');
+    const fontkit = await import('fontkit');
+    const { baseTableBaselines } = await import('../src/inlineFlatten');
+    const file = ['.cache/fonts/NotoSansJP-Regular.ttf', '.cache/e2e-fonts/NotoSansJP-Regular.ttf'].find((f) => fs.existsSync(f));
+    if (!file) return;
+    const fk = (fontkit as unknown as { openSync: (p: string) => { unitsPerEm: number } }).openSync(file);
+    expect(baseTableBaselines({ fk, unitsPerEm: fk.unitsPerEm }, 'horizontal-tb')).toEqual({ ideo: -0.12 });
+    const arimo = ['.cache/fonts/Arimo-Regular.ttf'].find((f) => fs.existsSync(f));
+    if (arimo) {
+      const a = (fontkit as unknown as { openSync: (p: string) => { unitsPerEm: number } }).openSync(arimo);
+      expect(baseTableBaselines({ fk: a, unitsPerEm: a.unitsPerEm }, 'horizontal-tb')).toBeUndefined();
+    }
+  });
+});
+
+describe('縦書きの行', () => {
+  it('alignment-adjust の正の長さは、縦書き (tb-rl) では字を右 (行の上の側) へ動かす', () => {
+    const xs = (attrs: string) => {
+      const r = importXslFo(
+        `<?xml version="1.0"?><fo:root ${NS} font-size="20pt" line-height="30pt"><fo:layout-master-set><fo:simple-page-master master-name="m" page-width="100mm" page-height="100mm" margin="10mm"><fo:region-body writing-mode="tb-rl"/></fo:simple-page-master></fo:layout-master-set>` +
+          `<fo:page-sequence master-reference="m"><fo:flow flow-name="xsl-region-body"><fo:block>あ<fo:inline ${attrs}>い</fo:inline></fo:block></fo:flow></fo:page-sequence></fo:root>`,
+        parse,
+        { compat: 'spec' },
+      );
+      const t = E.engine.layout(r.document);
+      const out: Record<string, number> = {};
+      const walk = (a: Area, x0: number) => {
+        const g = a as unknown as { type: string; x: number; text?: string; children?: Area[] };
+        const x = x0 + (g.x ?? 0);
+        if (g.type === 'glyph' && g.text) out[g.text] = x;
+        for (const c of g.children ?? []) walk(c, x);
+      };
+      walk(t.sheets[0].page.regionBody, 0);
+      return out;
+    };
+    const a = xs('');
+    const b = xs('alignment-adjust="3pt"');
+    // (行の上の側が広がるので、行ごと動くことがある。あ との差で見る)
+    expect(b['い'] - b['あ'] - (a['い'] - a['あ'])).toBeCloseTo(3, 3);
+  });
+});
+
+describe('use-script と fo:character の auto', () => {
+  it('dominant-baseline="use-script" は、中身の字の用字の基線を主な基線にする (和字は ideographic)', () => {
+    const a = baselines('<fo:block>A<fo:inline font-size="10pt" dominant-baseline="ideographic">あ</fo:inline></fo:block>');
+    const b = baselines('<fo:block>A<fo:inline font-size="10pt" dominant-baseline="use-script">あ</fo:inline></fo:block>');
+    expect(b.out['あ']).toBeCloseTo(a.out['あ'], 3);
+    expect(b.unsupported).toEqual({});
+    // 欧字は alphabetic (書かないのと同じ)
+    const c = baselines('<fo:block>A<fo:inline font-size="10pt" dominant-baseline="use-script">b</fo:inline></fo:block>');
+    expect(c.out.b).toBeCloseTo(small('').out.b, 3);
+  });
+});

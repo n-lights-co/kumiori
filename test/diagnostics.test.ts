@@ -121,13 +121,13 @@ describe('誤りの型', () => {
 describe('組版の結果の diagnostics', () => {
   it('HTML: 未対応・知らない CSS は名前ごとに 1 件 (warnings の文はいまのまま)。見つからない画像・溢れも名前が付く', async () => {
     const html =
-      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>t</title><style>.g { display: grid; font: caption } .s { hyphenate-limit-last: page }</style></head>' +
+      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>t</title><style>.g { display: grid; font: caption }</style></head>' +
       '<body><div class="g"><p>a</p><p>b</p></div><p class="s" style="font-size: math; colr: red; colr: blue">s</p><img src="none.png"></body></html>';
     const r = await typesetHtml(html, { name: 't.html', loadFont });
-    expect(r.warnings).toContain('未対応の CSS を無視しました: font-size: math、font: caption、hyphenate-limit-last: page');
+    expect(r.warnings).toContain('未対応の CSS を無視しました: font-size: math、font: caption');
     expect(r.warnings).toContain('知らない CSS のプロパティを無視しました (スペルミスか未対応): colr (2)');
     const css = r.diagnostics.filter((d) => d.code === 'css/unsupported');
-    expect(css.map((d) => d.args?.item)).toEqual(['font-size: math', 'font: caption', 'hyphenate-limit-last: page']);
+    expect(css.map((d) => d.args?.item)).toEqual(['font-size: math', 'font: caption']);
     expect(css.every((d) => d.severity === 'warning')).toBe(true);
     expect(r.diagnostics.find((d) => d.code === 'css/unknown-property')).toMatchObject({
       code: 'css/unknown-property',
@@ -299,7 +299,7 @@ describe('診断の場所 (source)', () => {
 
 describe('出さない診断 (diagnostics.ignore)', () => {
   it('名前を指定した診断は、warnings にも diagnostics にも (Area Tree にも、PDF を書く途中にも) 入れない。知らない名前は警告して続ける', async () => {
-    const html = '<!DOCTYPE html><html><head><style>p { colr: red; hyphenate-limit-last: page }</style></head><body><p>x</p><img src="none.png"></body></html>';
+    const html = '<!DOCTYPE html><html><head><style>p { colr: red; font: caption }</style></head><body><p>x</p><img src="none.png"></body></html>';
     const all = await typesetHtml(html, { name: 't.html', loadFont, pdfua: true });
     expect(all.diagnostics.map((d) => d.code)).toEqual(expect.arrayContaining(['css/unknown-property', 'css/unsupported', 'image/not-found']));
     const r = await typesetHtml(html, { name: 't.html', loadFont, pdfua: true, diagnostics: { ignore: ['css/unknown-property', 'image/not-found', 'pdfua/missing-title', 'nope/x'] } });

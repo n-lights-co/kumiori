@@ -1163,6 +1163,8 @@ export function trimMarkLines(sheet: SheetArea): Line[] {
   const len = sheet.trimMarkLength ?? 10 * MM;
   const Lx = (sx: number) => Math.min(len, sx < 0 ? M.left : M.right);
   const Ly = (sy: number) => Math.min(len, sy < 0 ? M.top : M.bottom);
+  // 仕上がりの線のトンボを、塗り足しの端から仕上がりの側へはみ出させる長さ (axf:printer-marks-line-length の 2 つ目の値。その辺の塗り足しの幅まで)
+  const ex = (bleedSide: number) => Math.min(sheet.trimMarkBleedExtend ?? 0, Math.max(bleedSide, 0));
   const lines: Line[] = [];
   if (sheet.cornerMarks !== false) {
     const corners: [number, number, number, number][] = [
@@ -1176,11 +1178,12 @@ export function trimMarkLines(sheet: SheetArea): Line[] {
       const x1 = cx + sx * (bx(sx) + Lx(sx));
       const y0 = cy + sy * by(sy);
       const y1 = cy + sy * (by(sy) + Ly(sy));
-      // 水平線: 仕上がり線 (塗り足しの端まで) / 塗り足し線 (仕上がりの位置まで伸ばして、仕上がりの縦線とつなぐ)
-      lines.push({ x1: x0, y1: cy, x2: x1, y2: cy });
+      // 水平線: 仕上がり線 (塗り足しの端まで。axf:printer-marks-line-length の 2 つ目の値があれば、塗り足しの中へその長さだけ) /
+      // 塗り足し線 (仕上がりの位置まで伸ばして、仕上がりの縦線とつなぐ)
+      lines.push({ x1: x0 - sx * ex(sx < 0 ? B.left : B.right), y1: cy, x2: x1, y2: cy });
       lines.push({ x1: cx, y1: y0, x2: x1, y2: y0 });
-      // 垂直線: 仕上がり線 / 塗り足し線 (仕上がりの位置まで)
-      lines.push({ x1: cx, y1: y0, x2: cx, y2: y1 });
+      // 垂直線: 仕上がり線 (同じく塗り足しの中へ) / 塗り足し線 (仕上がりの位置まで)
+      lines.push({ x1: cx, y1: y0 - sy * ex(sy < 0 ? B.top : B.bottom), x2: cx, y2: y1 });
       lines.push({ x1: x0, y1: cy, x2: x0, y2: y1 });
     }
   }
@@ -1190,19 +1193,22 @@ export function trimMarkLines(sheet: SheetArea): Line[] {
   const half = 10 * MM;
   const mx = t.x + t.width / 2;
   const my = t.y + t.height / 2;
-  // 上下
+  // 上下。背表紙の幅 (axf:printer-marks-spine-width) があれば、背幅トンボ: 中央の縦線を、背の両端 (中央 ± 幅の半分) の 2 本にし、
+  // 十字の棒は 2 本の外まで伸ばす (見開きの版面の、背表紙の部分のセンタートンボ)
+  const spine = sheet.trimMarkSpineWidth && sheet.trimMarkSpineWidth > 0 ? Math.min(sheet.trimMarkSpineWidth, t.width) : 0;
   for (const sy of [-1, 1]) {
     const L = Ly(sy);
     const yEdge = sy < 0 ? t.y - by(sy) : t.y + t.height + by(sy);
-    lines.push({ x1: mx, y1: yEdge, x2: mx, y2: yEdge + sy * L });
+    const yIn = yEdge - sy * ex(sy < 0 ? B.top : B.bottom);
+    for (const x of spine ? [mx - spine / 2, mx + spine / 2] : [mx]) lines.push({ x1: x, y1: yIn, x2: x, y2: yEdge + sy * L });
     const yb = yEdge + sy * Math.min(barOff(sy < 0 ? B.top : B.bottom), L);
-    lines.push({ x1: mx - half, y1: yb, x2: mx + half, y2: yb });
+    lines.push({ x1: mx - half - spine / 2, y1: yb, x2: mx + half + spine / 2, y2: yb });
   }
   // 左右
   for (const sx of [-1, 1]) {
     const L = Lx(sx);
     const xEdge = sx < 0 ? t.x - bx(sx) : t.x + t.width + bx(sx);
-    lines.push({ x1: xEdge, y1: my, x2: xEdge + sx * L, y2: my });
+    lines.push({ x1: xEdge - sx * ex(sx < 0 ? B.left : B.right), y1: my, x2: xEdge + sx * L, y2: my });
     const xb = xEdge + sx * Math.min(barOff(sx < 0 ? B.left : B.right), L);
     lines.push({ x1: xb, y1: my - half, x2: xb, y2: my + half });
   }

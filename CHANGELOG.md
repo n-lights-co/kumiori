@@ -6,6 +6,31 @@
 
 ## 未公開
 
+- **`fo:flow-map` で 2 つ以上の `fo:region-body` をつないで流し、回した領域へ流す**: 1 つの `fo:simple-page-master` に `region-name` の違う `fo:region-body` を
+  2 つ以上書き、`fo:flow-target-list` でつなぐと、1 ページの中で並びの順に領域 (と、その段) を埋め、次のページへ進みます。
+  region-body でない領域へ割り当てた流れは、領域の `reference-orientation` で回して組みます。
+- **XSL-FO の残りの未対応のプロパティを組む** (**組版の結果が変わる** のは、それを書いた文書):
+  `fo:character` の `suppress-at-line-break` (suppress の字は行の始め・終わりで捨て、retain の空白は捨てない)・`treat-as-word-space` (`word-spacing` を足すか)、
+  `glyph-orientation-horizontal` (横書きの字を 90・180・270 度回す。90・270 度の字の送りは 1 em) と `glyph-orientation-vertical` の 180・270 度、
+  `clip` (overflow が visible でない箱を `rect()` で切り抜く。4 つの値は箱のそれぞれの辺から測る)、`letter-spacing.minimum` (両端揃えの行で字間を詰める)、
+  `font` の略記のシステムのフォントの語 (`caption` など。sans-serif の medium)、`page-citation-strategy` (`fo:page-number-citation-last` が、要素の生んだ白ページ・
+  脚注の続きのページを数えるか。初期値 all)。
+- **`media-usage="bounded-in-one-dimension"` と、`page-height`・`page-width` の `indefinite` を組む**: page-sequence ごとに 1 ページを作り、行を積む向きの大きさ
+  (横書きは高さ、縦書きは幅) を中身で決めます。`media-usage` が auto のときは、最初のページマスターの一方が indefinite なら、この組み方にします。
+- **分綴した語を段・ページで分けない指定を組む**: XSL-FO の `hyphenation-keep` の column・page と、CSS の `hyphenate-limit-last` の column・page・spread。
+  分ける直前の行が分綴した行なら、その行を次の段・ページへ送ります。CSS の column・page・spread は、未対応の値として警告しなくなりました。
+- **`fo:multi-switch`・`fo:multi-toggle`・`fo:multi-properties` を、印刷のページでの見え方で組む**: 最初に見える `fo:multi-case` (`starting-state="show"`) を組み、
+  ほかは組みません (知らせも出しません)。`fo:multi-properties` は `fo:wrapper` を組み、`fo:basic-link` の中なら `active-state="link"` のプロパティを重ねます。
+  `fo:title` は、対話的な処理系のための題なので組まず、未対応として数えなくなりました。
+- **`relative-position` を、`fo:block` のほかの要素 (行内の要素・`fo:block-container`・表など) と縦書きでも組む**。行内の要素は、行を組んだ後で字・箱・罫線を動かします。
+- **`z-index` の重なりの順を組む**: 絶対配置の箱を、値の小さいものから描きます。コンテナーの中の負の値の箱は、コンテナーの中身の背面に置きます。
+- **表の行・列の `visibility="collapse"` を組む**: 行・行グループ・列を、その場所ごと取り除きます (またぐセルは、またぐ数を減らします)。
+- **`clear` の `inside`・`outside` と、`fo:float`・`fo:block-container`・`fo:table-and-caption` の `clear` を組む**。
+- **block 方向の上限・下限を組む**: 横書きの `max-height`、縦書きの `min-width`・`max-width`、`block-progression-dimension.maximum`。中身が多くても箱は上限で止まります。
+  枠を書かず上限だけを書いた画像は、`scale-to-fit` で上限に収まるまで縮めます。
+- **画像と `fo:inline-container` の `alignment-baseline`・`alignment-adjust` を組み、縦書きの行の基線の揃えと、書体の BASE の表 (OpenType) を使う**。
+  仕様モードの画像の `alignment-baseline` は、画像の下端をその基線にそろえます (互換モードは、これまでどおり画像の中央・上端・下端)。
+  `dominant-baseline="use-script"` も読みます。
 - **XSL-FO の `fo:flow-map` (`fo:flow-assignment`・`fo:flow-source-list`・`fo:flow-name-specifier`・`fo:flow-target-list`・`fo:region-name-specifier`) を組む** (**組版の結果が変わる** のは、それを書いた文書と、本文でない領域の名前の `fo:flow` を書いた文書): 割り当ての流れの並びをつないで 1 つの流れにし、本文でない領域 (`fo:region-start` など) へ割り当てた流れは、その領域で本文と別にページを送って組む (XSL 1.1 §6.4.1.4・§6.4.22〜§6.4.27)。`fo:static-content` も割り当てた領域に置く。前は未対応として警告に出し、本文でない領域の名前の `fo:flow` は本文に流した。領域をつないで流す割り当ては未対応 (最初の領域へ流して警告)。診断 `layout/region-flow-missing` を足した
 - **`fo:scaling-value-citation` と `scale-option`・`intrinsic-scale-value`・`allowed-width-scale`・`allowed-height-scale` を組む** (**組版の結果が変わる** のは、それを書いた文書): 画像に当てた倍率を整数のパーセントで出し (XSL 1.1 §6.6.15)、枠に合わせる画像の倍率を、使ってよい倍率のうち枠に収まる最大のものにする (§7.15.1・§7.15.2・§7.15.5)。前は未対応として警告に出した
 - **`fo:color-profile` と、宣言したプロファイルの `rgb-icc()`・`rendering-intent` を読む** (**PDF が変わる** のは、それを書いた文書): PDF では、プロファイルの ICCBased の色空間で成分を書き、色の移し方を `ri` で書く (XSL 1.1 §6.4.4・§7.18.3。ISO 32000-1 §8.6.5.5・§8.6.5.8)。プロファイルが無ければ、これまでどおり sRGB の代わりの色で描いて、診断 `pdf/color-profile-unavailable` を出す
@@ -19,7 +44,7 @@
   - ハイフネーションの例外の語 (`TypesetOptions.hyphenationExceptions`・`--hyphenation-exceptions`・XSL-FO の `axf:hyphenation-info`。実験的) と、XSL-FO の `axf:hyphenation-zone`・`axf:hyphenation-minimum-character-count`・`axf:hyphenate-caps-word`・`axf:hyphenate-hyphenated-word`
   - フォント名の置き換え表 (`TypesetOptions.fontAliases`・`--font-alias`。実験的) と、XSL-FO の中のフォントの宣言 `axf:font-face` (渡したファイルから読む。無ければ警告 `font/face-not-found`)
   - 文字の縁取り (XSL-FO の `axf:text-stroke`・`-width`・`-color`、CSS の `-ah-text-stroke`・`-webkit-text-stroke` と個別の名前。PDF は文字の描画のモード 2) と、XSL-FO の飾り線の見た目 (`axf:text-line-color`・`-style`・`-width`・`axf:text-underline-position` の `after-edge`・`axf:vertical-underline-side`)
-  - トンボ・塗り足しの辺ごとの指定 (`axf:bleed-top` など・`axf:crop-offset-top` など) と、トンボの線の色・長さ・塗り足しの無い辺のマージン (`axf:printer-marks-line-color`・`-line-length`・`-zero-margin`)、仕上がりの外の表示 (`axf:crop-area-visibility`)
+  - トンボ・塗り足しの辺ごとの指定 (`axf:bleed-top` など・`axf:crop-offset-top` など) と、トンボの線の色・長さ・塗り足しの無い辺のマージン (`axf:printer-marks-line-color`・`-line-length`・`-zero-margin`。`-line-length` の 2 つ目の値で、仕上がりの線のトンボを塗り足しの中へ伸ばす)、見開きの背幅トンボ (`axf:printer-marks-spine-width`)、仕上がりの外の表示 (`axf:crop-area-visibility`)
   - PDF を開いたときの表示と印刷の設定 (`PdfOptions.viewer`・`--page-layout`・`--page-mode`・`--duplex`・`--open-page`。実験的。XSL-FO の `axf:document-info` の `pagelayout`・`pagemode`・`openaction` などと `axf:printer-duplex` も読む。診断 `pdf/open-action-page` を足した)
   - PDF に書くページの選び (`PdfOptions.pages`。実験的。コマンドの `--pages` を PDF にも使えるようにした。タグ付き PDF とは一緒に使えない) と、コマンドの `--date` (PDF の作成日・更新日。`SOURCE_DATE_EPOCH` より優先)
   - `imageMaxDpi` (`--image-max-dpi`) を、JPEG のほかのラスター画像 (PNG・GIF・TIFF・WebP・BMP など) にも当てる (可逆の圧縮のまま縮める)

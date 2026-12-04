@@ -81,3 +81,13 @@ describe('allowed-width-scale・allowed-height-scale', () => {
     expect(r.images[0].height).toBeCloseTo(45, 3);
   });
 });
+
+describe('枠に収まる使ってよい倍率が無いとき', () => {
+  it('仕様モードは使ってよい最小の値、互換モードは最大の値 (アンテナハウスの組み方)', () => {
+    const body = pic('width="40pt" content-width="scale-to-fit" allowed-width-scale="100% 75%"');
+    expect(run(body).images[0].width).toBeCloseTo(225, 3);
+    const r = importXslFo(fo(body), parse, { compat: 'antenna' });
+    const t = engine.layout(r.document);
+    expect(images(t.sheets[0].page.regionBody)[0].width).toBeCloseTo(300, 3);
+  });
+});
