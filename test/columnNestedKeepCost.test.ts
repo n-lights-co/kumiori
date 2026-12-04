@@ -26,12 +26,12 @@ const HL = (n: number, p: string) => Array.from({ length: n }, (_, i) => `<p>${p
 const foNest = (d: number, b: number, k = 0): string =>
   k === d
     ? `<fo:block keep-together.within-column="always">${L(6, 'K')}</fo:block>`
-    : `<fo:block-container column-count="2" column-gap="6pt" padding="4pt">${L(2, 'A' + k)}${Array.from({ length: b }, () => foNest(d, b, k + 1)).join('')}</fo:block-container>`;
+    : `<fo:block-container axf:column-count="2" axf:column-gap="6pt" padding="4pt">${L(2, 'A' + k)}${Array.from({ length: b }, () => foNest(d, b, k + 1)).join('')}</fo:block-container>`;
 const htmlNest = (d: number, b: number, k = 0): string =>
   k === d ? `<div style="break-inside:avoid">${HL(6, 'K')}</div>` : `<div class="c">${HL(2, 'A' + k)}${Array.from({ length: b }, () => htmlNest(d, b, k + 1)).join('')}</div>`;
 const fo = (body: string): LDocument =>
   importXslFo(
-    `<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format"><fo:layout-master-set><fo:simple-page-master master-name="p" page-width="600pt" page-height="300pt" margin="20pt"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="p"><fo:flow flow-name="xsl-region-body" font-size="10pt" line-height="12pt">${body}</fo:flow></fo:page-sequence></fo:root>`,
+    `<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" xmlns:axf="http://www.antennahouse.com/names/XSL/Extensions"><fo:layout-master-set><fo:simple-page-master master-name="p" page-width="600pt" page-height="300pt" margin="20pt"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="p"><fo:flow flow-name="xsl-region-body" font-size="10pt" line-height="12pt">${body}</fo:flow></fo:page-sequence></fo:root>`,
     (s: string) => new DOMParser().parseFromString(s, 'text/xml') as never,
     { compat: 'spec' },
   ).document;

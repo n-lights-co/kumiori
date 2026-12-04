@@ -7,7 +7,8 @@
  *  - region-body の column-count の段組の中も、同じ決まり
  *  - span="all" で分けたブロックの断片は、同じ FO の続き: id はどの断片にも残し (page-number-citation-last は最後の断片のページ。
  *    XSL 1.1 §6.6.12)、text-indent は最初の断片の最初の行だけ (§7.16.11)
- *  - fo:table-header のある表の本体の最初の行の break-before、fo:table-footer のある表の本体の最後の行の break-after は、区切らない
+ *  - fo:table-header のある表の本体の最初の行の break-before は表の前で (見出しも一緒に次のページへ)、fo:table-footer のある表の本体の最後の行の
+ *    break-after は表の後ろで区切る (XSL 1.1 §7.20.2・§7.20.1。test/foTableEdgeBreaks.test.ts。前は区切らなかった)
  *  - 幅の指定の無い fo:inline-container は、使える幅で組んだ最も長い行の幅 (fo:leader は行の残りいっぱい)
  */
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -109,11 +110,11 @@ describe('XSL-FO の region-body の段組 (column-count) の中の強制の区�
 });
 
 describe('XSL-FO の見出し・脚のある表の、本体の最初の行の前・最後の行の後ろの区切り', () => {
-  it('fo:table-header のある表の本体の最初の行の break-before・fo:table-footer のある表の本体の最後の行の break-after では区切らない', async () => {
+  it('fo:table-header のある表の本体の最初の行の break-before は表の前で、fo:table-footer のある表の本体の最後の行の break-after は表の後ろで区切る', async () => {
     const head = `<fo:table-header><fo:table-row>${cell('H')}</fo:table-row></fo:table-header>`;
     const foot = `<fo:table-footer><fo:table-row>${cell('F')}</fo:table-row></fo:table-footer>`;
-    expect((await pages(fo(`<fo:block>A</fo:block><fo:table>${head}${foot}<fo:table-body><fo:table-row break-before="page">${cell('B1')}</fo:table-row></fo:table-body></fo:table>`))).pages).toEqual(['A H B1 F']);
-    expect((await pages(fo(`<fo:table>${foot}<fo:table-body><fo:table-row>${cell('B1')}</fo:table-row><fo:table-row break-after="page">${cell('B2')}</fo:table-row></fo:table-body></fo:table><fo:block>C</fo:block>`))).pages).toEqual(['B1 B2 F C']);
+    expect((await pages(fo(`<fo:block>A</fo:block><fo:table>${head}${foot}<fo:table-body><fo:table-row break-before="page">${cell('B1')}</fo:table-row></fo:table-body></fo:table>`))).pages).toEqual(['A', 'H B1 F']);
+    expect((await pages(fo(`<fo:table>${foot}<fo:table-body><fo:table-row>${cell('B1')}</fo:table-row><fo:table-row break-after="page">${cell('B2')}</fo:table-row></fo:table-body></fo:table><fo:block>C</fo:block>`))).pages).toEqual(['B1 B2 F', 'C']);
   });
 });
 

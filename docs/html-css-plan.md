@@ -459,7 +459,7 @@ htmlImport がブラウザーから受け取るのは StyleSource (`style()`・`
      block 方向の罫線・padding のある段組のコンテナーは、罫線・padding・背景を持つブロックと、その中の段組に分けて組み、ブロックの断片ごとに、そのページの段を入れる
      (切れ目の罫線・padding は `box-decoration-break`。CSS Multi-column 1 §8.1・CSS Fragmentation 3 §5.4)。段組の段の中の段組 (入れ子) は、外の段をまたいで分かれ、
      外の段組の続く段の高さで段をそろえる。罫線・padding のある段組をページをまたいで組むのは、段組の入れ子の深さ 2 まで (それより深いものは 1 つのボックス。
-     組む回数を増やさないため)
+     組む回数を増やさないため。制限: ページより長ければページの下へはみ出し、警告「ボックスがページより大きいため溢れます」を出す)
    - 拡張の `-ah-content-width` / `-ah-content-height` (画像の中身の大きさ。% は本来の大きさに対する倍率)
    - 等幅 (`monospace`・`Courier`・`source-code-pro, monospace` など。並びの中で最初に見分けられる名前で決める): 欧文は Cousine (Courier New と字幅互換。
      等幅の指定のある文書のときだけ読み込む)、和文は Noto Sans JP (XSL-FO は Noto Serif JP)

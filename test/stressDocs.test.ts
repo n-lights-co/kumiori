@@ -44,7 +44,9 @@ function bodyLines(sheets: AreaNode[]): number[] {
 /**
  * 形ごとの、組む大きさと、いまの main で組んだ指標 (ページ数・数行だけのページの数)。
  * 入れ子のリスト (ul > li > ul > li・入れ子の fo:list-block) の中のブロックを、ページの終わりで 1 つずつ別のページに置く誤りを直して、
- * 入れ子の文書 (nest・fonest) の数行だけのページは 0 にした (試験は test/nestedListPageBreak.test.ts)
+ * 入れ子の文書 (nest・fonest) の数行だけのページは 0 にした (試験は test/nestedListPageBreak.test.ts)。
+ * fonest は、ページの残りに 1 行目も入らない表の行を、送った先のページの頭から分けるようにして 16 → 71 ページにした (前は、1 ページより高い
+ * 行を分けずに置き、ページの下へ 2 万 pt ほどはみ出していた。試験は test/tableRowFreshSplit.test.ts)
  */
 const EXPECT: Record<Shape, { n: number; pages: number; thin: number }> = {
   nest: { n: 300, pages: 16, thin: 0 },
@@ -52,7 +54,7 @@ const EXPECT: Record<Shape, { n: number; pages: number; thin: number }> = {
   rules: { n: 200, pages: 8, thin: 0 },
   para: { n: 10, pages: 8, thin: 0 },
   images: { n: 150, pages: 13, thin: 0 },
-  fonest: { n: 300, pages: 16, thin: 0 },
+  fonest: { n: 300, pages: 71, thin: 0 },
   fotable: { n: 150, pages: 13, thin: 0 },
 };
 

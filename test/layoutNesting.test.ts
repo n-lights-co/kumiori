@@ -32,7 +32,7 @@ const html = (body: string): LDocument => {
 };
 const fo = (body: string, compat: 'antenna' | 'spec' = 'antenna', pageHeight = '297mm'): LDocument =>
   importXslFo(
-    `<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format"><fo:layout-master-set><fo:simple-page-master master-name="p" page-width="210mm" page-height="${pageHeight}" margin="20mm"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="p"><fo:flow flow-name="xsl-region-body">${body}</fo:flow></fo:page-sequence></fo:root>`,
+    `<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" xmlns:axf="http://www.antennahouse.com/names/XSL/Extensions"><fo:layout-master-set><fo:simple-page-master master-name="p" page-width="210mm" page-height="${pageHeight}" margin="20mm"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="p"><fo:flow flow-name="xsl-region-body">${body}</fo:flow></fo:page-sequence></fo:root>`,
     parse,
     { compat },
   ).document;
@@ -74,7 +74,7 @@ const kinds: Array<{ name: string; doc: (n: number) => LDocument; deep: number; 
   // 直す前: 2 倍 (12 段で 16369)
   { name: 'XSL-FO の 90° 回したコンテナ', doc: (n) => fo(nest('<fo:block-container reference-orientation="90">', '</fo:block-container>', n, BLOCK)), deep: 12, max: 2000 },
   // 直す前: 5〜7 倍 (6 段で 56927)
-  { name: 'XSL-FO の段組のコンテナ', doc: (n) => fo(nest('<fo:block-container column-count="2">', '</fo:block-container>', n, BLOCK)), deep: 6, max: 2000 },
+  { name: 'XSL-FO の段組のコンテナ', doc: (n) => fo(nest('<fo:block-container axf:column-count="2">', '</fo:block-container>', n, BLOCK)), deep: 6, max: 2000 },
   // 直す前: 2 段ごとに 3 倍 (16 段で 12306)
   { name: 'HTML の inline-block', doc: (n) => html(nest('<span style="display:inline-block">', '</span>', n, TEXT)), deep: 16, max: 2500 },
   // 直す前: 2 倍 (14 段で 32767)
@@ -140,7 +140,7 @@ describe('入れ子の深さと、組む回数 (LAY-12・LAY-13)', () => {
     const sec = (k: number) =>
       `<fo:block id="s${k}">節 ${k} p.<fo:page-number-citation ref-id="s${k + 1}"/> <fo:page-number-citation ref-id="none"/></fo:block>` +
       cell(`<fo:block>外${fn(k)} ${'文章。'.repeat(40)}</fo:block>` + cell(`<fo:block>内${fn(k + 10)}<fo:inline-container><fo:block>箱 <fo:page-number-citation ref-id="s${6 - k}"/><fo:external-graphic src="url(none${k}.png)"/></fo:block></fo:inline-container></fo:block>`)) +
-      `<fo:block-container column-count="2"><fo:block>${'段組。'.repeat(60)}</fo:block>${cell(`<fo:block>段の中 <fo:page-number-citation ref-id="s1"/></fo:block>`)}</fo:block-container>`;
+      `<fo:block-container axf:column-count="2"><fo:block>${'段組。'.repeat(60)}</fo:block>${cell(`<fo:block>段の中 <fo:page-number-citation ref-id="s1"/></fo:block>`)}</fo:block-container>`;
     const body = Array.from({ length: 5 }, (_, k) => sec(k + 1)).join('') + '<fo:block id="s6">終</fo:block>';
     for (const compat of ['antenna', 'spec'] as const) {
       const d = fo(body, compat);
@@ -172,7 +172,7 @@ describe('幅を中身で決める箱・段組の入れ子の上限 (LAY-18)', (
     for (let i = 0; i < n; i++) x = P[i % P.length][0] + x + P[i % P.length][1];
     return fo(x);
   };
-  const overflowColumns = (n: number) => fo('<fo:block-container column-count="2">'.repeat(n) + `<fo:block>${'あいうえお'.repeat(60)}</fo:block>` + '</fo:block-container>'.repeat(n));
+  const overflowColumns = (n: number) => fo('<fo:block-container axf:column-count="2">'.repeat(n) + `<fo:block>${'あいうえお'.repeat(60)}</fo:block>` + '</fo:block-container>'.repeat(n));
   const warned = (w: string[]) => w.some((m) => m.includes('入れ子が深すぎます'));
 
   it('種類を混ぜた XSL-FO の入れ子: 120 段で組む流れの数が上限を超えず、警告が出る', () => {

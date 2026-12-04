@@ -463,7 +463,7 @@ All that htmlImport receives from the browser is a StyleSource (`style()`, `isAu
      A multi-column container with block-direction borders or padding is laid out as a block holding the borders, padding and background, with the multi-column box inside it, and each fragment of the block holds the columns of its page
      (the borders and padding at the breaks follow `box-decoration-break`. CSS Multi-column 1 §8.1, CSS Fragmentation 3 §5.4). A multi-column box inside a column of another one (nested) is split across the outer columns,
      and its columns are balanced to the heights of the following outer columns. Multi-column boxes with borders or padding continue across pages only up to 2 levels of multi-column nesting (deeper ones are a single box,
-     to keep the number of layout passes down)
+     to keep the number of layout passes down. Limitation: when longer than the page, such a box overflows the bottom of the page with the warning "the box is larger than the page and overflows")
    - The extensions `-ah-content-width` / `-ah-content-height` (the size of an image's content. % is a factor of the intrinsic size)
    - Monospace (`monospace`, `Courier`, `source-code-pro, monospace`, etc.; decided by the first recognizable name in the list): Latin text uses Cousine (width-compatible with Courier New;
      loaded only for documents that specify monospace), Japanese uses Noto Sans JP (XSL-FO uses Noto Serif JP)

@@ -161,3 +161,26 @@ SAMPLES.push(
   { name: '段組の中の break-inside: avoid は、段を区切らない', body: `<div style="columns:2;column-gap:20px">${mcLines(130, 7)}<div style="break-inside:avoid">${mcLines(137, 6)}</div>${mcLines(143, 9)}</div>` },
   { name: '段組の中の break-after: avoid-page は、段を区切る', body: `<div style="columns:2;column-gap:20px">${mcLines(160, 10)}<div style="break-after:avoid-page;background:#103070">h</div>${mcLines(171, 10)}</div>` },
 );
+
+// keep どうしのぶつかり: break-after: avoid の見出しと、後ろの表の行の break-inside: avoid-page (段組の中)。行は同じページの段に分けてよいので、
+// 見出しを次の段へ送らずに、見出しの後ろで行を段の区切りで分ける (どちらの指定も守れる。CSS Fragmentation 3 §3.1・§3.2・§4.4)
+SAMPLES.push({
+  name: '段組の中の break-after: avoid の見出しと、break-inside: avoid-page の表の行',
+  css: 'td { padding: 0 }',
+  body: `<div style="columns:2;column-gap:20px">${mcLines(200, 7)}<div style="break-after:avoid;background:#204060">head</div><table style="border-collapse:collapse;width:100%"><tr style="break-inside:avoid-page"><td>${mcLines(210, 10)}</td></tr></table>${mcLines(220, 4)}</div>`,
+});
+
+// 段 (ページ) の残りに、表の最初の行の 1 行目も入らないとき: 行を次の段へ送り、送った先でも入らない高さなら、そこで行の中を区切る
+// (CSS Fragmentation 3 §4.4: 行の中で区切ってよい)。前は送った先で分けずにはみ出した。前の中身が、ブロックのときとリストのとき
+SAMPLES.push(
+  {
+    name: '段の下端近くまで中身があるときの、表の最初の行 (前はブロック)',
+    css: 'td { padding: 3px 0 }',
+    body: `<div style="columns:3;column-gap:20px;height:240px;column-fill:auto">${mcLines(300, 11)}<table style="border-collapse:collapse;width:100%"><tr><td>${mcLines(311, 20)}</td></tr></table></div>`,
+  },
+  {
+    name: '段の下端近くまで中身があるときの、表の最初の行 (前はリスト)',
+    css: 'td { padding: 3px 0 } ul { margin: 0; padding-left: 20px }',
+    body: `<div style="columns:3;column-gap:20px;height:240px;column-fill:auto"><ul><li>${mcLines(340, 11)}</li></ul><table style="border-collapse:collapse;width:100%"><tr><td>${mcLines(351, 20)}</td></tr></table></div>`,
+  },
+);

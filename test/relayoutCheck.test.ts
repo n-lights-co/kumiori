@@ -78,7 +78,20 @@ function docs() {
     { name: 'gen:fotable', hits: true, text: SHAPES.fotable.make(40), options: { kind: 'fo' } },
     { name: 'gen:fonest', hits: true, text: SHAPES.fonest.make(120), options: { kind: 'fo' } },
     { name: 'gen:para', hits: true, text: SHAPES.para.make(4), options: { kind: 'html' } },
+    // 整数の強さの keep でつながった、1 ページに入らない表の行・リストの項目の並び (弱いつながりで切る)
+    { name: '整数の強さの keep の表の行・リストの項目 (spec)', text: keepStrengthRowsFo(), options: { kind: 'fo', compat: 'spec' } },
   ];
+}
+
+/** 整数の強さの keep-with-next・keep-with-previous でつながった、1 ページに入らない表の行とリストの項目の並び */
+function keepStrengthRowsFo(): string {
+  const rows = Array.from({ length: 45 }, (_, k) => `<fo:table-row keep-with-next="${k % 17 === 6 ? 2 : 6}"><fo:table-cell border="1pt solid"><fo:block>行 ${k}。強さのある行の文。</fo:block></fo:table-cell></fo:table-row>`).join('');
+  const items = Array.from({ length: 30 }, (_, k) => `<fo:list-item keep-with-previous="${k % 11 === 5 ? 1 : 4}"><fo:list-item-label end-indent="label-end()"><fo:block>・</fo:block></fo:list-item-label><fo:list-item-body start-indent="body-start()"><fo:block>項目 ${k}。リストの項目の文。</fo:block></fo:list-item-body></fo:list-item>`).join('');
+  return `<?xml version="1.0" encoding="UTF-8"?><fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" xml:lang="ja">
+<fo:layout-master-set><fo:simple-page-master master-name="p" page-width="105mm" page-height="148mm" margin="10mm"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>
+<fo:page-sequence master-reference="p"><fo:flow flow-name="xsl-region-body"><fo:block>前の段落。表とリストの行は、整数の強さの keep でつながる。</fo:block>
+<fo:block keep-with-next="7">表の前の見出し。</fo:block><fo:table table-layout="fixed" width="100%" keep-with-next="5"><fo:table-header><fo:table-row><fo:table-cell border="1pt solid"><fo:block>見出し</fo:block></fo:table-cell></fo:table-row></fo:table-header><fo:table-body>${rows}</fo:table-body></fo:table>
+<fo:block keep-with-previous="3">表の後ろの段落。</fo:block><fo:list-block keep-with-previous="4">${items}</fo:list-block></fo:flow></fo:page-sequence></fo:root>`;
 }
 
 /** 段落をまたぐ変更バーと改訂バーのある XSL-FO。edits の番号の段落に字を足す */

@@ -129,3 +129,16 @@ describe('段組の段の中の、罫線・padding のある段組 (入れ子) �
     expect(r.warnings).not.toMatch(/ページより大きい|収まりません/);
   });
 });
+
+describe('段組の入れ子の深さ 3 以上の、罫線・padding のある段組は、1 つの箱に組む (D-157。design/nested-multicol.md)', () => {
+  it('ページより長ければ、ページの下へはみ出し、警告を出す', async () => {
+    const css = '.m{columns:2;column-gap:6pt;padding:2pt 0;border-top:1pt solid black}';
+    const r = await lay(html(`<div class="m"><div class="m"><div class="m">${P('a', 80)}</div></div></div>`, css));
+    expect(r.warnings).toMatch(/ボックスがページより大きいため溢れます/);
+    // 深さ 2 までなら、ページをまたいで分け、警告を出さない
+    const two = await lay(html(`<div class="m"><div class="m">${P('a', 80)}</div></div>`, css));
+    expect(two.warnings).not.toMatch(/ページより大きい/);
+    expect(two.pages).toBeGreaterThan(1);
+  }, 120_000);
+});
+
