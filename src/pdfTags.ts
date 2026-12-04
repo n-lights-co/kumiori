@@ -129,7 +129,7 @@ export class PdfTagger {
     this.seqOwner.push(t.id);
     this.items[t.id].push({ seq: this.seq++, page, mcid, ...(form !== undefined ? { form } : {}) });
     // actualText: 置き換えの文字列 (ISO 32000-1 §14.9.4。印の付いた内容の辞書の ActualText。分綴のハイフンのソフトハイフンなど)
-    return PDFOperator.of('BDC' as never, [PDFName.of(nameBytes(this.s.nodes[t.id].custom ?? this.s.nodes[t.id].role)), ctx.obj({ MCID: mcid, ...(actualText !== undefined ? { ActualText: PDFHexString.fromText(actualText) } : {}) })] as never);
+    return PDFOperator.of('BDC' as never, [PDFName.ofBytes(nameBytes(this.s.nodes[t.id].custom ?? this.s.nodes[t.id].role)), ctx.obj({ MCID: mcid, ...(actualText !== undefined ? { ActualText: PDFHexString.fromText(actualText) } : {}) })] as never);
   }
 
   /** Form XObject (不透明度のグループ) を描き始める。この後の印の付いた内容は、その Form の中のもの */
@@ -346,7 +346,7 @@ export class PdfTagger {
       }
       while (j < kids.length) K.push(refs.get(kids[j++])!);
       if (node.custom) roleMap.set(node.custom, node.role);
-      const dict: Record<string, unknown> = { Type: 'StructElem', S: PDFName.of(nameBytes(node.custom ?? node.role)), P: id === 0 ? rootRef : refs.get(node.parent) ?? rootRef, K };
+      const dict: Record<string, unknown> = { Type: 'StructElem', S: PDFName.ofBytes(nameBytes(node.custom ?? node.role)), P: id === 0 ? rootRef : refs.get(node.parent) ?? rootRef, K };
       if (pg !== undefined) dict.Pg = this.pageRefs[pg];
       const sid = ids.get(id);
       if (sid !== undefined) dict.ID = byteString(sid);

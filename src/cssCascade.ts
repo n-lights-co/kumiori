@@ -24,6 +24,7 @@ import { asciiLower, createSelectorMemo, matches, matchesAbove, matchesRightmost
 import type { StyleSource } from './htmlImport';
 import { addSelectorDeps, diffDomShapes, domShape, type DomShape, type SelectorDeps } from './cascadeReuse';
 import { blockLevelDisplay, bodyPageSwitchHolder, ownPageName, pageSwitchBox, pageSwitchHolder } from './pageFlow';
+import { maxOf, minOf } from './arrayLoop';
 
 /** 計算値を持つ疑似要素 */
 type PseudoName = 'before' | 'after' | 'first-letter' | 'first-line' | 'marker';
@@ -928,7 +929,7 @@ function calcPx(fn: string, body: string, ctx: LenCtx, depth = 0): number | unde
     const args = raw.map((a) => (a ? calcPx('calc', a, ctx, depth + 1) : undefined));
     if (args.some((a) => a === undefined)) return undefined;
     const n = args as number[];
-    return fn === 'min' ? Math.min(...n) : fn === 'max' ? Math.max(...n) : Math.max(n[0], Math.min(n[1], n[2]));
+    return fn === 'min' ? minOf(n) : fn === 'max' ? maxOf(n) : Math.max(n[0], Math.min(n[1], n[2]));
   }
   // 項に分ける: 数・長さ・( ) と + - * /
   // 数は指数表記 (1e2px) も 1 つの項 (Values 4 §5.3。e の後に数字が続くときだけ。1em の e は単位)
@@ -2203,6 +2204,11 @@ export interface CascadeOptions {
    */
   fontSizeKeywordsWp?: boolean;
   /**
+   * th を中央にそろえない (WeasyPrint の既定のスタイル: WeasyPrint 70.0 の css/html5_ua.css に th の text-align の規則は無く、親から受け継ぐ)。
+   * 既定は HTML Living Standard §15.3.8 のとおり、親の text-align が初期値なら中央
+   */
+  noThCenterWp?: boolean;
+  /**
    * 等幅の書体 (font-family が monospace だけ) で、字の大きさが既定の大きさから来ていれば 13/16 にする (Chrome の既定の書体の設定の大きさ。
    * CSS の仕様の決まりではない)。ブラウザの計算値と比べるときに使う。既定は使わない
    */
@@ -3006,7 +3012,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     }
     if (!pseudo) {
       // th は、親の text-align が初期値 (start) のときだけ、既定のスタイルで中央にそろえる (HTML Living Standard §15.3.8)
-      if ((el.localName ?? el.nodeName).toLowerCase() === 'th' && (parent?.v.get('text-align') ?? 'start') === 'start') push('text-align', 'center', false, 0, 1, -1);
+      if (!opts.noThCenterWp && (el.localName ?? el.nodeName).toLowerCase() === 'th' && (parent?.v.get('text-align') ?? 'start') === 'start') push('text-align', 'center', false, 0, 1, -1);
       // 互換モードの余白の打ち消し (HTML Living Standard §15.3.9)。既定のスタイルの規則として、h1 などの余白の規則より強く
       if (quirks) for (const [p, v] of marginQuirks(el)) push(p, v, false, 0, 1e9, -1);
       // HTML の属性による指定 (作成者スタイルシート より弱い)。Cascade 5 §6.5: 利用者と作成者の間の独立した出どころ

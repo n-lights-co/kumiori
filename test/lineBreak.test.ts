@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lineBreakActions, verticalOrientation, type LineBreakOptions } from '../src/lineBreak';
+import { complexContextBreaks, lineBreakActions, segmenterCacheSize, verticalOrientation, type LineBreakOptions } from '../src/lineBreak';
 import { isUprightInVertical, verticalTreatment } from '../src/jis';
 
 /** 改行してよい位置に | を入れた文字列 (強制改行は !) */
@@ -94,5 +94,15 @@ describe('利用者が足す・外す禁則の文字 (LineBreakOptions.kinsoku�
     expect(show('あ（い', { ...cjk, kinsoku: { allowEnd: '（' } })).toBe('あ|（|い');
     // 外す指定は、元の種類の禁則だけを外す (行頭禁則の字の行末禁則は外さない: 「。」は行末に置いてよい字のまま)
     expect(show('あいう', { ...cjk, kinsoku: { allowStart: 'い' } })).toBe('あ|い|う');
+  });
+});
+
+describe('Intl.Segmenter のキャッシュ', () => {
+  it('言語の札ごとの分割器は、上限の数までしか持たない (違う札を並べた文書を続けて組んでも増え続けない)', () => {
+    const cps = [...'ภาษาไทย'].map((c) => c.codePointAt(0)!);
+    for (let k = 0; k < 500; k++) complexContextBreaks(cps, () => `th-x-a${k}`);
+    expect(segmenterCacheSize()).toBeLessThanOrEqual(64);
+    // 分け方は変わらない
+    expect(complexContextBreaks(cps, () => 'th')).toEqual(complexContextBreaks(cps, () => 'th-x-z'));
   });
 });

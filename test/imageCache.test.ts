@@ -240,4 +240,34 @@ describe('描画のための画像のキャッシュ', () => {
     expect(calls).toBe(2);
     l2.done();
   });
+  it('dispose を呼ばずに手放した (GC された) 結果の画像も、使う結果の無い画像として先に捨てる', async () => {
+    const v8 = await import('node:v8');
+    const vm = await import('node:vm');
+    v8.setFlagsFromString('--expose-gc');
+    const gc = vm.runInNewContext('gc') as () => void;
+    const { c } = cache(1200);
+    const live = {};
+    const p = img(10, 1);
+    const q = img(10, 2);
+    const r = img(10, 3);
+    const lp = await c.lease(live, [p]);
+    const pEl = lp.get(p.bytes) as unknown as FakeBitmap;
+    lp.done();
+    const qEl = await (async () => {
+      // この結果は、dispose (release) を呼ばずに手放す
+      const forgotten = {};
+      const l = await c.lease(forgotten, [q]);
+      const el = l.get(q.bytes) as unknown as FakeBitmap;
+      l.done();
+      return el;
+    })();
+    (await c.lease(live, [r])).done();
+    await new Promise((res) => setTimeout(res, 0));
+    gc();
+    // 4 枚目: 手放した結果の q を先に捨てる (いちばん古い p は残る。直す前は、q にも使う結果があるように見え、p を捨てた)
+    (await c.lease(live, [img(10, 4)])).done();
+    expect(qEl.closed).toBe(true);
+    expect(pEl.closed).toBe(false);
+  });
 });
+

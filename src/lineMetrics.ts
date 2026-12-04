@@ -194,13 +194,14 @@ function lineMetricsAligned(
     u.above = Math.max(u.above, ab.above + half + k);
     u.below = Math.max(u.below, ab.below + half - k);
   }
-  // 背の高い箱は行を広げる: 下に揃える箱は上へ、上に揃える箱は下へ
+  // 背の高い箱は行を広げる: 下に揃える箱は上へ、上に揃える箱は下へ。WeasyPrint の組み方 (lineAlignGrowDownWp) は、どちらも下へ
+  // (WeasyPrint 70.0 の layout/inline.py line_box_verticality: 行の上端 (min_y) を残して、下端を min_y + いちばん高い箱にする)
   let extraA = 0;
   let extraB = 0;
   for (const u of units.values()) {
     const over = u.above + u.below - (up + down);
     if (over <= 0) continue;
-    if (u.align === 'bottom') extraA = Math.max(extraA, over);
+    if (u.align === 'bottom' && !fallback.lineAlignGrowDownWp) extraA = Math.max(extraA, over);
     else extraB = Math.max(extraB, over);
   }
   up += extraA;

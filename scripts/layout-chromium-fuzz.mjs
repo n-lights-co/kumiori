@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+/**
+ * layout-chromium-fuzz — Chromium との箱の位置の組み比べを、文法から作った文書に広げる (scripts/layout-chromium.mjs の手で作った見本の外)。
+ * scripts/docgen.mjs の layoutCase で、flex・grid・float・段組・表・絶対配置・inline-block を入れ子にし、書字方向 (縦書き)・方向 (rtl) を混ぜた
+ * 箱の木を作り、Chromium (KUMIORI_CHROMIUM。scripts/chromium.mjs) と Kumiori で組んで、背景の色ごとの箱 (位置と大きさ) を比べる
+ * (比べ方は scripts/chromium-boxes.mjs。字は Arimo の x の並びで、Chromium にも同じ書体を渡す。Kumiori は、ブラウザの既定のスタイル (style: 'browser') で組む)。
+ *
+ * 違った文書は、違う限り要素・スタイルを消して縮め (docgen の reduceTree)、縮めた木の組み方の名前 (features) で分ける。
+ * 許す一覧 (test/layout-chromium-fuzz-allow.json) の項 ({ match: [組み方の名前…], reason, spec }) の名前をすべて含む違いは、
+ * 仕様どおりで Chromium が違う (か、印刷に関わらない) ものとして数えるだけにし、それ以外の新しい違いがあれば、終わりの状態を 1 にする。
+ * 新しい違いは、人が見て、仕様どおりか (許す一覧に理由と足す) か、Kumiori の誤りか (直す) を決める。
+ *
+ * 使い方:
+ *   node scripts/layout-chromium-fuzz.mjs [--seed N] [--count N] [--depth N] [--tol <pt>] [--out <dir>] [--no-minimize] [--no-build] [--case <番号>]
+ *   --count: 文書の数 (既定 300)。--depth: 入れ子の深さ (既定 2)。--tol: 許す差 (既定 1pt)
+ *   --case: 1 つの文書だけを組み、両方の箱を出す (違いを見るとき)
+ * 結果は --out (既定 .cache/layout-chromium-fuzz) に、違いごとの縮めた文書 (.html) と report.json を置く。
+ * 字の書体 .cache/fonts/Arimo-Regular.ttf が要る (無ければ npm test を 1 度走らせると取る)
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+import { chromiumLaunchOptions } from './chromium.mjs';
+import { caseFeatures, layoutCase, reduceTree, seedOf, serialize, treeSize } from './docgen.mjs';
+import { buildLib, root } from './fuzz-lib.mjs';
+import { boxDiffs, kumioriBoxesOf, measureInChromium } from './chromium-boxes.mjs';
+import { sampleHtml, W } from './layout-chromium-samples.mjs';
+
+const args = { seed: 1, count: 300, depth: 2, tol: 1, out: path.join(root, '.cache', 'layout-chromium-fuzz'), minimize: true, build: true, case: undefined, allow: path.join(root, 'test', 'layout-chromium-fuzz-allow.json') };
+for (let i = 2; i < process.argv.length; i++) {
+  const a = process.argv[i];
+  const v = () => {
+    const x = process.argv[++i];
+    if (x === undefined) throw new Error(`${a} の値がありません`);
+    return x;
+  };
+  if (a === '--seed') args.seed = Number(v());
+  else if (a === '--count') args.count = Number(v());
+  else if (a === '--depth') args.depth = Number(v());
+  else if (a === '--tol') args.tol = Number(v());
+  else if (a === '--out') args.out = path.resolve(v());
+  else if (a === '--no-minimize') args.minimize = false;
+  else if (a === '--no-build') args.build = false;
+  else if (a === '--case') args.case = Number(v());
+  else if (a === '--allow') args.allow = path.resolve(v());
+  else throw new Error(`知らない引数: ${a}`);
+}
+
+const allow = JSON.parse(fs.readFileSync(args.allow, 'utf8')).allow;
+const libDir = await buildLib({ outDir: path.join(root, '.cache', 'fuzz-build'), rebuild: args.build });
+const lib = await import(pathToFileURL(path.join(libDir, 'index.js')).href);
+const fontDir = process.env.KUMIORI_FONT_CACHE ? path.resolve(process.env.KUMIORI_FONT_CACHE) : path.join(root, '.cache', 'fonts');
+const arimo = path.join(fontDir, 'Arimo-Regular.ttf');
+if (!fs.existsSync(arimo)) throw new Error(`${arimo} が無い (npm test を 1 度走らせると取る)`);
+const fontData = fs.readFileSync(arimo).toString('base64');
+const loadFont = async (spec) => {
+  const f = path.join(fontDir, path.basename(spec.urls.find((u) => !/^https:/.test(u)) ?? spec.urls[0]));
+  if (!fs.existsSync(f)) return undefined;
+  const b = fs.readFileSync(f);
+  return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+};
+
+const browser = await chromium.launch(chromiumLaunchOptions());
+const page = await browser.newPage({ viewport: { width: W, height: 2000 } });
+
+/** 木を両方で組み、違う箱を返す */
+async function compare(tree) {
+  const html = sampleHtml({ body: serialize(tree) });
+  // 字の書体は data: の URL で渡す (setContent の文書 (about:blank) からは file: の URL を読めない)
+  await page.setContent(html.replace('<style>', `<style>@font-face { font-family: KArimo; src: url("data:font/ttf;base64,${fontData}") } body, body * { font-family: KArimo !important }`), { waitUntil: 'load' });
+  await page.evaluate(() => document.fonts.ready);
+  const want = await page.evaluate(measureInChromium, true);
+  let got;
+  try {
+    // 既定のスタイルは、ブラウザの既定 (style: 'browser')。Kumiori の既定 (本の組版向け。表の罫線を重ね、セルに罫線と余白を付ける) は、
+    // Chromium の既定と違う (scripts/layout-chromium-samples.mjs の見本は、比べる性質を見本の CSS に書いてそろえる)
+    const r = await lib.typesetHtml(html, { loadFont, style: 'browser' });
+    got = kumioriBoxesOf(r.areaTree, lib.childrenOf);
+  } catch (e) {
+    return { html, want, got: {}, diffs: [`Kumiori で組めなかった: ${e?.message ?? e}`] };
+  }
+  return { html, want, got, diffs: boxDiffs(want, got, args.tol, false, false, true, true) };
+}
+
+/** 許す一覧の項 (縮めた木の組み方の名前が、項の match をすべて含むもの) */
+const allowedBy = (features) => allow.find((a) => a.match.every((m) => features.includes(m)));
+
+if (args.case !== undefined) {
+  const { tree, features } = layoutCase(seedOf('layout', args.seed, args.case), { depth: args.depth });
+  const r = await compare(tree);
+  console.log(`${features.join('・')}\n${r.html}\nChromium ${JSON.stringify(r.want)}\nKumiori  ${JSON.stringify(r.got)}\n違い:\n  ${r.diffs.join('\n  ') || 'なし'}`);
+  await browser.close();
+  process.exit(0);
+}
+
+fs.rmSync(args.out, { recursive: true, force: true });
+fs.mkdirSync(args.out, { recursive: true });
+const t0 = Date.now();
+/** 縮めた木の組み方の名前の並び → { features, cases, allowed, sample } */
+const groups = new Map();
+let differing = 0;
+for (let i = 0; i < args.count; i++) {
+  const { tree } = layoutCase(seedOf('layout', args.seed, i), { depth: args.depth });
+  const r = await compare(tree);
+  if (!r.diffs.length) continue;
+  differing++;
+  let small = tree;
+  if (args.minimize) small = (await reduceTree(tree, async (t) => (await compare(t)).diffs.length > 0, { keep: (n) => n.feature === 'root', budget: 250 })).tree;
+  const features = caseFeatures(small);
+  const key = features.join(' ') || '(組み方の名前なし)';
+  const g = groups.get(key);
+  if (g) {
+    g.cases.push(i);
+    continue;
+  }
+  const sr = await compare(small);
+  const allowed = allowedBy(features);
+  groups.set(key, { features, cases: [i], allowed: allowed?.reason, size: treeSize(small), diffs: sr.diffs.slice(0, 6), file: undefined });
+  const file = path.join(args.out, `${String(groups.size).padStart(3, '0')}${allowed ? '-allowed' : ''}.html`);
+  fs.writeFileSync(file, sr.html);
+  groups.get(key).file = path.relative(root, file);
+  console.log(`[${i}] ${allowed ? '許す違い' : '新しい違い'}: ${key}\n    ${sr.diffs[0] ?? ''}\n    ${path.relative(root, file)}`);
+}
+await browser.close();
+
+const all = [...groups.values()];
+const fresh = all.filter((g) => !g.allowed);
+fs.writeFileSync(path.join(args.out, 'report.json'), JSON.stringify({ seed: args.seed, count: args.count, differing, groups: all }, null, 1));
+console.log(`\n${args.count} 文書を比べた (${Math.round((Date.now() - t0) / 1000)} 秒。種 ${args.seed})。違った文書 ${differing}・違いの種類 ${all.length} (許す一覧のもの ${all.length - fresh.length}・新しいもの ${fresh.length})`);
+for (const g of fresh) console.log(`  新しい違い: ${g.features.join(' ')} (${g.cases.length} 文書。${g.file})\n    ${g.diffs[0]}`);
+process.exit(fresh.length ? 1 : 0);

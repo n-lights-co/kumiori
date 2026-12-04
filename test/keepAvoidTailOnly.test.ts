@@ -80,3 +80,21 @@ describe('break-before: avoid の箱の前の段落', () => {
     expect(texts(r.areaTree.sheets[1])).toContain('Intro');
   }, 300_000);
 });
+
+describe('break-before: avoid の箱の前の、1 つずつの子の入れ子の中の段落', () => {
+  it('div の中の div の中の pre でも、pre の中で分け、最後の 2 行とリストを次のページに置く (Chromium と同じ)', async () => {
+    // 本文の高さ 260pt (行 14pt)。4 つの段落と 14 行の pre で 18 行 (252pt)。後ろのリストは break-before: avoid で入らない。
+    // 前は、入れ子の中の pre を段落とみなさず、pre を丸ごと次のページへ送った
+    const pre = Array.from({ length: 14 }, (_, i) => `code ${i + 1}`).join('\n');
+    const html =
+      `<!doctype html><style>@page{size:300pt 300pt;margin:20pt} body{margin:0;font:10pt/14pt serif} p{margin:0} pre{margin:0;font:10pt/14pt monospace} ul{margin:0;break-before:avoid}</style>` +
+      `${Array.from({ length: 4 }, (_, i) => `<p>para ${i}</p>`).join('')}<div><div><pre>${pre}</pre></div></div><ul><li>item</li></ul>`;
+    for (const style of ['browser', 'weasyprint']) {
+      const r = await typeset(html, { name: 't.html', loadFont: loadCachedFont, style } as never);
+      const first = texts(r.areaTree.sheets[0]);
+      expect(first).toContain('code 12');
+      expect(first).not.toContain('code 13');
+      expect(texts(r.areaTree.sheets[1])).toContain('item');
+    }
+  }, 300_000);
+});

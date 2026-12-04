@@ -761,12 +761,15 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 | 名前 | 既定 | 上げ下げ | 何の上限か |
 | --- | --- | --- | --- |
 | `imagePixels` | 100,000,000 | 上げ下げ | 1 枚の画像のピクセルの数 (EPS の画像の合計、PNG に書き出すときにキャッシュする画像も) |
+| `imagePixelsTotal` | 1,000,000,000 | 上げ下げ | 1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG。JPEG は数えない) のピクセルの合計 |
 | `fileBytes` | 256MB | 上げ下げ | 渡したファイル 1 つ・取得する画像 1 件の大きさ (バイト。画面で EPUB を読むときの 1 項目の大きさにも使う。画面では既定の値) |
 | `cssBytes` | 16MB | 上げ下げ | 取得する CSS 1 件の大きさ (バイト) |
 | `fontBytes` | 128MB | 上げ下げ | 取得するフォント 1 件・WOFF を戻したフォントの大きさ (バイト) |
 | `fontCollectionBytes` | 1GB | 上げ下げ | フォントの集まり (TTC・OTC) から取り出すフォントの合計 (バイト) |
+| `fontReadsTotal` | 32,000,000 | 上げ下げ | 1 回の呼び出しで読むフォントの表の読みの回数の合計 (フォントを確かめる読み・整形の表・CFF の輪郭) |
 | `systemFontFaces` | 16 | 上げ下げ | 1 つの文書で使う OS のフォントの数 (systemFonts) |
 | `imageFetchTotalMs` | (説明のとおり) | 上げ下げ | 文書の画像の取得の全体の時限 (ミリ秒。既定は fetchTimeoutMs の 10 倍) |
+| `fetchTotalMs` | (説明のとおり) | 上げ下げ | 1 回の呼び出しのネットワークからの取得 (CSS・フォント・画像・図の中の画像) の全体の時限 (ミリ秒。最初の取得から数える。既定は fetchTimeoutMs の 20 倍) |
 | `fetchTotalBytes` | 512MB | 上げ下げ | 1 回の呼び出しでネットワークから取って持つ資源 (画像・CSS・フォント) の大きさの合計 (バイト。gzip などを解いた後の大きさで数える) |
 | `redirects` | 20 | 下げるだけ | 転送 (redirect) をたどる回数 |
 | `styleRefs` | 500 | 上げ下げ | 集める CSS・フォントの参照の数 |

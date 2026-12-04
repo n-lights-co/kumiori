@@ -552,7 +552,7 @@ export class Measurer {
    */
   glyph(ch: string, style: RunStyle, wm: WritingMode): GlyphMetrics {
     const font = this.fonts.getForChar(this.familyOf(style), style.fontWeight ?? 400, ch);
-    const fs = style.sizeAdjust ? this.adjustedSize(style, font) : style.fontSize;
+    const fs = this.glyphSize(style, font);
     const em = style.fontSize;
     // 書体が持たない特殊な空白 (U+2000〜U+200A・U+202F・U+205F): 決まった幅の、普通の空白の字形
     const special = SPECIAL_SPACE_EM[ch];
@@ -580,6 +580,20 @@ export class Measurer {
     const advance = t.mode === 'rotate' ? natural : isFullWidth(ch) || style.orientation === 'upright' || t.features?.some((f) => !shapingMark(f)) ? fs : natural;
     const nat = t.features ? this.emAdvance(font, ch, t.features) * fs : t.glyph === ch ? natural : this.emAdvance(font, t.glyph) * fs;
     return { ch, font, fontSize: fs, advance, cross: em, naturalWidth: nat, vertical: t };
+  }
+
+  /**
+   * 字形の大きさの刻み (1pt あたりの数。0 なら刻まない)。WeasyPrint の組み方 (LDocument.glyphSizePango) では 1024 × 4/3: WeasyPrint 70.0 の
+   * text/line_break.py は、Pango に渡す字の大きさを int(font_size * Pango.SCALE) (font_size は px、Pango.SCALE は 1024) で切り捨てるので、
+   * 字の送りと字形は、その大きさで決まる (行の長さは、指定の大きさで測るより 1/1024 px の端数の比だけ短い)。組版の初めに、文書ごとに入れる
+   */
+  glyphSizeQuantum = 0;
+
+  /** 字形の大きさ (font-size-adjust を当て、glyphSizeQuantum で刻んだもの) */
+  private glyphSize(style: RunStyle, font: LoadedFont): number {
+    const s = style.sizeAdjust ? this.adjustedSize(style, font) : style.fontSize;
+    const q = this.glyphSizeQuantum;
+    return q > 0 ? Math.floor(s * q + 1e-6) / q : s;
   }
 
   /** 書体ごとの、font-size-adjust の比の値 (字の大きさ 1 あたり)。書体 → 比の種類 → 値 */
@@ -791,7 +805,7 @@ export class Measurer {
     const weight = style.fontWeight ?? 400;
     const font = this.fonts.getForCluster(this.familyOf(style), weight, unit0) ?? this.fonts.getForChar(this.familyOf(style), weight, base);
     const unit = this.clusterText(unit0, font);
-    const fs = style.sizeAdjust ? this.adjustedSize(style, font) : style.fontSize;
+    const fs = this.glyphSize(style, font);
     const natural = this.emAdvance(font, unit, wm === 'horizontal-tb' ? style.features : undefined) * fs;
     if (wm === 'horizontal-tb') {
       const k = stretchOf(font, style, this.fonts.widthMatchAh);

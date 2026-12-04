@@ -42,13 +42,15 @@ describe('入らない段組を次のページへ送る', () => {
     expect(t[1]).toContain('C1C2C3C4C5C6');
     expect(t[1]).toContain('Q');
   });
-  it('前の見出しとつながる (keep-with-next) 段組は送らない: 見出しの後ろの section の中の最初の段組も、見出しの直後の段組と同じ', async () => {
+  it('前の見出しとつながる (keep-with-next) 段組は、見出しと一緒に送る: 見出しの後ろの section の中の最初の段組も、見出しの直後の段組と同じ', async () => {
     const h = '<h2 style="margin:0;font-size:10pt;line-height:10pt">HEAD</h2>';
     const cols = `<div style="columns:2">${keep('A')}${keep('B')}</div>`;
     const direct = texts((await run(`<div style="height:150pt">x</div>${h}${cols}`)).areaTree);
-    // 見出しだけをページの末尾に残さない
-    expect(direct[0]).toContain('HEAD');
-    expect(direct[0]).toContain('A1');
+    // 見出しだけをページの末尾に残さない。段組を見出しと一緒に次のページへ送る (どの避ける指定も破らない区切り: 見出しの前。
+    // CSS Fragmentation 3 §4.4。前は、見出しをこのページに残し、段組の中の break-inside: avoid の箱を分けていた)
+    expect(direct[0]).not.toContain('HEAD');
+    expect(direct[1]).toContain('HEADA1A2A3A4A5A6');
+    expect(direct[1]).toContain('B6');
     for (const wrap of [(x: string) => `<section>${x}</section>`, (x: string) => `<section><div>${x}</div></section>`]) {
       const nested = texts((await run(`<div style="height:150pt">x</div>${h}${wrap(cols)}`)).areaTree);
       expect(nested).toEqual(direct);

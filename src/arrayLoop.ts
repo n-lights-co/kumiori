@@ -24,3 +24,17 @@ export function minOf(list: readonly number[], init = Infinity): number {
   for (let k = 0; k < list.length; k++) v = Math.min(v, list[k]);
   return v;
 }
+
+/** 字の番号の並びの文字列 (String.fromCodePoint(...list) と同じ。引数に広げずに、塊ごとに作る) */
+export function fromCodePoints(list: ArrayLike<number>): string {
+  let s = '';
+  for (let k = 0; k < list.length; k += 0x2000) s += String.fromCodePoint(...Array.prototype.slice.call(list, k, k + 0x2000));
+  return s;
+}
+
+/** UTF-16 の符号の並びの文字列 (String.fromCharCode(...list) と同じ。引数に広げずに、塊ごとに作る) */
+export function fromCharCodes(list: ArrayLike<number>): string {
+  let s = '';
+  for (let k = 0; k < list.length; k += 0x2000) s += String.fromCharCode(...Array.prototype.slice.call(list, k, k + 0x2000));
+  return s;
+}

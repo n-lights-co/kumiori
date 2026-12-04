@@ -112,6 +112,19 @@ export function extractFromCollection(buf: ArrayBuffer, index: number): ArrayBuf
   return out.buffer;
 }
 
+/** TTC 内の index 番目の書体を取り出したときの大きさ (extractFromCollection と同じ数え方。目録が範囲の外なら FontFileError) */
+function faceSize(buf: ArrayBuffer, index: number): number {
+  const v = new DataView(buf);
+  check(buf, 12 + index * 4, 4);
+  const off = v.getUint32(12 + index * 4);
+  check(buf, off, 12);
+  const numTables = v.getUint16(off + 4);
+  check(buf, off + 12, numTables * 16);
+  let total = 12 + numTables * 16;
+  for (let i = 0; i < numTables; i++) total += (v.getUint32(off + 12 + i * 16 + 12) + 3) & ~3;
+  return total;
+}
+
 /** TTC (書体の集まり) のファイルか */
 export function isCollection(buf: ArrayBuffer): boolean {
   return buf.byteLength >= 12 && tagOf(new DataView(buf), 0) === 'ttcf';
@@ -144,14 +157,14 @@ export function collectionFaces(buf: ArrayBuffer): ArrayBuffer[] {
   if (!isCollection(buf)) return [buf];
   // 取り出す書体の合計の大きさに上限を置く。集まりの書体は表を共有でき (同じ glyf を指す書体が並ぶのがふつう)、取り出しは書体ごとに表を写すので、
   // 「書体の数 × 表の数 × 表の長さ」だけ使う。同じ場所を指す表を並べた 3KB の WOFF2 (戻した集まり) で、3GB を使えた
-  const faces: ArrayBuffer[] = [];
+  // 合計は、取り出す前に、表の目録の長さから数える (取り出してから数えると、上限の誤りになるまでに、上限近くまでの写しを持った)
   let total = 0;
   for (let i = 0; i < n; i++) {
-    const face = extractFromCollection(buf, i);
-    total += face.byteLength;
+    total += faceSize(buf, i);
     if (total > limits().fontCollectionBytes) throw new FontFileError(msg('TTC のフォントの合計が大きすぎます', 'the fonts in the TTC are too large in total'));
-    faces.push(face);
   }
+  const faces: ArrayBuffer[] = [];
+  for (let i = 0; i < n; i++) faces.push(extractFromCollection(buf, i));
   return faces;
 }
 

@@ -207,6 +207,8 @@ export async function loadHtml(
       return { x: r.left + win.scrollX, y: r.top + win.scrollY, width: r.width, height: r.height };
     },
     isAuto: (el, prop) => {
+      // font-family は、計算値からは書いたかどうかが分からない (auto の値も無い) ので、答えない (呼ぶ側が、計算値を親と比べる)
+      if (prop === 'font-family') return undefined;
       const map = (el as Element & { computedStyleMap?: () => { get(p: string): unknown } }).computedStyleMap?.();
       if (!map) return undefined;
       const v = map.get(prop) as { value?: unknown } | undefined;

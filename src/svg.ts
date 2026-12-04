@@ -992,9 +992,15 @@ const EXPANDED_SEGS_PER_CHAR = 2;
 export const MAX_EXPANDED_SEGS = 5_000_000;
 /**
  * SVG の要素の入れ子の上限 (250 段。XSL-FO の入れ子の上限 (xslfoImport.ts の MAX_FO_NEST) と同じ値)。
- * 図形になる要素の入れ子は、もともと 32 段まで (walk の depth。超えれば「図形にできない」) なので、これより深い SVG は、どのみち描けない。
+ * 図形になる要素の入れ子は、もともと SVG_WALK_DEPTH 段まで (walk の depth。超えれば「図形にできない」) なので、これより深い SVG は、どのみち描けない。
  * `<g>` を 10 万段重ねた SVG (700KB) は、XML の解析だけで 5〜10 秒かかるので、解析の前に字の上で段を数えて、読まずに「図形にできない」ものとする
  */
+/**
+ * 図形にする要素の入れ子の深さの上限 (walk の depth)。EPS から作った SVG は、PostScript の clip を重ねるたびにクリップの g を 1 段入れ子にする
+ * (gsave・grestore を挟まずに clip を 30 回ほど重ねる作成ソフトの出力がある) ので、32 段では足りず、絵の全体が描けなかった。64 段にする
+ * (文書の入れ子の上限 SVG_MAX_NEST (250 段) より十分に浅い)
+ */
+export const SVG_WALK_DEPTH = 64;
 export const SVG_MAX_NEST = NESTING_DEPTHS.svg;
 
 /**
@@ -3261,7 +3267,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       // 条件の属性が満たされない要素は、switch の外でも描かない (SVG 2 §5.6.1)
       if (!conditionsHold(n)) return;
       if (UNSUPPORTED.has(name)) throw new Unsupported(name);
-      if (depth > 32) throw new Unsupported('too deep');
+      if (depth > SVG_WALK_DEPTH) throw new Unsupported('too deep');
       const p = props(n);
       if (p.display === 'none') return;
       // filter は、clip-path・mask・opacity より先に (内側で) 当てる (下の「filter」の所)。画像にできる環境では、SVG ごと画像にする

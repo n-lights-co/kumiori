@@ -3,7 +3,8 @@
  * ここの値を見る (ファイルの頭に書かれた寸法をそのまま信じると、小さなファイルで大量のメモリを確保するため)。
  */
 
-import { limits } from './limits';
+import { limits, noteLimitReached } from './limits';
+import { thisCall } from './callContext';
 
 /**
  * 1 枚の画像の画素の数の上限の既定 (1 億画素。RGBA で 400MB)。これを超える画像は読まない (描けない画像として扱う)。
@@ -126,6 +127,22 @@ export const ccittRowLimit = (dataBytes: number): number => dataBytes * 8;
  * いくらでも多くの画素を指定せずに飛ばせるので、規格からは上限が決まらない。ほぼ白紙の大きな RLE の BMP は、この上限を超えれば読まない
  */
 export const BMP_RLE_PIXELS_PER_BYTE = METAFILE_PIXELS_PER_BYTE;
+
+/**
+ * TIFF (圧縮なし・PackBits・LZW・Deflate・JPEG) の、ストリップ・タイルのデータ 1 バイトあたりの展開後のバイト数の上限 (tiffWithinLimits)。
+ * 寸法 (ImageWidth × ImageLength) から決まる画素のバイト数が、データの大きさ × この比 + IMAGE_FREE_PIXELS を超える TIFF は読まない
+ * (寸法だけを大きくした 138 バイトの TIFF で、1 億画素を確保して 10 秒・1.5GB を使っていた)。比は、形式ごとの符号の密度の上限より大きくとる:
+ *  - 1 (圧縮なし): 1 バイトは 1 バイト。途中で切れたファイルも描けるように、その 2 倍
+ *  - 32773 (PackBits。TIFF 6.0 Section 9): 2 バイトで 128 バイトまで (1 バイトで 64 バイト)
+ *  - 8・32946 (Deflate): DEFLATE_MAX_RATIO (1 バイトで 1,032 バイト)
+ *  - 5 (LZW。Section 13): 12 ビットの符号 1 つが表す並びは 4,096 バイトまで (1 バイトで約 2,731 バイト)。その上の 4,096
+ *  - 6・7 (JPEG): JPEG_PIXELS_PER_BYTE (画素で数える。1 画素 1 バイト以上)
+ *  - 2・3・4 (CCITT): 1 ビットの画素で CCITT_2D_PIXELS_PER_BYTE (1 バイトで 16,384 バイト。寸法は ccittWithinLimits でも縛る)
+ *  - そのほか (Thunderscan・カメラの RAW の形など): LZW と同じ 4,096
+ * 長さ (StripByteCounts・TileByteCounts) は、ファイルに残っている長さまでに切り詰めてから数える
+ */
+export const TIFF_BYTES_PER_BYTE: Readonly<Record<number, number>> = { 1: 2, 2: 16384, 3: 16384, 4: 16384, 32773: 64, 8: 1032, 32946: 1032, 5: 4096, 6: 1024, 7: 1024 };
+export const TIFF_OTHER_BYTES_PER_BYTE = 4096;
 
 /**
  * deflate (zlib) の展開の比の上限 (RFC 1951 §3.2.5: 長さの符号の表す長さは 258 バイトまで。長さ・字の符号と距離の符号は、
@@ -309,3 +326,23 @@ export const METAFILE_REGION_WORK = 50_000_000;
  * 100 万点 (約 2 秒) は、点が 10 万の込み入った切り抜きのパス (地図・字の輪郭) との演算を 10 回できる値。超えたら、その後の演算はせず (切り抜きを変えず)、警告を出す
  */
 export const METAFILE_CLIP_PATH_WORK = 1_000_000;
+
+/**
+ * 1 回の呼び出しでピクセルに展開したラスター画像のピクセルの合計 (limits.imagePixelsTotal) から、n ピクセルを使う。使えれば true。
+ * 1 枚ごとの上限 (imagePixels) だけでは、上限いっぱいに展開する数 KB の画像 (1 億ピクセルの単色の可逆の WebP は 3.9KB) を並べると、
+ * 時間とメモリが枚数に比例して伸びた (6 枚で 42 秒、100 枚で 10 分を超える)。既定の 10 億ピクセルは、1,200 万画素の写真で約 80 枚分。
+ * 呼び出しの外 (試験で復号器を直に呼ぶとき) は数えない
+ */
+const pixelMeters = new WeakMap<object, { used: number }>();
+export function takeImagePixels(n: number): boolean {
+  const call = thisCall();
+  if (!call) return true;
+  let m = pixelMeters.get(call);
+  if (!m) pixelMeters.set(call, (m = { used: 0 }));
+  if (m.used + n > limits().imagePixelsTotal) {
+    noteLimitReached('imagePixelsTotal');
+    return false;
+  }
+  m.used += n;
+  return true;
+}

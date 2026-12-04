@@ -26,6 +26,7 @@ import { decodeJpeg } from './jpeg';
 import { encodePngStored } from './pixels';
 import { inflateBytes, lzwBytes } from './psFilters';
 import { msg } from './messages';
+import { fromCharCodes } from './arrayLoop';
 
 export interface CgmResult {
   svg: string;
@@ -663,7 +664,7 @@ function decodeText(st: State, raw: string): string {
       while (j < bytes.length && bytes[j] >= 0x20 && bytes[j] <= 0x2f) mid.push(bytes[j++]);
       if (j >= bytes.length) break;
       const f = String.fromCharCode(bytes[j]);
-      const m = String.fromCharCode(...mid);
+      const m = fromCharCodes(mid);
       let cs: CharSet | undefined;
       let toG1 = false;
       if (m === '(' || m === ')') ((cs = { type: 0, tail: f }), (toG1 = m === ')'));
@@ -673,7 +674,7 @@ function decodeText(st: State, raw: string): string {
         // 完全な符号へ移る: 残りをその符号で読む
         flush();
         const rest = bytes.slice(j + 1);
-        out += decodeComplete(m.slice(1) + f, rest) ?? String.fromCharCode(...rest);
+        out += decodeComplete(m.slice(1) + f, rest) ?? fromCharCodes(rest);
         return out;
       }
       if (cs) {

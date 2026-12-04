@@ -108,7 +108,7 @@ import { cachedFetcher, stencilFiles } from './drawio/nodeFiles';
 import { pluginNotFoundMessage, resolvePlugin } from './pluginResolve';
 import { GENERIC_FONT_KEYS } from './fontMapping';
 import { DEFAULT_LIMITS, LIMIT_DEFS, LIMIT_NAMES, limitDescription, resolveLimits, type LimitName } from './limits';
-import { createFileResolver, defaultFontCacheDir, FETCH_TIMEOUT_MS, localFont } from './nodeFonts';
+import { createFileResolver, defaultFontCacheDir, FETCH_TIMEOUT_MS, localFont, readRegularFileSync } from './nodeFonts';
 import { createSystemFonts } from './nodeSystemFonts';
 import type { SystemFontSource } from './types';
 
@@ -665,6 +665,44 @@ export function pageFile(output: string, page: number, count: number, many: bool
   return output.toLowerCase().endsWith(ext) ? `${output.slice(0, -ext.length)}-${n}${output.slice(-ext.length)}` : `${output}-${n}${ext}`;
 }
 
+/**
+ * 前の実行で書いた、今回の出力に当たらないページのファイル (ページが減ったときの番号の大きいページ・ページ数の桁の違う番号の名前・
+ * 番号の付け方が今回と違うもの) を、出力のディレクトリから探す。消さずに、名前を返す (利用者が置いた同じ形の名前のファイルかもしれないので)。
+ * numbered は今回のページに番号を付けたか (文書が複数ページ)、count は文書のページ数
+ */
+export function stalePageFiles(output: string, count: number, numbered: boolean, ext: string): string[] {
+  const dir = path.dirname(output);
+  const name = path.basename(output);
+  const hasExt = name.toLowerCase().endsWith(ext);
+  const stem = hasExt ? name.slice(0, -ext.length) : name;
+  const tail = hasExt ? name.slice(-ext.length) : ext;
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const digits = String(count).length;
+  const out: string[] = [];
+  for (const e of entries) {
+    if (!e.startsWith(`${stem}-`) || !e.endsWith(tail)) continue;
+    const n = e.slice(stem.length + 1, e.length - tail.length);
+    if (!/^[0-9]+$/.test(n)) continue;
+    const k = Number(n);
+    if (numbered && n.length === digits && k >= 1 && k <= count) continue;
+    out.push(path.join(dir, e));
+  }
+  // 番号を付けて書いたときの、番号の無い名前 (前の実行が 1 ページの文書だったもの)
+  if (numbered) {
+    try {
+      if (fs.statSync(output).isFile()) out.push(output);
+    } catch {
+      // 無い
+    }
+  }
+  return out.sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+}
+
 /** 特色の値の JSON ファイル ({"名前": "cmyk(…)" | [c, m, y, k]}) を読む */
 /** 終わりの無い範囲 (7-) を PDF の書くページの番号にするときの、最後の番号 (組む前にはページの数が分からないので) */
 const PDF_PAGE_RANGE_MAX = 100000;
@@ -750,6 +788,40 @@ export function listFiles(dir: string, readdir: (d: string) => fs.Dirent[] = (d)
   };
   // . で始まるファイル (.env・.npmrc など。設定や秘密を置く慣わしのもの) も、文書のファイルとして渡さない (添付ファイルの注釈で、PDF に入れられないように)
   return readdir(dir).flatMap((e) => (e.name.startsWith('.') ? [] : e.isDirectory() ? (e.name === 'node_modules' ? [] : sub(path.join(dir, e.name))) : [path.join(dir, e.name)]));
+}
+
+/** p の実体のパス (たどれなければ p) */
+const realPathOr = (p: string): string => {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return p;
+  }
+};
+
+/**
+ * ファイル file の実体の、ディレクトリの実体 realDir からの道に、. で始まる部分か node_modules があるか (listFiles が見ないもの。
+ * 実体が realDir の外なら、外の道の部分は見ない)
+ */
+export function hiddenReal(realDir: string, file: string): boolean {
+  let real: string;
+  try {
+    real = fs.realpathSync(file);
+  } catch {
+    return false;
+  }
+  const rel = path.relative(realDir, real);
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return path.basename(real).startsWith('.');
+  return rel.split(path.sep).some((s) => s.startsWith('.') || s === 'node_modules');
+}
+
+/** p が、ふつうのファイル (シンボリックリンクはたどった先) か */
+export function isRegularFile(p: string): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /** ファイル file の実体 (シンボリックリンクをたどった先) が、ディレクトリ dir の実体の中にあるか。たどれないファイル (壊れたリンク) は外とみなす */
@@ -899,7 +971,14 @@ async function convert(input: string, output: string, args: Args, text: string) 
   const onlyCss = cssNames ? new Set(cssNames.map((c) => path.basename(c).toLowerCase())) : undefined;
   // --no-outside-files のときは、入力のディレクトリの中にあっても、実体 (シンボリックリンクをたどった先) が外にあるファイルは使わない
   // (ディレクトリの中に置いた a.png → ../secret/s.png のリンクで、外のファイルの中身が PDF に描かれていた)
-  const all = listFiles(dir).filter((f) => f !== input && (args.outsideFiles || insideRealDir(dir, f)));
+  // ふつうのファイル (リンクはたどった先) だけを使う (ディレクトリ・名前付きパイプ・/dev/zero のような装置へのリンクは、文書のファイルにしない。
+  // 読むと、変換全体が止まる・メモリを使い切る)
+  // 実体の道に . で始まる部分か node_modules があるファイル (note.txt → .env のリンク) も使わない (listFiles はリンクの名前だけを見る)。
+  // 実体がディレクトリの外にあるリンクは、--no-outside-files なら使わず、既定では画像などには使うが、添付ファイルにはしない
+  // (添付は、文書の場所の外を指す参照を既定でも断る。リンクで、その守りを通り抜けていた)
+  const realDir = realPathOr(dir);
+  const all = listFiles(dir).filter((f) => f !== input && isRegularFile(f) && !hiddenReal(realDir, f) && (args.outsideFiles || insideRealDir(dir, f)));
+  const outsideLinks = new Set(all.filter((f) => !insideRealDir(dir, f)).map((f) => path.relative(dir, f).split(path.sep).join('/')));
   // --css で選んだ CSS が @import する CSS も使う
   for (const name of onlyCss ?? []) {
     const file = all.find((f) => path.basename(f).toLowerCase() === name);
@@ -930,10 +1009,11 @@ async function convert(input: string, output: string, args: Args, text: string) 
     name,
     data: async () => {
       dataRead.set(name, p);
-      return fs.readFileSync(p);
+      // 大きさの上限 (fileBytes) + 1 バイトまでだけ読む (ふつうのファイルでなくなっていれば、空のデータ = 読めない画像)
+      return readRegularFileSync(p) ?? new Uint8Array(0);
     },
   });
-  const use: ResourceUse = { imageNames: new Set(), usedKeys: new Set() };
+  const use: ResourceUse = { imageNames: new Set(), usedKeys: new Set(), notAttachable: outsideLinks };
   const settleReads = () => {
     for (const [name, p] of dataRead) if (!use.imageNames.has(name) || use.usedKeys.has(normalizeSrc(name))) note(p);
   };
@@ -1228,20 +1308,59 @@ async function convertToPages(input: string, output: string, args: Args, text: s
   checkOutputFiles([...(output !== '-' ? pages.map((p) => pageFile(output, p, res.pageCount, numbered, `.${format}`)) : []), ...reports.map((x) => x.file)], input, read);
   writeReports(reports, input, res, output);
   const names: string[] = [];
-  for (const p of pages) {
-    // SVG は、1 つの HTML に並べて入れても id がぶつからないように、id の頭にページの番号を付ける
-    // 文書の中の、別のページへのリンクは、そのページを書くファイルの名前 (pageFile。同じディレクトリ) に #id を付けて書く。
-    // 選んでいないページも、名前は選び方によらないので、その名前にする。標準出力に書くときは、ファイルの名前が無いので書かない
-    const pageHref = output === '-' ? undefined : (k: number) => encodeURIComponent(path.basename(pageFile(output, k, res.pageCount, numbered, '.svg')));
-    const data = format === 'svg' ? await res.renderPageToSvg(p, { idPrefix: `p${p + 1}-`, ...(pageHref ? { pageHref } : {}) }) : await res.renderPageToPng(p, args.dpi !== undefined ? { dpi: args.dpi } : {});
-    if (output === '-') process.stdout.write(data);
-    else {
-      const file = pageFile(output, p, res.pageCount, numbered, `.${format}`);
-      writeOutput(file, input, data);
-      names.push(path.basename(file));
+  // ページのファイルは、全部のページを隣の一時のファイル (<名前>.part-<乱数>) に書いてから、名前を替えて置く (途中のページで失敗したとき、
+  // 書けたページだけが残り、前の実行のページと混ざらないように。失敗したら一時のファイルを消す)
+  const staged: Array<{ tmp: string; file: string }> = [];
+  try {
+    for (const p of pages) {
+      // SVG は、1 つの HTML に並べて入れても id がぶつからないように、id の頭にページの番号を付ける
+      // 文書の中の、別のページへのリンクは、そのページを書くファイルの名前 (pageFile。同じディレクトリ) に #id を付けて書く。
+      // 選んでいないページも、名前は選び方によらないので、その名前にする。標準出力に書くときは、ファイルの名前が無いので書かない
+      const pageHref = output === '-' ? undefined : (k: number) => encodeURIComponent(path.basename(pageFile(output, k, res.pageCount, numbered, '.svg')));
+      const data = format === 'svg' ? await res.renderPageToSvg(p, { idPrefix: `p${p + 1}-`, ...(pageHref ? { pageHref } : {}) }) : await res.renderPageToPng(p, args.dpi !== undefined ? { dpi: args.dpi } : {});
+      if (output === '-') process.stdout.write(data);
+      else {
+        const file = pageFile(output, p, res.pageCount, numbered, `.${format}`);
+        // 読み取り専用にした前の出力は、名前を替えて置き換えず、前のとおり書けない誤りにする (PDF の streamTarget と同じ)
+        if (fs.existsSync(file)) fs.accessSync(file, fs.constants.W_OK);
+        const tmp = `${file}.part-${randomBytes(6).toString('hex')}`;
+        watchSignals(tmp);
+        staged.push({ tmp, file });
+        fs.writeFileSync(tmp, data, { flag: 'wx' });
+        names.push(path.basename(file));
+      }
     }
+    for (const { tmp, file } of staged) {
+      fs.renameSync(tmp, file);
+      unwatchSignals(tmp);
+      noteWritten(file, input);
+    }
+  } catch (e) {
+    for (const { tmp } of staged) {
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        // 消せなければ残す
+      }
+      unwatchSignals(tmp);
+    }
+    throw e;
   }
   const log = reportLog(output);
+  // 前の実行の、今回のページに当たらないページのファイル (ページが減ったときなど) は、消さずに知らせる (今回の出力と見分けられないので)
+  if (output !== '-') {
+    const stale = stalePageFiles(output, res.pageCount, numbered, `.${format}`).filter((f) => !read.has(pathKey(f)));
+    if (stale.length) {
+      const shown = stale.slice(0, 5).map((f) => printable(path.basename(f))).join(', ');
+      const more = stale.length > 5 ? msg(` ほか ${stale.length - 5} 個`, ` and ${stale.length - 5} more`) : '';
+      process.stderr.write(
+        msg(
+          `  警告: 今回の出力に当たらない、前の実行のページのファイルが残っています (消していません): ${shown}${more}\n`,
+          `  warning: page files from an earlier run that are not part of this output are left as they were (not removed): ${shown}${more}\n`,
+        ),
+      );
+    }
+  }
   const target = output === '-' ? msg('(標準出力)', '(stdout)') : printable(names.length > 1 ? `${names[0]} … ${names[names.length - 1]}` : names[0]);
   log(msg(`${target}: ${pages.length} ページを ${label} に書きました (文書は ${res.pageCount} ページ${truncatedNote(res.truncated, args)}。組版 ${res.layoutMs}ms)`, `${target}: wrote ${pages.length} page${pages.length === 1 ? '' : 's'} as ${label} (the document has ${res.pageCount} page${res.pageCount === 1 ? '' : 's'}${truncatedNote(res.truncated, args)}; layout ${res.layoutMs}ms)`));
   reportDiagnostics(input, res.diagnostics, args);
@@ -1342,6 +1461,8 @@ export const inputPaths: string[] = [];
 export const stdinIds: string[] = [];
 /** この実行の入力 (pathKey)。main が変換の前に入れる */
 export const inputFiles = new Set<string>();
+/** -o で名指しした出力のファイル (pathKey)。main が変換の前に入れる */
+export const namedOutputs = new Set<string>();
 /** この実行で書いた出力 (pathKey → その出力を書いた入力)。--watch で、書いた出力の変更を見張りから外すのにも使う */
 export const writtenFiles = new Map<string, string>();
 
@@ -1365,6 +1486,11 @@ export function checkOutputFiles(files: readonly string[], input: string, read: 
     }
     // 書いた出力は、道と、書いた後の実体の鍵で覚えてある (大文字と小文字を区別しない Linux のファイルシステム (casefold・vfat・SMB) では、
     // A.pdf と a.pdf の道は違っても同じファイル)
+    // 利用者が名指ししていない書く先 (-o を省いた <入力名>.pdf、ページごとの <名前>-1.svg、.breaks.json・.inspect.json) が
+    // シンボリックリンクなら書かない (入力のディレクトリに置かれたリンクをたどって、ディレクトリの外のファイルを上書き・作成していた)
+    if (!namedOutputs.has(pathKey(path.resolve(f))) && fs.lstatSync(f, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(msg(`書く先 ${name} はシンボリックリンクです。リンクの先へは書きません (-o で書く先を名指ししてください)`, `the output ${name} is a symbolic link; Kumiori does not write through it (name the output with -o)`));
+    }
     const by = [key, ...ids].map((k) => writtenFiles.get(k)).find((x) => x !== undefined);
     if (by !== undefined && by !== pathKey(input)) {
       throw new Error(msg(`書く先 ${name} は、この実行で別の入力 (${printable(path.basename(by))}) から書いた出力です。上書きしません (入力ごとに別の -o を書くか、別々に組んでください)`, `the output ${name} was already written from another input (${printable(path.basename(by))}) in this run; it is not overwritten (give each input its own -o, or run them separately)`));
@@ -2048,6 +2174,8 @@ async function main() {
   }
   const planNotes: string[] = [];
   const jobs = planJobs(args, existingDir, existingPath, planNotes);
+  // -o で名指しした出力のファイル (シンボリックリンクでも、その先へ書く。ほかの書く先は、リンクなら書かない: checkOutputFiles)
+  if (args.output !== undefined && args.output !== '-' && !existingDir(args.output)) namedOutputs.add(pathKey(path.resolve(args.output)));
   for (const job of jobs) {
     // 標準入力は、元のファイル (kumiori - -o one.html < one.html の one.html) を実体の鍵で覚える
     if (job.input !== '-') {

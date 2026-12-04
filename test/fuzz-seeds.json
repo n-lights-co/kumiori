@@ -1,0 +1,26 @@
+{
+ "description": "scripts/fuzz.mjs で見つけて縮めた入力 (test/fuzzSeeds.test.ts が組む)。書き方は docs/development.md の「ファジング」",
+ "seeds": [
+  {
+   "name": "壊した CFF の書体",
+   "note": "フォントの表の読みの合計の上限に当たった後の整形で、Kumiori のエラーでない Error (font read budget exceeded) が出て、文書の全体が失敗した",
+   "target": "font",
+   "ext": "otf",
+   "base": "SourceSans3-Regular-3.052R.otf",
+   "ops": [{ "t": "flip", "p": 0.08688010275363922, "bit": 6 }],
+   "render": true
+  },
+  {
+   "name": "8 バイトずつ 2 か所に足した COLR の書体",
+   "note": "読みの大きすぎる表 (gasp) を外して作り直した書体の確かめの結果を見ず、作り直しで中身の変わった GSUB を、組むときに予算なしで読んで止まらなかった",
+   "target": "font",
+   "ext": "ttf",
+   "base": "TwemojiMozilla-colr-0.7.0.ttf",
+   "ops": [
+    { "t": "ins", "p": 0.7142158385831863, "bytes": [192, 100, 163, 253, 133, 30, 40, 250] },
+    { "t": "ins", "p": 0.9113087535370141, "bytes": [39, 247, 223, 176, 162, 122, 155, 12] }
+   ],
+   "render": true
+  }
+ ]
+}

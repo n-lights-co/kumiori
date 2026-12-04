@@ -24,6 +24,12 @@ function floatOf(attrs: string, compat: 'spec' | 'antenna' = 'spec') {
 }
 
 describe('axf:float-*', () => {
+  it('axf:float-x・-y の無い標準の float に書いた axf:float-move などは、黙って捨てずに読まなかったものとして数える', () => {
+    expect(floatOf('float="start" axf:float-move="next"').unsupported.join()).toContain('axf:float-move');
+    expect(floatOf('float="end" axf:float-wrap="skip"').unsupported.join()).toContain('axf:float-wrap');
+    // float-x のあるものは組む (数えない)
+    expect(floatOf('axf:float-x="end" axf:float-move="keep"').unsupported.join()).not.toContain('axf:float-move');
+  });
   it('float-x の値を、アンカーの高さの横の回り込みの側にする (float-y が none のとき)', () => {
     for (const [x, side] of [['start', 'start'], ['end', 'end'], ['left', 'start'], ['right', 'end'], ['inside', 'inside'], ['outside', 'outside'], ['center', 'center'], ['alternate', 'alternate'], ['column-outside', 'column-outside']]) {
       for (const compat of ['spec', 'antenna'] as const) {

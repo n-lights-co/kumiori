@@ -48,7 +48,7 @@ import { ensureHtmlLocations, setDocumentSource } from './sourceLocation';
 import { countedDiagnostics, diag, DIAGNOSTIC_CODES, DiagnosticList, type Diagnostic, type DiagnosticCode, type DiagnosticSource } from './diagnostics';
 import { KumioriError, KumioriFontError, KumioriOptionError } from './errors';
 import { invalidValueText, splitInvalidValueKey, summarizeCounts, unsupportedCssReport } from './cssUnsupported';
-import { MESSAGE_LANGS, messageLang, msg, type MessageLang } from './messages';
+import { MESSAGE_LANGS, messageLang, msg, translateMessage, type MessageLang } from './messages';
 import { bound, checkAbort, currentCall, fetchSignal, pacing, pause, rejoin, reportProgress, runInCall, thisCall, untilAbort, type CallContext, type TypesetProgress } from './callContext';
 export type { TypesetProgress } from './callContext';
 import { DEFAULT_LIMITS, isStackExhausted, limits, noteLimitReached, raisedLimits, resolveLimits, stackExhaustedError, type KumioriLimits, type LimitName, type Limits } from './limits';
@@ -800,6 +800,21 @@ function checkPdfOnlyOptions(pdf: TypesetPdfOptions): void {
   checkPdfViewer(pdf, 'pdf.');
 }
 
+/** 診断の文を作った言語と、作ったときに控えた文の組 (タイプセッターを作るときの警告。inCallLang が、呼び出しの言語の文に直す) */
+const messageOrigin = new WeakMap<Diagnostic, { lang: MessageLang; pairs?: ReadonlyMap<string, string> }>();
+function noteMessageLang(d: Diagnostic): Diagnostic {
+  const call = thisCall();
+  messageOrigin.set(d, { lang: messageLang(), ...(call?.msgPairs ? { pairs: call.msgPairs } : {}) });
+  return d;
+}
+/** d を、いまの呼び出しの言語の文にした診断 (作った言語と同じか、文の組を控えていなければ、そのまま) */
+function inCallLang(d: Diagnostic): Diagnostic {
+  const o = messageOrigin.get(d);
+  const to = messageLang();
+  if (!o?.pairs || o.lang === to) return d;
+  return { ...d, message: translateMessage(d.message, o.lang, to, o.pairs) };
+}
+
 /** PDF を開いたときの設定 (PdfOptions.viewer) の形を確認する。読めない値はオプションのエラー (option は path + 'viewer.' + 欄の名前) */
 function checkPdfViewer(pdf: Pick<PdfOptions, 'viewer'>, path: string): void {
   const v = pdf.viewer;
@@ -842,6 +857,9 @@ const LIMIT_REACHED_WHAT: Partial<Record<LimitName, readonly [string, string]>> 
   styleRefs: ['集める CSS・フォントの参照が上限の数を超えたので、残りを取得しませんでした', 'more stylesheet and font references than the limit were found, so the rest were not fetched'],
   importDepth: ['@import の段が上限より深い CSS を読みませんでした', 'stylesheets nested in @import deeper than the limit were not read'],
   fetchTotalBytes: ['ネットワークから取って持つ資源 (画像・CSS・フォント) の大きさの合計が上限を超えたので、残りを取得しませんでした (取れなかった資源として組みます)', 'the total size of resources (images, CSS, fonts) fetched from the network reached the limit, so the rest were not fetched (they are treated as unavailable)'],
+  imagePixelsTotal: ['ピクセルに展開する画像のピクセルの合計が上限を超えたので、残りの画像を展開せずに仮の枠で描画しました', 'the total of decoded image pixels reached the limit, so the remaining images were drawn as placeholders without decoding'],
+  fontReadsTotal: ['フォントの表の読みの回数の合計が上限を超えたので、残りのフォントの整形の表 (合字・カーニングなど) を使わずに組みました (読めなかったフォントは代わりのフォントで組みます)', 'the total number of font table reads reached the limit, so the layout tables (ligatures, kerning, etc.) of the remaining fonts were not used (fonts that could not be read were replaced)'],
+  fetchTotalMs: ['ネットワークからの取得の全体の時限を過ぎたので、残りを取得しませんでした (取れなかった資源として組みます)', 'the time limit for all network fetches was reached, so the rest were not fetched (they are treated as unavailable)'],
   importedCssChars: ['取得する CSS の長さの合計が上限に届いたので、残りの CSS を取得しませんでした', 'the total length of fetched stylesheets reached the limit, so the remaining stylesheets were not fetched'],
   tableColumns: ['表の col の span・セルの colspan を、上限の数までにしました', 'the span of table columns (col) and the colspan of cells were cut to the limit'],
   pdfImageObjects: ['上限を超える PDF の画像を描画しませんでした (オブジェクトの数)', 'PDF images over the limit were not drawn (number of objects)'],
@@ -1162,7 +1180,8 @@ export async function createTypesetter(setup: TypesetterOptions = {}): Promise<T
   // 器の上限: 器の書体の読み込みに当て (この呼び出しの文脈で読み込む)、文書ごとの既定にする
   const setupCall = beginCall(setup, DEFAULT_LIMITS, 'setup.limits');
   const setupLimits = setupCall.limits ?? DEFAULT_LIMITS;
-  const run = rejoin(thisCall(), await runInCall(setupCall, () => buildTypesetter(setup)));
+  // 作る間に出た警告 (フォントの読み込みなど) は、文書を組む呼び出しの言語で出すので、作る間の文の日本語と英語の組を控える (msgPairs)
+  const run = rejoin(thisCall(), await runInCall({ ...setupCall, msgPairs: new Map() }, () => buildTypesetter(setup)));
   return {
     typeset: async (text, given = {}) => {
       const options = optionsObject(given, 'options');
@@ -1315,7 +1334,7 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
   };
   const base = new FontManager();
   const baseWarnings: Diagnostic[] = [];
-  base.onNotice = (d) => baseWarnings.push(d);
+  base.onNotice = (d) => baseWarnings.push(noteMessageLang(d));
   /** フォントの名前 → ファミリー名の表 (fontMapping の FontNameTable)。ここには fonts で追加したフォント (installed) を登録し、文書ごとのフォントは文書を組むときにコピーへ追加する */
   const fontNames = new FontNameTable();
   // 既定の書体 (明朝・ゴシックの標準と太字、欧文の標準と太字)。太字の枠に、同じファミリーの標準の太さと同じ中身のファイルが渡されたときは、
@@ -1339,7 +1358,7 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
     try {
       faces = collectionFaces(rejoin(thisCall(), await f.arrayBuffer()));
     } catch (e) {
-      baseWarnings.push(diag('font/file-unreadable', msg(`${f.name} のフォントを読めません${e instanceof Error && e.message ? ` (${e.message})` : ''}`, `cannot read the font file ${f.name}${e instanceof Error && e.message ? ` (${e.message})` : ''}`), { file: f.name }));
+      baseWarnings.push(noteMessageLang(diag('font/file-unreadable', msg(`${f.name} のフォントを読めません${e instanceof Error && e.message ? ` (${e.message})` : ''}`, `cannot read the font file ${f.name}${e instanceof Error && e.message ? ` (${e.message})` : ''}`), { file: f.name })));
       continue;
     }
     for (const buf of faces) {
@@ -1347,13 +1366,13 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
       try {
         fk = fontkit.create(new Uint8Array(buf)) as unknown as typeof fk;
       } catch {
-        baseWarnings.push(diag('font/file-unreadable', msg(`${f.name} のフォントを読めません`, `cannot read the font file ${f.name}`), { file: f.name }));
+        baseWarnings.push(noteMessageLang(diag('font/file-unreadable', msg(`${f.name} のフォントを読めません`, `cannot read the font file ${f.name}`), { file: f.name })));
         continue;
       }
       const shape = faceShapeOf(fk);
       const family = fk.name?.records?.preferredFamily?.en ?? fk.familyName;
       if (!family) {
-        baseWarnings.push(diag('font/family-unreadable', msg(`${f.name} のフォントのファミリー名が読めません`, `cannot read the family name of the font file ${f.name}`), { file: f.name }));
+        baseWarnings.push(noteMessageLang(diag('font/family-unreadable', msg(`${f.name} のフォントのファミリー名が読めません`, `cannot read the family name of the font file ${f.name}`), { file: f.name })));
         continue;
       }
       // 足した書体は、HTML の line-height: normal の行の高さを書体の値から決める (@font-face の書体と同じ。fontMapping.ts の htmlNormalLineHeight)
@@ -1377,7 +1396,7 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
     const family = setup.genericFonts?.[generic];
     if (!family) continue;
     if (!base.has(family)) {
-      baseWarnings.push(diag('font/generic-not-loaded', msg(`genericFonts のフォント "${family}" が読み込まれていません (fonts でフォントファイルを渡してください)`, `the genericFonts font "${family}" is not loaded (pass its font file in fonts)`), { font: family, generic }));
+      baseWarnings.push(noteMessageLang(diag('font/generic-not-loaded', msg(`genericFonts のフォント "${family}" が読み込まれていません (fonts でフォントファイルを渡してください)`, `the genericFonts font "${family}" is not loaded (pass its font file in fonts)`), { font: family, generic })));
       continue;
     }
     setGenericFont(base, generic, family);
@@ -1738,7 +1757,8 @@ async function typesetDocumentBody(
   for (const name of ignore)
     if (!(DIAGNOSTIC_CODES as readonly string[]).includes(name))
       report(diag('api/unknown-diagnostic-code', msg(`diagnostics.ignore の名前 "${name.slice(0, 100)}" は、診断の名前にありません (止めずに続けます)`, `diagnostics.ignore has "${name.slice(0, 100)}", which is not a diagnostic code (nothing is suppressed for it)`), { code: name.slice(0, 100) }));
-  for (const d of baseWarnings) report(d);
+  // タイプセッターを作るときに出た警告は、この呼び出しの言語の文にして出す (作ったときの言語のままにしない)
+  for (const d of baseWarnings) report(inCallLang(d));
   /** 読み込みに失敗したフォント (数式・等幅・記号・絵文字) の通知 */
   // この呼び出しを止めたとき (待つのをやめた失敗) は、警告にせず、止めた理由で失敗する
   const fontLoadFailed = (spec: FontSpec) => {
@@ -1930,7 +1950,7 @@ async function typesetDocumentBody(
   // CSS や書体。url を持つ) は添付しない: 添付はファイルの中身をそのまま PDF に入れるので、集めたものまで添付できると、他人の書いた文書が、
   // 組む側の機械のファイル (file:///etc/passwd) や内部のネットワークの応答 (http://169.254.169.254/…) を、別の参照 (<link>・url()) で
   // 集めさせた上で、出力の PDF に写し取れる。画像・書体・CSS は、その形式として読めた中身しか出力に現れないが、添付は形式を問わない
-  const attachable = files.filter((x) => x.url === undefined);
+  const attachable = files.filter((x) => x.url === undefined && !use?.notAttachable?.has(x.path));
   for (const src of (res.report as { files?: string[] }).files ?? []) {
     const norm = tidyRelPath(src);
     const base = norm.split('/').pop()!.toLowerCase();

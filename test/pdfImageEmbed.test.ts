@@ -8,7 +8,7 @@ import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFOperator, PDF
 import { DEFAULT_FONTS, typeset, typesetToPdf } from '../src/index';
 import { pdfImageMatrix, withoutMcids } from '../src/pdfImageEmbed';
 import { ensureFonts, loadCachedFont, pageOps } from './helpers';
-import { makePdf } from './pdfImageFixtures';
+import { makePdf, rawPdf } from './pdfImageFixtures';
 import { expectWithin } from './timing';
 
 beforeAll(async () => {
@@ -72,6 +72,49 @@ describe('PDF の出力に埋め込む', () => {
     // 元の 2 ページ目 (注釈の行き先) の字の書体 Helvetica は、写っていない
     expect(dec(r.pdf)).not.toMatch(/Helvetica/);
     expect(out.getPage(0).node.Annots()?.size() ?? 0).toBe(0);
+  });
+  it('資源からたどれる、外のファイルを指す項目・添付・XMP・私用のデータ・元の文書のカタログと動作は写さない', async () => {
+    const enc2 = (t: string) => new TextEncoder().encode(t);
+    const src = rawPdf(
+      [
+        [4, '<< >>', enc2('/Fm0 Do /Im0 Do /Ps0 Do')],
+        [5, '<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Ref << /F << /Type /Filespec /FS /URL /F (http://evil.example/x.pdf) >> /Page 0 >> /OPI << /2.0 << /F (\\\\evil\\hi.tif) >> >> /AF [7 0 R] /PieceInfo << /App << /Private (private-data-xyz) /JS << /S /JavaScript /JS (MARKER_JS) >> >> >> /Metadata 8 0 R >>', enc2('0 0 m 1 1 l S')],
+        [6, '<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /F << /FS /URL /F (http://evil.example/track.bin) >> >>', Uint8Array.of(0)],
+        [7, '<< /Type /Filespec /F (evil.exe) /EF << /F 9 0 R >> >>'],
+        [8, '<< /Type /Metadata /Subtype /XML >>', enc2('MARKER_XMP')],
+        [9, '<< /Type /EmbeddedFile >>', enc2('MZ MARKER_EMBEDDED')],
+        [10, '<< /Type /XObject /Subtype /PS >>', enc2('MARKER_PS showpage')],
+        [11, '<< /Type /ExtGState /CA 1 /KmEvil 1 0 R >>'],
+      ],
+      '/Contents 4 0 R /Resources << /XObject << /Fm0 5 0 R /Im0 6 0 R /Ps0 10 0 R >> /ExtGState << /E0 11 0 R >> >>',
+    ).slice();
+    // 元のカタログに、開いたときの JavaScript を足す
+    const withJs = new TextDecoder('latin1').decode(src).replace('<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (MARKER_OPEN) >> >>');
+    const r = await typesetToPdf(html('<img src="a.pdf">'), { name: 'd.html', files: [{ name: 'a.pdf', data: Uint8Array.from(withJs, (c) => c.charCodeAt(0)) }], loadFont });
+    expect(r.diagnostics.filter((d) => d.code.startsWith('image/')).map((d) => d.code)).toEqual([]);
+    const out = await PDFDocument.load(r.pdf);
+    // 出力の全部のオブジェクト (ストリームは解いて) に、写さないものが無い
+    const text = out.context
+      .enumerateIndirectObjects()
+      .map(([, o]) => (o instanceof PDFRawStream ? o.dict.toString() + dec(decodePDFRawStream(o).decode()) : o.toString()))
+      .join('\n');
+    for (const bad of ['evil.example', 'evil', '/Ref', '/OPI', '/AF', 'PieceInfo', 'private-data-xyz', 'MARKER_JS', 'MARKER_XMP', 'MARKER_EMBEDDED', 'MARKER_PS', 'MARKER_OPEN', '/OpenAction', '/EmbeddedFile', '/Subtype /PS'])
+      expect(text, bad).not.toContain(bad);
+    // 描くもの (Form・画像) は写る
+    const f = forms(out)[0];
+    const xo = (f.dict.lookup(PDFName.of('Resources')) as PDFDict).lookup(PDFName.of('XObject')) as PDFDict;
+    expect(xo.lookup(PDFName.of('Fm0'))).toBeInstanceOf(PDFRawStream);
+    expect(xo.lookup(PDFName.of('Im0'))).toBeInstanceOf(PDFRawStream);
+  });
+  it('平らな配列に並べた長い鎖の資源も、写し手の再帰の深さで pdfImageDepth を確かめ、文書の全体を止めずに仮の枠にする', async () => {
+    const n = 3000;
+    const objs: Array<[number, string, Uint8Array?]> = [[4, '<< >>', new TextEncoder().encode('0 0 m 1 1 l S')]];
+    for (let k = 0; k < n; k++) objs.push([5 + k, k + 1 < n ? `<< /Next ${6 + k} 0 R >>` : '<< >>']);
+    const refs = Array.from({ length: n }, (_, k) => `${5 + k} 0 R`).join(' ');
+    const src = rawPdf(objs, `/Contents 4 0 R /Resources << /Zz [${refs}] >>`);
+    const r = await typesetToPdf(html('<img src="a.pdf">'), { name: 'd.html', files: [{ name: 'a.pdf', data: src }], loadFont, limits: { pdfImageObjects: 100_000 } });
+    expect(r.pdf.length).toBeGreaterThan(0);
+    expect(r.diagnostics.map((d) => d.message).join('\n')).toMatch(/pdfImageDepth/);
   });
   it('同じページを 2 度貼ると 1 つの Form。違うページは別の Form。透明のグループを写し、MCID を外す', async () => {
     const src = await makePdf([{ group: true, mcid: true }, { color: [0, 0, 1] }]);

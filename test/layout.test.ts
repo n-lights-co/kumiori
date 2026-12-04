@@ -3905,7 +3905,8 @@ describe('組版の規格どおりでない動き (全体のレビュー)', () =
     // 時間でなく、回数で確かめる (混んだ機械でも変わらない)。keep-with-next の無い同じ文書と比べる:
     //  - 字を測った回数 (Measurer.glyph) は同じ (試し組みは、覚えてある行分けの結果を使い、字を測り直さない)
     //  - 段落の行分けを引いた・覚えた回数 (行分けの覚えが、引くとき・入れるときに 1 度ずつ Measurer.version を呼ぶ) は、
-    //    keep-with-next の無い文書の 3 倍まで (今は 2.4 倍ほど。試し組みの中でさらに試し組みをすると、入れ子の深さとともに増える。深さ 8 で 5 倍を超える)
+    //    keep-with-next の無い文書の 3.5 倍まで (今は 3 倍ほど。CSS では、本番の試し組みが次のブロックを組む間だけ、中のつながりを 1 段だけ確かめる
+    //    (keepTrialHead)。試し組みの中でさらに試し組みを重ねると、入れ子の深さとともに増える。深さ 8 で 5 倍を超える)
     const count = (keep: boolean) => {
       const glyph = vi.spyOn(E.measurer, 'glyph');
       const version = vi.spyOn(E.measurer, 'version');
@@ -3922,7 +3923,7 @@ describe('組版の規格どおりでない動き (全体のレビュー)', () =
     expect(plain.glyph).toBeGreaterThan(10000);
     expect(kept.glyph).toBe(plain.glyph);
     expect(kept.version).toBeGreaterThan(plain.version); // 試し組みをしている (数えている量が、試し組みで増える量であること)
-    expect(kept.version).toBeLessThan(plain.version * 3);
+    expect(kept.version).toBeLessThan(plain.version * 3.5);
     expect(kept.sheets).toBeGreaterThanOrEqual(plain.sheets);
   }, 120_000);
 });

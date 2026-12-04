@@ -268,3 +268,20 @@ describe('CGM・WMF・EMF の警告を組版の警告に出す (IMG-19 (4))', ()
     ]);
   });
 });
+
+describe('ピクセルに展開する画像の合計 (imagePixelsTotal)', () => {
+  it('呼び出しの合計を超える画像は、展開せずに仮の枠にし、上限に当たったことを知らせる', async () => {
+    const { typesetHtml } = await import('../src/index');
+    const { loadCachedFont } = await import('./helpers');
+    const png = await encodePng({ width: 100, height: 100, rgba: new Uint8Array(100 * 100 * 4).fill(200) });
+    const files = Array.from({ length: 3 }, (_, k) => ({ name: `p${k}.png`, data: png }));
+    const html = '<p><img src="p0.png"><img src="p1.png"><img src="p2.png"></p>';
+    const r = await typesetHtml(html, { loadFont: loadCachedFont, files, limits: { imagePixelsTotal: 25_000 } });
+    const codes = r.diagnostics.map((d) => d.code);
+    expect(codes).toContain('limit/reached');
+    expect(r.diagnostics.some((d) => d.code === 'image/unsupported' && /imagePixelsTotal/.test(d.message))).toBe(true);
+    // 既定の上限では、3 枚とも描く
+    const ok = await typesetHtml(html, { loadFont: loadCachedFont, files });
+    expect(ok.diagnostics.map((d) => d.code)).not.toContain('limit/reached');
+  });
+});

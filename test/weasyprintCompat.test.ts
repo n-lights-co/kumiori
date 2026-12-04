@@ -315,3 +315,196 @@ describe('罫線の太さの丸め', () => {
     expect(await width('vivliostyle', '0.3pt')).toBeCloseTo(0.75, 3);
   });
 });
+
+describe('WeasyPrint の組み方: 表の列の最も狭い幅・箱の端の改行・入れ子の箱の下の padding', () => {
+  /** 1 ページ目の字の左端の位置 */
+  async function xs(html: string, style: HtmlDefaults): Promise<Array<{ text: string; x: number; line: number }>> {
+    const t = (await typesetHtml(html, { loadFont: loadCachedFont, style })).areaTree;
+    const out: Array<{ text: string; x: number; line: number }> = [];
+    let line = -1;
+    const rec = (a: AreaNode, ox: number) => {
+      const x = ox + a.x;
+      if (a.type === 'line') line++;
+      if (a.type === 'glyph') out.push({ text: (a as GlyphArea).text, x, line });
+      for (const c of childrenOf(a)) rec(c, x + a.padding.left + (a.border.left?.width ?? 0));
+    };
+    rec(t.sheets[0], 0);
+    return out;
+  }
+  it('要素の間の空白だけのテキストは、最も狭い幅に前の語の幅と一緒に数える (列が空白 1 つ分広い)', async () => {
+    const html = doc('table { width: 1pt; border-collapse: collapse } td { padding: 0 }', '<table><tr><td><span>aaaaaaaa</span> <span>b</span></td><td>X</td></tr></table>');
+    const g = await xs(html, 'browser');
+    const w = await xs(html, 'weasyprint');
+    const sx = (a: typeof g) => a.find((x) => x.text === 'X')!.x;
+    // 2 つ目の列の始まりが、空白 1 つ分 (11pt の字で 2〜4pt) 右
+    expect(sx(w) - sx(g)).toBeGreaterThan(2);
+    expect(sx(w) - sx(g)).toBeLessThan(4);
+  });
+  it('行の頭で始まった padding のある箱は、padding を数えなければ入るなら分けずに置く (WeasyPrint の split_inline_box)', async () => {
+    // 字の幅だけなら 1 行に入り、左右の padding (6pt ずつ) を数えると入らない幅
+    const probe = await xs(doc('', '<p><span>aaaa</span> <span>bbbb</span></p>'), 'browser');
+    const end = Math.max(...probe.filter((x) => x.text !== ' ').map((x) => x.x)) + 6;
+    const html = doc(`div { width: ${end + 4}pt } code { padding: 0 6pt; font: inherit }`, '<div><p><code><span>aaaa</span> <span>bbbb</span></code></p></div>');
+    const g = await xs(html, 'browser');
+    const w = await xs(html, 'weasyprint');
+    expect(new Set(g.map((x) => x.line)).size).toBe(2);
+    expect(new Set(w.map((x) => x.line)).size).toBe(1);
+  });
+  it('最後の子をたどった先の、下に padding のある箱の padding と子の margin まで、段落の最後の行と一緒にページに入るかで数える', async () => {
+    // ページ (高さ 160mm) の下のほうに、padding のある箱の中の dl > dd > p を置く
+    const page = (n: number) =>
+      `<!doctype html><html lang="en"><head><style>@page { size: 120mm 160mm; margin: 0 } body { margin: 0; font: 11pt/16.5pt serif } p { margin: 0 } .box { padding: 12pt } dl { margin: 0 0 12pt } dd { margin: 0 }</style></head>` +
+      `<body>${Array.from({ length: n }, (_, i) => `<p>fill ${i}</p>`).join('')}<div class="box"><dl><dt>term</dt><dd><p>last</p></dd></dl></div></body></html>`;
+    const lastPage = async (n: number, style: HtmlDefaults) => {
+      const t = (await typesetHtml(page(n), { loadFont: loadCachedFont, style })).areaTree;
+      return t.sheets.findIndex((sh) => {
+        let s = '';
+        const rec = (a: AreaNode) => {
+          if (a.type === 'glyph') s += (a as GlyphArea).text;
+          for (const c of childrenOf(a)) rec(c);
+        };
+        rec(sh);
+        return s.includes('last');
+      });
+    };
+    // 前の段落を増やして、「last」の行だけが入り、dl の margin と箱の padding は入らない所を探す
+    let found = false;
+    for (let n = 20; n < 30 && !found; n++) {
+      const b = await lastPage(n, 'browser');
+      const w = await lastPage(n, 'weasyprint');
+      if (b === 0 && w === 1) found = true;
+    }
+    expect(found).toBe(true);
+  });
+});
+
+describe('WeasyPrint の組み方: 字形の大きさの 1/1024 px の切り捨て', () => {
+  /** 1 ページ目の字の右端 (いちばん右のもの) */
+  async function rightEdge(html: string, style: HtmlDefaults): Promise<number> {
+    const t = (await typesetHtml(html, { loadFont: loadCachedFont, style })).areaTree;
+    let r = 0;
+    const rec = (a: AreaNode, ox: number) => {
+      const x = ox + a.x;
+      if (a.type === 'glyph') r = Math.max(r, x + a.width);
+      for (const c of childrenOf(a)) rec(c, x + a.padding.left + (a.border.left?.width ?? 0));
+    };
+    rec(t.sheets[0], 0);
+    return r;
+  }
+  const html = '<!doctype html><html lang="en"><head><style>@page { size: 400pt 200pt; margin: 0 } body { margin: 0; font: 11pt/14pt serif }</style></head><body><p style="margin:0">mmmmmmmmmmmmmmmmmmmmmmmmmmmmmm</p></body></html>';
+  it('11pt (14.667px) の字は、Pango に渡す int(14.667 × 1024) / 1024 px の大きさで送る (WeasyPrint 70.0 の text/line_break.py)', async () => {
+    const wp = await rightEdge(html, 'weasyprint');
+    const browser = await rightEdge(html, 'browser');
+    // 11pt = 14.6667px → 15018.67 単位 → 15018 単位。行の長さは 15018 / 15018.67 の比だけ短い
+    expect(wp / browser).toBeCloseTo(15018 / ((11 * 4 * 1024) / 3), 5);
+    expect(wp).toBeLessThan(browser - 0.005);
+  });
+});
+
+describe('WeasyPrint の組み方: 要素の境目の字詰めと、th の揃え', () => {
+  /** 1 ページ目の字ごとの左端 (字 → x。同じ字は最後のもの) */
+  async function xs(html: string, style: HtmlDefaults): Promise<Map<string, number>> {
+    const t = (await typesetHtml(html, { loadFont: loadCachedFont, style })).areaTree;
+    const m = new Map<string, number>();
+    const rec = (a: AreaNode, ox: number) => {
+      const x = ox + a.x;
+      if (a.type === 'glyph') m.set((a as GlyphArea).text.trim(), x);
+      for (const c of childrenOf(a)) rec(c, x + a.padding.left + (a.border.left?.width ?? 0));
+    };
+    rec(t.sheets[0], 0);
+    return m;
+  }
+  const doc = (body: string) => `<!doctype html><html lang="en"><head><style>@page { size: 300pt 200pt; margin: 0 } body { margin: 0; font: 20pt/24pt serif }</style></head><body>${body}</body></html>`;
+  it('字詰め (kern) は、要素の境目をまたぐ字の組には当てない (WeasyPrint はテキストの箱ごとに Pango で並べる)。ほかのスタイルは当てる', async () => {
+    const gap = async (body: string, style: HtmlDefaults) => {
+      const m = await xs(doc(body), style);
+      return m.get('V')! - m.get('A')!;
+    };
+    // 同じテキストの中の AV は、どちらも詰める
+    const inText = await gap('<p>AV</p>', 'weasyprint');
+    expect(inText).toBeCloseTo(await gap('<p>AV</p>', 'browser'), 3);
+    // 要素の境目をまたぐ A|V: WeasyPrint は詰めない (同じテキストより広い)。ブラウザは詰める
+    expect(await gap('<p>A<span>V</span></p>', 'weasyprint')).toBeGreaterThan(inText + 0.5);
+    expect(await gap('<p>A<span>V</span></p>', 'browser')).toBeCloseTo(inText, 3);
+  });
+  it('th は中央にそろえない (WeasyPrint 70.0 の既定のスタイルに th の text-align は無い)。ほかのスタイルは中央', async () => {
+    const html = doc('<table style="border-collapse: collapse"><tr><th style="padding: 0">H</th></tr><tr><td style="padding: 0">wide cell text</td></tr></table>');
+    expect((await xs(html, 'weasyprint')).get('H')).toBeCloseTo(0, 1);
+    expect((await xs(html, 'browser')).get('H')).toBeGreaterThan(20);
+  });
+});
+
+describe('WeasyPrint の組み方: ページの最初の中身の箱は、下の padding を親の中で数え直さない', () => {
+  /** 下の padding 10pt の pre (3 行。行の高さ 20pt) の最後の行が、1 ページ目に入るか */
+  async function fits(extra: number, trail: boolean, before: boolean): Promise<boolean> {
+    const pre = `line1\nline2\nline3${trail ? '\n' : ''}`;
+    const h = 60 + (before ? 20 : 0) + extra;
+    const html = `<!doctype html><html lang="en"><head><style>@page { size: 300pt ${h}pt; margin: 0 } body { margin: 0; font: 10pt/20pt monospace } pre { margin: 0; padding: 0 0 10pt 0; font: inherit; white-space: pre-wrap } p { margin: 0 }</style></head><body>${before ? '<p>before</p>' : ''}<div><pre>${pre}</pre></div><p>after</p></body></html>`;
+    const t = (await typesetHtml(html, { loadFont: loadCachedFont, style: 'weasyprint' })).areaTree;
+    let s = '';
+    const rec = (a: AreaNode) => {
+      if (a.type === 'glyph') s += (a as GlyphArea).text;
+      for (const c of childrenOf(a)) rec(c);
+    };
+    rec(t.sheets[0]);
+    return s.includes('line3');
+  }
+  // 最後の行の下に要る空き (WeasyPrint 70.0 で測った境目): 終わりの改行の無い pre は、行を置くときに自分の padding (10pt) を空け、
+  // 前に中身があれば、親の中で pre の下端をもう 1 度数える (20pt)。終わりの改行のある pre は、行を置くときには空けない
+  const cases: Array<[boolean, boolean, number]> = [
+    [false, false, 10],
+    [false, true, 20],
+    [true, false, 0],
+    [true, true, 10],
+  ];
+  for (const [trail, before, need] of cases)
+    it(`終わりの改行${trail ? 'あり' : 'なし'}・前の中身${before ? 'あり' : 'なし'}: ${need}pt`, async () => {
+      if (need > 0) expect(await fits(need - 0.1, trail, before)).toBe(false);
+      expect(await fits(need, trail, before)).toBe(true);
+    });
+});
+
+describe('WeasyPrint の組み方: padding のある箱の中に畳まれて残る margin がページを越えると、箱を丸ごと次のページへ送る', () => {
+  /** ページごとの字 (空白を除いてつなげたもの) */
+  async function pages(h: number, style: HtmlDefaults): Promise<string[]> {
+    const html = `<!doctype html><html lang="en"><head><style>@page { size: 300pt ${h}pt; margin: 0 } body { margin: 0; font: 10pt/20pt serif } p { margin: 0 } .box { padding: 0 0 5pt 0 } .last { margin-bottom: 15pt }</style></head><body><p>before</p><div class="box"><p>a1</p><p>a2</p><div><p class="last">a3</p></div></div><p>after</p></body></html>`;
+    const t = (await typesetHtml(html, { loadFont: loadCachedFont, style })).areaTree;
+    return t.sheets.map((sh) => {
+      let s = '';
+      const rec = (a: AreaNode) => {
+        if (a.type === 'glyph') s += (a as GlyphArea).text.trim();
+        for (const c of childrenOf(a)) rec(c);
+      };
+      rec(sh);
+      return s;
+    });
+  }
+  // 箱の中身 (a1〜a3) は 80pt で入るが、中の段落の margin-bottom (15pt) は、margin の無い div を通って箱の中に残り、中身の下端が 95pt になる。
+  // WeasyPrint 70.0 は、ページの高さが 95pt より低いと、箱を分けずに丸ごと次のページへ送る (layout/block.py の content_page_overflow。手元の WeasyPrint で確かめた)
+  for (const h of [80, 90])
+    it(`ページの高さ ${h}pt: 箱を丸ごと次のページへ`, async () => {
+      expect(await pages(h, 'weasyprint')).toEqual(['before', 'a1a2a3', 'after']);
+    });
+  it('ページの高さ 95pt: 箱はいまのページに入る', async () => {
+    expect((await pages(95, 'weasyprint'))[0]).toBe('beforea1a2a3');
+  });
+  it('ほかのスタイルは、ページの終わりの margin を捨てて置く (CSS Fragmentation 3 §5.2)', async () => {
+    expect((await pages(90, 'browser'))[0]).toBe('beforea1a2a3');
+  });
+});
+
+describe('WeasyPrint の組み方: vertical-align: bottom の高い箱は、行の箱を下へだけ伸ばす', () => {
+  // 行の高さ 12pt の段落の頭に、line-height 16pt・40pt の「•」を vertical-align: bottom で置く (Sphinx の印刷用の CSS の目次の項目)
+  const html = '<!doctype html><html lang="en"><head><style>@page { size: 300pt 200pt; margin: 20pt } body { margin: 0; font: 12pt/12pt serif } p { margin: 0 } p::before { content: "• "; font-size: 40pt; line-height: 16pt; vertical-align: bottom }</style></head><body><p>Text</p></body></html>';
+  /** 「T」の上端 (ページの上から) */
+  async function textTop(style: HtmlDefaults): Promise<number> {
+    const g = await glyphs(html, style);
+    return g.find((x) => x.text === 'T')!.y;
+  }
+  it('WeasyPrint は、行の残り (字) を行の上に置き、「•」の分だけ行を下へ伸ばす (layout/inline.py line_box_verticality)', async () => {
+    const wp = await textTop('weasyprint');
+    const browser = await textTop('browser');
+    // Chromium は行を上へ伸ばし、字は 16pt の行の下に寄る。WeasyPrint は 4pt (16pt − 12pt) 上
+    expect(browser - wp).toBeCloseTo(4, 0);
+  });
+});

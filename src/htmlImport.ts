@@ -568,6 +568,8 @@ export interface HtmlImportOptions {
   lineBreakAutoAh?: boolean;
   /** WeasyPrint (Pango 1.52) の改行の規則: 斜線の後ろの字数の下限と、語頭のハイフンの規則 (UAX #14 LB20a) を使わない (TextStyle.lineBreakWp) */
   lineBreakWp?: boolean;
+  /** WeasyPrint の組み方: vertical-align の top・bottom の高い箱は、行の箱を下へだけ伸ばす (TextStyle.lineAlignGrowDownWp) */
+  lineAlignGrowDownWp?: boolean;
   /**
    * 行内の箱の始まりの側の margin (横書きの margin-left) が、折り返した行の先頭に来たとき、その空きを捨てる (アンテナハウス互換)。
    * CSS では、分けていない箱の端の margin は行頭でも効く (CSS 2.1 §9.4.2。ブラウザも同じ)。アンテナハウスの出力では、行頭に来た
@@ -608,8 +610,25 @@ export interface HtmlImportOptions {
   marginInPaddedBoxWp?: boolean;
   /** WeasyPrint の組み方: 表のセルの中身の最初・最後の子の break-before・break-after の避ける値を、行の前後の区切りへ伝えない (CSS Fragmentation 3 §3.1.1 では伝える) */
   noCellEdgeAvoidWp?: boolean;
+  /**
+   * WeasyPrint の組み方: 幅が auto の表の列が入りきらないとき、中身の短い列も最大の長さに留めず、どの列も最小と最大の長さの間を同じ比で配る
+   * (LTable.fitContentRule の 'interpolate-all'。WeasyPrint 70.0 の layout/table.py auto_table_layout は、CSS Tables 3 の幅を配る算法の
+   * 見込み (min-content・max-content) の間を補う)。無ければ、短い列は最大の長さのまま
+   */
+  tableInterpolateAllWp?: boolean;
   /** WeasyPrint の組み方: 見つからないページ番号の参照 (target-counter()) を空にする。無ければ「?」(どちらも警告は出す) */
   unresolvedCitationEmptyWp?: boolean;
+  /**
+   * WeasyPrint の組み方: 字形の大きさを 1/1024 px に切り捨てて、字の送りと字形を測る (LDocument.glyphSizePango。WeasyPrint 70.0 の
+   * text/line_break.py は、Pango に渡す大きさを int(font_size * Pango.SCALE) で切り捨てる。11pt なら 0.0044% ほど狭い)。
+   * 無ければ、指定の大きさのまま
+   */
+  glyphSizePangoWp?: boolean;
+  /**
+   * WeasyPrint の組み方: 字詰め (kern) を、テキストの節 (要素の境目) をまたぐ字の組には当てない (LDocument.kernWithinText。WeasyPrint 70.0 は、
+   * テキストの箱ごとに Pango で字を並べる)。無ければ、書式が同じなら境目をまたいでも当てる
+   */
+  kernWithinTextWp?: boolean;
   /**
    * WeasyPrint の組み方: 高さの決まった折り返しの flex の容器 (flex-wrap: wrap) の行が 1 つなら、align-content に関わらず、行を容器の高さにする
    * (中の項目は容器の高さに伸び、中の百分率の高さ・ずらしが効く。Sphinx の印刷用の CSS の表紙)。
@@ -1349,7 +1368,11 @@ function floatSide(v: string): string {
   return t.find((x) => /^(left|right|start|end|inside|outside|center|alternate)$/.test(x)) ?? 'none';
 }
 
-/** flex・grid の項目の幅の余裕 (pt) */
+/**
+ * flex・grid の項目の幅の余裕 (pt)。ブラウザの配置 (rect) の幅を使うときだけ足す (ブラウザと Kumiori で書体が違うと、字の幅が違って
+ * 項目の中の文字が折り返す)。ブラウザの配置を使わないときの中身の幅は、Kumiori の字の幅で測るので足さない (足すと、縦に並べる flex の
+ * 寄せた項目の箱が、中身より 1.5pt 広くなった)
+ */
 const FLEX_SLACK = 1.5;
 
 /**
@@ -1946,7 +1969,7 @@ class HtmlImporter {
   /** 生成内容で作れる残りの字の数 (GENERATED_TEXT_BASE。run で、文書の字の数から決める) */
   private generatedLeft = GENERATED_TEXT_BASE;
   /** 縦に並べる flex の項目の揃え (align-items / align-self。ブラウザの配置が無いとき)。項目のブロックの文字の揃えにする */
-  private flexItemAlign = new Map<Element, 'center' | 'end'>();
+  private flexItemAlign = new Map<Element, 'start' | 'center' | 'end'>();
   /** id → 要素の情報。1 回目の変換で集め (record)、2 回目で使う (lookup) */
   readonly record = new Map<string, TargetInfo>();
   constructor(
@@ -2446,8 +2469,10 @@ class HtmlImporter {
         const mr = kc('margin-right') === 'auto';
         // 縦並びでは交差軸が行の向きなので、基線では揃えられない: last baseline は代わりの end (first baseline は start)
         const x0 = ml && mr ? 'center' : ml ? 'end' : mr ? 'start' : flexCross(al, c('flex-wrap') === 'wrap-reverse');
-        const x = x0 === 'last-baseline' ? 'end' : x0;
-        if (x === 'center' || x === 'end') this.flexItemAlign.set(k, x);
+        const x = x0 === 'last-baseline' ? 'end' : x0 === 'baseline' ? 'start' : x0;
+        // stretch (既定の normal) のほかは、項目の交差軸の大きさは中身に合わせる (fit-content。Flexbox 1 §9.4 の 11)。
+        // 前は start を記録せず、start の項目も容器の幅いっぱいに伸びた
+        if (x === 'center' || x === 'end' || x === 'start') this.flexItemAlign.set(k, x);
       }
       return 'column';
     }
@@ -2551,6 +2576,9 @@ class HtmlImporter {
         // 組むときに解き直さない (幅は、下で列の幅に使った見積もり)。grid の項目の包含ブロックは grid の領域 (CSS Grid 2 §6.2) で、それは
         // 項目を入れたセルなので、組むときに解く
         if (!isGrid) delete (node as BoxStyle).percent;
+        // flex・grid の項目は、独立した整形文脈を作る (Flexbox 1 §4・CSS Grid 2 §6.3)。項目の上下の margin は、中の子の margin とも、
+        // 項目自身の上と下でも重ならない (中身の無い項目の margin が 1 つに重なり、容器の高さが半分になっていた)
+        if (node.type === 'block') node.bfc = true;
         // 画像そのものが flex の項目: 百分率の幅・上限・下限は、項目のセルの幅を決めるときに、容器の幅で解いてある。画像は、そのセルの幅で描く
         // (セルの幅で、百分率をもう 1 度解かない。Flexbox 1 §9.2・CSS 2.1 §10.2: 基準は flex の容器)
         if (!isGrid) imageFillsItem(node, k, false, parseFloat(kc('flex-grow')) > 0 || /%/.test(kc('flex-basis')));
@@ -6554,18 +6582,21 @@ class HtmlImporter {
       extra[main] = basis;
       if (ec('box-sizing') === 'border-box') extra.boxSizing = 'border-box';
     }
-    // 交差軸の揃えの center・end: 背景・枠のある項目は、箱を中身の幅にして寄せる (Flexbox 1 §8.3。字だけ寄せると、箱は容器いっぱいのまま)
+    // 交差軸の揃えの start・center・end: 背景・枠のある項目は、箱を中身の幅にして寄せる (Flexbox 1 §8.3。字だけ寄せると、箱は容器いっぱいのまま)
     const al = this.flexItemAlign.get(e);
+    // 箱を寄せる余白の向き: 'start' は組版の始めの側 (物理の左。縦書きでは上) の余白に足す (箱は終わりへ寄る)。交差軸の始めは、横書きの容器では
+    // 容器の direction の始め (rtl なら右。Flexbox 1 §2.1) なので、rtl の容器では物理の向きを入れ替える
+    const rtl = !vert && c0('direction') === 'rtl';
+    const crossMargins = (a: 'start' | 'center' | 'end'): 'start' | 'center' | 'end' => (a === 'center' ? 'center' : (a === 'end') !== rtl ? 'start' : 'end');
     const box = b as LBlock;
     if (al && b.type === 'block' && autoOf(e, 'width') !== false && (box.border || box.backgroundColor || box.backgroundImage)) {
-      const inner = measure(e) - (ec('box-sizing') === 'border-box' ? 0 : hpad(ec)) + FLEX_SLACK;
+      const inner = measure(e) - (ec('box-sizing') === 'border-box' ? 0 : hpad(ec)) + (this.src.rect ? FLEX_SLACK : 0);
       extra[cross] = crossW ? Math.min(inner, crossW - (ec('box-sizing') === 'border-box' ? 0 : hpad(ec))) : inner;
       if (ec('box-sizing') === 'border-box') extra.boxSizing = 'border-box';
-      // 'start' は始めの側の余白に足す (箱は終わりへ寄る)
-      extra.autoMargins = al === 'center' ? 'center' : 'start';
-    } else if (al && (b.type === 'block' || b.type === 'block-container') && autoOf(e, 'width') === false && ec('margin-left') !== 'auto' && ec('margin-right') !== 'auto') {
+      extra.autoMargins = crossMargins(al);
+    } else if (al && al !== 'start' && (b.type === 'block' || b.type === 'block-container') && autoOf(e, 'width') === false && ec('margin-left') !== 'auto' && ec('margin-right') !== 'auto') {
       // 幅の決まった項目: 箱の幅のまま、残りを余白に配って寄せる (Flexbox 1 §8.3。前は始めの側に置いたままだった)
-      extra.autoMargins = al === 'center' ? 'center' : 'start';
+      extra.autoMargins = crossMargins(al);
     }
     if (H === undefined) return this.withExtra(b, extra);
     const wrap = c('flex-wrap') !== 'nowrap';
@@ -6579,7 +6610,7 @@ class HtmlImporter {
       // 折り返し: 項目は列に並ぶので、交差軸の大きさの決まらない項目は中身の幅 (見積もり) にし、align-items: stretch なら組版エンジンが
       // 列の幅まで広げる。伸ばす比と auto の余白は、列ごとに組版エンジンが分ける。縮めはしない (入りきらない項目は次の列へ移る)
       if (autoOf(e, 'width') !== false && extra[cross] === undefined) {
-        const inner = measure(e) - (ec('box-sizing') === 'border-box' ? 0 : hpad(ec)) + FLEX_SLACK;
+        const inner = measure(e) - (ec('box-sizing') === 'border-box' ? 0 : hpad(ec)) + (this.src.rect ? FLEX_SLACK : 0);
         extra[cross] = crossW ? Math.min(inner, crossW) : inner;
         if (ec('box-sizing') === 'border-box') extra.boxSizing = 'border-box';
       }
@@ -7349,7 +7380,9 @@ class HtmlImporter {
     // アンテナハウス互換: 要素に font-family の指定が無ければ、書体は、この要素を出す余白の箱から受け継ぐ。
     // 指定の有無は、要素の宣言 (cascaded の値。inherit・unset などは指定の無いものとみなす) で見る (親と同じ書体を自分に指定した要素は、
     // その書体で組む)。宣言を見られない読み込み元では、計算値が親と同じかどうかで見る
-    const ownFamily = this.src.isAuto ? this.src.isAuto(e, 'font-family') === false : this.cs(e)('font-family') !== this.cs(parent)('font-family');
+    // 自分に font-family を書いたか。宣言を見られない読み込み元 (isAuto が無いか、答えない) では、計算値が親と同じかどうかで見る
+    const ownDecl = this.src.isAuto?.(e, 'font-family');
+    const ownFamily = ownDecl !== undefined ? ownDecl === false : this.cs(e)('font-family') !== this.cs(parent)('font-family');
     const ctxFamily = this.opts.runningFontFromPageContextAh && !ownFamily ? this.runningContextFamily(run[1]) : undefined;
     if (ctxFamily) this.runningFamily = { from: this.cs(e)('font-family'), names: ctxFamily };
     // 横へ寄せる指定 (-ah-float-x の left・right・start・end・inside・outside。ahFloatX) のある要素は、余白の箱の中でも回り込みの箱として置く:
@@ -7859,7 +7892,7 @@ class HtmlImporter {
       const label = (o: Element) => (o.getAttribute('label') ?? o.textContent ?? '').replace(/[\t\n\f\r ]+/g, ' ').trim();
       const chosen = [...options].reverse().find((o) => o.hasAttribute('selected')) ?? options.find((o) => !o.hasAttribute('disabled')) ?? options[0];
       // (px に切り上げる。Chromium も、option の文字の幅を整数の px に切り上げる)
-      const width = Math.ceil(Math.max(...options.map((o) => this.textWidth(label(o), el))) / PT_PER_PX - 1e-6) * PT_PER_PX;
+      const width = Math.ceil(maxOf(options.map((o) => this.textWidth(label(o), el))) / PT_PER_PX - 1e-6) * PT_PER_PX;
       return { children: [{ type: 'inline', noWrap: true, collapseSpaces: false, children: [label(chosen) || '\u200b'] } as LInline], width };
     }
     return undefined;
@@ -7994,9 +8027,23 @@ class HtmlImporter {
         items.push({ v: f, block: false });
         return;
       }
-      const ld: LLeader = { type: 'leader', pattern: 'space' };
-      const inner = Object.keys(style).length ? [{ type: 'inline', ...style, children: parts } as LInline] : parts;
-      for (const v of fl === 'right' ? [ld, ...inner] : [...inner, ld]) items.push({ v, block: false });
+      // 字だけの回り込み (目次のページ番号の a::after { float: right } など): 中身の幅の回り込みにする (CSS 2.1 §10.3.5 の shrink-to-fit)。
+      // 行内の要素の中なら、書いた所に目印を置き、目印を含む行を組むときに置く (flowFloat と同じ。CSS 2.1 §9.5.1 の規則 6・8)。
+      // 行の残りに入らなければ、行の中身を折り返さずに、回り込みを行の下へ送る (Chromium・WeasyPrint と同じ。前は、空白のリーダーで
+      // 行の端へ押していたので、収まらないとき直前の語も次の行へ送っていた)
+      const mgT: Record<string, number> = {};
+      for (const sd of ['top', 'right', 'bottom', 'left']) {
+        const v = cssLen(c(`margin-${sd}`));
+        if (v) mgT[sd] = v;
+      }
+      // 行内の要素の中なら、回り込みは行内の要素を出た所 (包むブロック flowBlockEl の中身) に置くので、字の書式はそのブロックとの違いで渡す
+      // (行内の要素との違いで渡すと、行内の要素で変えた font-size などが落ちる: 目次の a { font-size: 15pt } の a::after が本文の大きさになった)
+      const hoist = this.display(el) === 'inline' && el !== this.floatHome;
+      const fstyle = hoist ? this.textStyle(el, this.flowBlockEl ?? el.parentElement ?? el, which) : style;
+      const ft: LFloat = { type: 'float', float: fl === 'left' ? 'start' : 'end', children: [{ type: 'block', ...fstyle, textIndent: 0, children: parts } as LBlock], cssPlacement: true };
+      if (Object.keys(mgT).length) ft.margin = mgT;
+      if (hoist) this.pendFloat(ft, items);
+      else items.push({ v: ft, block: false });
       return;
     }
     // 行内の要素 (display: inline) の、中身の無いブロックの ::before / ::after (dt::before { content: ''; display: block } で行を分ける):
@@ -8688,7 +8735,12 @@ class HtmlImporter {
     // 内容の幅 (Flexbox 1 §9.2・CSS 2.1 §10.1) だが、容器を箱として組まないので、組むときの包含ブロックは外の行になる。読み込みの見積もり
     // (カスケードが、容器の幅を基準にして解いた値) のまま (0.3.0 と同じ)
     // 行内の svg の百分率の幅 (width: 100% など) も同じ (前は、見積もりの幅のままで、grid の列・表のセルの中で、置く所より広く描いた)
-    if (!this.src.rect && this.src.percentOf && (el.localName === 'img' || el.localName === 'object' || (el.localName === 'svg' && !!this.src.percentOf(el, 'width'))) && !this.inh(el, 'image-resolution', true) && !this.inInlineFlexBox(el)) {
+    // 文書の中の <svg> で、width の属性も CSS の幅も無く、viewBox のあるもの: 縦横比だけがあって本来の大きさの無い置換要素なので、幅は包含ブロックの
+    // 幅いっぱい、高さは縦横比から (CSS Sizing 3 §5.3 の、縦横比だけのある置換要素の auto の幅。Chromium・WeasyPrint と同じ)。
+    // 前は、viewBox の大きさを px の大きさとして組んでいた。viewBox も無いものは、これまでどおり既定の 300 × 150 (CSS 2.1 §10.3.2・§10.6.2)
+    const svgAutoW =
+      el.localName === 'svg' && isInlineSvg(el) && !el.hasAttribute('width') && (el.hasAttribute('viewBox') || el.hasAttribute('viewbox')) && !!this.src.percentOf && !this.src.percentOf(el, 'width') && this.src.isAuto?.(el, 'width') !== false;
+    if (!this.src.rect && this.src.percentOf && (el.localName === 'img' || el.localName === 'object' || (el.localName === 'svg' && (!!this.src.percentOf(el, 'width') || svgAutoW))) && !this.inh(el, 'image-resolution', true) && !this.inInlineFlexBox(el)) {
       const pl = (p: string): PercentLength | undefined => {
         const v = this.src.percentOf!(el, p);
         if (v) return { pct: v.f, len: v.px * PT_PER_PX };
@@ -8697,9 +8749,9 @@ class HtmlImporter {
       // 長さだけの上限・下限も、読み込みのときに画像本来の大きさが分からなければ (上で大きさを決められなければ)、組版エンジンに当てさせる
       // (前は当てず、max-width: 50px の画像を本来の大きさで描いていた)
       const natUnknown = limited && !((this.opts.imageSize?.(key)?.width ?? 0) > 0);
-      if (['width', 'max-width', 'min-width'].some((p) => this.src.percentOf!(el, p)) || natUnknown) {
+      if (['width', 'max-width', 'min-width'].some((p) => this.src.percentOf!(el, p)) || natUnknown || svgAutoW) {
         const ps: NonNullable<LImage['percentSize']> = {};
-        const w = pl('width');
+        const w = pl('width') ?? (svgAutoW ? { pct: 1, len: 0 } : undefined);
         const mx = pl('max-width');
         const mn = pl('min-width');
         if (w) ps.width = w;
@@ -10094,6 +10146,7 @@ class HtmlImporter {
     // アンテナハウス互換: 入りきらない列の幅の配り方は、XSL-FO の表と同じ 'max-ratio' (最大の長さが均等割りの半分以下の列は
     // 最大の長さのまま、残りの列は最大の長さの比で)。CSS-Print の「PDF/A の大きな特徴」の表 (9 列) などの見本の列の幅に合う
     if (t.fitContent && this.opts.tableAutoWidthAh) t.fitContentRule = 'max-ratio';
+    else if (this.opts.tableInterpolateAllWp && c('table-layout') !== 'fixed') t.fitContentRule = 'interpolate-all';
     return t;
   }
 
@@ -10463,7 +10516,7 @@ class HtmlImporter {
         } else {
           // A・C に決まった幅があれば、その大きい方の 2 倍を AC の幅にする (A・C の幅は、B を中央に置いた残り)
           const fixedAC = [A?.width, C?.width].filter((x): x is number => x !== undefined);
-          const ac = { max: 2 * Math.max(A?.max ?? 0, C?.max ?? 0), min: 2 * Math.max(A?.min ?? 0, C?.min ?? 0), ...(fixedAC.length === [A, C].filter(Boolean).length && fixedAC.length ? { width: 2 * Math.max(...fixedAC) } : {}) };
+          const ac = { max: 2 * Math.max(A?.max ?? 0, C?.max ?? 0), min: 2 * Math.max(A?.min ?? 0, C?.min ?? 0), ...(fixedAC.length === [A, C].filter(Boolean).length && fixedAC.length ? { width: 2 * maxOf(fixedAC) } : {}) };
           const [wb] = share(B, ac);
           const side = (avail - wb) / 2;
           res.set(B.name, [x0 + (avail - wb) / 2, wb]);
@@ -10506,7 +10559,7 @@ class HtmlImporter {
       let sels = this.footnoteSelectors.get(r);
       if (!sels) this.footnoteSelectors.set(r, (sels = parseSelectorList(r.selector, true, r.ns)));
       const hit = sels.filter((s) => s.pseudoElement === `footnote-${which}` && matches(e, s));
-      if (hit.length) hits.push({ spec: Math.max(...hit.map((s) => s.specificity)), k, decls: r.decls });
+      if (hit.length) hits.push({ spec: maxOf(hit.map((s) => s.specificity)), k, decls: r.decls });
     });
     hits.sort((a, b) => a.spec - b.spec || a.k - b.k);
     return hits.reduce<Record<string, string>>((a, h) => ({ ...a, ...h.decls }), {});
@@ -11272,8 +11325,8 @@ class HtmlImporter {
           }
           return false;
         };
-      this.hasKinsokuDecl = hit(/non-(?:starter|end-of-line)-characters/);
-      this.hasStrokeDecl = hit(/text-stroke/);
+      this.hasKinsokuDecl = hit(/non-(?:starter|end-of-line)-characters/i);
+      this.hasStrokeDecl = hit(/text-stroke/i);
     }
     this.bodyEl = bodyEl;
     this.warnIneffectiveWarichu(bodyEl);
@@ -11296,6 +11349,7 @@ class HtmlImporter {
     if (rootStyle.textAutospace === undefined) rootStyle.textAutospace = this.opts.autospaceInitial ?? true;
     if (this.opts.lineBreakAutoAh) rootStyle.lineBreakAutoAh = true;
     if (this.opts.lineBreakWp) rootStyle.lineBreakWp = true;
+    if (this.opts.lineAlignGrowDownWp) rootStyle.lineAlignGrowDownWp = true;
     if (this.opts.jaDefaultsAh) {
       rootStyle.punctuationTrimParagraphStart = true;
       // 両端揃えで、約物の前後も字間を空ける (見本の PDF: CSS-Print 第 4 版は「き、」「す。」の間なども空ける)
@@ -11457,6 +11511,8 @@ class HtmlImporter {
       ...(this.opts.cellOrphansSplitWp ? { cellOrphansSplit: true } : {}),
       ...(this.opts.marginInPaddedBoxWp ? { marginInPaddedBox: true } : {}),
       ...(this.opts.unresolvedCitationEmptyWp ? { unresolvedCitationEmpty: true } : {}),
+      ...(this.opts.glyphSizePangoWp ? { glyphSizePango: true } : {}),
+      ...(this.opts.kernWithinTextWp ? { kernWithinText: true } : {}),
       // ページの左右は、ページの順で決める (CSS Paged Media 3 §3.3。HtmlImportOptions.pageSidesByNumber)
       ...(this.opts.pageSidesByNumber ? {} : { pageSidesByOrder: true }),
       ...(firstSideShift ? { firstPageSideShift: 1 as const } : {}),

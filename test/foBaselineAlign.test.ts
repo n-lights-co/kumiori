@@ -167,6 +167,17 @@ describe('縦書きの行', () => {
     const b = xs('alignment-adjust="3pt"');
     // (行の上の側が広がるので、行ごと動くことがある。あ との差で見る)
     expect(b['い'] - b['あ'] - (a['い'] - a['あ'])).toBeCloseTo(3, 3);
+    // 字の大きさの違う子: 縦書きの行は字を中央 (central) でそろえて置くので、central にそろえると、何も書かないときと同じ所。
+    // alphabetic にそろえると、子の欧文の基線が親の欧文の基線に乗る (中央どうしの差は、親と子の central と alphabetic の差の違いの分)
+    const small = (al: string) => {
+      const g = xs(`font-size="8pt" dominant-baseline="alphabetic"${al ? ` alignment-baseline="${al}"` : ''}`);
+      return g['い'] - g['あ'];
+    };
+    // central: 子の em の箱の中央が、親の中央に合う (字の左端の差は、em の箱の幅の差の半分)。直す前は、親と子の central の差の分だけ右へずれた
+    expect(small('central')).toBeCloseTo((20 - 8) / 2, 3);
+    // alphabetic (何も書かないときの baseline と同じ): 子の欧文の基線が、親の欧文の基線に乗る
+    expect(small('alphabetic')).toBeCloseTo(small(''), 3);
+    expect(small('central') - small('alphabetic')).toBeGreaterThan(1);
   });
 });
 
@@ -179,5 +190,30 @@ describe('use-script と fo:character の auto', () => {
     // 欧字は alphabetic (書かないのと同じ)
     const c = baselines('<fo:block>A<fo:inline font-size="10pt" dominant-baseline="use-script">b</fo:inline></fo:block>');
     expect(c.out.b).toBeCloseTo(small('').out.b, 3);
+  });
+});
+
+describe('互換モードの画像の箱の揃え', () => {
+  it('alignment-baseline (central) に dominant-baseline・alignment-adjust を併せて書いても、箱の揃えを打ち消さない', () => {
+    const bottom = (a: string) => {
+      const src = `<?xml version="1.0"?><fo:root ${NS} font-size="10pt"><fo:layout-master-set><fo:simple-page-master master-name="m" page-width="100mm" page-height="100mm" margin="10mm"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="m"><fo:flow flow-name="xsl-region-body"><fo:block>x<fo:instream-foreign-object ${a}><svg xmlns="http://www.w3.org/2000/svg" width="20pt" height="20pt"><rect width="20" height="20"/></svg></fo:instream-foreign-object>y</fo:block></fo:flow></fo:page-sequence></fo:root>`;
+      const t = E.engine.layout(importXslFo(src, parse, { compat: 'antenna' }).document);
+      let img = 0;
+      let x = 0;
+      const walk = (n: Area, y0: number) => {
+        const g = n as unknown as { type: string; y?: number; height: number; text?: string; children?: Area[] };
+        const y = y0 + (g.y ?? 0);
+        if (g.type === 'image') img = y + g.height;
+        if (g.type === 'glyph' && g.text === 'x') x = y;
+        for (const c of g.children ?? []) walk(c, y);
+      };
+      walk(t.sheets[0].page.regionBody, 0);
+      // 画像の下端の、字 x からの位置 (行の高さが変わっても比べられるように)
+      return img - x;
+    };
+    const central = bottom('alignment-baseline="central"');
+    expect(bottom('alignment-baseline="central" dominant-baseline="central"')).toBeCloseTo(central, 3);
+    // alignment-adjust は、揃えた位置からのずらし (5pt 上げる)
+    expect(bottom('alignment-baseline="central" alignment-adjust="5pt"')).toBeCloseTo(central - 5, 3);
   });
 });

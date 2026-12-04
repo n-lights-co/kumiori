@@ -176,3 +176,16 @@ describe('勘定に入らない確保と、2 乗の手間', () => {
     expect(r.error).toMatch(/steps|limitcheck|time/);
   });
 });
+
+describe('クリップを重ねた EPS', () => {
+  it('gsave・grestore を挟まずに clip を 40 回重ねても、図形の入れ子の上限に当たらずに描ける', async () => {
+    const { AssetStore } = await import('../src/assets');
+    const { DOMParser } = await import('@xmldom/xmldom');
+    const src = eps('0 1 40 { 1000 div dup dup moveto 100 0 rlineto 0 100 rlineto closepath pop clip newpath } for 0 0 50 50 rectfill');
+    const r = await epsToSvg(src);
+    expect(r?.svg).toContain('clip-path');
+    const a = await new AssetStore({ parseXml: (t: string) => new DOMParser().parseFromString(t, 'image/svg+xml') as never }).addBlob('c.eps', new Blob([src as BlobPart]));
+    // 直す前は、図形の入れ子の上限 (32 段) に当たり、仮の枠 (描けない画像) になった
+    expect(a?.drawable).not.toBe(false);
+  });
+});

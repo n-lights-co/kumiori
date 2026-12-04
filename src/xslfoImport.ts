@@ -2393,7 +2393,12 @@ class Importer {
     wm: WritingMode,
   ) {
     const usage = this.attr(root, 'media-usage')?.trim() ?? 'auto';
-    if (usage === 'paginate') return;
+    if (usage === 'paginate') {
+      // paginate では indefinite は使えない (XSL 1.1 §7.27.13・§7.27.15: 誤りとして、既定の大きさで組む)。読まなかったことを知らせる
+      const ind = [def, ...alts.map((a) => a.info), ...seqItems.flatMap((x) => x.entries.map((e) => e.info))].find((i) => i.indefinite?.width || i.indefinite?.height)?.indefinite;
+      if (ind) this.miss(`${ind.height ? 'page-height' : 'page-width'}="indefinite" (media-usage="paginate")`);
+      return;
+    }
     if (usage !== 'auto' && usage !== 'bounded-in-one-dimension') {
       if (!this.boundedNoted) this.miss(`media-usage="${usage.slice(0, 30)}"`);
       this.boundedNoted = true;
@@ -2408,7 +2413,9 @@ class Importer {
     const dim: 'width' | 'height' | undefined =
       ind?.width && !ind.height ? 'width' : ind?.height && !ind.width ? 'height' : usage === 'bounded-in-one-dimension' && info.specified.width !== info.specified.height ? (info.specified.width ? 'height' : 'width') : undefined;
     if (!dim) {
-      if (usage === 'bounded-in-one-dimension') this.miss(msg('media-usage="bounded-in-one-dimension" (page-width・page-height の一方だけを書く)', 'media-usage="bounded-in-one-dimension" (exactly one of page-width and page-height must be given)'));
+      // page-width・page-height の両方が indefinite (§7.27.13・§7.27.15 の誤り。既定の大きさで組む)
+      if (ind?.width && ind.height) this.miss('page-width="indefinite" page-height="indefinite"');
+      else if (usage === 'bounded-in-one-dimension') this.miss(msg('media-usage="bounded-in-one-dimension" (page-width・page-height の一方だけを書く)', 'media-usage="bounded-in-one-dimension" (exactly one of page-width and page-height must be given)'));
       return;
     }
     if ((dim === 'height') !== (wm === 'horizontal-tb')) {
@@ -2607,7 +2614,17 @@ class Importer {
     for (const a of assignments) {
       if (!a.flows.length) continue;
       // 2 つ以上の領域をつないで流す (§6.4.26: 領域の並びの順に埋める)。ページマスターに無い領域は飛ばす (どのページマスターにも無い名前は、つなぎに入れない)
-      const targets = a.targets.filter((t) => isBody(t) || isRegion(t));
+      const seenTargets = new Set<string>();
+      // 同じ領域の名前を 2 度書いたものは、2 度目を飛ばして知らせる (同じ領域に 2 回流すと、字が重なった)
+      const targets = a.targets.filter((t) => {
+        if (!(isBody(t) || isRegion(t))) return false;
+        if (seenTargets.has(t)) {
+          this.miss(msg(`fo:flow-target-list の同じ領域 (${t.slice(0, 40)}) の 2 度目`, `a repeated region (${t.slice(0, 40)}) in fo:flow-target-list`));
+          return false;
+        }
+        seenTargets.add(t);
+        return true;
+      });
       if (targets.length > 1) {
         // region-body を含むつなぎは、本文の流れにする (本文の流れのつなぎは 1 つだけ)
         if (targets.some(isBody) && !chain) {
@@ -2960,6 +2977,14 @@ class Importer {
       });
       // 入れ子のブロックの span="all" を効かせるのは互換モードだけ (仕様では fo:flow の直下のブロックにだけ効く。§7.21.4 の Note)
       seq.flow.children = this.spec ? flowKids : this.hoistSpans(flowKids, wm);
+      // fo:flow-target-list でつないだ本文の領域の流れの span="all" は、つないだ領域ごとの段の区切り方がまだ決まっていないので、組まずに知らせる
+      // (段の区切りの後の段が、つないだ領域の矩形を無視して、低い領域の下へはみ出していた)
+      if (chain)
+        for (const c of seq.flow.children)
+          if (typeof c !== 'string' && c.type === 'block' && c.span === 'all') {
+            delete c.span;
+            this.miss(msg('span="all" (fo:flow-target-list でつないだ本文の領域の流れ)', 'span="all" (in a flow chained by fo:flow-target-list)'));
+          }
       // span="all" のブロックと、そうでないブロックは、別の span-reference-area に入る (§6.4.14)。段組の本文では、組む側がいつも領域を分ける。
       // 1 段の本文は、仕様では領域が 1 つで足りる (「precisely enough」) ので分けない。互換モードでは、1 段でも span の切り替わりで分ける
       // (アンテナハウスの組み方: span="all" の囲みの後の見出しの space-before が、領域の先頭の余白として捨てられる)
@@ -3325,6 +3350,9 @@ class Importer {
     if (isSeq && this.spec) s.xslLetterSpacing = true;
     // 行の高さを超える画像などの行にも、半行間を上下に空ける (§4.5)
     if (isSeq) s.boxLineHalfLeading = true;
+    // アンテナハウス互換: 行に収まらない中身も、text-align の center・end でそろえる (はみ出した分を始めの側へ出す)。仕様モードは、
+    // CSS Text 3 §6.1 と同じく、収まらない中身を行の始めにそろえる (XSL 1.1 §7.16.9 には、収まらないときの決まりが無い)
+    if (isSeq && !this.spec) s.alignOverflow = true;
     // 互換モード: ブロックの字より大きい字のある行は、§4.5 の max-height の規則 (ブロックの半行間を上下に足す) で行の高さを決める
     if (isSeq && !this.spec) s.blockLeadingMaxHeight = true;
     const lhsa = this.attr(el, 'line-height-shift-adjustment');
@@ -4109,6 +4137,9 @@ class Importer {
   private withClear(n: XEl, out: Array<{ v: LBlockLevel | LInlineLevel; block: boolean }>): Array<{ v: LBlockLevel | LInlineLevel; block: boolean }> {
     const clr = this.clearOf(n);
     if (!clr || !out.length) return out;
+    // 絶対配置のコンテナー (absolute・fixed) は流れの外にあり、clear は効かない (CSS2 §9.5.2 は、流れの中のブロックの箱の指定)。
+    // 包むと、中身の無い包みのブロックが回り込みの下まで下がり、後ろの本文も下がった
+    if (out.every((o) => (o.v as { absolutePosition?: unknown }).absolutePosition)) return out;
     return [{ v: { type: 'block', clear: clr, children: out.map((o) => o.v) } as LBlock, block: true }];
   }
 
@@ -4491,7 +4522,9 @@ class Importer {
     }
     // 画像 (どのモードでも): そろえる点を、画像の箱から作る基線の表で決める (LInline.baselineAlign.box)。alignment-adjust の百分率は、
     // 画像の高さに対する比 (§7.14.1 の <percentage>。行の高さに対する長さで読んだ値は捨てる)
-    if (target.type === 'image') {
+    // 互換モードで、箱の揃え (alignmentBaseline) を付けた画像は、組版がもう画像を動かしているので、画像の箱から作る基線の表を使わない
+    // (使うと、箱の下端が基線に乗っている前提で、揃えた分を打ち消す向きにずらしていた)。alignment-adjust・dominant-baseline は、揃えた位置からのずらし
+    if (target.type === 'image' && !(!this.spec && (target as LImage).alignmentBaseline)) {
       ba.box = true;
       const aa = this.attrInh(n, 'alignment-adjust')?.trim();
       const pm = aa && /^([+-]?(?:\d+\.?\d*|\.\d+))%$/.exec(aa);
@@ -4704,7 +4737,7 @@ class Importer {
       if (ms || me) inl.inlineMargin = { ...(ms ? { start: ms } : {}), ...(me ? { end: me } : {}) };
     }
     // inline の keep-together (略記を含む) は within-line: 行の途中で分割しない
-    if (this.keepOf(n, 'keep-together', ['line', ''])) inl.noBreak = true;
+    if (this.keepOf(n, 'keep-together', ['line', ''])) inl.noBreak = inl.keepWithinLine = true;
     const ipd = this.len(this.attr(n, 'inline-progression-dimension.optimum') ?? this.attr(n, 'inline-progression-dimension'), c2.fontSize, ctx.width);
     if (ipd !== undefined && ipd > 0 && c2.wm === ctx.wm) inl.width = ipd;
     if (link) inl.link = link;
@@ -5586,6 +5619,11 @@ class Importer {
     const da = this.attr(n, 'display-align');
     if (da === 'center' || da === 'after') ic.blockAlign = da === 'center' ? 'center' : 'end';
     if (['hidden', 'scroll', 'error-if-overflow'].includes(this.attr(n, 'overflow') ?? '')) ic.overflow = 'hidden';
+    // axf:inline-overflow-align (アンテナハウスの拡張。接頭辞の付いた名前なので、どのモードでも読む): 中身が、この箱を含む参照領域の端から
+    // はみ出すときに、指定の側の端に収まるようにずらす。normal (既定) はずらさない。製品の公開の説明とサンプルの値は normal・start・end・left・right
+    const ioa = this.attr(n, 'axf:inline-overflow-align')?.trim();
+    if (ioa === 'start' || ioa === 'end' || ioa === 'left' || ioa === 'right') ic.overflowAlign = ioa;
+    else if (ioa && ioa !== 'normal') this.miss(`axf:inline-overflow-align="${ioa.slice(0, 20)}"`);
     const ab = this.attr(n, 'alignment-baseline') ?? this.attr(n, 'vertical-align');
     if (ab === 'central' || ab === 'middle') ic.alignmentBaseline = 'central';
     else if (ab === 'before-edge' || ab === 'text-before-edge' || ab === 'top' || ab === 'text-top') ic.alignmentBaseline = 'before-edge';
@@ -5623,7 +5661,12 @@ class Importer {
     const cases = this.els(n).filter((c) => this.isFo(c) && this.name(c) === 'multi-case').length;
     if (!shown && cases) this.note(msg('fo:multi-switch: starting-state が show の fo:multi-case が無いので、何も組みませんでした', 'fo:multi-switch: no fo:multi-case has starting-state="show"; nothing was typeset'));
     // 組まない fo:multi-case の属性は、尋ねたことにする (読まなかった属性として報告しない)
-    for (const c of this.els(n)) if (c !== shown && this.isFo(c) && this.name(c) === 'multi-case') this.markAllAsked(c);
+    // 組まない fo:multi-case は、仕様どおりに組まないもの (印刷では切り替えられない) なので、その要素と中の要素を、読まなかった要素としても報告しない
+    for (const c of this.els(n))
+      if (c !== shown && this.isFo(c) && this.name(c) === 'multi-case') {
+        this.markAllAsked(c);
+        this.skipped.add(c);
+      }
     if (!shown) return [];
     // case-name・case-title (§7.23.3・§7.23.4) は、切り替えと見出しのための名前なので、組版には使わない
     for (const k of ['case-name', 'case-title', 'starting-state']) this.markAsked(shown, k);
@@ -5692,6 +5735,11 @@ class Importer {
     const capH = !sized(this.attr(n, 'height')) && !sized(this.attr(n, 'block-progression-dimension')) ? sized(this.dimLimit(n, ctx.wm, wm0 ? 'block' : 'inline', 'maximum')) : undefined;
     const capFitW = capW !== undefined && scaleTo(this.attr(n, 'content-width'));
     const capFitH = capH !== undefined && scaleTo(this.attr(n, 'content-height'));
+    // content-width・content-height のどちらも scale-to-fit でない画像の上限 (枠を上限で止めて、はみ出す中身を overflow で切る) は、まだ組まないので、
+    // 読まなかったものとして数える (黙って捨てない)
+    const noFit = !scaleTo(this.attr(n, 'content-width')) && !scaleTo(this.attr(n, 'content-height'));
+    if (capW !== undefined && noFit) this.miss(msg(`${wm0 ? 'max-width' : 'max-height'} (content-${wm0 ? 'width' : 'height'} が scale-to-fit でない画像)`, `${wm0 ? 'max-width' : 'max-height'} (image whose content-${wm0 ? 'width' : 'height'} is not scale-to-fit)`));
+    if (capH !== undefined && noFit) this.miss(msg(`${wm0 ? 'max-height' : 'max-width'} (content-${wm0 ? 'height' : 'width'} が scale-to-fit でない画像)`, `${wm0 ? 'max-height' : 'max-width'} (image whose content-${wm0 ? 'height' : 'width'} is not scale-to-fit)`));
     const w = (cwScale === undefined ? sized(this.attr(n, 'content-width')) : undefined) ?? (scaleTo(this.attr(n, 'content-width')) ? (sized(this.attr(n, 'width')) ?? sized(this.attr(n, 'inline-progression-dimension')) ?? (capFitW ? capW : undefined)) : undefined);
     const h = (chScale === undefined ? sized(this.attr(n, 'content-height')) : undefined) ?? (scaleTo(this.attr(n, 'content-height')) ? (sized(this.attr(n, 'height')) ?? sized(this.attr(n, 'block-progression-dimension')) ?? (capFitH ? capH : undefined)) : undefined);
     let src: string;
@@ -6089,6 +6137,11 @@ class Importer {
     let pageTarget: number | undefined;
     let breakY = false;
     const place: NonNullable<LFloat['ahPlace']> = {};
+    // axf:float-x・axf:float-y の無い (標準の float で浮かせた) fo:float に書いたフロートの拡張 (axf:float-move・-wrap・-margin-* など) は、
+    // まだ組まないので、読まなかったものとして数える (黙って捨てない)
+    if (!this.ahFloatFloats(n))
+      for (const a of Array.from((n.attributes ?? []) as ArrayLike<{ name: string }>))
+        if (/^axf:float-/.test(a.name) && !/^axf:float-[xy]$/.test(a.name)) this.miss(msg(`${a.name} (axf:float-x・axf:float-y の無い fo:float)`, `${a.name} (fo:float without axf:float-x or axf:float-y)`));
     if (ah && ((ah.x && ah.x !== 'none') || (ah.y && ah.y !== 'none'))) {
       // アンテナハウスのフロートの拡張: float-y が none・anchor なら、アンカーの高さの横の回り込み (float-x の側)。
       // float-x が none で float-y が before・top なら段・ページの上、after・bottom なら下 (参照領域が column なら段、page・multicol なら
@@ -6920,27 +6973,49 @@ class Importer {
     for (const g of groups) {
       const occupied: number[] = [];
       const gone = g.rows.map((r) => this.collapsedRows.has(r));
+      // 取り除く行から始まり、残る行へまたぐセル: 残る最初の行に、またぐ数を減らした空のセルとして置く (CSS2 §17.5.5: 取り除いた行にかかる
+      // セルの中身は切り取り、ほかのセルの列は変えない。セルごと取り除くと、またいでいた先の行の後ろのセルが 1 列ずつ左へ詰まった)。行の番号 → 列と空のセル
+      const moved = new Map<number, Array<{ col: number; cell: LTableCell }>>();
       g.rows.forEach((r, j) => {
         let col = 0;
         const keep: LTableCell[] = [];
+        const here = moved.get(j) ?? [];
+        /** 列 upTo より前に置く、移したセルを足す */
+        const flush = (upTo: number) => {
+          while (here.length && here[0].col < upTo) keep.push(here.shift()!.cell);
+        };
         for (const cell of r.cells) {
           while ((occupied[col] ?? -1) >= j) col++;
+          flush(col);
           const cs = Math.max(cell.colSpan ?? 1, 1);
           const rs = Math.max(cell.rowSpan ?? 1, 1);
           if (rs > 1) for (let k = 0; k < cs; k++) occupied[col + k] = j + rs - 1;
+          let ncs = cs;
+          for (let k = col; k < col + cs; k++) if (cols.has(k)) ncs--;
+          let nrs = rs;
+          for (let k = j + 1; k < j + rs && k < gone.length; k++) if (gone[k]) nrs--;
           if (!gone[j]) {
-            let ncs = cs;
-            for (let k = col; k < col + cs; k++) if (cols.has(k)) ncs--;
-            let nrs = rs;
-            for (let k = j + 1; k < j + rs && k < gone.length; k++) if (gone[k]) nrs--;
             if (ncs > 0) {
               if (ncs !== cs) cell.colSpan = ncs;
               if (nrs !== rs) cell.rowSpan = nrs;
               keep.push(cell);
             }
+          } else if (ncs > 0 && nrs > 1) {
+            // 残る行にかかる分 (nrs − 1 行。この行は取り除く)
+            let t = j + 1;
+            while (t < gone.length && gone[t]) t++;
+            if (t < j + rs && t < gone.length) {
+              const empty: LTableCell = { ...cell, children: [], ...(ncs !== cs ? { colSpan: ncs } : {}), rowSpan: nrs - 1 };
+              if (nrs - 1 === 1) delete empty.rowSpan;
+              const list = moved.get(t) ?? [];
+              list.push({ col, cell: empty });
+              list.sort((a, b) => a.col - b.col);
+              moved.set(t, list);
+            }
           }
           col += cs;
         }
+        flush(Infinity);
         r.cells = keep;
       });
       const rows = g.rows.filter((_, j) => !gone[j]);

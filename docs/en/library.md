@@ -761,12 +761,15 @@ The limits (also printed by `kumiori --list-limits`). A default shown as "(see t
 | Name | Default | Raise/lower | What it limits |
 | --- | --- | --- | --- |
 | `imagePixels` | 100,000,000 | raise or lower | pixels in one image (also the total of EPS images, and the images kept when writing PNG) |
+| `imagePixelsTotal` | 1,000,000,000 | raise or lower | total pixels of the raster images decoded to pixels in one call (GIF, BMP, WebP, TIFF, PNG; JPEG is not counted) |
 | `fileBytes` | 256MB | raise or lower | size of one given file or one fetched image (bytes; also the size of one EPUB entry when the browser app reads an EPUB, with the default value there) |
 | `cssBytes` | 16MB | raise or lower | size of one fetched CSS file (bytes) |
 | `fontBytes` | 128MB | raise or lower | size of one fetched font, or of a decoded WOFF font (bytes) |
 | `fontCollectionBytes` | 1GB | raise or lower | total size of the fonts taken out of a font collection (TTC/OTC) (bytes) |
+| `fontReadsTotal` | 32,000,000 | raise or lower | total number of reads of font tables in one call (checking fonts, layout tables, CFF outlines) |
 | `systemFontFaces` | 16 | raise or lower | OS fonts used in one document (systemFonts) |
 | `imageFetchTotalMs` | (see text) | raise or lower | time limit for fetching all images of a document (ms; default: 10 times fetchTimeoutMs) |
+| `fetchTotalMs` | (see text) | raise or lower | time limit for all network fetches of one call (stylesheets, fonts, images and images inside diagrams; ms, counted from the first fetch; default: 20 times fetchTimeoutMs) |
 | `fetchTotalBytes` | 512MB | raise or lower | total size of the resources (images, CSS, fonts) fetched from the network and kept in one call (bytes; counted after gzip and other content encodings are decoded) |
 | `redirects` | 20 | lower only | redirects to follow |
 | `styleRefs` | 500 | raise or lower | CSS and font references to collect |

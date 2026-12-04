@@ -360,6 +360,24 @@ export function rebaseFontFaceUrls(css: string, base: string): string {
   );
 }
 
+/**
+ * CSS の中のすべての url() (背景・リストの印・@font-face など) の相対参照を、base (ネットワークから取った CSS の URL) を基準にした参照にする
+ * (CSS Values 4 §4.5.1: url() は、それを書いた CSS の場所が基準)。<style> に差し込むと、どの CSS に書かれていたかが分からなくなるため。
+ * 取った CSS の中の相対の url() の画像は、取りに行かず、診断も出していなかった
+ */
+export function rebaseUrls(css: string, base: string): string {
+  let out = '';
+  let pos = 0;
+  for (const m of scanUrls(css)) {
+    const all = css.slice(m.index, m.end);
+    const ref = m.raw.trim();
+    const to = skip(ref) ? ref : resolveRef(ref, base);
+    out += css.slice(pos, m.index) + (to === ref || /["\\\n\r\f]/.test(to) ? all : `url("${to}")`);
+    pos = m.end;
+  }
+  return out + css.slice(pos);
+}
+
 /** ファイルの名前 (問い合わせの ? # を除いた、最後の / の後ろ。%xx は戻す) */
 export function refBasename(u: string): string {
   const s = u.split(/[?#]/)[0].split('/').pop() ?? u;
@@ -437,6 +455,8 @@ export async function collectResources(text: string, o: CollectOptions): Promise
     // unicode-range が使う字と重ならない書体は使われないので、取らない (CSS Fonts 4 §4.5)
     if (it.kind === 'font' && it.ranges && chars && !it.ranges.some(([a, b]) => [...chars].some((c) => c >= a && c <= b))) return;
     let data = toBytes(o.resolve ? rejoin(thisCall(), await o.resolve(url)) : undefined);
+    /** 中の相対参照の基準 (取った URL。転送を経たときは、その先) */
+    let base = url;
     if (!data && (it.kind === 'css' || it.kind === 'font') && /^https?:/i.test(url)) {
       const cssLeft = limits().importedCssChars - cssTotal;
       if (it.kind === 'css' && cssLeft <= 0) {
@@ -446,19 +466,22 @@ export async function collectResources(text: string, o: CollectOptions): Promise
       }
       if (o.fetchStyle(url)) {
         // 転送の先も fetchStyle に聞く。大きさの上限は種類ごと (fetchLimits)。CSS は、CSS の長さの合計の残りまで
-        data = rejoin(thisCall(), await fetchGuarded(url, { timeoutMs: o.timeoutMs, maxBytes: it.kind === 'css' ? Math.min(fetchLimits.cssBytes, cssLeft) : fetchLimits.fontBytes, allow: o.fetchStyle }))?.bytes;
+        const got = rejoin(thisCall(), await fetchGuarded(url, { timeoutMs: o.timeoutMs, maxBytes: it.kind === 'css' ? Math.min(fetchLimits.cssBytes, cssLeft) : fetchLimits.fontBytes, allow: o.fetchStyle }));
+        data = got?.bytes;
+        // 転送を経て取った CSS の中の相対参照は、転送の先 (応答の URL) を基準にする (CSS Values 4 §4.5.1)
+        if (got && got.url !== url) base = got.url;
         if (!data) warnings.push(`${it.kind}-fetch-failed\t${url}`);
       } else warnings.push(`${it.kind}-not-fetched\t${url}`);
     }
     if (!data) return;
     if (it.kind === 'css') cssTotal += data.length;
     have.add(url);
-    files.push({ name: url.split(/[?#]/)[0], url, data, css: it.kind === 'css' });
+    files.push({ name: base.split(/[?#]/)[0], url, data, css: it.kind === 'css' });
     if (it.kind === 'css') {
       const css = new TextDecoder().decode(data);
       texts.push(css);
       if (chars) cssStringChars(css, chars);
-      if (it.depth < maxDepth) for (const r of cssRefs(css)) queue.push({ ...r, url: resolveRef(r.url, url), depth: it.depth + 1 });
+      if (it.depth < maxDepth) for (const r of cssRefs(css)) queue.push({ ...r, url: resolveRef(r.url, base), depth: it.depth + 1 });
       // 段の上限より深い参照は取らない (上限に当たったことを知らせる)
       else if (cssRefs(css).length) noteLimitReached('importDepth');
     }
@@ -507,6 +530,8 @@ function toBytes(d: unknown): Uint8Array | undefined {
 export interface FetchedResource {
   bytes: Uint8Array;
   type: string;
+  /** 転送 (redirect) をたどった後の、最後の URL (応答の URL。CSS の中の相対参照の基準。CSS Values 4 §4.5.1・Fetch の response URL) */
+  url: string;
 }
 
 export interface GuardedFetchOptions {
@@ -544,12 +569,29 @@ const inBrowser = () => typeof document !== 'undefined';
  * (Content-Length の無い応答・偽った応答でも、上限より多くは持たない)。本体を少しずつ読めない実行環境 (res.body が無い) では、全部を読んでから大きさを見る。
  */
 export async function fetchGuarded(url: string, o: GuardedFetchOptions): Promise<FetchedResource | undefined> {
+  // 呼び出しの全体の時限 (limits.fetchTotalMs。無ければ 1 つの時限の FETCH_TOTAL_BUDGET 倍)。最初の取得から数え、過ぎたら取らない。
+  // 1 件ごとの時限と件数の上限 (styleRefs 500 件 × 30 秒) だけでは、応答しない URL を @import・図の中の画像に並べた数 KB の文書が、
+  // 30 分ほど取りに行き続けた
+  const meter = fetchMeter();
+  const total = limits().fetchTotalMs || (o.timeoutMs ? o.timeoutMs * FETCH_TOTAL_BUDGET : 0);
+  let timeoutMs = o.timeoutMs;
+  if (meter && total) {
+    meter.start ??= Date.now();
+    const left = meter.start + total - Date.now();
+    if (left <= 0) {
+      noteLimitReached('fetchTotalMs');
+      return undefined;
+    }
+    timeoutMs = Math.min(timeoutMs ?? left, left);
+  }
   // 時限は 1 つの合図で、転送の連なりの全体と本体の読み取りに効かせる (fetch に渡した合図は、本体を読んでいる間も効く)
   // 呼び出しの止める合図 (TypesetOptions.signal) も合わせる: 止めたら、読みかけの応答も止まる
-  const signal = fetchSignal(o.timeoutMs);
+  const signal = fetchSignal(timeoutMs);
   const init = (redirect: RequestRedirect): RequestInit => ({ redirect, ...(signal ? { signal } : {}) });
   try {
     let res: Response;
+    // 最後に取った URL (転送の先。ブラウザーと、Location を読めない実行環境では、応答の URL)
+    let finalUrl = url;
     if (inBrowser()) res = rejoin(thisCall(), await fetch(url, init('follow')));
     else {
       let cur = url;
@@ -570,6 +612,7 @@ export async function fetchGuarded(url: string, o: GuardedFetchOptions): Promise
         if (next.protocol === 'http:' && /^https:/i.test(cur)) return undefined;
         if (o.allow && !o.allow(next.href)) return undefined;
         cur = next.href;
+        finalUrl = cur;
       }
     }
     // 転送の先を前もって確かめられなかったとき: 最後の URL を確かめて、許されないものは使わない
@@ -585,7 +628,7 @@ export async function fetchGuarded(url: string, o: GuardedFetchOptions): Promise
       return undefined;
     }
     const bytes = rejoin(thisCall(), await readLimited(res, o.maxBytes));
-    return bytes ? { bytes, type: res.headers.get('content-type') ?? '' } : undefined;
+    return bytes ? { bytes, type: res.headers.get('content-type') ?? '', url: res.redirected && res.url ? res.url : finalUrl } : undefined;
   } catch {
     return undefined;
   }
@@ -597,8 +640,10 @@ export async function fetchGuarded(url: string, o: GuardedFetchOptions): Promise
  * 件数 × 1 件の上限を同時に持てた (gzip で縮めた応答なら、送る側は 1/1000 ほどの量で済む)。
  * 取った後で使わなかった本体 (画像でない中身など) は releaseFetched で返す
  */
-const fetchMeters = new WeakMap<object, { used: number }>();
-function fetchMeter(): { used: number } | undefined {
+const fetchMeters = new WeakMap<object, { used: number; start?: number }>();
+/** 呼び出しの全体の時限 (limits.fetchTotalMs) の既定の、1 つの取得の時限 (fetchTimeoutMs) に対する倍率 (既定の 30 秒なら 10 分) */
+export const FETCH_TOTAL_BUDGET = 20;
+function fetchMeter(): { used: number; start?: number } | undefined {
   const call = thisCall();
   if (!call) return undefined;
   let m = fetchMeters.get(call);

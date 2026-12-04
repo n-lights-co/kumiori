@@ -353,14 +353,18 @@ describe('HTML: CSS の入れ子、ページの背景色', () => {
 });
 
 describe('HTML: WeasyPrint の見本との比較で足したもの', () => {
-  it('float: right の ::after は行末に寄せる (目次のページ番号)、絶対配置の ::before は背面の箱', () => {
+  it('float: right の ::after は、中身の幅の回り込み (目次のページ番号)、絶対配置の ::before は背面の箱', () => {
     const r = load(
       `<p data-after='"7"' data-after-float="right">一章</p>
        <section data-before='""' data-before-position="absolute" data-before-top="-20px" data-before-left="0px" data-before-width="200px" data-before-height="100px" data-before-z-index="-1" data-before-background-image='url("img/a.jpg")' data-before-background-size="cover"><p>本文</p></section>`,
       '@page { size: A5; margin: 10mm }',
     );
     const [p, sec] = r.document.sequences[0].flow.children as LBlock[];
-    expect(flat(p.children)).toEqual(['一章', { type: 'leader', pattern: 'space' }, '7']);
+    // 文字だけの回り込みは、中身の幅の回り込み (前は、空白のリーダーで行の端へ押していた。収まらないとき直前の語も次の行へ送った)
+    const kids = flat(p.children) as unknown[];
+    expect(kids[0]).toBe('一章');
+    expect(kids[1]).toMatchObject({ type: 'float', float: 'end', cssPlacement: true });
+    expect(flat((kids[1] as LFloat).children.flatMap((c) => (c as LBlock).children))).toEqual(['7']);
     const bg = sec.children[0] as LBlockContainer;
     const mm10 = (10 * 72) / 25.4;
     expect([bg.type, bg.absolutePosition, bg.layer, bg.width, bg.height, bg.left, bg.top]).toEqual(['block-container', true, 'behind', 150, 75, mm10, mm10 - 15]);

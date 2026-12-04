@@ -18,6 +18,14 @@ const imp = (body: string) =>
 const json = (body: string) => JSON.stringify(imp(body).document.sequences[0].flow.children);
 
 describe('fo:multi-*', () => {
+  it('組まない fo:multi-case (隠したもの・2 つ目より後ろの show) とその中の要素を、未対応として報告しない', () => {
+    const r = imp('<fo:multi-switch><fo:multi-case starting-state="hide"><fo:block>C1</fo:block></fo:multi-case><fo:multi-case><fo:block>C2</fo:block></fo:multi-case><fo:multi-case><fo:block>C3</fo:block></fo:multi-case></fo:multi-switch>');
+    expect(r.report.unsupported).toEqual({});
+    const s = JSON.stringify(r.document.sequences[0].flow.children);
+    expect(s).toContain('C2');
+    expect(s).not.toContain('C1');
+    expect(s).not.toContain('C3');
+  });
   it('fo:multi-switch は starting-state="show" の最初の fo:multi-case を組み、報告しない。fo:multi-toggle は中身を組む', () => {
     const r = imp(
       '<fo:block><fo:multi-switch><fo:multi-case starting-state="hide" case-name="a">A</fo:multi-case><fo:multi-case case-name="b" case-title="B">B<fo:multi-toggle switch-to="a">T</fo:multi-toggle></fo:multi-case></fo:multi-switch></fo:block>',

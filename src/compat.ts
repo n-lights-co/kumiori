@@ -43,12 +43,13 @@ export function isAhCompat(kind: DocKind, mode: { compat?: FoCompat; style?: Htm
  *  - ah: アンテナハウス互換 (ahCascadeOptions)
  *  - kumiori (既定)・weasyprint: 罫線の太さを画素に丸めない。CSS Values 4 の丸め (snap as a border width) は機器の画素に合わせるもので、
  *    PDF には画素が無い (0.3pt の罫線は 0.3pt で描く。WeasyPrint も同じ)
- *  - weasyprint: さらに、font-size のキーワード (絶対の大きさと smaller・larger) を WeasyPrint の表で解く (fontSizeKeywordsWp)
+ *  - weasyprint: さらに、font-size のキーワード (絶対の大きさと smaller・larger) を WeasyPrint の表で解き (fontSizeKeywordsWp)、
+ *    th を中央にそろえない (WeasyPrint の既定のスタイルに th の text-align は無い。noThCenterWp)
  *  - browser・browser-margin・vivliostyle: ブラウザ (Chromium) と同じに、1px 未満を 1px に切り上げ、それより太い線は画素に切り捨てる
  */
 export function styleCascadeOptions(style: HtmlDefaults, css: string | ParsedCss, faceWeights?: Map<string, number[]>): Partial<CascadeOptions> {
   if (style === 'ah') return ahCascadeOptions(css, faceWeights);
-  if (style === 'weasyprint') return { noBorderSnap: true, fontSizeKeywordsWp: true };
+  if (style === 'weasyprint') return { noBorderSnap: true, fontSizeKeywordsWp: true, noThCenterWp: true };
   if (style === 'kumiori') return { noBorderSnap: true };
   return {};
 }
@@ -143,7 +144,10 @@ export const VIVLIOSTYLE_HTML_IMPORT_OPTIONS: Readonly<Partial<HtmlImportOptions
  * WeasyPrint の既定のスタイルでは、さらに WeasyPrint の組み方に合わせる: 中身の無い目印だけの行でマージンを相殺しない (idLinesSeparateMarginsWp)、
  * 見つからないページ番号の参照を空にする (unresolvedCitationEmptyWp)、折り返しの flex の容器の 1 つだけの行を容器の高さにする (flexSingleLineFullWp)、
  * 幅の指定のある絶対配置の表の外枠の罫線を、まるごと表を包む箱の内側に置く (absTableBoxWp)、vertical-align: super・sub をその要素の字の大きさの半分にする (superSubShiftWp)、
- * 表の行のセルの段落を orphans・widows で次の断片へ送って行を分け (cellOrphansSplitWp)、下に padding・罫線のある箱の中の段落の margin-bottom もページに入れ (marginInPaddedBoxWp)、セルの中身の避ける値を行へ伝えず (noCellEdgeAvoidWp)、斜線の後ろの改行の機会を、次の機会までの字の数によらず使い、語頭のハイフンの後ろでも改行する (Pango 1.52 の行分け。lineBreakWp)
+ * 表の行のセルの段落を orphans・widows で次の断片へ送って行を分け (cellOrphansSplitWp)、下に padding・罫線のある箱の中の段落の margin-bottom もページに入れ (marginInPaddedBoxWp)、セルの中身の避ける値を行へ伝えず (noCellEdgeAvoidWp)、斜線の後ろの改行の機会を、次の機会までの字の数によらず使い、語頭のハイフンの後ろでも改行する (Pango 1.52 の行分け。lineBreakWp)、
+ * 入りきらない表の列の幅を、どの列も最小と最大の長さの間を同じ比で配る (tableInterpolateAllWp)、字形の大きさを 1/1024 px に切り捨てて測る (Pango に渡す大きさ。glyphSizePangoWp)、
+ * 字詰めを要素の境目をまたいで当てない (テキストの箱ごとに Pango で並べる。kernWithinTextWp)、
+ * vertical-align の top・bottom の高い箱は行の箱を下へだけ伸ばす (lineAlignGrowDownWp)
  */
 export const WEASYPRINT_HTML_IMPORT_OPTIONS: Readonly<Partial<HtmlImportOptions>> = {
   autospaceLatinOnly: true,
@@ -156,6 +160,10 @@ export const WEASYPRINT_HTML_IMPORT_OPTIONS: Readonly<Partial<HtmlImportOptions>
   absTableBoxWp: true,
   superSubShiftWp: true,
   lineBreakWp: true,
+  tableInterpolateAllWp: true,
+  glyphSizePangoWp: true,
+  kernWithinTextWp: true,
+  lineAlignGrowDownWp: true,
   // ページの左右をページ番号の偶奇で決め、ページ番号を振り直す組の前に、偶奇を合わせる白ページを入れる: WeasyPrint がそう組むかを確かめられていないので、
   // これまでの動きのまま
   pageSidesByNumber: true,

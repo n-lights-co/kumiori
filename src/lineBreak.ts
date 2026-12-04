@@ -10,6 +10,7 @@
  * JLREQ §3.1.10 の分割禁止のうち、数字と後置省略記号 (cl-13) の全角の単位記号の間は、どの調整でも改行しない。
  */
 import { EA_DATA, EA_VALUES, EP_DATA, GC_DATA, GC_VALUES, GCB_DATA, GCB_VALUES, LB_DATA, LB_VALUES, VO_DATA, VO_VALUES } from './unicodeData';
+import { fromCodePoints } from './arrayLoop';
 
 /** 範囲の表 (unicodeData.ts の形) を読み、字の値を引けるようにする */
 export function rangeTable(data: string, values: string[], dflt: string): (cp: number) => string {
@@ -407,7 +408,7 @@ export function complexContextBreaks(cps: number[], langAt: (i: number) => strin
         // 結合文字 (Mn・Mc) と、SpacingMark (SARA AM など) の前は、字の単位の中なので分けない
         for (let k = i + 1; k < e; k++) if (!clusterContinues(cps[k])) (out ??= []).push(k);
       } else if (seg) {
-        const text = String.fromCodePoint(...cps.slice(i, e));
+        const text = fromCodePoints(cps.slice(i, e));
         let k = i;
         let off = 0;
         for (const { index } of seg.segment(text)) {
@@ -434,11 +435,20 @@ function dictionaryLanguage(cp: number): string | undefined {
 const hasSegmenter = () => typeof (globalThis as { Intl?: { Segmenter?: unknown } }).Intl?.Segmenter === 'function';
 
 type WordSegmenter = { segment(text: string): Iterable<{ index: number }> };
+/**
+ * 言語の札ごとの Intl.Segmenter のキャッシュ (最近使った順に SEGMENTER_CACHE 個まで)。札は文書の lang 属性の値そのままなので、上限なしに持つと、
+ * 段落ごとに違う札 (th-x-a…) を付けた文書を組むたびに、ICU の分割器 (1 つ数 KB の、JS のヒープの外のメモリ) が増え続けた
+ */
 const segmenters = new Map<string, WordSegmenter | null>();
+const SEGMENTER_CACHE = 64;
 /** 言語ごとの Intl.Segmenter (語の単位)。無い環境・作れない言語の札では null */
 function wordSegmenter(lang: string): WordSegmenter | null {
   let s = segmenters.get(lang);
-  if (s === undefined) {
+  if (s !== undefined) {
+    // 最近使ったものを後ろへ
+    segmenters.delete(lang);
+    segmenters.set(lang, s);
+  } else {
     try {
       const I = (globalThis as { Intl?: { Segmenter?: new (locale: string, opts: { granularity: 'word' }) => WordSegmenter } }).Intl;
       s = I?.Segmenter ? new I.Segmenter(lang, { granularity: 'word' }) : null;
@@ -446,6 +456,10 @@ function wordSegmenter(lang: string): WordSegmenter | null {
       s = null;
     }
     segmenters.set(lang, s);
+    if (segmenters.size > SEGMENTER_CACHE) segmenters.delete(segmenters.keys().next().value!);
   }
   return s;
 }
+
+/** 試験用: Intl.Segmenter のキャッシュの数 */
+export const segmenterCacheSize = (): number => segmenters.size;

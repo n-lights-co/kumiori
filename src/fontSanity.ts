@@ -12,6 +12,8 @@
  */
 import { msg } from './messages';
 import { FontFileError } from './fontLoader';
+import { limits, noteLimitReached } from './limits';
+import { thisCall } from './callContext';
 
 const tagAt = (dv: DataView, o: number) => String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3));
 
@@ -356,6 +358,38 @@ function withReadBudget<T>(stream: FkStream, cap: number, fn: () => T, own = fal
 }
 
 /**
+ * 1 回の呼び出しのフォントの表の読みの合計 (limits.fontReadsTotal)。フォントごとの予算 (表の大きさに比例する分と、表の大きさによらない分) だけでは、
+ * 予算を使い切るフォントを @font-face で並べると、時間がフォントの数に比例して伸びた (740KB のフォント 1 つにつき 4.5 秒、8 つで 37 秒。
+ * 小さなフォントでも、大きさによらない分の 100 万回で 1 つにつき 1 秒ほど)。呼び出しの外 (試験で直に呼ぶとき) は数えない
+ */
+const fontReadMeters = new WeakMap<object, { used: number }>();
+function fontReadMeter(): { used: number } | undefined {
+  const call = thisCall();
+  if (!call) return undefined;
+  let m = fontReadMeters.get(call);
+  if (!m) fontReadMeters.set(call, (m = { used: 0 }));
+  return m;
+}
+
+/** withReadBudget を、呼び出しの読みの合計の残りでも縛って呼び、読んだ回数を合計に足す (残りで縛られて超えたら、上限に当たったと知らせる) */
+function totalBudget<T>(stream: FkStream, cap: number, fn: () => T, own = false): { value?: T; error?: unknown; reads: number; over: boolean; limited?: true } {
+  const m = fontReadMeter();
+  const left = m ? Math.max(0, limits().fontReadsTotal - m.used) : Infinity;
+  const r = withReadBudget(stream, Math.min(cap, left), fn, own);
+  if (m) {
+    m.used += r.reads;
+    if (r.over && left < cap) {
+      noteLimitReached('fontReadsTotal');
+      return { ...r, limited: true };
+    }
+  }
+  return r;
+}
+
+/** 呼び出しのフォントの表の読みの合計の上限 (fontReadsTotal) に当たって、フォントを読めなかったときの誤り */
+const totalExceeded = () => new FontFileError(msg('フォントの表の読みの回数の合計が上限 fontReadsTotal を超えたので、このフォントを読めません', 'the total number of font table reads exceeded the limit fontReadsTotal, so this font cannot be read'));
+
+/**
  * 表の読みの回数の上限: 表の 1 バイトあたり 16 回 + 4096 回。
  * fontkit は、表の構造 (配列の数・参照の先) をそのまま読むので、数の欄を大きくし、参照を同じ場所に重ねた表は、表の大きさと無関係に
  * 大きな読みになる (GSUB の 1 欄を 0x7FFF にした 500KB の書体で、2GB を超えて落ちた)。正当な書体は、表を 1 度ずつ読むので
@@ -397,18 +431,19 @@ export function probeFont(fk: unknown): { over: string[] } {
   // 必ず使う表: 読めること
   const cff = tables['CFF '] ? 'CFF ' : tables.CFF2 ? 'CFF2' : undefined;
   for (const tag of [...ESSENTIAL, ...(tables.glyf && tables.loca ? ['loca'] : []), ...(cff ? [cff] : [])]) {
-    const r = withReadBudget(stream, capOf(tag), () => font[tag]);
+    const r = totalBudget(stream, capOf(tag), () => font[tag]);
+    if (r.limited) throw totalExceeded();
     if (r.error || r.over || r.value === undefined || r.value === null) throw fail(msg(`${tag.trim()} の表`, `the ${tag.trim()} table`));
   }
   // ほかの表: 開くときの読みを、予算つきで
   for (const tag of Object.keys(tables)) {
     if (BULK.has(tag)) continue;
-    const r = withReadBudget(stream, capOf(tag), () => font[tag]);
+    const r = totalBudget(stream, capOf(tag), () => font[tag]);
     if (r.over) over.push(tag);
   }
   if (over.length) return { over };
   // 書体の全体の値と、字を引くこと・字の送り (壊れた表は、ここで例外になる)
-  const r = withReadBudget(stream, READS_PER_BYTE * (tables.cmap?.length ?? 0) + (tables.hmtx?.length ?? 0) + 1_000_000, () => {
+  const r = totalBudget(stream, READS_PER_BYTE * (tables.cmap?.length ?? 0) + (tables.hmtx?.length ?? 0) + 1_000_000, () => {
     for (const k of ['unitsPerEm', 'ascent', 'descent', 'lineGap', 'underlinePosition', 'underlineThickness', 'italicAngle', 'capHeight', 'xHeight', 'bbox', 'postscriptName', 'fullName', 'familyName', 'subfamilyName']) void font[k];
     const n = font.numGlyphs ?? 0;
     if (!(n > 0)) throw new Error('no glyphs');
@@ -427,6 +462,7 @@ export function probeFont(fk: unknown): { over: string[] } {
       font.layout?.('A fi 1');
     }
   });
+  if (r.limited) throw totalExceeded();
   if (r.error || r.over) throw fail(msg(`フォントの値・文字の表 (${r.error instanceof Error ? r.error.message : '読みが大きすぎる'})`, `font metrics or character tables (${r.error instanceof Error ? r.error.message : 'too much to read'})`));
   return { over: [] };
 }
@@ -464,7 +500,7 @@ export function withLayoutBudget<T>(fk: unknown, fn: () => T, fresh = false): T 
   if (!stream) return fn();
   let left = fresh ? undefined : layoutLeft.get(font);
   if (left === undefined) left = layoutBudgetOf(font);
-  const r = withReadBudget(stream, left, fn, true);
+  const r = totalBudget(stream, left, fn, true);
   layoutLeft.set(font, Math.max(0, left - r.reads));
   if (r.over) throw new ReadBudgetError('font read budget exceeded');
   if ('error' in r && r.error !== undefined) throw r.error;
@@ -536,7 +572,7 @@ export function patchFontkitCffBudget(fk: unknown) {
     const first = !st.seen.has(this.id);
     if (!st.bad.has(this.id)) {
       const pos = (stream as { pos?: number }).pos;
-      const r = withReadBudget(stream, first ? Math.min(st.left, CFF_GLYPH_READS) : CFF_GLYPH_READS, () => orig.call(this), true);
+      const r = totalBudget(stream, first ? Math.min(st.left, CFF_GLYPH_READS) : CFF_GLYPH_READS, () => orig.call(this), true);
       if (first) {
         st.seen.add(this.id);
         st.left = Math.max(0, st.left - r.reads);

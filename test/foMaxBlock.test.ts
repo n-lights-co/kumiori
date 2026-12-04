@@ -72,6 +72,10 @@ describe('画像の枠の上限 (max-width・max-height)', () => {
     expect(img.fitLimit).toEqual({ w: 'down' });
     expect(r.report.unsupported).toEqual({});
   });
+  it('content-* が scale-to-fit でない画像の上限は、黙って捨てずに読まなかったものとして数える', () => {
+    const r = imp('<fo:block><fo:external-graphic src="a.png" max-width="4cm"/></fo:block>');
+    expect(Object.keys(r.report.unsupported).join()).toContain('max-width');
+  });
 });
 
 describe('scaling-method (§7.15.13)', () => {

@@ -327,6 +327,16 @@ describe('縁取り (axf:text-stroke・-webkit-text-stroke) と、FO の飾り�
     expect(d.colors?.underline).toBeTruthy();
     expect(d.underlinePosition).toEqual({ side: 'right' });
   });
+  it('HTML: style 属性に大文字で書いたプロパティ名の縁取りも読む (CSS のプロパティ名は大文字と小文字を区別しない)', async () => {
+    const r = await typesetHtml('<!DOCTYPE html><html lang="en"><head><title>t</title></head><body><p style="-WEBKIT-TEXT-STROKE: 1pt red">AB</p></body></html>', { loadFont: loadCachedFont });
+    const strokes: Array<number | undefined> = [];
+    const rec = (a: Area) => {
+      if (a.type === 'glyph') strokes.push((a as unknown as { textStroke?: { width: number } }).textStroke?.width);
+      for (const c of childrenOf(a)) rec(c as Area);
+    };
+    rec(r.areaTree.sheets[0].page as unknown as Area);
+    expect(strokes.slice(0, 2)).toEqual([1, 1]);
+  });
   it('HTML: -webkit-text-stroke と -ah-text-stroke-* を読み、PDF は文字の描画のモード 2 (塗りと輪郭) で描く', async () => {
     const html = '<!DOCTYPE html><html lang="en"><head><title>t</title></head><body><p style="-webkit-text-stroke: 1pt red; color: white">AB</p><p style="-ah-text-stroke-width: 2pt; -ah-text-stroke-color: blue">C</p></body></html>';
     const r = await typesetHtml(html, { loadFont: loadCachedFont });

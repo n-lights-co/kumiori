@@ -357,6 +357,11 @@ export interface TextStyle {
    *  - 語頭のハイフンの後ろでも改行してよい (UAX #14 LB20a を使わない。「py -V」を「py -」で分ける)
    */
   lineBreakWp?: boolean;
+  /**
+   * WeasyPrint の組み方: vertical-align の top・bottom の箱が行の残りより高いとき、行の箱を下へだけ伸ばす (残りの中身を行の上に置く。
+   * WeasyPrint 70.0 の layout/inline.py line_box_verticality)。既定は、bottom の箱は上へ、top の箱は下へ伸ばす (Chromium と同じ)
+   */
+  lineAlignGrowDownWp?: boolean;
   /** 欧文の合字 (fi・fl など) を使う (axf:ligature-mode="latin")。書体が合字の字 (U+FB00〜U+FB04) を持てばその字に、無くても書体の合字の表 (OpenType の liga) で 1 つの字形になる並び (fft・ffk など。語をアイコンにする書体の home・arrow_back なども) は合字にする (横書きで letter-spacing の無いとき) */
   latinLigatures?: boolean;
   /**
@@ -1273,6 +1278,16 @@ export interface LDocument extends BaseNode {
   /** 見つからないページ番号の参照 (target-counter()) を空にする (WeasyPrint の組み方。HtmlImportOptions.unresolvedCitationEmptyWp)。省略: 「?」 */
   unresolvedCitationEmpty?: boolean;
   /**
+   * 字形の大きさを 1/1024 px に切り捨てて、字の送りと字形を測る (WeasyPrint の組み方。HtmlImportOptions.glyphSizePangoWp)。
+   * 省略: 指定の大きさのまま
+   */
+  glyphSizePango?: boolean;
+  /**
+   * 字詰め (kern) を、テキストの節 (要素の境目) をまたぐ字の組には当てない (WeasyPrint の組み方。HtmlImportOptions.kernWithinTextWp)。
+   * 省略: 書式が同じなら、要素の境目をまたいでも当てる
+   */
+  kernWithinText?: boolean;
+  /**
    * ページの左右 (条件付きのマスターの oddOrEven・odd-page と even-page の区切り・force-page-count の end-on-even と end-on-odd・
    * 綴じ側と小口側) を、ページ番号の偶奇でなく、文書の最初からのページの順 (何枚目か。白ページも 1 枚と数える) の偶奇で決める
    * (CSS の組み方。CSS Paged Media 3 §3.3: 左右のページは交互に来て、最初のページの左右はページの進む向きで決まる。§6.1 の page の
@@ -1608,6 +1623,11 @@ export interface LInline extends BaseNode {
   firstLine?: boolean;
   /** 行の途中で分割しない (fo の keep-together.within-line="always") */
   noBreak?: boolean;
+  /**
+   * 収まらないときも、中で分けずにはみ出す (XSL-FO の fo:inline の keep-together.within-line="always"。XSL 1.1 §7.20.3)。
+   * noBreak だけのもの (脚注の参照記号・索引のページ番号の範囲など) は、収まらなければ語の途中のように分ける
+   */
+  keepWithinLine?: boolean;
   /**
    * 割注 (JLREQ §3.4。Kumiori の拡張の、CSS の -kumiori-warichu・XSL-FO の kumiori:warichu)。中身を、この inline の字の大きさで 2 行に割って、
    * 本文の行の中に入れる (warichu.ts)
@@ -2090,6 +2110,11 @@ export interface LInlineContainer extends BaseNode, BoxStyle {
    * 既定は、まわりの字と同じ線を箱にも引く (XSL-FO。XSL 1.1 §7.17.4)
    */
   decorateBox?: false;
+  /**
+   * 中身が、箱を含む参照領域の inline 方向の端からはみ出すときに、中身をずらす向き (アンテナハウスの拡張の axf:inline-overflow-align。
+   * start・end・left・right: その側の、参照領域の端からはみ出さないようにずらす)。横書きの行だけ。無ければずらさない (normal)
+   */
+  overflowAlign?: 'start' | 'end' | 'left' | 'right';
   children: Array<LBlockLevel | LInlineLevel>;
 }
 
