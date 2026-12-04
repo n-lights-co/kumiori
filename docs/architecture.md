@@ -130,6 +130,7 @@ PDF のオブジェクトの形と描画の命令 (`src/pdfObjects.ts`・`src/pd
 | `src/layoutEngine.ts` | ブロック/ページネーション/表/絶対配置、論理→物理 (Area Tree) 変換 |
 | `src/footnotes.ts`, `src/tableBorders.ts`, `src/lineBreak.ts`, `src/bidi.ts`, `src/hyphenation.ts`, `src/counterStyle.ts` | 脚注、表の罫線の結合、改行の機会 (UAX #14)、双方向 (UAX #9)、ハイフネーション、CSS の counter-style |
 | `src/paint.ts` | Area Tree 走査 + トンボ幾何 (Canvas / PDF 共通) |
+| `src/glyphOutline.ts` | 字の領域の字形の輪郭を、ページの座標の図形にする。背景を字の形で切り抜く (`background-clip: text`) とき、字を描く命令で切り抜けない描画先 (Canvas・SVG・PNG と、字の描画モード 7 を使えない PDF) が使う |
 | `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfFont.ts`, `src/pdfForm.ts`, `src/pdfObjects.ts`, `src/pdfDocument.ts`, `src/pdfOperators.ts`, `src/pdfWriter.ts`, `src/matrix.ts` | Canvas / PDF レンダラー、PDF へのフォントの埋め込み、PDF のフォームの欄、PDF のオブジェクトの形・文書とページ・描画の命令・書き手、行列と Seg |
 | `src/sampleData.ts`, `src/main.ts`, `index.html` | 究極のサンプルとプレビュー UI |
 | `src/htmlImport.ts`, `src/htmlPaged.ts`, `src/htmlPrepare.ts`, `src/htmlFrame.ts` | HTML+CSS の読み込み (計算値 → 論理ツリー、ページの組版の CSS、CSS の集め方、画面での読み込み (既定は自前のカスケード、比較用にブラウザーの iframe)) |

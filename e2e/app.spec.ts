@@ -1453,3 +1453,34 @@ test('画面: 設定の変更で組み直す途中に壊れた EPUB を落とし
   await expect(page.locator('#status')).toContainText('x.fo', { timeout: 30_000 });
   expect(errors).toEqual([]);
 });
+
+test('画面: ブラウザの既定のスタイルの最初の組みでも、等幅の行の line-height: normal を等幅のフォントの値で決める', async ({ page }) => {
+  const errors = await open(page);
+  await openSettings(page);
+  await page.selectOption('#htmlstyle', 'browser');
+  // 行の高さ (本文の最初のブロックの、行の箱の高さ)
+  const lineHeights = () =>
+    page.evaluate(() => {
+      const k = (window as unknown as { __kumiori: { tree: { sheets: Array<{ page: { regionBody: unknown } }> } } }).__kumiori;
+      const out: number[] = [];
+      const walk = (a: { type?: string; height?: number; children?: unknown[] }) => {
+        if (a.type === 'line') out.push(Math.round((a.height ?? 0) * 100) / 100);
+        else for (const c of a.children ?? []) walk(c as typeof a);
+      };
+      walk(k.tree.sheets[0].page.regionBody as never);
+      return out;
+    });
+  const load = (t: string) => page.evaluate((s) => (window as unknown as { __kumioriLoadHtml: (t: string, n: string) => Promise<void> }).__kumioriLoadHtml(s, 'mono.html'), t);
+  const doc = '<!DOCTYPE html><html><body><pre>aaa\nbbb\nccc</pre></body></html>';
+  // 等幅のフォントをまだ読んでいない最初の組み
+  await load(doc);
+  const first = await lineHeights();
+  // 読んだ後の組み (同じ文書)
+  await load(doc);
+  const second = await lineHeights();
+  expect(first.length).toBe(3);
+  expect(first).toEqual(second);
+  // 等幅の行の高さは、Cousine の normal (1.1328 × 16px = 13.59pt。API の typeset と同じ)。和文のフォントの値 (1.448 × 16px) ではない
+  expect(first[0]).toBeCloseTo(13.59, 1);
+  expect(errors).toEqual([]);
+});

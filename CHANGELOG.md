@@ -95,6 +95,13 @@
 - WMF・EMF の StretchDIBits の記録 (`META_STRETCHDIB`・`EMR_STRETCHDIBITS`) で、下から上の DIB (高さが正) の元の矩形の y を、DIB の左下の原点から数える (Win32 の StretchDIBits と同じ)。前は上から数えたので、画像の一部を描く記録で、違う所を切り出した
 - **SVG の `rect`・`circle`・`ellipse` にも marker を描画する** (**組版の結果が変わる** のは、それを書いた SVG): SVG 2 は marker を基本図形にも付け (§13.7.2)、頂点は等価なパスの端 (`circle`・`ellipse` は 3 時から時計回りの 4 つの点。§10.2〜§10.4)。前は SVG 1.1 のとおり `path`・`line`・`polyline`・`polygon` だけに描画した (Chromium も、基本図形には描画しない)。あわせて、`orient="auto"` の marker の向きを直す: 閉じた部分パスの始まりの頂点は、閉じる線分と最初の線分の間に向け (§13.7.4。前は最初の線分の向き)、長さ 0 の線分の後の頂点は、前の長さのある線分の向きにする (§9.5.1。前は右向き)。90° を超える円弧の途中 (曲線に分けた所) には `marker-mid` を描画しない (前は描画した)
 - **絶対配置 (`position: absolute`・`fixed`) にした `svg` 要素を描画する** (**組版の結果が変わる** のは、それを書いた文書と、絶対配置の `img` のある文書): 文書に直に書いた `svg` と、画像を読み込めた `object` を、`img` と同じに画像の箱として置く (CSS 2.1 §10.3.8)。前は中の要素を文として組み、警告なしに何も描画しなかった。絶対配置の画像の箱は、画像の下に字の下がりを空けず、受け継いだ `text-indent` を掛けない (Chromium と同じ大きさと位置。前は、箱が画像より 3pt ほど高かった)
+- **`text-align` を一括指定として読む** (**組版の結果が変わる** のは、`text-align-last` を書いた後に、同じ要素か子孫の要素で `text-align` を書いた文書): CSS Text 3 §6.1 のとおり、`text-align` は `text-align-all` と `text-align-last` の一括指定で、`justify-all` は最後の行も `justify` に、`match-parent` は両方を `match-parent` に、ほかの値は `text-align-last` を `auto` に戻す (`text-align-last: left; text-align: justify-all` は最後の行も両端にそろえる)。前は、`text-align-last` を書き直さなかった。Chromium も書き直さない
+- **`empty-cells: hide` で高さ 0 になった行の縦の `border-spacing` を、片側だけ空ける** (**組版の結果が変わる** のは、どのセルも中身の無い行のある、`empty-cells: hide` の罫線を分ける表): CSS 2.1 §17.6.1.1 のとおり。前は両側に空けた (Chromium も両側に空ける)
+- **行の中の要素 (`span` など) の `border-image` を描画する** (**組版の結果が変わる** のは、それを書いた文書): 行で分かれた断片ごとに、その断片の罫線のボックスに描画する。前は、警告なしに描画しなかった
+- **`box-decoration-break: slice` (初期値) の行内のボックスの背景の画像・グラデーションと `border-image` を、行で分かれた断片をつないだ仮のボックスに描画してから切り分ける** (**組版の結果が変わる** のは、行をまたぐ行内の要素に背景の画像・グラデーションを書いた文書): CSS Fragmentation 3 §5.4 のとおり (Chromium と同じ)。前は、断片ごとに背景を置き直した (グラデーションが行ごとに初めから始まった)。回り込みの横の行で分かれたものと、ページ・段で分かれるブロックのボックスは、これまでどおり断片ごと
+- `border-image` の SVG の画像の切り分けた部分を、縦と横で違う比で伸ばす (前は SVG の縦横比を保って縮めた)。PNG と画面では、切り分けた部分の外の画素を補間に使わない (前は、大きく拡大すると、隣の部分の色が境ににじんだ)
+- 変換 (`transform`・`translate`・`rotate`・`scale`) のあるボックスとその子孫の `background-attachment: fixed` を、根の要素を除いて `scroll` として扱う (CSS Transforms 1 §3。Chromium と同じ)。前は、変換の中でもページに固定した
+- 画面 (Web アプリ) で、ブラウザの既定のスタイルの最初の組みでも、等幅の要素の `line-height: normal` を等幅のフォント (Cousine) の値で決める。前は、等幅のフォントを読む前の最初の組みだけ、和文のフォントの値で組んだ (読み込み直すと直った)
 
 ## 0.8.0 (2026-11-26)
 

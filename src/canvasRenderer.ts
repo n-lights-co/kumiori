@@ -617,6 +617,29 @@ class CanvasPainter implements Painter {
     main.drawImage(off, 0, 0);
     main.restore();
   }
+  /**
+   * 画像の一部を描く (罫線の画像の切り分けた部分): 一部の画素だけを別の板に写してから伸ばす (Canvas の drawImage の元の矩形は、補間で
+   * 矩形の外の画素を使ってよいので、拡大すると隣の部分の色がにじむ。HTML の drawImage の説明)。画素の画像だけ
+   */
+  drawImagePart(a: ImageArea, src: Rect, dst: Rect): boolean {
+    const asset = this.assets?.get(a.src);
+    if (!asset || asset.pdfSource || asset.mime === 'image/svg+xml') return false;
+    const el = asset.element ?? (asset.deferred && asset.bytes ? this.deferredImage?.(asset.bytes) : undefined);
+    const nw = el ? ((el as HTMLImageElement).naturalWidth || (el as { width: number }).width) : 0;
+    const nh = el ? ((el as HTMLImageElement).naturalHeight || (el as { height: number }).height) : 0;
+    if (!el || !(nw > 0 && nh > 0)) return false;
+    const sx = Math.max(0, Math.floor(src.x * nw + 1e-6));
+    const sy = Math.max(0, Math.floor(src.y * nh + 1e-6));
+    const sw = Math.min(nw, Math.ceil((src.x + src.width) * nw - 1e-6)) - sx;
+    const sh = Math.min(nh, Math.ceil((src.y + src.height) * nh - 1e-6)) - sy;
+    if (!(sw > 0 && sh > 0)) return true;
+    const off: HTMLCanvasElement | OffscreenCanvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(sw, sh) : Object.assign(document.createElement('canvas'), { width: sw, height: sh });
+    const octx = off.getContext('2d') as CanvasRenderingContext2D | null;
+    if (!octx) return false;
+    octx.drawImage(el as CanvasImageSource, sx, sy, sw, sh, 0, 0, sw, sh);
+    this.ctx.drawImage(off as CanvasImageSource, dst.x, dst.y, dst.width, dst.height);
+    return true;
+  }
   drawImage(a: ImageArea, x: number, y: number) {
     const asset = this.assets?.get(a.src);
     // PDF の画像は、PDF の出力だけが描く (design/pdf-as-image.md の 3 節)。画面は仮の枠

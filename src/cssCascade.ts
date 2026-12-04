@@ -1982,6 +1982,15 @@ shorthand(['text-wrap'], (_p, v, global) => {
 });
 shorthand(['white-space-collapse'], (_p, v) => [['white-space', v === 'preserve' ? 'pre-wrap' : v === 'collapse' ? 'normal' : v]]);
 shorthand(['word-wrap'], (_p, v) => [['overflow-wrap', v]]);
+// text-align は text-align-all と text-align-last の一括指定 (CSS Text 3 §6.1): justify-all は両方を justify、match-parent は両方を match-parent、
+// ほかの値は text-align-all に入れて text-align-last を auto に戻す。text-align-all の値は text-align の名前のまま持つ。
+// 書けない値 (アンテナハウス互換の inside・outside など、text-align の値の確かめに任せるもの) は、text-align-last を変えない
+shorthand(['text-align'], (_p, v, global) => {
+  const k = v.toLowerCase();
+  if (global) return [['text-align', v], ['text-align-last', v]];
+  if (!/^(start|end|left|right|center|justify|justify-all|match-parent|-webkit-center|-webkit-left|-webkit-right)$/.test(k)) return [['text-align', v]];
+  return [['text-align', v], ['text-align-last', k === 'justify-all' ? 'justify' : k === 'match-parent' ? 'match-parent' : 'auto']];
+});
 // font-width (Fonts 4 §2.3)。font-stretch は、その古い名前 (legacy name alias)。計算値は font-stretch に持つ
 shorthand(['font-width'], (_p, v) => [['font-stretch', v]]);
 

@@ -80,6 +80,11 @@ export interface Painter {
   /** x, y: GlyphArea 左上の Sheet 座標 */
   drawGlyph(g: GlyphArea, x: number, y: number): void;
   /** 画像 (画像データがある場合のみ。無い場合は paint が灰色のプレースホルダを描く) */
+  /**
+   * 画像の一部 (src は、画像の幅・高さに対する割合の矩形) を、範囲 dst に伸縮して描く。src の外の画素を混ぜない (罫線の画像の切り分けた部分。
+   * 拡大すると、補間で隣の部分の色がにじむため。CSS Backgrounds 3 §6.7)。描けなければ (画素の画像でない・この描画先に無い) false
+   */
+  drawImagePart?(a: ImageArea, src: Rect, dst: Rect): boolean;
   drawImage(a: ImageArea, x: number, y: number): void;
   /**
    * 画像 a を (x, y) から a.width・a.height の間隔で縦横に繰り返して region を埋める (背景画像の repeat)。
@@ -613,7 +618,14 @@ function openArea(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase
       p.fillRect(r.x, r.y, r.width, r.height, a.backgroundColor);
     }
   }
-  if (box && a.backgroundImage) paintBackgroundImage(a, x, y, p, textGlyphs);
+  if (box && a.backgroundImage) {
+    if (a.slice) {
+      // 断片をつないだ仮の箱 (box-decoration-break: slice。CSS Fragmentation 3 §5.4) に描いて、この断片の箱で切り分ける
+      p.clipRect({ x, y, width: a.width, height: a.height });
+      paintBackgroundImage(sliceWhole(a), x + a.slice.x, y + a.slice.y, p, textGlyphs);
+      p.restore();
+    } else paintBackgroundImage(a, x, y, p, textGlyphs);
+  }
   const bt = a.border.top?.width ?? 0;
   const br = a.border.right?.width ?? 0;
   const bb = a.border.bottom?.width ?? 0;
@@ -727,7 +739,18 @@ function closeArea(o: OpenBox, p: Painter) {
   p.tag?.('decor');
   // 罫線の画像 (border-image。CSS Backgrounds 3 §6): 描けるときは、罫線の線種の代わりに描く (§6: 罫線の線種は描かない)
   if (a.borderImage?.src && a.borderImage.width && a.borderImage.height) {
-    paintBorderImage(a, x, y, p);
+    if (a.slice) {
+      // 断片をつないだ仮の箱に描いて、この断片で切り分ける (CSS Fragmentation 3 §5.4)。切るのは行の進む向きの切れ目だけ
+      // (切れ目でない側は、border-image-outset ではみ出す分も描く)
+      const s = a.slice;
+      const BIG = 1e5;
+      const horiz = s.height === a.height && s.y === 0;
+      const lo = horiz ? (s.x < 0 ? x : x - BIG) : s.y < 0 ? y : y - BIG;
+      const hi = horiz ? (s.x + s.width > a.width + 1e-6 ? x + a.width : x + a.width + BIG) : s.y + s.height > a.height + 1e-6 ? y + a.height : y + a.height + BIG;
+      p.clipRect(horiz ? { x: lo, y: y - BIG, width: hi - lo, height: 2 * BIG + a.height } : { x: x - BIG, y: lo, width: 2 * BIG + a.width, height: hi - lo });
+      paintBorderImage(sliceWhole(a), x + s.x, y + s.y, p);
+      p.restore();
+    } else paintBorderImage(a, x, y, p);
     paintDiagonals(a, x, y, p);
     return;
   }
@@ -1313,10 +1336,14 @@ function paintBorderImage(a: Area, x: number, y: number, p: Painter) {
   if (f < 1) w = w.map((v) => v * f);
   const [wt, wr, wb, wl] = w;
   const [st, sr, sb, sL] = sl;
-  const tile = { type: 'image', src: bi.src, missing: false, x: 0, y: 0, width: W, height: H, margin: a.margin, padding: a.padding, border: {}, writingMode: a.writingMode } as ImageArea;
+  // SVG の画像も、切り分けた部分を縦と横で違う比で伸ばす (画像を本来の大きさで描いてから切り分けて伸ばすのと同じ。preserveAspectRatio で
+  // 縦横の比を保たない: stretch)
+  const tile = { type: 'image', src: bi.src, missing: false, x: 0, y: 0, width: W, height: H, margin: a.margin, padding: a.padding, border: {}, writingMode: a.writingMode, stretch: true } as ImageArea;
   /** 画像の一部 (sx, sy, sw, sh) を、範囲 (dx, dy, dw, dh) に伸縮して描く */
   const part = (sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number) => {
     if (!(sw > 0 && sh > 0 && dw > 0 && dh > 0)) return;
+    // 描画先が画像の一部を描けるなら、それで描く (部分の外の画素を混ぜない)
+    if (p.drawImagePart?.({ ...tile }, { x: sx / W, y: sy / H, width: sw / W, height: sh / H }, { x: dx, y: dy, width: dw, height: dh })) return;
     const kx = dw / sw;
     const ky = dh / sh;
     p.clipRect({ x: dx, y: dy, width: dw, height: dh });
@@ -1378,6 +1405,12 @@ function paintBorderImage(a: Area, x: number, y: number, p: Painter) {
     const ky = kLeft || kRight || 1;
     edge(sL, st, mw, mh, ax + wl, ay + wt, iw, ih, mw * kx, mh * ky, rx, ry);
   }
+}
+
+/** 断片をつないだ仮の箱 (Area.slice) を、描くための領域にする (大きさと罫線を仮の箱のものにする) */
+function sliceWhole(a: Area): Area {
+  const s = a.slice!;
+  return { ...a, width: s.width, height: s.height, border: s.border, slice: undefined } as Area;
 }
 
 /**

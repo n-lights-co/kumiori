@@ -226,6 +226,8 @@ export interface InlineFrame {
   bgClip?: 'padding-box' | 'content-box' | 'text';
   /** 背景画像 (LInline.backgroundImage。行で分かれた断片ごとに、その断片の箱に置く) */
   bgImage?: import('./lnode').LNode['bgImage'];
+  /** 罫線の画像 (LInline.borderImage。画像本来の大きさを決めたもの。行で分かれた断片ごとに、その断片の罫線の箱に描く) */
+  borderImage?: import('./lnode').LNode['borderImage'];
   /** 背景を字の形で切り抜く枠 (background-clip: text) の番号 (枠の id)。枠の箱と、枠の中の字の並びの箱に付ける (Area.textClip) */
   textClip?: number;
   /** 角丸 (border-radius)。枠の罫線と背景を丸め、中の画像も丸めて切り抜く */
@@ -300,6 +302,8 @@ export interface FlattenState {
   inlineBox?: (c: LInlineContainer, st: ResolvedStyle) => BoxSpec;
   /** 行内の要素の背景画像の、画像本来の大きさを決める (Flow が与える。ブロックの背景と同じ決め方)。描けない画像は undefined */
   bgImage?: (bi: import('./types').BackgroundImage) => import('./lnode').LNode['bgImage'];
+  /** 罫線の画像の、画像本来の大きさを決める (読めない画像は undefined: 罫線の線種で描く) */
+  borderImage?: (bi: import('./types').BorderImage) => import('./lnode').LNode['borderImage'];
   /** 行を置く領域の inline 方向の寸法 (leader-length の百分率の基準) */
   containerI?: number;
   /** 中身の長さを測っている (表の自動レイアウト)。百分率の長さは決められない */
@@ -2800,6 +2804,8 @@ export function buildLineNode(
   extraBefore: number,
   wm: WritingMode,
   L: number,
+  /** 行で分かれた行内の要素の枠の、この行の断片の前と後の断片の長さ (frameSlices。box-decoration-break: slice の仮の箱) */
+  slices?: Map<number, { before: number; after: number }>,
 ): LNode {
   const emTop = extraBefore + lm.leading / 2;
   const line = newNode('line', wm, {
@@ -2967,7 +2973,7 @@ export function buildLineNode(
     line.children.push(inline);
     k = e;
   }
-  drawInlineFrames(line, entries, lm, emTop, wm, !!pl.rtl);
+  drawInlineFrames(line, entries, lm, emTop, wm, !!pl.rtl, slices);
   return line;
 }
 
@@ -3000,7 +3006,47 @@ function emExtent(atoms: Atom[], lm: LineMetrics, emTop: number, wm: WritingMode
   return { top: emTop + lm.above - A, size: A + B };
 }
 
-function drawInlineFrames(line: LNode, entries: { a: Atom; off: number; w: number }[], lm: LineMetrics, emTop: number, wm: WritingMode, rtl: boolean) {
+/**
+ * 行で分かれた行内の要素の枠 (box-decoration-break: slice。clone の枠は断片ごとに包むので除く) の、行ごとの断片の前と後の断片の長さ。
+ * 断片の長さは、行の中で枠に入っている atom の範囲 (drawInlineFrames と同じ)。CSS Fragmentation 3 §5.4 の slice: 断片をつないだ仮の箱に
+ * 描いてから切り分ける。返す配列は、行ごとの、枠の番号 → 前と後の長さ (2 つ以上の行に分かれた枠だけ)
+ */
+export function frameSlices(pls: PositionedLine[]): Array<Map<number, { before: number; after: number }>> {
+  const frags = new Map<number, Array<{ line: number; len: number }>>();
+  pls.forEach((pl, k) => {
+    const ext = new Map<number, { lo: number; hi: number }>();
+    const add = (a: Atom, off: number, w: number) => {
+      for (const f of a.frames ?? []) {
+        if (f.clone || !f.box) continue;
+        const e = ext.get(f.id);
+        if (e) {
+          e.lo = Math.min(e.lo, off);
+          e.hi = Math.max(e.hi, off + w);
+        } else ext.set(f.id, { lo: off, hi: off + w });
+      }
+    };
+    pl.raw.items.forEach((a, j) => add(a, pl.offsets[j], pl.widths[j]));
+    if (pl.raw.hang && pl.hangOffset !== undefined) add(pl.raw.hang, pl.hangOffset, pl.raw.hang.advance);
+    for (const [id, e] of ext) {
+      let l = frags.get(id);
+      if (!l) frags.set(id, (l = []));
+      l.push({ line: k, len: Math.max(e.hi - e.lo, 0) });
+    }
+  });
+  const out = pls.map(() => new Map<number, { before: number; after: number }>());
+  for (const [id, l] of frags) {
+    if (l.length < 2) continue;
+    const total = l.reduce((s, x) => s + x.len, 0);
+    let before = 0;
+    for (const x of l) {
+      out[x.line].set(id, { before, after: total - before - x.len });
+      before += x.len;
+    }
+  }
+  return out;
+}
+
+function drawInlineFrames(line: LNode, entries: { a: Atom; off: number; w: number }[], lm: LineMetrics, emTop: number, wm: WritingMode, rtl: boolean, slices?: Map<number, { before: number; after: number }>) {
   if (!entries.some((e) => e.a.frames?.length)) return;
   // この行に現れる枠ごとに、この行で枠に入っている atom (始端・終端の余白を含む) の範囲と、行の切れ目で切れた側を求める
   const spans = new Map<number, { frame: InlineFrame; cutStart: boolean; cutEnd: boolean; depth: number; first: boolean; lo: number; hi: number; atoms: Atom[] }>();
@@ -3065,6 +3111,9 @@ function drawInlineFrames(line: LNode, entries: { a: Atom; off: number; w: numbe
         bg: f.bg,
         ...(f.bgClip ? { bgClip: f.bgClip } : {}),
         ...(f.bgImage ? { bgImage: f.bgImage } : {}),
+        ...(f.borderImage ? { borderImage: f.borderImage } : {}),
+        // 行で分かれた枠 (slice): 断片をつないだ仮の箱に、背景の画像と罫線の画像を描いてから切り分ける (CSS Fragmentation 3 §5.4)
+        ...((sp.cutStart || sp.cutEnd) && !f.clone && slices?.get(f.id) && (f.bgImage || f.borderImage) ? { slice: { ...slices.get(f.id)!, rtl, border: f.border } } : {}),
         ...(f.textClip !== undefined ? { textClip: f.textClip } : {}),
         ...(f.radius ? { radius: f.radius } : {}),
         ...(f.fx ? { fx: f.fx } : {}),

@@ -125,3 +125,32 @@ export const SAMPLES = [
     ),
   },
 ];
+
+// 行の中の要素 (span) の border-image (CSS Backgrounds 3 §6): 行で分かれた断片ごとに、断片の罫線の箱に描く (切れ目の側は罫線が無い)
+SAMPLES.push(
+  {
+    name: '行の中の要素 (span) の border-image',
+    h: 80,
+    body: box('font-size:20px;line-height:40px;margin:10px', `ab <span style="border:10px solid #000;border-image:url(${FRAME}) 10 round">inline</span> cd`),
+  },
+  {
+    name: '行で分かれた span の border-image (slice)',
+    h: 140,
+    body: box('font-size:20px;line-height:50px;margin:10px;width:200px;text-align:left', `aaaa bbbb <span style="border:10px solid #000;border-image:url(${FRAME}) 10">cccc dddd eeee ffff</span> gg`),
+  },
+);
+// 行で分かれた span の背景のグラデーション (box-decoration-break: slice): 断片をつないだ仮の箱に描いてから切り分ける (CSS Fragmentation 3 §5.4)
+SAMPLES.push({
+  name: '行で分かれた span の背景のグラデーション (slice)',
+  h: 120,
+  body: box('font-size:20px;line-height:50px;margin:10px;width:200px;text-align:left', `aaaa bbbb <span style="background:linear-gradient(90deg,#e00000,#0000e0);color:#fff">cccc dddd eeee ffff</span> gg`),
+});
+// 変換のある箱 (と、その子孫) の background-attachment: fixed は scroll として扱う (CSS Transforms 1 §3)。変換の無い箱はページ (画面) に固定
+SAMPLES.push({
+  name: '変換のある箱の background-attachment: fixed は scroll',
+  h: 160,
+  body:
+    box('position:absolute;left:40px;top:30px;width:120px;height:100px;transform:translateX(0);background:linear-gradient(#e00000,#0000e0) 0 0 / 60px 60px no-repeat fixed') +
+    box('position:absolute;left:220px;top:30px;width:120px;height:100px;transform:translateX(0)', box('width:120px;height:100px;background:linear-gradient(#00a000,#e0a000) 0 0 / 60px 60px no-repeat fixed')) +
+    box('position:absolute;left:0;top:0;width:30px;height:30px;background:linear-gradient(#000,#888) 0 0 / 60px 60px no-repeat fixed'),
+});
