@@ -903,6 +903,11 @@ export interface BackgroundImage {
   attachment?: 'fixed';
   /** この画像の後ろに重ねる画像 (CSS の複数の背景。Backgrounds 3 §2.1)。手前のものから順。それぞれが位置・大きさ・繰り返し・origin・clip を持つ */
   under?: BackgroundImage[];
+  /**
+   * SVG の画像を、大きさ (width・height) へ縦横の比を保たずに引き伸ばす (preserveAspectRatio を none として描く)。XSL-FO の
+   * axf:background-size で幅と高さの両方を書いた背景 (アンテナハウスの見本 axf-background-size-1 の「100% 100%」「50% 100%」などは、SVG を引き伸ばす)
+   */
+  stretch?: boolean;
 }
 
 /**
@@ -2611,6 +2616,12 @@ export interface LBlockContainer extends BaseNode, BoxStyle {
    * 横書きの本文でだけ効く
    */
   areaOffset?: 'top' | 'fill';
+  /**
+   * absolutePosition の箱の left を、段組の本文の「いまの段」(normal-flow-reference-area) の始めの端から測る (XSL 1.1 §7.6.1 の、最も近い祖先の
+   * 参照領域。§6.4.13 の段は参照領域)。left の値は本文の領域の始めを基準にした値のままにし、組むときに、いまの段の始めまでの距離を足す。
+   * 横書きの、段組の本文の流れの中の箱でだけ効く (XSL-FO の読み込みが付ける)
+   */
+  areaColumn?: true;
   /**
    * absolutePosition の基準を、ページではなく、いちばん近い祖先のブロックコンテナの内容の箱にする
    * (left・top・right・bottom はその箱の左上・右下からの距離)。横書きのコンテナの中だけで効く

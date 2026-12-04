@@ -7,12 +7,14 @@
  *    CharStrings (§14)・Private DICT (§15)・部分の命令と番号の偏り (§16)・CID の書体 (§18)・FDSelect (§19)
  *  - T2: 数の符号 (§3.2)・幅 (§3.1)・パスの命令 (§4.1)・endchar と seac (§4.2・付録 C)・ヒント (§4.3。字の形は変えないので数えるだけ)・
  *    算術・保存・条件・部分の命令 (§4.4〜4.7)
- * 予め決まった符号化は StandardEncoding だけを扱う (Expert の符号化・文字集合は扱わない)。
+ * 予め決まった符号化 (§12 の表 16) は StandardEncoding と ExpertEncoding (付録 B)、予め決まった文字集合 (§13 の表 22) は ISOAdobe・Expert・
+ * ExpertSubset (付録 C) を扱う。CharstringType が 1 の書体 (Top DICT の CharstringType。§9 の表 9) の字形は、Type 1 の字形の命令
+ * (Adobe Type 1 Font Format 第 6 章。CFF の中では暗号を掛けない) として実行する (type1Charstring.ts の runType1Charstring)。
  */
 import type { Seg } from './matrix';
 import { readDict as readDictEntries, readIndex } from './cff';
-import type { Glyph } from './psFonts';
-import { CFF_STANDARD_STRINGS, STANDARD_ENCODING } from './psEncodings';
+import { runType1Charstring, type Glyph } from './type1Charstring';
+import { CFF_EXPERT_CHARSET, CFF_EXPERT_ENCODING, CFF_EXPERT_SUBSET_CHARSET, CFF_STANDARD_STRINGS, STANDARD_ENCODING } from './psEncodings';
 
 export interface CffPrivate {
   subrs: Uint8Array[];
@@ -95,11 +97,15 @@ export function parseCff(data: Uint8Array, cost?: (glyphs: number) => void): Cff
     // 数バイトの CharStrings を多くの Top DICT が指す CFF で、書体ごとに 10MB ほどを使う
     cost?.(n);
     const cid = top.has(1230);
-    // 文字集合 (§13): 0 は ISOAdobe (GID i = SID i)
+    // 文字集合 (§13): 0 は ISOAdobe (GID i = SID i)、1 は Expert、2 は ExpertSubset (付録 C。CID の書体では、いつも自前の文字集合)
     const charset: number[] = [0];
     const co = g(15, [0])[0];
     if (co === 0 && !cid) for (let i = 1; i < n; i++) charset.push(i);
-    else if (co > 2) {
+    else if ((co === 1 || co === 2) && !cid) {
+      // 予め決まった文字集合の字の数より CharStrings が多ければ、残りの字は名前を持たない (SID 0 の .notdef。§13 は数を合わせることを求める)
+      for (const [first, last] of co === 1 ? CFF_EXPERT_CHARSET : CFF_EXPERT_SUBSET_CHARSET) for (let sid = first; sid <= last && charset.length < n; sid++) charset.push(sid);
+      while (charset.length < n) charset.push(0);
+    } else if (co > 2) {
       const fmt = r.u8(co);
       let p = co + 1;
       while (charset.length < n) {
@@ -120,12 +126,12 @@ export function parseCff(data: Uint8Array, cost?: (glyphs: number) => void): Cff
       if (cid) byCid.set(s, gid);
       else byName.set(gid === 0 ? '.notdef' : strings(s), gid);
     });
-    // 符号化 (§12): 0 は StandardEncoding (符号 → 名前 → GID)
+    // 符号化 (§12): 0 は StandardEncoding、1 は ExpertEncoding (付録 B。どちらも符号 → 名前 → GID)
     const encoding = new Map<number, number>();
     if (!cid) {
       const eo = g(16, [0])[0];
-      if (eo === 0)
-        STANDARD_ENCODING.forEach((nm, code) => {
+      if (eo === 0 || eo === 1)
+        (eo === 0 ? STANDARD_ENCODING : CFF_EXPERT_ENCODING).forEach((nm, code) => {
           const gid = byName.get(nm);
           if (gid && nm !== '.notdef') encoding.set(code, gid);
         });
@@ -224,11 +230,22 @@ export interface Type2Info {
   arith?: boolean;
 }
 
-/** Type 2 の字形の命令を実行する (T2 第 3・4 章)。GID の字の輪郭と送り */
+/** Type 2 の字形の命令を実行する (T2 第 3・4 章。CharstringType が 1 の書体は Type 1 の字形の命令)。GID の字の輪郭と送り */
 export function cffGlyph(f: CffFont, gid: number, info?: Type2Info): Glyph | undefined {
   const cs = f.charStrings[gid];
   if (!cs) return undefined;
   const priv = f.privates[f.cid ? f.fdSelect(gid) : 0] ?? f.privates[0];
+  if (f.charstringType === 1) {
+    // Type 1 の字形の命令 (#5176 §9 の表 9 の CharstringType 1)。CFF の中の字形と Subrs は暗号を掛けずに置く (Type 1 の lenIV -1 と同じ)。
+    // Subrs の番号は偏りを足さない (§16 は偏りを Type 2 の字形だけに決めている)。seac の部品は、StandardEncoding の符号の字の名前で引く
+    return runType1Charstring(cs, {
+      subr: (i) => priv.subrs[i],
+      standardGlyph: (code) => {
+        const g = f.byName.get(STANDARD_ENCODING[code] ?? '');
+        return g === undefined ? undefined : f.charStrings[g];
+      },
+    });
+  }
   return runType2(cs, f, priv, 0, info);
 }
 

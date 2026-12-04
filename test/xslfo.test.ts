@@ -1304,6 +1304,41 @@ describe('XSL-FO 変換: 数式の表の揃えと ex の長さ', () => {
     const aligns = [...json.matchAll(/"textAlign":"(\w+)"/g)].map((m) => m[1]).slice(-6);
     expect(aligns).toEqual(['start', 'end', 'end', 'end', 'center', 'center']);
   });
+  it('揃えの組 (maligngroup・malignmark): 組ごとに、印の左 (終わりに寄せる) と右 (始めに寄せる) の 2 つのセルに分ける', () => {
+    const doc = imp(fo(`<fo:block font-size="10pt"><fo:instream-foreign-object><math ${M}><mtable><mtr><mtd><mrow><maligngroup/><mi>x</mi><malignmark/><mo>=</mo><mi>a</mi></mrow></mtd></mtr><mtr><mtd><mrow><maligngroup/><mi>yyy</mi><malignmark/><mo>=</mo><mi>c</mi></mrow></mtd></mtr><mtr><mtd><mi>z</mi></mtd></mtr></mtable></math></fo:instream-foreign-object></fo:block>`)).document;
+    type Row = { cells: Array<{ colSpan?: number; children: Array<{ textAlign: string }> }> };
+    const find = (o: unknown): Row[] | undefined => {
+      if (!o || typeof o !== 'object') return undefined;
+      const v = o as { type?: string; body?: { rows: Row[] } };
+      if (v.type === 'table' && v.body) return v.body.rows;
+      for (const k of Object.values(o)) {
+        const r = find(k);
+        if (r) return r;
+      }
+      return undefined;
+    };
+    const rows = find(doc) ?? [];
+    expect(rows.length).toBe(3);
+    expect(rows[0].cells.map((c) => c.children[0].textAlign)).toEqual(['end', 'start']);
+    expect(rows[1].cells.map((c) => c.children[0].textAlign)).toEqual(['end', 'start']);
+    // 組の無いセルは、組の列をまたぐ
+    expect(rows[2].cells.map((c) => c.colSpan)).toEqual([2]);
+  });
+  it('式番号 (mlabeledtr): 別行立ての数式の全体の表は、行の幅いっぱいの表の端の列に置く。ほかは表の末尾の列', () => {
+    const tr = '<mlabeledtr><mtd><mtext>(1)</mtext></mtd><mtd><mi>x</mi></mtd></mlabeledtr>';
+    const block = JSON.stringify(imp(fo(`<fo:block font-size="10pt"><fo:instream-foreign-object><math display="block" ${M}><mtable>${tr}</mtable></math></fo:instream-foreign-object></fo:block>`)).document);
+    // 行の幅 (A4 の既定の本文の幅) の表に、両端の比例の列と、中身に合わせる列
+    expect(block).toMatch(/"type":"table","width":[\d.]+,"borderCollapse":"collapse","columns":\[\{"type":"table-column","width":"1\*"\},\{"type":"table-column","width":0,"fitContent":true\},\{"type":"table-column","width":"1\*"\}\]/);
+    // 式番号は右端の列で、終わりに寄せる
+    expect(block).toMatch(/"textAlign":"end"[^\]]*"\(1\)"/);
+    // side="left" は左端
+    const left = JSON.stringify(imp(fo(`<fo:block font-size="10pt"><fo:instream-foreign-object><math display="block" ${M}><mtable side="left">${tr}</mtable></math></fo:instream-foreign-object></fo:block>`)).document);
+    expect(left).toMatch(/"textAlign":"start"[^\]]*"\(1\)"/);
+    // 行内の数式の表は、これまでどおり、中身に合わせた表の末尾の列
+    const inline = mathDoc(`<mtable>${tr}</mtable>`);
+    expect(inline).toContain('"fitContent":true,"borderCollapse":"collapse","columns":[]');
+    expect(inline.indexOf('"x"')).toBeLessThan(inline.indexOf('"(1)"'));
+  });
   it('数式の全体が表なら、表の下端を文字の下端に揃える。式の中の表は軸 (中央) に揃える', () => {
     expect(mathDoc('<mrow><mtable><mtr><mtd><mi>a</mi></mtd></mtr></mtable></mrow>')).toContain('"alignmentBaseline":"after-edge"');
     const inner = mathDoc('<mrow><mi>A</mi><mo>=</mo><mtable><mtr><mtd><mi>a</mi></mtd></mtr></mtable></mrow>');
@@ -2127,5 +2162,27 @@ describe('fo:bidi-override (XSL 1.1 §6.6.2)', () => {
     expect(json).toContain('"direction":"rtl"');
     expect(json).toContain('"unicodeBidi":"bidi-override"');
     expect(json).toContain('"bc"');
+  });
+});
+
+describe('XSL-FO の性質: 列の背景・リーダーの baseline-shift・axf:background-size の SVG (FO-51)', () => {
+  it('fo:table-column の background-color は、背景の無いセルに塗る (行の背景が上の層。§6.7.4・§6.7.3)', () => {
+    const doc = JSON.stringify(
+      imp(fo('<fo:table><fo:table-column column-width="30mm" background-color="yellow"/><fo:table-column column-width="30mm"/><fo:table-body><fo:table-row><fo:table-cell><fo:block>a</fo:block></fo:table-cell><fo:table-cell><fo:block>b</fo:block></fo:table-cell></fo:table-row><fo:table-row background-color="red"><fo:table-cell><fo:block>c</fo:block></fo:table-cell><fo:table-cell background-color="blue"><fo:block>d</fo:block></fo:table-cell></fo:table-row></fo:table-body></fo:table>')).document,
+    );
+    expect(doc.match(/"backgroundColor":"[^"]+"/g)).toEqual(['"backgroundColor":"yellow"', '"backgroundColor":"red"', '"backgroundColor":"blue"']);
+  });
+  it('fo:leader の baseline-shift: リーダーを、上げ下げする行内の箱で包む (§6.6.9・§7.14.3)', () => {
+    const doc = JSON.stringify(imp(fo('<fo:block>A<fo:leader leader-pattern="dots" baseline-shift="4pt"/>B</fo:block>')).document);
+    expect(doc).toMatch(/"type":"inline","baselineShift":4,"children":\[\{"type":"leader"/);
+    const r = imp(fo('<fo:block>A<fo:leader leader-pattern="dots" baseline-shift="4pt"/>B</fo:block>'));
+    expect(Object.keys(r.report.unsupported).join()).not.toContain('baseline-shift');
+  });
+  it('axf:background-size で幅と高さの両方を書いた背景は、SVG も引き伸ばす (stretch)。片方が auto なら引き伸ばさない', () => {
+    const bg = (v: string) => JSON.stringify(imp(fo(`<fo:block-container width="80pt" height="100pt" background-image="url(a.svg)" background-repeat="no-repeat" xmlns:axf="http://www.antennahouse.com/names/XSL/Extensions" axf:background-size="${v}"><fo:block>x</fo:block></fo:block-container>`)).document);
+    expect(bg('100% 100%')).toContain('"stretch":true');
+    expect(bg('50% 20pt')).toContain('"stretch":true');
+    expect(bg('100%')).not.toContain('"stretch"');
+    expect(bg('contain')).not.toContain('"stretch"');
   });
 });

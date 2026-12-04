@@ -1390,7 +1390,7 @@ export function baseTableBaselines(f: { fk: unknown; unitsPerEm: number }, wm: W
 }
 
 function shiftAtoms(kids: Atom[], d: number): void {
-  for (const a of kids) if (a.kind === 'glyph' || (a.kind === 'box' && !a.frameOpen && !a.frameClose)) a.shift = (a.shift ?? 0) + d;
+  for (const a of kids) if (a.kind === 'glyph' || a.kind === 'leader' || (a.kind === 'box' && !a.frameOpen && !a.frameClose)) a.shift = (a.shift ?? 0) + d;
   for (const ar of contentAreas(kids)) ar.shift += d;
 }
 

@@ -4342,6 +4342,9 @@ class Importer {
     if (b.len !== undefined) bi.height = b.len;
     if (a.pct !== undefined) bi.widthPct = a.pct;
     if (b.pct !== undefined) bi.heightPct = b.pct;
+    // 幅と高さの両方を書いたもの (auto でない 2 つの値): SVG も、その大きさへ縦横の比を保たずに引き伸ばす (アンテナハウスの見本
+    // axf-background-size-1 の「100% 100%」「50% 100%」「100% 50%」は、SVG の背景を箱の大きさに引き伸ばしている。ラスター画像と同じ)
+    if ((a.len !== undefined || a.pct !== undefined) && (b.len !== undefined || b.pct !== undefined)) bi.stretch = true;
     // 片方だけが百分率で、もう片方が auto: auto の側は画像の縦横比で決める
     if (a.pct !== undefined && b.len === undefined && b.pct === undefined) bi.pctAuto = 'height';
     else if (b.pct !== undefined && a.len === undefined && a.pct === undefined) bi.pctAuto = 'width';
@@ -4743,17 +4746,8 @@ class Importer {
     if (link) inl.link = link;
     const an = this.annotation(n, c2);
     if (an) inl.annotation = an;
-    const bs = this.attr(n, 'baseline-shift');
-    // super の上げ幅 (XSL 1.1 §7.14.3: 書体の上付きの位置。組版は親の字の大きさの 0.35): 互換モードでは、親の字の大きさの 1/3
-    // (アンテナハウスの見本 footnote-1・char-attr-1 などの上付きの字の位置。親が 8pt・10pt・12pt のどれも 1/3)
-    if (bs === 'super' && !this.spec) inl.baselineShift = ctx.fontSize / 3;
-    else if (bs === 'super' || bs === 'sub') inl.baselineShift = bs;
-    else if (bs && bs !== 'baseline') {
-      // em はこの inline の font-size、百分率は親の line-height が基準 (§7.14.3)
-      const v = this.len(bs, c2.fontSize, this.lineHeightOf(ctx));
-      if (v !== undefined) inl.baselineShift = v;
-      else this.miss('baseline-shift');
-    }
+    const shift = this.baselineShiftOf(n, ctx, c2.fontSize);
+    if (shift !== undefined) inl.baselineShift = shift;
     const ba = this.baselineAlign(n, c2);
     if (ba) inl.baselineAlign = ba;
     return one(inl, false);
@@ -4881,8 +4875,12 @@ class Importer {
         }
         return one({ type: 'inline', id: endId, children: [] } as LInline, false);
       }
-      case 'leader':
-        return one(this.leader(n, ctx), false);
+      case 'leader': {
+        const ld = this.leader(n, ctx);
+        // baseline-shift (§6.6.9 の性質の一覧にある。§7.14.3): リーダーを、上げ下げする行内の箱で包む
+        const shift = this.baselineShiftOf(n, ctx, ld.fontSize ?? ctx.fontSize);
+        return one(shift !== undefined ? ({ type: 'inline', baselineShift: shift, children: [ld] } as LInline) : ld, false);
+      }
       case 'page-number': {
         // static-content の中は、ページごとに置き換える印。本文の中は、その場所 (印を付けた行内) のページ番号の参照にする (XSL 1.1 §6.6.10:
         // 本文の fo:page-number は、それを含むページの番号)
@@ -4918,7 +4916,7 @@ class Importer {
           this.foMath.mathColor = ctx.color ?? '#000000';
           // 字の大きさ・色は、instream-foreign-object・external-graphic の font-size・color も見る
           if (this.opts.mathFont) return one(shown(this.mathFormula(math, this.textStyle(n, ctx).ctx, n)), false);
-          return one(shown(this.foMath.mathml(math, ctx.fontSize)), false);
+          return one(shown(this.foMath.mathml(math, ctx.fontSize, ctx.width)), false);
         }
         return one(shown(this.image(n, hid === !!ctx.hidden ? ctx : { ...ctx, hidden: hid }, tag === 'external-graphic')), false);
       }
@@ -5860,6 +5858,24 @@ class Importer {
   private instream = 0;
 
   // ── leader ──
+  /**
+   * baseline-shift (XSL 1.1 §7.14.3。fo:inline・fo:leader などの行内の要素)。fs は要素自身の字の大きさ。無い・baseline なら undefined
+   */
+  private baselineShiftOf(n: XEl, ctx: Ctx, fs: number): LInline['baselineShift'] {
+    const bs = this.attr(n, 'baseline-shift');
+    // super の上げ幅 (XSL 1.1 §7.14.3: 書体の上付きの位置。組版は親の字の大きさの 0.35): 互換モードでは、親の字の大きさの 1/3
+    // (アンテナハウスの見本 footnote-1・char-attr-1 などの上付きの字の位置。親が 8pt・10pt・12pt のどれも 1/3)
+    if (bs === 'super' && !this.spec) return ctx.fontSize / 3;
+    if (bs === 'super' || bs === 'sub') return bs;
+    if (bs && bs !== 'baseline') {
+      // em はこの要素の font-size、百分率は親の line-height が基準 (§7.14.3)
+      const v = this.len(bs, fs, this.lineHeightOf(ctx));
+      if (v !== undefined) return v;
+      this.miss('baseline-shift');
+    }
+    return undefined;
+  }
+
   private leader(n: XEl, ctx: Ctx): LLeader {
     const { style } = this.textStyle(n, ctx);
     const pat = this.attr(n, 'leader-pattern') ?? 'space';
@@ -6036,6 +6052,9 @@ class Importer {
       // 分かれた領域の先頭が基準 (組むときに、その分をずらす)。fixed はページが基準なので、ずらさない
       if (t !== undefined && !inLocal && !fixedPage) c.areaOffset = fillH ? 'fill' : 'top';
       if (l !== undefined) c.left = l + refOrigin.x - (fillW ? 0 : edge('left'));
+      // 本文の流れの中の箱の left も、最も近い祖先の参照領域 (段組の本文では、いまの段。§6.4.13 の normal-flow-reference-area) から測る
+      // (組むときに、いまの段の始めまでの距離を足す。right は本文の領域の終わりから測るまま)
+      if (l !== undefined && !inLocal && !fixedPage) c.areaColumn = true;
       // right・bottom は基準の領域の右端・下端から測る (§7.6.1)。組むときはページの端から測るので、領域の外の余白を足す
       // (コンテナの中の絶対配置は、コンテナの内容の箱がそのまま基準)
       const pg = ctx.pageSize;
@@ -6713,6 +6732,36 @@ class Importer {
   }
 
   /**
+   * fo:table-column の背景の色 (XSL 1.1 §6.7.4: 列は背景だけの領域を作る。§6.7.3 の描く順は CSS2 §17.5.1 の表の層: 列の上に
+   * 行のグループ・行・セル) を、背景の無いセルに移す。行・行のグループの背景は、読み込みでセルに移してあるので、セルに背景が無ければ、
+   * その上の層は透明。列をまたぐセルは、またぐ列がどれも同じ色のときだけ (違う色の列の部分を塗り分けない)
+   */
+  private columnBackgrounds(tbl: LTable, colBg: ReadonlyArray<string | undefined>) {
+    for (const group of [tbl.header?.rows ?? [], tbl.body.rows, tbl.footer?.rows ?? []]) {
+      const occupiedUntil: number[] = [];
+      group.forEach((r, j) => {
+        let col = 0;
+        for (const cell of r.cells) {
+          while ((occupiedUntil[col] ?? -1) >= j) col++;
+          const cs = Math.max(cell.colSpan ?? 1, 1);
+          const bg = colBg[col];
+          if (bg && !cell.backgroundColor && !cell.backgroundImage) {
+            let same = true;
+            for (let k = 1; k < cs; k++) if (colBg[col + k] !== bg) same = false;
+            if (same) {
+              cell.backgroundColor = bg;
+              this.clipBackground(cell);
+            }
+          }
+          const rs = Math.max(cell.rowSpan ?? 1, 1);
+          if (rs > 1) for (let k = 0; k < cs; k++) occupiedUntil[col + k] = j + rs - 1;
+          col += cs;
+        }
+      });
+    }
+  }
+
+  /**
    * column-number を指定したセルを、その列に置く (§7.28.1)。飛ばした列には中身の無いセルを入れる。
    * 行をまたぐセルが占める列は飛ばす (組むときと同じ規則)
    */
@@ -6800,6 +6849,8 @@ class Importer {
     const pctAsRatio = allPct && Math.abs(pctSum - 100) < 0.5;
     /** visibility="collapse" の列 (§7.30.17。collapseRowsColumns が取り除く) */
     const collapsedCols = new Set<number>();
+    /** 列の背景の色 (§6.7.4 の性質の一覧の background-color。columnBackgrounds がセルに移す) */
+    const colBg: Array<string | undefined> = [];
     for (const c of colEls) {
       const rep = this.colInt(this.attr(c, 'number-columns-repeated') ?? '1', 'number-columns-repeated') || 1;
       const cw = this.attr(c, 'column-width') ?? '';
@@ -6820,6 +6871,8 @@ class Importer {
       const num = this.colInt(this.attr(c, 'column-number'), 'column-number');
       let at = num > 0 ? num - 1 : columns.length;
       if (this.attr(c, 'visibility')?.trim() === 'collapse') for (let k = 0; k < rep; k++) collapsedCols.add(at + k);
+      const bgc = this.color(this.attr(c, 'background-color'));
+      if (bgc && bgc !== 'transparent') for (let k = 0; k < rep; k++) colBg[at + k] = bgc;
       for (let k = 0; k < rep; k++, at++) {
         while (columns.length < at) columns.push({ type: 'table-column' });
         columns[at] = { type: 'table-column', ...(width !== undefined ? { width } : {}), ...(extra ? { widthExtra: extra } : {}), ...(colBorder ? { border: colBorder } : {}), ...(colPrec ? { borderPrecedence: colPrec } : {}) };
@@ -6961,6 +7014,7 @@ class Importer {
     if (footerEl) tbl.footer = { type: 'table-body', rows: hfRows(footerEl) };
     if (this.attr(n, 'table-omit-header-at-break') === 'true') tbl.omitHeaderAtBreak = true;
     if (this.attr(n, 'table-omit-footer-at-break') === 'true') tbl.omitFooterAtBreak = true;
+    if (colBg.length) this.columnBackgrounds(tbl, colBg);
     this.collapseRowsColumns(tbl, collapsedCols);
     this.columnsFromCellWidths(tbl);
     this.liftRowEdgeBreaks(tbl);

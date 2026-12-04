@@ -155,3 +155,26 @@ describe('FO-22 B: span="all" のブロックの後の絶対配置の箱の基�
     }
   });
 });
+
+const mm = (v: number) => (v * 72) / 25.4;
+describe('段組の本文の段の中の絶対配置の箱 (§7.6.1・§6.4.13。FO-51 の 6)', () => {
+  // 本文 80mm、段の間 10mm の 2 段 (段の幅 35mm)。2 段目に送った段落の中の箱
+  const fill = Array.from({ length: 12 }, (_, k) => `<fo:block>段落 ${k} の文。段落の文。段落の文。</fo:block>`).join('');
+  const abs = `<fo:block>後<fo:block-container absolute-position="absolute" top="5mm" left="2mm" width="10mm" height="5mm" background-color="aqua"><fo:block/></fo:block-container></fo:block>`;
+  it('left は、いまの段 (2 段目) の始めの端から測る (span="all" の後でも)', () => {
+    for (const lead of ['', head('')]) {
+      const xml = fo(lead + fill + abs, 2);
+      for (const c of BOTH) {
+        const { out } = boxes(xml, c);
+        // 2 段目の始めの端は、本文の始めから 45mm (段の幅 35mm + 段の間 10mm)
+        expect(out.aqua.x).toBeCloseTo(mm(10 + 45 + 2), 2);
+      }
+    }
+  });
+  it('1 段目の箱と、段組でない本文の箱は、本文の領域の始めから', () => {
+    for (const c of BOTH) {
+      expect(boxes(fo(abs, 2), c).out.aqua.x).toBeCloseTo(mm(12), 2);
+      expect(boxes(fo(fill + abs), c).out.aqua.x).toBeCloseTo(mm(12), 2);
+    }
+  });
+});

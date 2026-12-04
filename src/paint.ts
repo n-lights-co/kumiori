@@ -1977,6 +1977,7 @@ function paintBackgroundLayer(a: Area, layer: NonNullable<Area['backgroundImage'
     writingMode: a.writingMode,
     ...(bi.rendering ? { rendering: bi.rendering } : {}),
     ...(bi.imageOrientation ? { imageOrientation: bi.imageOrientation } : {}),
+    ...(bi.stretch ? { stretch: true } : {}),
   } as ImageArea;
   // 角丸の箱の背景画像は、描く範囲の箱の角丸 (padding の箱なら、外側の半径 − 罫線の太さ) で切り抜く (CSS Backgrounds 3 §4.2・§4.3)
   if (a.borderRadius) p.clipPath(radiusShape(a.borderRadius, a.width, a.height)(clipR.x, clipR.y, clipR.width, clipR.height, clipK === 0 ? 0 : clipK === 1 ? bt : bt + a.padding.top));

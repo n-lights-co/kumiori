@@ -26,6 +26,8 @@
 
 const MAX_STACK = 513; // CFF2「Stack-based CFF2 decoding」: 積める数は 513 まで
 const MAX_SUBR_DEPTH = 10; // CFF2「Subroutines」: 部品の入れ子は 10 段まで
+/** Type 2 の CharString の長さの上限 (バイト。Adobe Technical Note #5177 の Appendix B「Type 2 Charstring Implementation Limits」の charstring length) */
+const MAX_CHARSTRING_BYTES = 65535;
 /**
  * 字形の CharString を実行する手間の上限 (読んだ数・演算子の数。部品の中も数える)。入れ子の上限 (10 段) があっても、
  * 「部品 k が部品 k−1 を何度も呼ぶ」鎖で、呼び出しの回数は掛け算で増える (2.4KB の表で 8 秒・2.6GB になった)。
@@ -780,6 +782,8 @@ export interface Cff2Instance {
   hasOutline: Uint8Array;
   /** 実行の手間が上限を超えて、輪郭の無い字形にした字形の数 (無ければ 0) */
   emptied: number;
+  /** 部品を開いて書き直した CharString が 65535 バイトを超え、輪郭の無い字形にした字形の数 (無ければ 0) */
+  tooLong: number;
 }
 
 /**
@@ -907,6 +911,7 @@ export function instantiateCff2(
   const box = new Float64Array(4);
   let opsLeft = CFF2_OPS_PER_BYTE * b.length + CFF2_OPS_BASE;
   let emptied = 0;
+  let tooLong = 0;
   for (let g = 0; g < nGlyphs; g++) {
     const fd = fds[fdOf[g]];
     try {
@@ -920,9 +925,22 @@ export function instantiateCff2(
       emptied++;
     }
     const w = advances[g];
+    const width = w === defaultWidth[fdOf[g]] ? undefined : w - nominalWidth[fdOf[g]];
+    const start = out.len;
     box[0] = box[2] = Infinity;
     box[1] = box[3] = -Infinity;
-    writeCharString(out, it, w === defaultWidth[fdOf[g]] ? undefined : w - nominalWidth[fdOf[g]], box);
+    writeCharString(out, it, width, box);
+    if (out.len - start > MAX_CHARSTRING_BYTES) {
+      // 部品 (callsubr・callgsubr) を開いて 1 つの CharString にしたので、Type 2 の CharString の長さの上限を超えた (読む側が字形を捨てうる):
+      // 輪郭の無い字形にする (送りは変えない)
+      out.len = start;
+      it.nKinds = 0;
+      it.nXy = 0;
+      box[0] = box[2] = Infinity;
+      box[1] = box[3] = -Infinity;
+      writeCharString(out, it, width, box);
+      tooLong++;
+    }
     if (box[0] <= box[1]) {
       boxes[g * 4] = Math.floor(box[0]);
       boxes[g * 4 + 1] = Math.floor(box[2]);
@@ -1006,6 +1024,9 @@ export function instantiateCff2(
   // 文字列: 標準の文字列は 391 個 (#5176 §10・付録 A の SID 0〜390) なので、足した文字列の番号 (SID) は 391 から
   const strings = indexOf(['Adobe', 'Identity'].map((s) => Uint8Array.from(s, (c) => c.charCodeAt(0))));
   const globalSubrs = new Uint8Array([0, 0]);
+  // FontMatrix は Top DICT にだけ書く。CID 方式の書体では Top DICT と FD の FontMatrix を掛けるが、#5176 は FD に無いときの扱いを
+  // 決めていない。CID の書体の慣例 (Top に単位の行列、FD に書体の行列) にすると、MuPDF (FreeType) が字を描かなかった
+  // (2026-12-02 に unitsPerEm 2000 の書体で確かめた。Top だけに書く形は、Poppler・MuPDF・Chromium で正しく描く)
   const matrix = top.get(1207) ?? (unitsPerEm !== 1000 ? [1 / unitsPerEm, 0, 0, 1 / unitsPerEm, 0, 0] : undefined);
   const topDict = (pos: { charset: number; fdSelect: number; charStrings: number; fdArray: number }): Uint8Array => {
     const o: number[] = [];
@@ -1062,5 +1083,5 @@ export function instantiateCff2(
     q += part.length;
   }
   if (q !== at) throw new Error('CFF2: instance layout mismatch');
-  return { cff, boxes, hasOutline, emptied };
+  return { cff, boxes, hasOutline, emptied, tooLong };
 }

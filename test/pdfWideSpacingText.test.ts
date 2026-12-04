@@ -112,6 +112,17 @@ describe('字の間を広げた字の並びの ActualText (OUT-24)', () => {
     const c = await contentOf('<p>漢字とKumioriの組版</p>');
     for (const m of c.matchAll(/BT([\s\S]*?)ET/g)) expect((m[1].match(/\bBDC\b/g) ?? []).length).toBe((m[1].match(/\bEMC\b/g) ?? []).length);
   });
+  it('字間を広げた行で、ほんものの空白の字の後ろでフォントが変わるとき、並びの端の空白の字は ActualText の外に書く (OUT-26)', async () => {
+    // 前は「ABC 」「 DEF」を囲み、囲みの外の空き (空白の字の後ろの字間) からも空白が推測され、取り出すと空白が 2 つになった
+    const c = await contentOf('<p style="letter-spacing: 0.2em; font-family: serif">ABC <b>太字と</b>細字 DEF</p>');
+    const texts = actualTexts(c);
+    expect(texts).toEqual(['ABC', '太字と細字', 'DEF']);
+    // 空白の字の字形は、囲みの外に描く (字の数は、囲みを付けないときと同じ)
+    const glyphs = (x: string) => x.match(/<[0-9A-F]{4}>/g)?.length;
+    expect(glyphs(glyphRuns(c))).toBe(glyphs(await contentOf('<p style="letter-spacing: 0.2em; font-family: serif">ABC <b>太字と</b>細字 DEF</p>', { spacingActualText: false })));
+    // 同じフォントの並びの中の空白の字は、これまでどおり囲みの中
+    expect(actualTexts(await contentOf('<p style="letter-spacing: 1em; font-family: sans-serif">type set</p>'))).toEqual(['type set']);
+  });
   it('ルビの均等割り: ルビの字の並びに付ける。親文字 (広げていない) には付けない', async () => {
     const c = await contentOf('<p><ruby>均等割付<rt>きん</rt></ruby></p>');
     expect(actualTexts(c)).toEqual(['きん']);
@@ -137,5 +148,14 @@ describe('字の間を広げた字の並びの ActualText (OUT-24)', () => {
     // 真偽値でない値は、オプションのエラー
     const r = await typeset('<p>x</p>', { loadFont, tagged: false });
     await expect(r.toPdf({ spacingActualText: 'no' as unknown as boolean })).rejects.toBeInstanceOf(KumioriOptionError);
+  });
+});
+
+describe('見えない書式の字の字形 (FO-52)', () => {
+  it('ゼロ幅接合子 (U+200D) の送りの無い字形は書かない (MuPDF が空白として取り出していた)', async () => {
+    const glyphs = (c: string) => glyphRuns(c).match(/<[0-9A-F]{4}>/g)?.length;
+    const withZwj = await contentOf('<p style="font-family: sans-serif">"U&#x200D;+&#x200D;22C0"</p>');
+    const plain = await contentOf('<p style="font-family: sans-serif">"U+22C0"</p>');
+    expect(glyphs(withZwj)).toBe(glyphs(plain));
   });
 });

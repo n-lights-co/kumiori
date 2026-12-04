@@ -3051,7 +3051,8 @@ function leaderNode(a: Atom, off: number, gStart: number, w: number, bOff: numbe
   const ld = a.leader!;
   const fs = a.st.fontSize;
   // 元のリーダーの節の番号 (ref) を付ける (タグ付き PDF で、リーダーを飾りにする)
-  const node = newNode('block', wm, { i: off - gStart, b: bOff, isize: w, bsize: fs, src: a.src, ...(a.ref !== undefined ? { ref: a.ref } : {}) });
+  // 上げ下げした行内の箱の中のリーダー (baseline-shift) は、字と同じに、ずらした分だけ動かす
+  const node = newNode('block', wm, { i: off - gStart, b: bOff - (a.shift ?? 0), isize: w, bsize: fs, src: a.src, ...(a.ref !== undefined ? { ref: a.ref } : {}) });
   // 繰り返しの数が上限を超えるリーダー (極端に小さな字・極端に長い行。0.001px の字で 1 行に何千万個) は、字を並べない (空きだけにする)
   const tooMany = ld.pattern === 'dots' && ld.g && ld.pitch > 0 && w / ld.pitch > limits().leaderRepeats;
   if (tooMany) noteLimitReached('leaderRepeats');

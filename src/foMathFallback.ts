@@ -46,7 +46,8 @@ export class FoMathFallback {
   private extentNest = 0;
 
   /** MathML を行内の要素に組み替える。深すぎる入れ子 (MAX_MATH_NEST) は空にして、読み込みの報告に数える */
-  mathml(n: XEl, fs: number): LInlineLevel {
+  mathml(n: XEl, fs: number, lineWidth?: number): LInlineLevel {
+    if (lineWidth !== undefined) this.lineWidth = lineWidth;
     if (this.nest >= nestLimit(MAX_MATH_NEST)) {
       this.fo.miss(msg('MathML の深すぎる入れ子', 'MathML nested too deeply'));
       return '';
@@ -63,7 +64,7 @@ export class FoMathFallback {
    * MathML (Presentation) を行内の要素に組み替える。字の大きさ・上げ下げ・積み重ね (分数・上下の添え字) は Kumiori の行内の箱で表す。
    * 対応: mi (1 字は斜体)・mn・mo・mtext・ms・mspace・mrow・mstyle・mpadded・mphantom・msup・msub・msubsup・mfrac・msqrt・mroot・
    * mover・munder・munderover・mfenced・mtable (行を積む)・semantics。伸縮する括弧 (中身の高さの見積もりで図形を描く)・
-   * アクセントの矢印・根号は図形と罫線で描く。揃え (maligngroup) は扱わない
+   * アクセントの矢印・根号は図形と罫線で描く。揃え (maligngroup・malignmark) と式番号 (mlabeledtr) は mtable で扱う
    */
   private mathmlElement(n: XEl, fs: number): LInlineLevel {
     // 字の色・大きさ・太さ・字体の属性 (MathML 2 の mathcolor・mathsize と、古い color・fontsize・fontweight・fontstyle)
@@ -80,8 +81,12 @@ export class FoMathFallback {
     // 別行立ての数式 (display="block")・displaystyle="true" の中の分数は、分子・分母を小さくしない
     const prevDisplay = this.mathDisplay;
     const prevRootTable = this.mathRootTable;
+    const prevTopTable = this.mathTopTable;
     if (this.fo.name(n) === 'math') {
       this.mathRootTable = undefined;
+      let t: XEl | undefined = n;
+      while (t && (this.fo.name(t) === 'math' || this.fo.name(t) === 'mrow' || this.fo.name(t) === 'semantics') && this.fo.els(t).length >= 1) t = this.fo.name(t) === 'semantics' ? this.fo.els(t)[0] : this.fo.els(t).length === 1 ? this.fo.els(t)[0] : undefined;
+      this.mathTopTable = t && this.fo.name(t) === 'mtable' ? t : undefined;
       this.mathDisplay = this.fo.attr(n, 'display') === 'block' || this.fo.attr(n, 'mode') === 'display';
       // 数式の全体が 1 つの表 (mtable) のとき: 表の下端を行の文字の下端に揃える (アンテナハウスに合わせる動きなので、互換モードだけ。
       // 仕様モードと式の中の表は軸に揃える。数式の書体で組む mathLayout の mtable と同じ分け方)
@@ -94,14 +99,21 @@ export class FoMathFallback {
     const prevColor = this.mathColor;
     if (color) this.mathColor = color;
     const body = this.mathmlBody(n, fs2);
-    if (this.fo.name(n) === 'math') this.mathRootTable = prevRootTable;
+    if (this.fo.name(n) === 'math') {
+      this.mathRootTable = prevRootTable;
+      this.mathTopTable = prevTopTable;
+    }
     this.mathColor = prevColor;
     this.mathDisplay = prevDisplay;
     if (!Object.keys(extra).length && fs2 === fs) return body;
     return { type: 'inline', fontSize: fs2, ...extra, children: [body] };
   }
-  /** 数式の全体になっている表 (mtable) */
+  /** 数式の全体になっている表 (mtable)。互換モードだけ (下端を行の文字の下端に揃える表) */
   private mathRootTable?: XEl;
+  /** 数式の全体になっている表 (mtable。仕様モードでも。式番号を行の幅いっぱいの端に置く表) */
+  private mathTopTable?: XEl;
+  /** 数式を置く行の幅 (pt。mathml の呼び出しで渡されたもの。式番号を行の端に置くのに使う) */
+  private lineWidth?: number;
   /** いま組んでいる数式が displaystyle か (分数の分子・分母の大きさを決める) */
   private mathDisplay = false;
   /** いま組んでいる数式の字の色 (伸ばした括弧・矢印・根号などの図形の色) */
@@ -447,20 +459,50 @@ export class FoMathFallback {
         return inl(parts);
       }
       case 'mtable': {
-        // 表: 列の幅を中身に合わせた表にする (frame・rowlines・columnlines は罫線)。mlabeledtr の式番号は行の末尾の列に置く
+        // 表: 列の幅を中身に合わせた表にする (frame・rowlines・columnlines は罫線)。
+        // 揃えの組 (maligngroup・malignmark。MathML 3 §3.5.5) のある列は、組ごとに、印の左と右の 2 つの列に分けて、印の位置を列の中でそろえる
+        // (印の左は列の終わりに、右は列の始めに寄せる。数式の書体で組む mathLayout の alignGroups と同じ分け方)。
+        // 式番号 (mlabeledtr の最初の子。§3.5.3) は、別行立ての数式の全体の表なら、行の幅いっぱいの表の端 (side="left" なら左端、既定は右端) に置き、
+        // 表の中身を行の中央に置く (§3.5.1.2 の side の説明。mathLayout と同じ)。ほかの表では、行の末尾 (side="left" なら先頭) の列に置く
         const line = (v: string | undefined, k: number) => {
           const l = (v ?? 'none').trim().split(/\s+/);
           const t = l[Math.min(k, l.length - 1)];
           return t === 'solid' || t === 'dashed' ? { width: 0.5, color: '#000000', ...(t === 'dashed' ? { style: 'dashed' as const } : {}) } : undefined;
         };
         const rowsEl = els.filter((r) => this.fo.name(r) === 'mtr' || this.fo.name(r) === 'mlabeledtr');
-        const cellsOf = (r: XEl) => {
-          const cs = this.fo.els(r);
-          if (this.fo.name(r) !== 'mlabeledtr') return cs;
-          // 式番号は side="left" なら先頭の列、既定 (right) は末尾の列
-          return /left/.test(this.fo.attr(n, 'side') ?? '') ? cs : [...cs.slice(1), ...cs.slice(0, 1)];
+        const labelOf = (r: XEl) => (this.fo.name(r) === 'mlabeledtr' ? this.fo.els(r)[0] : undefined);
+        const bodyOf = (r: XEl) => (this.fo.name(r) === 'mlabeledtr' ? this.fo.els(r).slice(1) : this.fo.els(r));
+        const leftLabel = /left/.test(this.fo.attr(n, 'side') ?? '');
+        const hasLabel = rowsEl.some((r) => labelOf(r));
+        const lineWidth = this.lineWidth;
+        // 行の幅いっぱいに置く式番号 (別行立ての数式の、数式の全体の表)
+        const fullLabel = hasLabel && this.mathDisplay && lineWidth !== undefined && lineWidth > 0 && n === this.mathTopTable;
+        const nBody = maxOf(rowsEl.map((r) => bodyOf(r).length), hasLabel && !fullLabel ? 0 : 1);
+        // セルごとの揃えの組 (無ければ undefined): 組ごとの、印の左と右の子
+        const groupsOf = (c: XEl | undefined): Array<{ left: XEl[]; right: XEl[] }> | undefined => {
+          if (!c) return undefined;
+          let kids = this.fo.els(c);
+          if (kids.length === 1 && this.fo.name(kids[0]) === 'mrow') kids = this.fo.els(kids[0]);
+          if (!kids.some((k) => this.fo.name(k) === 'maligngroup')) return undefined;
+          const groups: XEl[][] = [];
+          let cur: XEl[] = [];
+          for (const k of kids) {
+            if (this.fo.name(k) === 'maligngroup') {
+              if (cur.length || groups.length) groups.push(cur);
+              cur = [];
+            } else cur.push(k);
+          }
+          groups.push(cur);
+          return groups.map((g) => {
+            const mi = g.findIndex((k) => this.fo.name(k) === 'malignmark' || this.fo.els(k).some((e) => this.fo.name(e) === 'malignmark'));
+            if (mi < 0) return { left: [], right: g };
+            const at = this.fo.name(g[mi]) === 'malignmark' ? mi : mi + 1;
+            return { left: g.slice(0, at), right: g.slice(at).filter((k) => this.fo.name(k) !== 'malignmark') };
+          });
         };
-        const nCols = maxOf(rowsEl.map((r) => cellsOf(r).length), 1);
+        const cellGroups = rowsEl.map((r) => bodyOf(r).map((c) => groupsOf(c)));
+        // 列ごとの組の数 (組のある列だけ)
+        const nGroups = Array.from({ length: nBody }, (_, ci) => maxOf(cellGroups.map((g) => g[ci]?.length ?? 0), 0));
         // 行の間・列の間 (rowspacing 既定 1ex・columnspacing 既定 0.8em)。単位の無い数は em とみなす。セルの上下・左右の余白に半分ずつ配る
         const spacing = (name: string, def: number) => {
           const t = (this.fo.attr(n, name) ?? '').trim().split(/\s+/)[0];
@@ -480,31 +522,70 @@ export class FoMathFallback {
           const t = l[Math.min(k, l.length - 1)];
           return t === 'left' ? 'start' : t === 'right' ? 'end' : t === 'center' ? 'center' : undefined;
         };
-        const rows = rowsEl.map((r, ri) => ({
-          type: 'table-row' as const,
-          cells: Array.from({ length: nCols }, (_, ci): LTableCell => {
-            const c = cellsOf(r)[ci];
+        const cellOf = (children: LInlineLevel[], align: TextAlign, padding: LTableCell['padding'], border: LTableCell['border'] | undefined, colSpan = 1): LTableCell => ({
+          type: 'table-cell',
+          ...(colSpan > 1 ? { colSpan } : {}),
+          padding,
+          ...(border ? { border } : {}),
+          blockAlign: 'center',
+          children: [{ type: 'block', textAlign: align, fontSize: fs, lineHeight: cellLh, ...(cellLh < 1 ? { lineStackingStrategy: 'line-height' as const } : {}), children }],
+        });
+        const rows = rowsEl.map((r, ri) => {
+          const body = bodyOf(r);
+          const bottom = ri < rowsEl.length - 1 ? line(this.fo.attr(n, 'rowlines'), ri) : undefined;
+          const cells: LTableCell[] = [];
+          // 行の末尾 (先頭) の列の式番号 (行の幅いっぱいに置かないとき)
+          const label = labelOf(r);
+          const labelCell = () => cellOf(label ? [this.mathml(label, fs)] : [], 'center', { left: pad, right: pad, top: vpad, bottom: vpad }, bottom ? { bottom } : undefined);
+          if (hasLabel && !fullLabel && leftLabel) cells.push(labelCell());
+          for (let ci = 0; ci < nBody; ci++) {
+            const c = body[ci];
+            const lastCol = ci === nBody - 1 && !(hasLabel && !fullLabel && !leftLabel);
             const align = (c && alignOf(this.fo.attr(c, 'columnalign'), 0)) ?? alignOf(this.fo.attr(r, 'columnalign'), ci) ?? alignOf(this.fo.attr(n, 'columnalign'), ci) ?? 'center';
-            const bottom = ri < rowsEl.length - 1 ? line(this.fo.attr(n, 'rowlines'), ri) : undefined;
-            const right = ci < nCols - 1 ? line(this.fo.attr(n, 'columnlines'), ci) : undefined;
-            return {
-              type: 'table-cell',
-              padding: { left: pad, right: pad, top: vpad, bottom: vpad },
-              ...(bottom || right ? { border: { ...(bottom ? { bottom } : {}), ...(right ? { right } : {}) } } : {}),
-              blockAlign: 'center',
-              children: [{ type: 'block', textAlign: align, fontSize: fs, lineHeight: cellLh, ...(cellLh < 1 ? { lineStackingStrategy: 'line-height' as const } : {}), children: c ? [this.mathml(c, fs)] : [] }],
-            };
-          }),
-        }));
+            const right = !lastCol ? line(this.fo.attr(n, 'columnlines'), ci) : undefined;
+            const ng = nGroups[ci];
+            const groups = cellGroups[ri][ci];
+            if (ng && groups) {
+              // 組ごとに 2 つのセル: 印の左 (終わりに寄せる) と右 (始めに寄せる)。列の間の余白は、列の両端のセルにだけ置く
+              for (let gi = 0; gi < ng; gi++) {
+                const g = groups[gi] ?? { left: [], right: [] };
+                const lastSub = gi === ng - 1;
+                cells.push(cellOf(g.left.map((e) => this.mathml(e, fs)), 'end', { left: gi === 0 ? pad : 0, right: 0, top: vpad, bottom: vpad }, bottom ? { bottom } : undefined));
+                cells.push(cellOf(g.right.map((e) => this.mathml(e, fs)), 'start', { left: 0, right: lastSub ? pad : 0, top: vpad, bottom: vpad }, bottom || (lastSub && right) ? { ...(bottom ? { bottom } : {}), ...(lastSub && right ? { right } : {}) } : undefined));
+              }
+              continue;
+            }
+            cells.push(cellOf(c ? [this.mathml(c, fs)] : [], align, { left: pad, right: pad, top: vpad, bottom: vpad }, bottom || right ? { ...(bottom ? { bottom } : {}), ...(right ? { right } : {}) } : undefined, ng ? ng * 2 : 1));
+          }
+          if (hasLabel && !fullLabel && !leftLabel) cells.push(labelCell());
+          if (fullLabel) {
+            // 行の幅いっぱいの表の両端の列 (比例の列): 式番号の側に式番号、反対の側は空 (中身を行の中央に置くため、両端の列は同じ幅)
+            const side = (isLabel: boolean): LTableCell => cellOf(isLabel && label ? [this.mathml(label, fs)] : [], isLabel ? (leftLabel ? 'start' : 'end') : 'start', { left: 0, right: 0, top: vpad, bottom: vpad }, undefined);
+            cells.unshift(side(leftLabel));
+            cells.push(side(!leftLabel));
+          }
+          return { type: 'table-row' as const, cells };
+        });
         const frame = line(this.fo.attr(n, 'frame'), 0);
-        const table: LTable = {
-          type: 'table',
-          fitContent: true,
-          borderCollapse: 'collapse',
-          columns: [],
-          ...(frame ? { border: { top: frame, bottom: frame, left: frame, right: frame } } : {}),
-          body: { type: 'table-body', rows },
-        };
+        const inner = Array.from({ length: nBody }, (_, ci) => (nGroups[ci] ? nGroups[ci] * 2 : 1)).reduce((a, b) => a + b, 0);
+        const table: LTable = fullLabel
+          ? {
+              // 行の幅いっぱいの表: 両端の比例の列が余りを等しく分け、中身の列は組むときに測った中身の幅 (LTableColumn.fitContent)。
+              // 枠 (frame) は、中身の列の外周でなく表の外周になるので付けない
+              type: 'table',
+              width: lineWidth,
+              borderCollapse: 'collapse',
+              columns: [{ type: 'table-column', width: '1*' }, ...Array.from({ length: inner }, () => ({ type: 'table-column' as const, width: 0, fitContent: true })), { type: 'table-column', width: '1*' }],
+              body: { type: 'table-body', rows },
+            }
+          : {
+              type: 'table',
+              fitContent: true,
+              borderCollapse: 'collapse',
+              columns: [],
+              ...(frame ? { border: { top: frame, bottom: frame, left: frame, right: frame } } : {}),
+              body: { type: 'table-body', rows },
+            };
         return { type: 'inline-container', alignmentBaseline: n === this.mathRootTable ? 'after-edge' : 'central', children: [table] };
       }
       // ── Content MathML (意味の記法): 見た目の記法に置き換えて組む ──

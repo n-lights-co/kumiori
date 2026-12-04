@@ -1532,6 +1532,13 @@ function instantiateCff2Font(buffer: ArrayBuffer, dir: Map<string, TableRec>, in
     headDv.getUint16(18),
   );
   const { boxes, hasOutline } = made;
+  if (made.tooLong)
+    notes.push(
+      msg(
+        `部品を開くと字形のアウトライン (CharString) が 65535 バイトを超える字形 ${made.tooLong} 個を、空の字形として扱います`,
+        `${made.tooLong} glyph outline(s) (CharStrings) exceed 65535 bytes once subroutines are expanded and are treated as empty glyphs`,
+      ),
+    );
   if (made.emptied)
     notes.push(
       msg(
