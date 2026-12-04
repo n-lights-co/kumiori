@@ -95,7 +95,7 @@ describe('読めない @font-face の書体は、結果の警告に出る', () =
     const bad = new Uint8Array(64);
     bad.set([0, 1, 0, 0, 0, 1]);
     const r = await typeset('<style>@font-face { font-family: X; src: url(x.ttf) } p { font-family: X }</style><p>a</p>', { loadFont: loadCachedFont, files: [{ name: 'x.ttf', data: bad }] });
-    expect(r.warnings.some((w) => w.startsWith('@font-face X: '))).toBe(true);
+    expect(r.warnings.some((w) => w.startsWith('@font-face X のフォントを読めません'))).toBe(true);
   }, 60_000);
 });
 

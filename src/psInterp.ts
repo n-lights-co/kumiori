@@ -1137,7 +1137,9 @@ function jsErrorToPS(e: unknown): string | undefined {
   // 読みためる量の上限 (PS_FILTER_MAX_BYTES) を超えたときだけは limitcheck (FilterError の message が、その名前)
   if (e instanceof FilterError) return e.message === 'limitcheck' ? 'limitcheck' : 'ioerror';
   if (e instanceof UnsupportedFilter) return 'undefined';
-  if (e instanceof RangeError) return /call stack/i.test(e.message) ? 'execstackoverflow' : 'limitcheck';
+  // スタックが尽きた所で呼ばれるので、正規表現を使わない (正規表現は初めて使うときにコンパイルされ、スタックが無いとコンパイルが
+  // SyntaxError になって、その例外が外へ漏れる)
+  if (e instanceof RangeError) return e.message.toLowerCase().includes('call stack') ? 'execstackoverflow' : 'limitcheck';
   if (e instanceof TypeError) return 'typecheck';
   return undefined;
 }

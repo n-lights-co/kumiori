@@ -34,7 +34,7 @@ import { SERIF } from './sampleData';
 import { importHtml, parsePageSize } from './htmlImport';
 import { importXslFo, type FoImportReuseStats, type FoImportState, type ImportOptions } from './xslfoImport';
 import { firstImportDifference } from './foImportReuse';
-import { xmlParse } from './xmlParse';
+import { expandInternalEntities as expandXmlEntities, xmlParse } from './xmlParse';
 import { fetchReportedImages, mathOptionsFor, type MathOptions } from './documentResources';
 import { collectionFaces, faceShapeOf, normalizeFamily, sameUserFace, splitFontFile, userFontShape, type FaceTables, type UserFont } from './fontLoader';
 import type { AreaTree, FontSpec, GlyphArea, LDocument, PdfViewerSettings, SheetArea, SystemFontMatch, SystemFontSource, TypesetInspection, TypesetIssueKind } from './types';
@@ -633,9 +633,11 @@ function parsers(): Promise<Parsers> {
         fixImplicitStructure(d);
         return d;
       },
-      // linkedom の XML の読み取りは、属性の値の文字参照 (&amp; など) を戻さないので、ブラウザの DOMParser と同じに戻す (xmlAttr.ts)
+      // linkedom の XML の読み取りは、属性の値の文字参照 (&amp; など) を戻さないので、ブラウザの DOMParser と同じに戻す (xmlAttr.ts)。
+      // DOCTYPE の内部実体 (XML 1.0 §4.2.1・§4.4.2。Illustrator の書き出しの xmlns="&ns_svg;"・style="&st0;" など) も展開しないので、
+      // 読む前に FO と同じく展開する (ブラウザの DOMParser は展開する)。展開が上限を超えたら KumioriLimitError (parseSvg が受けて、その画像だけを描画できないものにする)
       svg: (t: string) => {
-        const d = new lk.DOMParser().parseFromString(t, 'image/svg+xml');
+        const d = new lk.DOMParser().parseFromString(expandXmlEntities(t), 'image/svg+xml');
         decodeXmlAttributes(d);
         return d;
       },
@@ -900,6 +902,8 @@ const LIMIT_REACHED_WHAT: Partial<Record<LimitName, readonly [string, string]>> 
   fontReadsTotal: ['フォントの表の読みの回数の合計が上限を超えたので、残りのフォントの整形の表 (合字・カーニングなど) を使わずに組みました (読めなかったフォントは代わりのフォントで組みます)', 'the total number of font table reads reached the limit, so the layout tables (ligatures, kerning, etc.) of the remaining fonts were not used (fonts that could not be read were replaced)'],
   fetchTotalMs: ['ネットワークからの取得の全体の時限を過ぎたので、残りを取得しませんでした (取れなかった資源として組みます)', 'the time limit for all network fetches was reached, so the rest were not fetched (they are treated as unavailable)'],
   importedCssChars: ['取得する CSS の長さの合計が上限に届いたので、残りの CSS を取得しませんでした', 'the total length of fetched stylesheets reached the limit, so the remaining stylesheets were not fetched'],
+  forcedBlankPages: ['force-page-count の数値で足す白ページが、文書の全体で上限の数に届いたので、残りの白ページを足しませんでした', 'the blank pages added by numeric force-page-count reached the limit for the whole document, so no more blank pages were added'],
+  varSubstitutionChars: ['CSS の var() を置き換えて作る文字の数の合計が上限を超えたので、その後の var() を含む宣言を、計算値の時点で無効 (unset) にしました (CSS Variables 1 §3.3)', 'the total number of characters produced by substituting CSS var() reached the limit, so later declarations containing var() were made invalid at computed-value time (unset) (CSS Variables 1 §3.3)'],
   tableColumns: ['表の col の span・セルの colspan を、上限の数までにしました', 'the span of table columns (col) and the colspan of cells were cut to the limit'],
   pdfImageObjects: ['上限を超える PDF の画像を描画しませんでした (オブジェクトの数)', 'PDF images over the limit were not drawn (number of objects)'],
   pdfImagePages: ['上限を超える PDF の画像を描画しませんでした (ページの数)', 'PDF images over the limit were not drawn (number of pages)'],

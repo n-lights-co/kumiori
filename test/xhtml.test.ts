@@ -22,6 +22,12 @@ describe('XHTML: XML の構文で読み、HTML に書き直す', () => {
     const h = xhtmlToHtml('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body><pre>\na\n</pre><pre>b</pre><pre><![CDATA[\nc]]></pre><textarea>\nd</textarea><p>\ne</p></body></html>');
     expect(h).toContain('<pre>\n\na\n</pre><pre>b</pre><pre>\n\nc</pre><textarea>\n\nd</textarea><p>\ne</p>');
   });
+  it('DOCTYPE の内部実体を展開する (XML 1.0 §4.2.1・§4.4.2。前は entity not found のエラーで文書を組めなかった)。展開の大きすぎるものは上限のエラー', () => {
+    const h = xhtmlToHtml('<?xml version="1.0"?><!DOCTYPE html [<!ENTITY co "Kumiori Co."><!ENTITY cls "note">]><html xmlns="http://www.w3.org/1999/xhtml"><body><p class="&cls;">A&nbsp;&copy;B &co;</p></body></html>');
+    expect(h).toContain('<p class="note">A ©B Kumiori Co.</p>');
+    const ents = ['<!ENTITY a0 "lol">', ...Array.from({ length: 6 }, (_, i) => `<!ENTITY a${i + 1} "${`&a${i};`.repeat(100)}">`)].join('');
+    expect(() => xhtmlToHtml(`<!DOCTYPE html [${ents}]><html xmlns="http://www.w3.org/1999/xhtml"><body><p>&a6;</p></body></html>`)).toThrow(expect.objectContaining({ code: 'limit/entity-expansion' }));
+  });
   it('整形式でない文書は誤り', () => {
     expect(() => xhtmlToHtml('<html xmlns="http://www.w3.org/1999/xhtml"><body><p>a</body></html>')).toThrow();
   });

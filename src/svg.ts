@@ -15,7 +15,9 @@
  *
  * 変換は座標に焼き込む (transform を適用済みの 点列) ので、描画側は cm のネストを持たなくてよい。
  */
+import { maxOf, minOf, pushAll } from './arrayLoop';
 import { nestLimit, cssNestLimit, limits, NESTING_DEPTHS } from './limits';
+import { KumioriLimitError } from './errors';
 import { fromBase64 } from './base64';
 import { parseColor } from './color';
 import { parseColor as parseCssColor, resolveLightDark } from './cssText';
@@ -277,7 +279,7 @@ export function clipRuns(shapes: readonly SvgShape[]): { steps: Array<{ close: n
     const close = open.length - k;
     open.length = k;
     const add = cl.slice(k);
-    open.push(...add);
+    pushAll(open, add);
     return { close, open: add };
   });
   return { steps, end: open.length };
@@ -325,8 +327,8 @@ function spreadGradient(g: SvgGradient, spread: 'repeat' | 'reflect', pts: numbe
     const len2 = dx * dx + dy * dy;
     if (!(len2 > 1e-12)) return;
     const ts = pts.map(([x, y]) => ((x - x1) * dx + (y - y1) * dy) / len2);
-    t0 = Math.floor(Math.min(...ts));
-    t1 = Math.ceil(Math.max(...ts));
+    t0 = Math.floor(minOf(ts));
+    t1 = Math.ceil(maxOf(ts));
     // 繰り返しの数は 2000 まで、並べた stop の合計は MAX_SPREAD_STOPS まで (stop の多いグラデーションを繰り返して、数千万の stop を作らせない)
     if (t1 - t0 > 2000 || (t1 - t0) * g.stops.length > MAX_SPREAD_STOPS) return;
     g.coords = [x1 + dx * t0, y1 + dy * t0, x1 + dx * t1, y1 + dy * t1];
@@ -336,7 +338,7 @@ function spreadGradient(g: SvgGradient, spread: 'repeat' | 'reflect', pts: numbe
     const dr = r - fr;
     const off = Math.hypot(cx - fx, cy - fy);
     if (!(dr > off + 1e-9)) return;
-    const far = Math.max(...pts.map(([x, y]) => Math.hypot(x - fx, y - fy)));
+    const far = maxOf(pts.map(([x, y]) => Math.hypot(x - fx, y - fy)));
     t1 = Math.max(1, Math.ceil((far - fr) / (dr - off)));
     // 半径が 0 になる t まで内側にも繰り返す (fr が 0 なら t0 = 0)
     t0 = fr > 0 ? -Math.ceil(fr / dr) : 0;
@@ -1578,7 +1580,7 @@ type CalcVal = { n: number; u: '' | 'px' | 'deg' | '%' };
 /** calc() の括弧の入れ子の深さの上限。仕様 (CSS Values 4 §10) に数は無い。手で書く式は数段で、32 段は実在の SVG の届かない深さ */
 const CALC_MAX_DEPTH = 32;
 function calcValue(src: string): CalcVal | undefined {
-  const toks = src.match(/\d*\.?\d+(?:e[-+]?\d+)?(?:[a-z]+|%)?|[-+*/()]|calc\(/gi);
+  const toks = src.match(/(?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?(?:[a-z]+|%)?|[-+*/()]|calc\(/gi);
   if (!toks || toks.join('').replace(/calc\(/gi, '(') !== src.replace(/\s+/g, '').replace(/calc\(/gi, '(')) return undefined;
   let i = 0;
   // 括弧・符号の入れ子の深さ。上限 (CALC_MAX_DEPTH) を超えた式は読めない値にする (calc(((((… を数万段重ねた値で、
@@ -1600,7 +1602,7 @@ function calcValue(src: string): CalcVal | undefined {
         depth--;
       }
     }
-    const m = /^(\d*\.?\d+(?:e[-+]?\d+)?)([a-z]+|%)?$/i.exec(t);
+    const m = /^((?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?)([a-z]+|%)?$/i.exec(t);
     if (!m) return undefined;
     const n = parseFloat(m[1]);
     const u = (m[2] ?? '').toLowerCase();
@@ -2421,7 +2423,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         const geo = geometryOf(n, name);
         if (!geo) return;
         if (props(n)['clip-rule'] === 'evenodd') evenOdd = true;
-        segs.push(...transformSegs(geo, m2));
+        pushAll(segs, transformSegs(geo, m2));
       };
       for (const c of Array.from(cp.childNodes)) if (c.nodeType === 1) add(c, base, 0);
       const clip: SvgClip = { segs, evenOdd };
@@ -3162,6 +3164,9 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     };
     /** foreignObject の、文書の順の番号 (opts.foreignShapes の番号。呼ぶ側が、文字の上で foreignObject を前から数えた順と同じ) */
     const foreignIndex = new Map<XmlNode, number>();
+    /** 組んだ図形を置いた foreignObject の番号と、その図形を写すときに数える線分の数 (foreignText の説明) */
+    const foreignPlaced = new Set<number>();
+    const foreignSegs = new Map<number, number>();
     for (const e of allElements(root)) if (nm(e) === 'foreignobject') foreignIndex.set(e, foreignIndex.size);
     /** 透明のグループにまとめて描いている要素 (グループの中身を描くときは、自分の不透明度を掛けない) */
     const grouping = new Set<XmlNode>();
@@ -3508,7 +3513,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         const keepsAlpha = layers.every((l) => l.kind !== 'source' || l.recolor.every((fn) => probe.every((v) => Math.abs(fn([...v])[3] - v[3]) < 1e-9)));
         const flat = keepsAlpha ? openForFilter(own) : flattenGroups(own);
         own.length = 0;
-        own.push(...flat);
+        pushAll(own, flat);
         const tr0 = isRoot ? ID : (elementTransform(n, () => bboxOf(n, st, m, op, isRoot, depth, m)) ?? ID);
         const lm = mul(m, tr0);
         const scale = Math.sqrt(Math.abs(lm[0] * lm[3] - lm[1] * lm[2]));
@@ -3530,11 +3535,11 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           const oy = lm[1] * l.dx + lm[3] * l.dy;
           const before = target.length;
           if (l.kind === 'alpha') {
-            if (l.opacity > 0) target.push(...blurredCopies(own, ox, oy, l.std * scale, hex(l.color), l.opacity));
+            if (l.opacity > 0) pushAll(target, blurredCopies(own, ox, oy, l.std * scale, hex(l.color), l.opacity));
           } else {
             const shapes = l.recolor.length ? own.map((sh) => recolorShape(sh, l.recolor)) : own;
-            if (!l.std && !ox && !oy && l.opacity === 1) target.push(...shapes);
-            else target.push(...blurredCopies(shapes, ox, oy, l.std * scale, undefined, l.opacity));
+            if (!l.std && !ox && !oy && l.opacity === 1) pushAll(target, shapes);
+            else pushAll(target, blurredCopies(shapes, ox, oy, l.std * scale, undefined, l.opacity));
           }
           if (l.blend) for (let i = before; i < target.length; i++) target[i] = { ...target[i], blend: l.blend };
           // 部分領域で切る (要素の座標の矩形を、ルートの座標にして切り抜きに足す)
@@ -4171,7 +4176,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           let j = i + 1;
           while (j < chunk.length && chunk[j].st.decorations === ds) j++;
           for (const d of ds ?? []) {
-            const fs = Math.max(...chunk.slice(i, j).map((c) => c.st.fontSize));
+            const fs = maxOf(chunk.slice(i, j).map((c) => c.st.fontSize));
             const th = fs * 0.06;
             const ya = chunk[i].y + shift;
             const yb = chunk[j - 1].y + chunk[j - 1].adv + shift;
@@ -4307,6 +4312,14 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       const idx = foreignIndex.get(n);
       const pre = idx !== undefined ? opts.foreignShapes?.(idx) : undefined;
       if (pre) {
+        // 組んだ図形は foreignObject ごとに 1 度だけ作り、置くたびに写す (use で置くのと同じ) ので、2 度目からの写しを線分の予算に数える
+        // (字形の図形の多い foreignObject を use で 1000 回置くだけの 1KB ほどの SVG で、数 GB のメモリと数分の時間を使っていた)。
+        // 数は foreignObject ごとに 1 度だけ数える
+        if (foreignPlaced.has(idx!)) {
+          let k = foreignSegs.get(idx!);
+          if (k === undefined) foreignSegs.set(idx!, (k = pre.reduce((a, sh) => a + copiedSegs(sh), 0)));
+          charge(k);
+        } else foreignPlaced.add(idx!);
         const t = mul(mm, [1, 0, 0, 1, fx, fy]);
         const memo = new Map<SvgClip, SvgClip>();
         for (const sh of pre) {
@@ -4388,7 +4401,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         runs[runs.length - 1].text = runs[runs.length - 1].text.replace(/ +$/, '');
         const live = runs.filter((r) => r.text);
         if (!live.length || !textOutline) continue;
-        const fs = Math.max(...live.map((r) => r.st.fontSize));
+        const fs = maxOf(live.map((r) => r.st.fontSize));
         const lhRaw = (b.lh ?? 'normal').trim();
         const lh = lhRaw === 'normal' ? fs * 1.2 : /^[\d.]+$/.test(lhRaw) ? parseFloat(lhRaw) * fs : /%$/.test(lhRaw) ? (parseFloat(lhRaw) / 100) * fs : userLen(lhRaw, fs) || fs * 1.2;
         const align = b.align === 'center' ? 'middle' : b.align === 'right' || b.align === 'end' ? 'end' : 'start';
@@ -4543,7 +4556,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       if (Number.isFinite(inlineSize) && inlineSize > 0) {
         const wrapped = wrapRuns(runs, inlineSize, outline, props(n)['line-height']);
         runs.length = 0;
-        runs.push(...wrapped);
+        pushAll(runs, wrapped);
         if (!runs.length) return;
       }
       // 字の形の高さ (字の座標の上端・下端。y は下向き)。書体ごとに 1 度だけ測る
@@ -4711,7 +4724,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           { op: 'L', x, y: y + h },
           { op: 'Z' },
         ];
-        const fsMax = Math.max(...placed.map((p) => p.fs));
+        const fsMax = maxOf(placed.map((p) => p.fs));
         const th = fsMax * 0.06;
         const lineSegs: Seg[] = [];
         const yb = placed[0].y;
@@ -4728,7 +4741,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
             if (d.under) segs.push(...rect(xa, yb + fsMax * 0.12, xb - xa, th));
             if (d.over) segs.push(...rect(xa, yb - fsMax * 0.85 - th, xb - xa, th));
             if (d.through) segs.push(...rect(xa, yb - fsMax * 0.3 - th / 2, xb - xa, th));
-            if (d.fill === st0.fill && d.opacity === 1) lineSegs.push(...segs);
+            if (d.fill === st0.fill && d.opacity === 1) pushAll(lineSegs, segs);
             else others.push({ segs, fill: d.fill, opacity: d.opacity });
           }
           i = j;
@@ -4780,7 +4793,8 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     const noClip = !!opts.rootOverflowVisible && (rov === 'visible' || rov === 'auto');
     return { viewBox, shapes, aspect, ...(noClip ? { noClip: true } : {}) };
   } catch (e) {
-    opts.onUnsupported?.(e instanceof Unsupported ? e.message : 'parse');
+    // 上限のエラー (XML の内部実体の展開の上限など。KumioriLimitError) は、その文を理由にする (この画像だけを描画できないものにする)
+    opts.onUnsupported?.(e instanceof Unsupported ? e.message : e instanceof KumioriLimitError ? e.message : 'parse');
     return null;
   }
 }
@@ -4818,6 +4832,18 @@ export function transformShape(sh: SvgShape, m: Matrix, opacity = 1, clipMemo = 
     out.text = { ...sh.text, matrix: mul(m, sh.text.matrix), ...(later ? { outline: once(() => transformSegs(later(), m)) } : {}) };
   }
   return out;
+}
+
+/**
+ * 図形を transformShape で写すときに作る線分の数 (parseSvg の線分の予算に数える分)。形・切り抜き・マスクとグループの中の図形の線分と、
+ * 輪郭を後で作る字は、その輪郭の線分 (写した字の輪郭を作るときに同じ数を作る)。線分の無い図形 (画像など) も 1 と数える
+ */
+function copiedSegs(sh: SvgShape): number {
+  let n = 1 + shapeSegs(sh).length;
+  for (const c of sh.clips ?? []) n += c.segs.length;
+  for (const mk of sh.masks ?? []) for (const x of mk.shapes) n += copiedSegs(x);
+  for (const x of sh.group?.shapes ?? []) n += copiedSegs(x);
+  return n;
 }
 
 /** 文書のすべての要素 (font 要素などを探すため) */

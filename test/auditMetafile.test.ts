@@ -5,6 +5,7 @@ import { decodeJpeg } from '../src/jpeg';
 import { emfToSvg, wmfToSvg } from '../src/metafile';
 import { decodeBmp } from '../src/pixels';
 import { deflateSync } from 'node:zlib';
+import { cpuMs, scaled } from './timing';
 
 /**
  * 脆弱性検査の残り (メタファイル・CGM・JPEG・BMP): 小さな記録が大きな SVG を何度も書かせる入力、記録ごとに領域の全部を演算させる入力、
@@ -332,3 +333,48 @@ describe('BMP: 画素を RGBA にじかに書く (結果は前と同じ)', () =>
     expect([...px.rgba]).toEqual([1, 2, 3, 255, 0, 0, 0, 255, 10, 20, 30, 255, 40, 50, 60, 255]);
   });
 });
+
+describe('WMF のオブジェクト表', () => {
+  /** 長さ 3 語の CREATEPENINDIRECT を n 個作り、0 番を消しては 2 つ作る、を c 回 */
+  const objectChurn = (n: number, c: number) => {
+    const rec = (fn: number, ...w: number[]) => {
+      const b = new Uint8Array(6 + 2 * w.length);
+      const dv = new DataView(b.buffer);
+      dv.setUint32(0, 3 + w.length, true);
+      dv.setUint16(4, fn, true);
+      w.forEach((x, k) => dv.setUint16(6 + 2 * k, x, true));
+      return b;
+    };
+    const head = new Uint8Array(22);
+    const hv = new DataView(head.buffer);
+    hv.setUint32(0, 0x9ac6cdd7, true);
+    hv.setInt16(10, 100, true);
+    hv.setInt16(12, 100, true);
+    hv.setUint16(14, 96, true);
+    const h = new Uint8Array(18);
+    const dv = new DataView(h.buffer);
+    dv.setUint16(0, 1, true);
+    dv.setUint16(2, 9, true);
+    dv.setUint16(4, 0x300, true);
+    const pen = rec(0x02fa);
+    const del0 = rec(0x01f0, 0);
+    const parts: Uint8Array[] = [head, h];
+    for (let i = 0; i < n; i++) parts.push(pen);
+    for (let i = 0; i < c; i++) parts.push(del0, pen, pen);
+    parts.push(rec(0));
+    const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
+  };
+  it('作る・消すを繰り返す記録で、空きの番号を探す手間が表の大きさに比例しない (前は 1.6MB で 55 秒)', async () => {
+    const b = objectChurn(100_000, 50_000);
+    const { ms, value } = await cpuMs(() => wmfToSvg(b));
+    expect(value).toBeDefined();
+    expect(ms).toBeLessThan(scaled(3000));
+  });
+});
+

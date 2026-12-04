@@ -10,6 +10,7 @@
 import * as fontkit from 'fontkit';
 import { inflateBytes } from './psFilters';
 import { DEFLATE_MAX_RATIO, webFontSfntBudget } from './imageLimits';
+import { msg } from './messages';
 
 /** 先頭の印で見分ける: WOFF は 'wOFF'、WOFF2 は 'wOF2' */
 export function webFontKind(buf: ArrayBuffer | Uint8Array): 'woff' | 'woff2' | undefined {
@@ -43,9 +44,13 @@ interface Table {
 
 /** WOFF 1.0 → sfnt (W3C WOFF 1.0 §3 の表の目録、§5 の表の圧縮: compLength が origLength より短ければ zlib) */
 function woffToSfnt(b: Uint8Array): ArrayBuffer {
+  // 頭 (44 バイト) と表の目録 (20 バイトずつ) が収まらないファイルは、DataView の範囲外のエラー (英語だけの文) の前に断る
+  const short = () => new Error(msg('WOFF: データが短すぎます', 'WOFF: the data is too short'));
+  if (b.length < 44) throw short();
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const flavor = v.getUint32(4);
   const numTables = v.getUint16(12);
+  if (44 + 20 * numTables > b.length) throw short();
   const tables: Table[] = [];
   // 戻した表の大きさの合計の上限 (imageLimits.ts の webFontSfntBudget)。origLength (§5) は 32 ビットで、頭の値のとおりに展開すると、
   // 300KB のファイルで 5.6 秒・2GB を使っていた
@@ -56,13 +61,13 @@ function woffToSfnt(b: Uint8Array): ArrayBuffer {
     const offset = v.getUint32(at + 4);
     const compLength = v.getUint32(at + 8);
     const origLength = v.getUint32(at + 12);
-    if (origLength > left) throw new Error('WOFF: the decompressed font is too large');
+    if (origLength > left) throw new Error(msg('WOFF: 展開したフォントが大きすぎます', 'WOFF: the decompressed font is too large'));
     left -= origLength;
     // zlib (deflate) は、1 バイトが 1,032 バイトより大きく膨らまない (RFC 1951。imageLimits.ts の DEFLATE_MAX_RATIO)
-    if (compLength < origLength && origLength > DEFLATE_MAX_RATIO * compLength) throw new Error(`WOFF: the table ${tag} has an impossible compression ratio`);
+    if (compLength < origLength && origLength > DEFLATE_MAX_RATIO * compLength) throw new Error(msg(`WOFF: 表 ${tag} の圧縮の比があり得ない値です`, `WOFF: the table ${tag} has an impossible compression ratio`));
     const raw = b.subarray(offset, offset + compLength);
     const data = compLength < origLength ? inflateBytes(raw, origLength + 1) : raw.slice();
-    if (data.length !== origLength) throw new Error(`WOFF: the table ${tag} has a wrong length`);
+    if (data.length !== origLength) throw new Error(msg(`WOFF: 表 ${tag} の長さが合いません`, `WOFF: the table ${tag} has a wrong length`));
     tables.push({ tag, data });
   }
   return buildSfnt(flavor, tables);
@@ -81,7 +86,7 @@ class Reader {
     this.v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   }
   private need(n: number) {
-    if (this.pos + n > this.b.length) throw new Error('WOFF2: the data ends early');
+    if (this.pos + n > this.b.length) throw new Error(msg('WOFF2: データが途中で終わっています', 'WOFF2: the data ends early'));
   }
   u8() {
     this.need(1);
@@ -120,12 +125,12 @@ class Reader {
     let r = 0;
     for (let k = 0; k < 5; k++) {
       const c = this.u8();
-      if (k === 0 && c === 0x80) throw new Error('WOFF2: bad UIntBase128');
-      if (r & 0xfe000000) throw new Error('WOFF2: UIntBase128 overflow');
+      if (k === 0 && c === 0x80) throw new Error(msg('WOFF2: UIntBase128 の値が正しくありません', 'WOFF2: bad UIntBase128'));
+      if (r & 0xfe000000) throw new Error(msg('WOFF2: UIntBase128 の値があふれています', 'WOFF2: UIntBase128 overflow'));
       r = (r << 7) | (c & 0x7f);
       if (!(c & 0x80)) return r >>> 0;
     }
-    throw new Error('WOFF2: UIntBase128 too long');
+    throw new Error(msg('WOFF2: UIntBase128 の値が長すぎます', 'WOFF2: UIntBase128 too long'));
   }
   /** 255UInt16 (§3.1) */
   u255() {
@@ -165,7 +170,7 @@ function woff2ToSfnt(b: Uint8Array): ArrayBuffer {
     const flags = r.u8();
     const tagNo = flags & 0x3f;
     const tag = tagNo === 0x3f ? String.fromCharCode(...r.bytes(4)) : KNOWN_TAGS[tagNo];
-    if (!tag) throw new Error('WOFF2: unknown table tag');
+    if (!tag) throw new Error(msg('WOFF2: 表のタグが分かりません', 'WOFF2: unknown table tag'));
     const version = (flags >> 6) & 3;
     const origLength = r.base128();
     // glyf・loca は変換の版 0 が変換あり (3 は変換なし)、ほかの表は 0 が変換なし (§4.1)
@@ -184,22 +189,22 @@ function woff2ToSfnt(b: Uint8Array): ArrayBuffer {
       const indices: number[] = [];
       for (let k = 0; k < n; k++) {
         const ix = r.u255();
-        if (ix >= dir.length) throw new Error('WOFF2: bad table index in the collection directory');
+        if (ix >= dir.length) throw new Error(msg('WOFF2: コレクションの目録の表の番号が正しくありません', 'WOFF2: bad table index in the collection directory'));
         indices.push(ix);
       }
       fonts.push({ flavor: fl, indices });
     }
-    if (!fonts.length) throw new Error('WOFF2: empty collection');
+    if (!fonts.length) throw new Error(msg('WOFF2: コレクションが空です', 'WOFF2: empty collection'));
   } else fonts.push({ flavor, indices: dir.map((_, k) => k) });
   // Brotli の展開 (圧縮したデータは、目録のすぐ後ろから totalCompressedSize バイト。§5)
-  if (r.pos + totalCompressedSize > b.length) throw new Error('WOFF2: the data is too short');
+  if (r.pos + totalCompressedSize > b.length) throw new Error(msg('WOFF2: データが短すぎます', 'WOFF2: the data is too short'));
   const expected = dir.reduce((a, d) => a + (d.transformLength ?? d.origLength), 0);
   // 展開した大きさ (Brotli の展開は、この大きさの配列を先に作る) と、戻した表の大きさの合計の上限 (imageLimits.ts の webFontSfntBudget)。
   // 目録の長さ (§4.1 の UIntBase128) は 32 ビットまで書けるので、558 バイトのファイルで 3.3 秒・1.7GB を使っていた
   const budget = webFontSfntBudget(b.length);
-  if (expected > budget || dir.reduce((a, d) => a + d.origLength, 0) > budget) throw new Error('WOFF2: the decompressed font is too large');
+  if (expected > budget || dir.reduce((a, d) => a + d.origLength, 0) > budget) throw new Error(msg('WOFF2: 展開したフォントが大きすぎます', 'WOFF2: the decompressed font is too large'));
   const data = brotliDecompress(b.subarray(r.pos, r.pos + totalCompressedSize), expected);
-  if (data.length < expected) throw new Error('WOFF2: the decompressed data is too short');
+  if (data.length < expected) throw new Error(msg('WOFF2: 展開したデータが短すぎます', 'WOFF2: the decompressed data is too short'));
   const raw: Uint8Array[] = [];
   let at = 0;
   for (const d of dir) {
@@ -214,7 +219,7 @@ function woff2ToSfnt(b: Uint8Array): ArrayBuffer {
   dir.forEach((d, gi) => {
     if (d.tag !== 'glyf') return;
     const li = dir.findIndex((e, k) => k > gi && e.tag === 'loca');
-    if (li < 0 || (collection && li !== gi + 1)) throw new Error('WOFF2: glyf has no paired loca');
+    if (li < 0 || (collection && li !== gi + 1)) throw new Error(msg('WOFF2: glyf の表と対になる loca の表がありません', 'WOFF2: glyf has no paired loca'));
     locaOf.set(gi, li);
     if (d.transformLength === undefined) return;
     const g = reconstructGlyf(raw[gi]);
@@ -226,21 +231,21 @@ function woff2ToSfnt(b: Uint8Array): ArrayBuffer {
   const byTag = fonts.map((f) => new Map(f.indices.map((ix) => [dir[ix].tag, ix])));
   for (const m of byTag) {
     const gi = m.get('glyf');
-    if (gi !== undefined && m.get('loca') !== locaOf.get(gi)) throw new Error('WOFF2: glyf and loca are not paired');
+    if (gi !== undefined && m.get('loca') !== locaOf.get(gi)) throw new Error(msg('WOFF2: glyf の表と loca の表が対になっていません', 'WOFF2: glyf and loca are not paired'));
   }
   // hmtx の変換を戻す (§5.4): 同じ書体の hhea・maxp と、glyf の外枠の xMin を使う
   dir.forEach((d, hi) => {
     if (d.tag !== 'hmtx' || d.transformLength === undefined) return;
-    if (d.version !== 1) throw new Error('WOFF2: unknown hmtx transform');
+    if (d.version !== 1) throw new Error(msg('WOFF2: hmtx の表の変換が分かりません', 'WOFF2: unknown hmtx transform'));
     const m = byTag.find((t) => t.get('hmtx') === hi);
     const hhea = m?.get('hhea');
     const maxp = m?.get('maxp');
-    if (hhea === undefined || maxp === undefined || !out[hhea] || !out[maxp]) throw new Error('WOFF2: hmtx needs hhea and maxp');
+    if (hhea === undefined || maxp === undefined || !out[hhea] || !out[maxp]) throw new Error(msg('WOFF2: hmtx の表には hhea の表と maxp の表が要ります', 'WOFF2: hmtx needs hhea and maxp'));
     const gi = m!.get('glyf');
     out[hi] = reconstructHmtx(raw[hi], out[hhea]!, out[maxp]!, gi !== undefined ? xMinsOf.get(gi) : undefined);
   });
   dir.forEach((d, k) => {
-    if (!out[k]) throw new Error(`WOFF2: the transform of the table ${d.tag} is not supported`);
+    if (!out[k]) throw new Error(msg(`WOFF2: 表 ${d.tag} の変換はサポートしていません`, `WOFF2: the transform of the table ${d.tag} is not supported`));
   });
   if (!collection) return buildSfnt(flavor, dir.map((d, k) => ({ tag: d.tag, data: out[k]! })));
   return buildTtc(fonts, dir.map((d) => d.tag), out as Uint8Array[]);
@@ -267,10 +272,10 @@ function brotliDecompress(comp: Uint8Array, size: number): Uint8Array {
   w.set(len, 48 + entry.length);
   w.set(comp, head);
   const font = fontkit.create(w) as unknown as { _decompress?: () => void; stream?: { buffer?: Uint8Array } };
-  if (typeof font._decompress !== 'function') throw new Error('WOFF2: cannot decompress (fontkit has no WOFF2 support)');
+  if (typeof font._decompress !== 'function') throw new Error(msg('WOFF2: 展開できません (fontkit が WOFF2 をサポートしていません)', 'WOFF2: cannot decompress (fontkit has no WOFF2 support)'));
   font._decompress();
   const buf = font.stream?.buffer;
-  if (!(buf instanceof Uint8Array)) throw new Error('WOFF2: cannot decompress');
+  if (!(buf instanceof Uint8Array)) throw new Error(msg('WOFF2: 展開できません', 'WOFF2: cannot decompress'));
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 }
 
@@ -401,7 +406,7 @@ function reconstructGlyf(data: Uint8Array): { glyf: Uint8Array; loca: Uint8Array
   // 7 つの流れ: 輪郭の数・点の数・点の印・点の座標 (と命令の長さ)・複合の字形・外枠・命令
   let at = h.pos;
   const streams = sizes.map((n) => {
-    if (at + n > data.length) throw new Error('WOFF2: glyf stream out of range');
+    if (at + n > data.length) throw new Error(msg('WOFF2: glyf の表のストリームが範囲外です', 'WOFF2: glyf stream out of range'));
     const s = data.subarray(at, at + n);
     at += n;
     return s;
@@ -423,7 +428,7 @@ function reconstructGlyf(data: Uint8Array): { glyf: Uint8Array; loca: Uint8Array
     const nContours = nContourS.i16();
     if (nContours === 0) {
       // 空の字形 (外枠を書いてはいけない)
-      if (hasBbox(i)) throw new Error('WOFF2: empty glyph with a bounding box');
+      if (hasBbox(i)) throw new Error(msg('WOFF2: 空の字形にバウンディングボックスがあります', 'WOFF2: empty glyph with a bounding box'));
       xMins.push(0);
       continue;
     }
@@ -487,7 +492,7 @@ function reconstructGlyf(data: Uint8Array): { glyf: Uint8Array; loca: Uint8Array
       glyf.bytes(ys.result());
     } else {
       // 複合の字形: 部品の記述をそのまま写す (外枠は必ず書いてある)
-      if (!hasBbox(i)) throw new Error('WOFF2: composite glyph without a bounding box');
+      if (!hasBbox(i)) throw new Error(msg('WOFF2: 複合の字形にバウンディングボックスがありません', 'WOFF2: composite glyph without a bounding box'));
       const box = [bboxS.i16(), bboxS.i16(), bboxS.i16(), bboxS.i16()];
       xMins.push(box[0]);
       glyf.u16(nContours & 0xffff);
@@ -532,7 +537,7 @@ function reconstructHmtx(data: Uint8Array, hhea: Uint8Array, maxp: Uint8Array, x
   const adv: number[] = [];
   for (let k = 0; k < numberOfHMetrics; k++) adv.push(r.u16());
   const lsbFromGlyf = (k: number) => {
-    if (!xMins) throw new Error('WOFF2: hmtx without glyf');
+    if (!xMins) throw new Error(msg('WOFF2: glyf の表の無い hmtx の表です', 'WOFF2: hmtx without glyf'));
     return xMins[k] ?? 0;
   };
   const lsb: number[] = [];

@@ -6,7 +6,7 @@
  * CFF2 の可変フォントの実体 (cff2Instancer.ts。CFF には重なりの印が無い) は、部分フォントの CFF (cff.ts の subsetCff) で、
  * 使う字形の CharString を書き直す (charStringWithoutOverlaps)
  */
-import { fillDifference, removeOverlaps, reverseContours, type Contour, type Edge, type Pt } from './outlineUnion';
+import { GLYPH_UNION_BUDGET, fillDifference, removeOverlaps, reverseContours, type Contour, type Edge, type Pt, type UnionBudget } from './outlineUnion';
 
 /** 仕様の丸め (0.5 は上へ) */
 const otRound = (v: number) => Math.floor(v + 0.5);
@@ -70,7 +70,7 @@ export function parseSimple(u8: Uint8Array, dv: DataView, at: number, contours: 
  * 字形の輪郭の重なりを取り除いた点の並び (outlineUnion.ts。design/variable-font-instances.md の 2)。重なりが無い・取り除けない・塗りが変わる
  * (画素で比べて、塗られた画素の 0.5% を超えて違う) ときは undefined。点の番号が変わるので、ヒントの命令は捨てる
  */
-function withoutOverlaps(sg: SimpleGlyph, xs: Int32Array, ys: Int32Array): { g: SimpleGlyph; xs: Int32Array; ys: Int32Array } | undefined {
+function withoutOverlaps(sg: SimpleGlyph, xs: Int32Array, ys: Int32Array, budget: UnionBudget): { g: SimpleGlyph; xs: Int32Array; ys: Int32Array } | undefined {
   if (sg.endPts.length === 0 || xs.length > MAX_UNION_POINTS) return undefined;
   // TrueType の輪郭 (2 次。続く 2 つの曲線の点の間には、中点に線の点がある) を、辺の並びにする
   const contours: Contour[] = [];
@@ -114,18 +114,19 @@ function withoutOverlaps(sg: SimpleGlyph, xs: Int32Array, ys: Int32Array): { g: 
     contours.push(c.filter((e) => e.some((p) => p[0] !== e[0][0] || p[1] !== e[0][1])));
     start = end + 1;
   }
-  const out = unionChecked(contours, true);
+  const out = unionChecked(contours, true, budget);
   return out && simpleOf(out);
 }
 
 /**
  * 輪郭の重なりを取り除き、点を整数に丸めた輪郭 (tt: TrueType の向き (外形は時計回り)。false なら PostScript の向き (外形は反時計回り))。
- * 重なりが無い・取り除けない・塗りが変わる (画素で比べて、塗られた画素の 0.5% を超えて違う) ときは undefined
+ * 重なりが無い・取り除けない・塗りが変わる (画素で比べて、塗られた画素の 0.5% を超えて違う)・手間の予算 (outlineUnion.ts の UnionBudget) を超えた
+ * ときは undefined
  */
-function unionChecked(contours: Contour[], tt: boolean): Contour[] | undefined {
+function unionChecked(contours: Contour[], tt: boolean, budget: UnionBudget): Contour[] | undefined {
   let merged: Contour[] | undefined;
   try {
-    merged = removeOverlaps(contours);
+    merged = removeOverlaps(contours, budget);
   } catch {
     return undefined;
   }
@@ -224,9 +225,9 @@ export function writeSimple(g: SimpleGlyph, xs: Int32Array, ys: Int32Array, bbox
 
 /**
  * 1 つの字形のデータ (glyf の 1 字形分) の重なりを取り除いたもの。単純な字形で、最初の点に OVERLAP_SIMPLE (0x40) の印があるものだけ。
- * 重なりが無い・取り除けない・塗りが変わるときは undefined (元のまま使う)
+ * 重なりが無い・取り除けない・塗りが変わる・手間の予算 (budget。既定は字形 1 つ分) を超えたときは undefined (元のまま使う)
  */
-export function glyphWithoutOverlaps(data: Uint8Array): Uint8Array | undefined {
+export function glyphWithoutOverlaps(data: Uint8Array, budget: UnionBudget = { left: GLYPH_UNION_BUDGET }): Uint8Array | undefined {
   if (data.length < 12) return undefined;
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const contours = dv.getInt16(0);
@@ -240,7 +241,7 @@ export function glyphWithoutOverlaps(data: Uint8Array): Uint8Array | undefined {
   if (!sg.flags.length || !(sg.flags[0] & 0x40)) return undefined;
   const xs = Int32Array.from(sg.xs);
   const ys = Int32Array.from(sg.ys);
-  const m = withoutOverlaps(sg, xs, ys);
+  const m = withoutOverlaps(sg, xs, ys, budget);
   return m && writeMerged(m);
 }
 
@@ -313,14 +314,14 @@ const pointCount = (cs: Contour[]) => cs.reduce((n, c) => n + c.reduce((m, e) =>
  * OVERLAP_COMPOUND は、部品の輪郭が重なりうる印)。重なりが無い・取り除けない・塗りが変わるときは undefined (複合の字形のまま使う)。
  * 単純な字形にするので、部品の参照とヒントの命令は無くなる (部品の字形は、部分フォントに入ったまま)
  */
-export function compositeWithoutOverlaps(data: Uint8Array, path: readonly PathCommand[]): Uint8Array | undefined {
+export function compositeWithoutOverlaps(data: Uint8Array, path: readonly PathCommand[], budget: UnionBudget = { left: GLYPH_UNION_BUDGET }): Uint8Array | undefined {
   if (data.length < 14) return undefined;
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
   if (dv.getInt16(0) >= 0 || !(dv.getUint16(10) & 0x0400)) return undefined;
   const contours = pathContours(path);
   // 2 次の辺だけ (TrueType の部品)。3 次の辺があれば扱わない
   if (!contours.length || contours.some((c) => c.some((e) => e.length > 3)) || pointCount(contours) > MAX_UNION_POINTS) return undefined;
-  const out = unionChecked(contours, true);
+  const out = unionChecked(contours, true, budget);
   const m = out && simpleOf(out);
   return m && writeMerged(m);
 }
@@ -380,7 +381,7 @@ const MAX_CHARSTRING = 65535;
  * CFF の字形の CharString (cs) の輪郭 (fontkit の Glyph.path) の重なりを取り除いて、書き直した CharString (送りは元の数のまま。ヒントは捨てる)。
  * 重なりが無い・取り除けない・塗りが変わるときは undefined (元のまま使う)
  */
-export function charStringWithoutOverlaps(cs: Uint8Array, path: readonly PathCommand[]): Uint8Array | undefined {
+export function charStringWithoutOverlaps(cs: Uint8Array, path: readonly PathCommand[], budget: UnionBudget = { left: GLYPH_UNION_BUDGET }): Uint8Array | undefined {
   const width = widthBytes(cs);
   if (!width) return undefined;
   const contours = pathContours(path).map((c) =>
@@ -388,7 +389,7 @@ export function charStringWithoutOverlaps(cs: Uint8Array, path: readonly PathCom
     c.map((e): Edge => (e.length === 3 ? [e[0], [e[0][0] + (2 / 3) * (e[1][0] - e[0][0]), e[0][1] + (2 / 3) * (e[1][1] - e[0][1])], [e[2][0] + (2 / 3) * (e[1][0] - e[2][0]), e[2][1] + (2 / 3) * (e[1][1] - e[2][1])], e[2]] : e)),
   );
   if (!contours.length || pointCount(contours) > MAX_UNION_POINTS) return undefined;
-  const out = unionChecked(contours, false);
+  const out = unionChecked(contours, false, budget);
   if (!out) return undefined;
   const b: number[] = [...width];
   let x = 0;

@@ -366,7 +366,7 @@ function comicElement(name: string, a: Attrs, cell: SketchCell, random: () => nu
   const d = elementPath(name, a);
   if (!d) return undefined;
   const variation0 = num(cell.style.jiggle, DEFAULT_JIGGLE);
-  const tokens = d.match(/[MmLlHhVvCcSsQqTtAaZz]|-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) ?? [];
+  const tokens = d.match(/[MmLlHhVvCcSsQqTtAaZz]|-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?/g) ?? [];
   let out = '';
   let i = 0;
   let cmd = '';

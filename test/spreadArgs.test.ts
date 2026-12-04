@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { visualOrder, resolveLevels, lineLevels } from '../src/bidi';
 import { fromCharCodes, fromCodePoints } from '../src/arrayLoop';
 import { complexContextBreaks } from '../src/lineBreak';
-import { DEFAULT_FONTS, typesetHtml } from '../src/index';
+import { DEFAULT_FONTS, typesetFo, typesetHtml } from '../src/index';
 import { ensureFonts, loadCachedFont } from './helpers';
 
 beforeAll(async () => {
@@ -33,5 +33,17 @@ describe('引数に広げない', () => {
     const args = Array.from({ length: 150_000 }, () => '1px').join(',');
     const r = await typesetHtml(`<!doctype html><html lang="en"><head><title>t</title><style>p{margin-left:max(${args})}</style></head><body><p style="width:min(${args})">x</p></body></html>`, { loadFont: loadCachedFont });
     expect(r.pageCount).toBe(1);
+  }, 120_000);
+  it('グリッドの線の名前が 15 万個でも、文書の全体を止めない', async () => {
+    const names = Array.from({ length: 150_000 }, (_, k) => `n${k}`).join(' ');
+    const r = await typesetHtml(`<!doctype html><html lang="en"><head><title>t</title></head><body><div style="display:grid;grid-template-columns:[${names}] 10px;grid-template-areas:'a' [${names}]"><p>x</p></div></body></html>`, { loadFont: loadCachedFont });
+    expect(r.pageCount).toBe(1);
+  }, 120_000);
+  it('フォームの欄の文字が 20 万字でも、文書の全体を止めない (PDF の文字列を文字にするとき)', async () => {
+    const v = 'a'.repeat(200_000);
+    const fo = `<?xml version="1.0"?><fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" xmlns:axf="http://www.antennahouse.com/names/XSL/Extensions"><fo:layout-master-set><fo:simple-page-master master-name="p" page-width="210mm" page-height="297mm"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="p"><fo:flow flow-name="xsl-region-body"><fo:block><axf:form-field field-type="text" field-name="t" field-default-text="${v}" width="100pt" height="12pt"/></fo:block></fo:flow></fo:page-sequence></fo:root>`;
+    const r = await typesetFo(fo, { loadFont: loadCachedFont });
+    expect(r.pageCount).toBe(1);
+    expect((await r.toPdf()).length).toBeGreaterThan(0);
   }, 120_000);
 });

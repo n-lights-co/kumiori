@@ -790,7 +790,7 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 | 名前 | 既定 | 上げ下げ | 何の上限か |
 | --- | --- | --- | --- |
 | `imagePixels` | 100,000,000 | 上げ下げ | 1 枚の画像のピクセルの数 (EPS の画像の合計、PNG に書き出すときにキャッシュする画像も) |
-| `imagePixelsTotal` | 1,000,000,000 | 上げ下げ | 1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG。JPEG は数えない) のピクセルの合計 |
+| `imagePixelsTotal` | 1,000,000,000 | 上げ下げ | 1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG と、縮小・CMYK への変換・PNG への描画で展開する JPEG。PDF にそのまま入れる JPEG は数えない) のピクセルの合計 |
 | `fileBytes` | 256MB | 上げ下げ | 渡したファイル 1 つ・取得する画像 1 件の大きさ (バイト。画面で EPUB を読むときの 1 項目の大きさにも使う。画面では既定の値) |
 | `cssBytes` | 16MB | 上げ下げ | 取得する CSS 1 件の大きさ (バイト) |
 | `fontBytes` | 128MB | 上げ下げ | 取得するフォント 1 件・WOFF を戻したフォントの大きさ (バイト) |
@@ -832,12 +832,14 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 | `entityChars` | 134,217,728 | 上げ下げ | XML の内部実体の展開で増える文字の数 |
 | `nestedSelectors` | 10,000 | 上げ下げ | CSS の入れ子の規則を展開したセレクターの数 |
 | `selectorWork` | 30,000,000 | 上げ下げ | セレクターの照合のキャッシュの計算量 |
+| `varSubstitutionChars` | 67,108,864 | 上げ下げ | 1 回の呼び出しで、CSS の `var()` を置き換えて作る文字の数の合計 (要素ごと・宣言ごとの置き換えを足したもの。超えた後の `var()` を含む宣言は、計算値の時点で無効) |
 | `diagnosticsPerCode` | 200 | 上げ下げ | 同じ名前の診断の数 (超えた分は「ほかに n 件」にまとめる) |
 | `tableColumns` | 1,000 | 上げ下げ | 表の列の数 (col の span・colspan も) |
 | `tableSpannedCells` | 20,000 | 上げ下げ | 表の構造で、またがれるマスの数 |
 | `leaderRepeats` | 20,000 | 上げ下げ | 1 つのリーダーに並べる文字の数 |
 | `mathGlyphs` | 20,000 | 上げ下げ | 1 つの数式の文字の数 |
 | `gridTracks` | 10,000 | 上げ下げ | グリッドの列の並びを展開した数 (repeat()) |
+| `forcedBlankPages` | 10,000 | 上げ下げ | XSL-FO の force-page-count の数値 (アンテナハウスの拡張。互換の指定のとき) で足す白ページの数 (文書の全体) |
 | `svgElements` | 500,000 | 上げ下げ | SVG の use で広げた要素の数 |
 | `svgPathSegments` | 5,000,000 | 上げ下げ | SVG の広げたパスの区間の数の絶対の上限 (ファイルの大きさによる制約は変えない) |
 | `svgCssMatches` | 500,000 | 上げ下げ | SVG の中の CSS の照合の回数 |

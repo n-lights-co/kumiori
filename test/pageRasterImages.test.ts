@@ -8,16 +8,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import v8 from 'node:v8';
 import vm from 'node:vm';
-import { encodeJpeg } from '../src/jpeg';
+import { decodeJpeg, encodeJpeg } from '../src/jpeg';
 import { DEFAULT_FONTS, typeset, type FontSpec } from '../src/index';
 import { RasterImages } from '../src/pageRaster';
+import { decodePng } from '../src/colorGlyphCanvas';
+import { crc32, deflateSync } from 'node:zlib';
 import { ensureFonts, fontDir } from './helpers';
 
 /** JPEG を画素に戻した回数 */
 const calls = vi.hoisted(() => ({ jpeg: 0 }));
 vi.mock('../src/jpeg', async (orig) => {
   const m = await orig<typeof import('../src/jpeg')>();
-  return { ...m, decodeJpeg: (b: Uint8Array) => (calls.jpeg++, m.decodeJpeg(b)) };
+  // PNG に描画するときは、呼び出しのピクセルの合計に数えてから戻す decodeJpegCounted を使う (中で呼ぶ decodeJpeg は差し替わらないので、両方を数える)
+  return { ...m, decodeJpeg: (b: Uint8Array) => (calls.jpeg++, m.decodeJpeg(b)), decodeJpegCounted: (b: Uint8Array) => (calls.jpeg++, m.decodeJpegCounted(b)) };
 });
 
 const fileOf = (spec: FontSpec) => path.join(fontDir, path.basename(spec.urls.find((u) => !/^https:/.test(u)) ?? spec.urls[0]));
@@ -100,6 +103,24 @@ describe('RasterImages', () => {
     // 次のページ (戻した数を 0 に戻す) では、また戻せる
     r.decoded = 0;
     expect(r.get(bs[3], dec, () => 1)).toMatchObject({ w: 100 });
+  });
+  it('戻せなかった画像も、頭の寸法で 1 ページで戻す画素の数に数える (失敗する重い画像を並べても、上限より多くは戻そうとしない)', () => {
+    // 100 × 100 の SOF0 だけの JPEG (量子化表も走査も無いので、戻せない)。中身を 1 バイトずつ変えて、別の画像にする
+    const broken = (k: number) => Uint8Array.from([0xff, 0xd8, 0xff, 0xfe, 0, 3, k, 0xff, 0xc0, 0, 11, 8, 0, 100, 0, 100, 1, 1, 0x11, 0, 0xff, 0xd9]);
+    const r = new RasterImages(Infinity, 20_000);
+    let n = 0;
+    const dec = (b: Uint8Array) => () => (n++, decodeJpeg(b) && undefined);
+    expect(r.get(broken(1), dec(broken(1)), () => 1)).toBeNull();
+    expect(r.decoded).toBe(10_000);
+    expect(r.get(broken(2), dec(broken(2)), () => 1)).toBeNull();
+    expect(r.get(broken(3), dec(broken(3)), () => 1)).toBe('limit');
+    expect(n).toBe(2);
+    // 寸法の分からない画像は、戻せなければ 1 と数える。戻せた画像は、戻した大きさで数える (頭の寸法と違っても)
+    const r2 = new RasterImages(Infinity, 20_000);
+    expect(r2.get(new Uint8Array([7]), () => undefined, () => 1)).toBeNull();
+    expect(r2.decoded).toBe(1);
+    expect(r2.get(broken(4), () => fake(10, 10), () => 1)).toMatchObject({ w: 10 });
+    expect(r2.decoded).toBe(101);
   });
 });
 
@@ -233,5 +254,85 @@ describe('renderPageToPng の画像の覚え', () => {
     calls.jpeg = 0;
     await r.renderPageToPng(2, { dpi: 150 });
     expect(calls.jpeg).toBe(0);
+  });
+});
+
+describe('renderPageToPng の PNG の画像 (PDF と同じ復号)', () => {
+  /** PNG のチャンク */
+  const chunk = (type: string, body: Uint8Array): Uint8Array => {
+    const out = new Uint8Array(12 + body.length);
+    const dv = new DataView(out.buffer);
+    dv.setUint32(0, body.length);
+    for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(body, 8);
+    dv.setUint32(8 + body.length, crc32(out.subarray(4, 8 + body.length)));
+    return out;
+  };
+  /**
+   * w × h の PNG (色の型 ct、8 ビット)。px(x, y) は画素の標本の並び。interlace なら Adam7 の飛び越し (W3C の PNG の仕様 §8.2) で、パスごとに行を並べる。
+   * どの行もフィルタ 0
+   */
+  const png = (w: number, h: number, ct: 0 | 2, px: (x: number, y: number) => number[], o: { trns?: number[]; interlace?: boolean } = {}): Uint8Array => {
+    const rows: number[] = [];
+    const passes = o.interlace
+      ? [
+          [0, 0, 8, 8],
+          [4, 0, 8, 8],
+          [0, 4, 4, 8],
+          [2, 0, 4, 4],
+          [0, 2, 2, 4],
+          [1, 0, 2, 2],
+          [0, 1, 1, 2],
+        ]
+      : [[0, 0, 1, 1]];
+    for (const [x0, y0, dx, dy] of passes) {
+      if (x0 >= w || y0 >= h) continue;
+      for (let y = y0; y < h; y += dy) {
+        rows.push(0);
+        for (let x = x0; x < w; x += dx) rows.push(...px(x, y));
+      }
+    }
+    const ihdr = new Uint8Array(13);
+    new DataView(ihdr.buffer).setUint32(0, w);
+    new DataView(ihdr.buffer).setUint32(4, h);
+    ihdr.set([8, ct, 0, 0, o.interlace ? 1 : 0], 8);
+    // tRNS は、成分ごとに 2 バイト (§11.3.2.1)
+    const trns = o.trns ? [chunk('tRNS', Uint8Array.from(o.trns.flatMap((v) => [0, v])))] : [];
+    const parts = [Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), ...trns, chunk('IDAT', deflateSync(Uint8Array.from(rows))), chunk('IEND', new Uint8Array(0))];
+    return Uint8Array.from(parts.flatMap((p) => [...p]));
+  };
+  /** 赤い背景の上に、60pt 角で画像を置いたページを 72dpi で描く。at(x, y) は画素 (RGB) */
+  const render = async (data: Uint8Array) => {
+    const html =
+      '<!DOCTYPE html><html><head><style>@page { size: 60pt 60pt; margin: 0 } body { margin: 0 } div { background: red; width: 60pt; height: 60pt } img { display: block; width: 60pt; height: 60pt }</style></head>' +
+      '<body><div><img src="a.png"></div></body></html>';
+    const r = await typeset(html, { kind: 'html', loadFont, files: [{ name: 'a.png', data }] });
+    const out = decodePng(await r.renderPageToPng(0, { dpi: 72 }))!;
+    return { at: (x: number, y: number) => [...out.data.subarray((y * out.width + x) * 4, (y * out.width + x) * 4 + 3)], codes: r.diagnostics.map((d) => d.code) };
+  };
+  const square = (x: number, y: number) => x >= 5 && x < 15 && y >= 5 && y < 15;
+
+  it('RGB・灰の PNG の tRNS の色の画素は透明 (背景が見える)。ほかの画素は描く', async () => {
+    const rgb = await render(png(20, 20, 2, (x, y) => (square(x, y) ? [0, 0, 255] : [255, 255, 255]), { trns: [255, 255, 255] }));
+    expect(rgb.at(3, 3)).toEqual([255, 0, 0]);
+    expect(rgb.at(30, 30)).toEqual([0, 0, 255]);
+    const gray = await render(png(20, 20, 0, (x, y) => (square(x, y) ? [0] : [255]), { trns: [255] }));
+    expect(gray.at(3, 3)).toEqual([255, 0, 0]);
+    expect(gray.at(30, 30)).toEqual([0, 0, 0]);
+  });
+
+  it('Adam7 の飛び越しの PNG も描く (飛び越しでない同じ画像と同じ画素)', async () => {
+    const f = (x: number, y: number) => [x * 12, y * 12, square(x, y) ? 0 : 200];
+    const plain = await render(png(20, 20, 2, f));
+    const inter = await render(png(20, 20, 2, f, { interlace: true }));
+    expect(inter.codes).not.toContain('png/image-not-drawn');
+    for (const [x, y] of [
+      [3, 3],
+      [30, 30],
+      [57, 10],
+      [10, 57],
+    ])
+      expect(inter.at(x, y)).toEqual(plain.at(x, y));
+    expect(inter.at(30, 30)).not.toEqual([255, 0, 0]);
   });
 });

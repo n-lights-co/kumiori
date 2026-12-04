@@ -15,6 +15,7 @@
  * PDF を読む所 (貼る PDF の画像・PDF/X・PDF/A の確認。pdfStreamGuard.ts・pdfxVerify.ts・pdfaVerify.ts) は、pdf-lib の読み手と型のままで、
  * 読んだオブジェクトを書き出す文書へ写すとき (pdfImport.ts) に、この型へ写し替える。
  */
+import { fromCharCodes, fromCodePoints } from './arrayLoop';
 import { KumioriError } from './errors';
 import { msg } from './messages';
 
@@ -212,7 +213,7 @@ export class PDFName extends PDFObject {
     return new Uint8Array(out);
   }
   decodeText(): string {
-    return String.fromCharCode(...this.asBytes());
+    return fromCharCodes(this.asBytes());
   }
   /** 書く形 (/ で始まる) */
   asString(): string {
@@ -250,7 +251,7 @@ const PDF_DOC_DIFF: Record<number, number> = {
 export function decodePdfText(bytes: Uint8Array): string {
   const be = bytes[0] === 0xfe && bytes[1] === 0xff;
   const le = bytes[0] === 0xff && bytes[1] === 0xfe;
-  if (!be && !le) return String.fromCodePoint(...Array.from(bytes, (b) => PDF_DOC_DIFF[b] ?? b));
+  if (!be && !le) return fromCodePoints(Array.from(bytes, (b) => PDF_DOC_DIFF[b] ?? b));
   if (bytes.length <= 1) return '�';
   const at = (i: number) => (le ? (bytes[i + 1] << 8) | bytes[i] : (bytes[i] << 8) | bytes[i + 1]);
   const cps: number[] = [];
@@ -272,7 +273,7 @@ export function decodePdfText(bytes: Uint8Array): string {
     } else cps.push(first);
   }
   if (i < bytes.length) cps.push(0xfffd);
-  return String.fromCodePoint(...cps);
+  return fromCodePoints(cps);
 }
 
 /** 文字列 (§7.3.4.2 のリテラル文字列)。中身は、書く形 (括弧の内の、エスケープを含む文字) のまま持つ */

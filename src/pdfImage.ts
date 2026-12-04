@@ -20,12 +20,13 @@
  *   時限 (pdfImageLoadMs) は、Promise の競争と、読み手の中の締め切りの両方で見る (流れを解く間はイベントループが止まるので、締め切りでも止める。
  *   時限が切れたら、読み手も止める)
  */
+import { maxOf } from './arrayLoop';
 import { PDFArray, PDFDict, PDFName, PDFNumber, type PDFContext, type PDFDocument, type PDFObject } from 'pdf-lib';
 import { rejoin, thisCall } from './callContext';
 import { PDF_OBJSTM_FREE_BYTES, PDF_OBJSTM_MAX_RATIO } from './imageLimits';
 import { pdfHeaderOffset } from './imageInfo';
 import { limits, noteLimitReached } from './limits';
-import { msg } from './messages';
+import { messageLang, msg } from './messages';
 import { PdfLoadLimitError, loadPdfGuarded, type LoadGuard } from './pdfStreamGuard';
 
 /** 図の大きさにする箱の名前 (ISO 32000-1 §14.11.2) */
@@ -127,16 +128,20 @@ export interface PdfPageEntry {
 /** 読み込んだ PDF (同じバイト列は 1 度だけ読む) */
 export type LoadedPdf = { ok: true; doc: PDFDocument; pages: PdfPageEntry[]; notes: PdfNote[] } | { ok: false; code: 'image/pdf-invalid' | 'image/pdf-encrypted'; detail: string; notes: PdfNote[] };
 
-/** 読んだ PDF (元のバイト列ごと。読んだときの上限も覚え、上限の違う呼び出しでは読み直す: 上限で断った結果を、上限を上げた呼び出しに使い回さない) */
-const loaded = new WeakMap<Uint8Array, { limits: object; result: Promise<LoadedPdf> }>();
+/**
+ * 読んだ PDF (元のバイト列ごと。読んだときの上限と言語も覚え、違う呼び出しでは読み直す: 上限で断った結果を、上限を上げた呼び出しに使い回さない。
+ * 結果の知らせの文は読んだときの言語で作るので、言語の違う呼び出しに使い回さない)
+ */
+const loaded = new WeakMap<Uint8Array, { limits: object; lang: string; result: Promise<LoadedPdf> }>();
 
 /** PDF を読む (元のバイト列ごとに 1 度だけ。弱い表で覚える) */
 export function loadPdfImage(bytes: Uint8Array): Promise<LoadedPdf> {
   const lim = limits();
+  const lang = messageLang();
   const hit = loaded.get(bytes);
-  if (hit && hit.limits === lim) return hit.result;
+  if (hit && hit.limits === lim && hit.lang === lang) return hit.result;
   const result = loadOnce(bytes);
-  loaded.set(bytes, { limits: lim, result });
+  loaded.set(bytes, { limits: lim, lang, result });
   return result;
 }
 
@@ -336,7 +341,7 @@ function pageImage(pdf: Extract<LoadedPdf, { ok: true }>, choice: PdfFragmentCho
   }
   const first = row[0];
   const width = row.reduce((a, g) => a + g.width, 0);
-  const height = Math.max(...row.map((g) => g.height));
+  const height = maxOf(row.map((g) => g.height));
   const max = limits().formatSize;
   if (!(width <= max)) return { detail: msg(`並べたページの幅が大きすぎます (${max} px まで)`, `the pages placed side by side are too wide (up to ${max} px)`) };
   return { page: first.page, pageCount, box: first.box, boxName: choice.box, rotate: first.rotate, userUnit: first.userUnit, width, height, ...(row.length > 1 ? { row } : {}) };

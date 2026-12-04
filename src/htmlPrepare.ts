@@ -318,6 +318,9 @@ export function prefixedForeignToHtml(html: string): string {
   return out;
 }
 
+/** @import の規則 (参照と、その後ろの条件)。「;」で終わる */
+const IMPORT_RULE = /@import\s+(?:url\(\s*)?["']?([^"')\s;]+)["']?\s*\)?([^;]*);/gi;
+
 export async function prepareHtml(
   html: string,
   files: CssFile[],
@@ -391,7 +394,10 @@ export async function prepareHtml(
   // @import は、一緒に選んだ CSS ファイルの中身に置き換える (入れ子もたどる。読み込まれた CSS は、参照された CSS として扱う)。
   // reading は読んでいる途中のファイル (@import の鎖の祖先): その中のファイルを読む @import は循環なので読まない
   // (仕様に循環の決まりは無い。ブラウザも、祖先の鎖にある URL の @import は読み込まない)。
-  // 読み込んだ CSS の長さ・回数の合計が上限 (MAX_IMPORTED_CSS_LENGTH・MAX_IMPORTS) を超える @import は、捨てて警告する
+  // 読み込んだ CSS の長さ・回数の合計が上限 (limits の importedCssChars・cssImports) を超える @import は、捨てて警告する。
+  // 展開するのは、文書の使う CSS (<style>・<link> の CSS と、利用者のスタイルシートとして足す CSS) だけで、要るときに展開する
+  // (文書の参照しない CSS ファイルの @import の展開で上限を使い切り、文書の @import が読まれないことの無いように)。
+  // 上限は、読み込んだファイルそれぞれの元の長さで数える (展開した後の長さで数えると、入れ子の中身を 2 度数える)
   const lim = limits();
   const budget = { length: lim.importedCssChars, count: lim.cssImports, warned: false };
   // @import の文は「;」で終わるので、最後の「;」までだけを探す (その後ろは写すだけ)。「;」の無い「@import "aaa…(30 万字)」で、
@@ -400,7 +406,7 @@ export async function prepareHtml(
   const inlineImports = (css: string, reading: string[] = [], depth = 0, base?: string): string =>
     depth > lim.importDepth
       ? (/@import\b/i.test(css) && noteLimitReached('importDepth'), css)
-      : css.slice(0, css.lastIndexOf(';') + 1).replace(/@import\s+(?:url\(\s*)?["']?([^"')\s;]+)["']?\s*\)?([^;]*);/gi, (_m, href: string, cond: string) => {
+      : css.slice(0, css.lastIndexOf(';') + 1).replace(IMPORT_RULE, (_m, href: string, cond: string) => {
           // media・supports() の条件が合わない @import は読まない (Cascade 5 §2)。layer() は読み飛ばす
           // 条件に合わずに読まない CSS も、参照された CSS として数える (参照されていない CSS = 利用者のスタイルシートとして足さない)
           const name = cssKey(href, base);
@@ -424,35 +430,53 @@ export async function prepareHtml(
           // 用紙の大きさに依る条件の @import は、条件の @media で包んで残す (中の @page の size を読まないため。Page 3 §7.1)
           return media && mediaDependsOnPageSize(media) ? `@media ${media} {\n${inner}\n}` : inner;
         }) + css.slice(css.lastIndexOf(';') + 1);
-  for (const [name, text] of cssFiles) cssFiles.set(name, inlineImports(text, [name], 0, cssBases.get(name)));
-  parsed.querySelectorAll('style').forEach((s) => {
-    s.textContent = inlineImports(s.textContent ?? '');
-  });
-  // <link rel="stylesheet" href="x.css"> → <style>
+  // CSS ファイルを、その中の @import を展開した中身にしたもの (ファイルごとに 1 度だけ展開する)
+  const expanded = new Map<string, string>();
+  const expandFile = (name: string): string | undefined => {
+    let t = expanded.get(name);
+    if (t === undefined) {
+      const raw = cssFiles.get(name);
+      if (raw === undefined) return undefined;
+      expanded.set(name, (t = inlineImports(raw, [name], 0, cssBases.get(name))));
+    }
+    return t;
+  };
+  // どの CSS ファイルが参照されたか (利用者のスタイルシートとして足さない CSS) は、展開しない CSS ファイル (当てない <link>・
+  // 足さずに知らせる CSS) の @import も含めて、全部の CSS ファイルの @import の参照で決める (展開はしない)
+  for (const [name, text] of cssFiles)
+    for (const m of text.slice(0, text.lastIndexOf(';') + 1).matchAll(IMPORT_RULE)) {
+      const k = cssKey(m[1], cssBases.get(name));
+      if (cssFiles.has(k)) linked.add(k);
+    }
+  // <style> の @import と、<link rel="stylesheet" href="x.css"> (→ <style>) を、文書の順に展開する
   // 無効な代わりのスタイルシート (disabledAlternateStylesheet) は当てない (参照された CSS としては数える)
   const disabledAlternate = disabledAlternateStylesheet(parsed);
-  parsed.querySelectorAll('link[rel~="stylesheet"]').forEach((l) => {
-    linked.add(cssKey(l.getAttribute('href') ?? ''));
-    const text = cssFiles.get(cssKey(l.getAttribute('href') ?? ''));
-    if (text === undefined || screenOnly(l.getAttribute('media')) || disabledAlternate(l)) {
-      l.remove();
+  parsed.querySelectorAll('style, link[rel~="stylesheet"]').forEach((el) => {
+    if (el.localName === 'style') {
+      el.textContent = inlineImports(el.textContent ?? '');
+      return;
+    }
+    const key = cssKey(el.getAttribute('href') ?? '');
+    linked.add(key);
+    if (!cssFiles.has(key) || screenOnly(el.getAttribute('media')) || disabledAlternate(el)) {
+      el.remove();
       return;
     }
     const st = parsed.createElement('style');
-    st.textContent = withMedia(l.getAttribute('media'), text);
-    l.replaceWith(st);
+    st.textContent = withMedia(el.getAttribute('media'), expandFile(key) ?? '');
+    el.replaceWith(st);
   });
   // HTML から参照されていない CSS ファイルは、利用者のスタイルシートとして文書の CSS の後に足す (weasyprint -s と同じ)。
   // unreferencedCss: 'ignore' (コマンドの既定) なら足さずに知らせる
   const ignored: string[] = [];
-  for (const [name, text] of cssFiles) {
+  for (const name of cssFiles.keys()) {
     if (linked.has(name)) continue;
     if (opts.unreferencedCss === 'ignore') {
       ignored.push(name);
       continue;
     }
     const st = parsed.createElement('style');
-    st.textContent = forPrint(text);
+    st.textContent = forPrint(expandFile(name) ?? '');
     (parsed.head ?? parsed.documentElement).append(st);
   }
   if (ignored.length)

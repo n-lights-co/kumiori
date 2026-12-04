@@ -12,6 +12,7 @@
  */
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFParser, PDFRawStream, PDFRef, PDFStream, decodePDFRawStream, type PDFContext, type PDFObject } from 'pdf-lib';
 import { rejoin, thisCall } from './callContext';
+import { useWeakPdfLibPools } from './pdfLibPools';
 import { PdfObjectImporter } from './pdfImport';
 import type { PDFContext as OutContext } from './pdfObjects';
 import { inflateFast, inflatedLength } from './inflateFast';
@@ -99,6 +100,8 @@ export class PdfLoadLimitError extends Error {
  * 読まずに飛ばさせ、読み終えてから投げる)
  */
 export async function loadPdfGuarded(bytes: Uint8Array, guard: LoadGuard): Promise<PDFDocument> {
+  // 読んだ名前と参照を、pdf-lib の大域のプールに残さない (pdfLibPools.ts)
+  useWeakPdfLibPools();
   const parser = PDFParser.forBytesWithOptions(bytes, 100);
   const raw = parser as unknown as { bytes?: { slice?: (start: number, end: number) => Uint8Array }; parseObject: () => PDFObject };
   if (raw.bytes && typeof raw.bytes.slice === 'function') raw.bytes.slice = (start: number, end: number) => bytes.subarray(start, end);

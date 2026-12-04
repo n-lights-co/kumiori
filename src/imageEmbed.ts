@@ -12,7 +12,7 @@
  */
 import { type PDFContext, PDFHexString, type PDFRawStream, type PDFRef } from './pdfObjects';
 import { type PDFDocument } from './pdfDocument';
-import { decodeJpeg, downscale } from './jpeg';
+import { decodeJpegCounted, downscale } from './jpeg';
 import { decodePngForPdf, encodePng, pngFilterBytesOk, pngWithinLimits, type PngPixelsForPdf } from './pixels';
 import { deflateSyncAny, imageDeflater, inflateZlib, type ImageDeflate } from './imageDeflate';
 import { msg } from './messages';
@@ -357,7 +357,8 @@ export async function embedCmykImage(
   let rgb: Uint8Array;
   let alpha: Uint8Array | undefined;
   if (kind === 'jpg') {
-    const px = decodeJpeg(bytes);
+    // 画素に戻すので、呼び出しのピクセルの合計に数える (超えたら、呼ぶ側でふつうに埋め込む)
+    const px = decodeJpegCounted(bytes);
     if (!px || px.components !== 3) return undefined;
     ({ width, height } = px);
     rgb = px.data;

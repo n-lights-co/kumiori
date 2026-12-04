@@ -89,7 +89,7 @@ interface Diagnostic {
 | `limit/nesting-depth` | warning | 要素の入れ子が深すぎるので、深い要素を浅い所に並べて組んだ | — |
 | `limit/css-import` | error | 読み込む CSS (`@import`) が多すぎるので、残りを読まなかった | `file` |
 | `limit/raised` | info | 入力の上限 (`limits`・コマンドの `--limit`) を既定より上げた (時間とメモリを多く使いうる。1 回の組版で 1 件) | `limits` |
-| `limit/reached` | warning | 入力の上限 (`limits`・コマンドの `--limit`) に当たって、入力の一部を切るか近似して組んだ (上限の名前ごとに 1 回の組版で 1 件。いまは `gridTracks` (grid の列の並びを切った)・`leaderRepeats` (文字を並べるリーダーを空きにした)・`nestedSelectors` (展開したセレクターの多すぎる入れ子の規則を読まなかった)・`styleRefs`・`importDepth` (CSS・フォントの参照を取得しなかった)・`tableColumns` (`col` の `span`・`colspan` を、HTML の仕様の上限の 1,000 より下げた上限で切った)・`pdfImageObjects`・`pdfImagePages`・`pdfImageDepth`・`pdfImageStreamBytes`・`pdfImageLoadMs` (PDF の画像を描画しなかった。`pdfImageStreamBytes` は PDF を書くときに当たるので、結果の `toPdf` の後の `warnings`・`diagnostics` に追加する)・`pdfImageRangePages` (PDF の画像のページの範囲を、初めから上限の数のページまでにした)・`systemFontFaces` (OS のフォント (`systemFonts`) のうち、上限を超えるフォントを使わなかった。そのフォントの文字は `font/missing-glyph` になる))。専用の診断のある上限 (`limit/table-columns`・`limit/css-import` など) は、そちらに出す | `limit`・`value` |
+| `limit/reached` | warning | 入力の上限 (`limits`・コマンドの `--limit`) に当たって、入力の一部を切るか近似して組んだ (上限の名前ごとに 1 回の組版で 1 件。いまは `gridTracks` (grid の列の並びを切った)・`leaderRepeats` (文字を並べるリーダーを空きにした)・`nestedSelectors` (展開したセレクターの多すぎる入れ子の規則を読まなかった)・`styleRefs`・`importDepth` (CSS・フォントの参照を取得しなかった)・`tableColumns` (`col` の `span`・`colspan` を、HTML の仕様の上限の 1,000 より下げた上限で切った)・`forcedBlankPages` (XSL-FO の `force-page-count` の数値で足す白ページを、文書の全体で上限の数までにした)・`pdfImageObjects`・`pdfImagePages`・`pdfImageDepth`・`pdfImageStreamBytes`・`pdfImageLoadMs` (PDF の画像を描画しなかった。`pdfImageStreamBytes` は PDF を書くときに当たるので、結果の `toPdf` の後の `warnings`・`diagnostics` に追加する)・`pdfImageRangePages` (PDF の画像のページの範囲を、初めから上限の数のページまでにした)・`systemFontFaces` (OS のフォント (`systemFonts`) のうち、上限を超えるフォントを使わなかった。そのフォントの文字は `font/missing-glyph` になる))。専用の診断のある上限 (`limit/table-columns`・`limit/css-import` など) は、そちらに出す | `limit`・`value` |
 | `font/file-unreadable` | warning | 渡したフォントファイル (`fonts`・`@font-face`) を読めない | `file`・`font` (`font` は、フォントの名前の分かる `@font-face` のときだけ) |
 | `font/family-unreadable` | warning | 渡したフォントファイルのファミリー名を読めない | `file` |
 | `font/generic-not-loaded` | warning | `genericFonts` に書いたフォントが読み込まれていない | `font`・`generic` |
@@ -147,9 +147,11 @@ interface Diagnostic {
 | `layout/beyond-max-pages` | warning | 先頭から `maxPages` ページで止めたので、それより後ろを指すページ番号の参照・総ページ数・索引・しおりが決まらなかった (種類ごとに 1 件。参照は `"?"` で組む) | `maxPages`・`kind`・`count`・`ids` |
 | `layout/region-flow-missing` | error | 本文でない領域へ流す流れの領域が、page-sequence の使うページマスターのどれかに無いので、その流れを組まなかった | `region` |
 | `layout/region-flow-overflow` | error | 見開きのまたがる領域 (`axf:spread-region`) へ流す流れの、見開きに収まらない中身を、見開きでないページに置けないので捨てた | `region` |
+| `layout/force-page-count-unmet` | warning | `force-page-count` の白ページに見開きのページマスター (`axf:spread-page-master`) が選ばれ、ページ数の偶奇を合わせられないので、白ページを足さなかった | `mode` |
 | `limit/measure-nesting` | warning | 幅を中身で決めるボックス・段組の入れ子が深すぎるので、測らずに組んだ | — |
 | `limit/table-row-span` | warning | 表の行をまたぐセルの広がりが上限を超えた分を、またがせなかった | — |
 | `limit/table-columns` | warning | HTML の表の列 (`col`・`colgroup` の `span` の合計) が上限 (1,000 列) を超えたので、超えた分の列を捨てた (表ごとに 1 件) | `limit` |
+| `limit/page-nth` | warning | `@page` の `:nth()` の鍵が多すぎる (同じ名前のページの続く並びごとに 1,000 個まで。`@page` の宣言が多いときは、鍵の数と宣言の数の積で、さらに少なくする。少なくとも 4 個) ので、先に書いた鍵までを使い、残りの鍵の `:nth()` の規則を使わなかった | `limit` |
 | `limit/table-structure-cells` | warning | タグ付き PDF の表の構造で、行のセルの数をそろえる空のセルが上限 (文書のセルの数か 1 万の大きい方) を超えたので、その表は空のセルを行ごとに 1 つにまとめ、列をまたぐ数 (`ColSpan`) でそろえた | `tables` |
 | `limit/link-description` | warning | タグ付き PDF のリンクの注釈の説明 (`Contents`) を、長さの上限 (2,000 字) で切った | `links` |
 | `pdf/glyph-not-drawn` | error | PDF に描画できない文字があった (描画しない) | `font` |
@@ -163,7 +165,7 @@ interface Diagnostic {
 | `pdf/color-glyph-plus` | warning | 色つきの字形の合成 PLUS を、ふつうの重ねで描画した | — |
 | `pdf/invalid-object-dropped` | warning | 暗号化した PDF で、貼った PDF の図の読めなかったオブジェクトを暗号化できないので、空 (null) にした | `objects` (個数) |
 | `pdf/open-action-page` | warning | 開いたときのページ (`PdfOptions.viewer.openAction` など) がページの範囲の外なので、書かなかった | `page` (ページの番号) |
-| `png/image-not-drawn` | error | `renderPageToPng` で、ラスタライズできない画像 (CMYK の JPEG・インターレースの PNG など) を描画しなかった | `src` (SVG の中の画像では、その画像を含む SVG の画像の `src`) |
+| `png/image-not-drawn` | error | `renderPageToPng` で、ラスタライズできない画像 (CMYK の JPEG・壊れた画像・SVG の画像の中のインターレースの PNG など) を描画しなかった | `src` (SVG の中の画像では、その画像を含む SVG の画像の `src`) |
 | `png/image-limit` | error | `renderPageToPng` で、1 ページでラスタライズする画像のピクセルの数が上限 (合わせて 4 億ピクセル) を超えたので、残りの画像を描画しなかった | `src` (SVG の中の画像では、その画像を含む SVG の画像の `src`) |
 | `png/raster-budget` | error | `renderPageToPng` で、ページをラスタライズする計算量が上限を超えたので、残りの図形・文字・画像を描画しなかった (描画しきれない SVG の画像はプレースホルダー) | — |
 | `png/layer-limit` | warning | `renderPageToPng` で、入れ子の不透明度のグループ・マスクが多く、同時に持つオフスクリーンのバッファー (ページの外の描画先) のピクセルの数 (クリッピングを含めて) が上限 (ページのピクセルの数の 8 倍 (1,600 万ピクセルより少なくはしない)、かつ 6,400 万ピクセル) を超えるので、不透明度のグループをオフスクリーンのバッファーを使わずに描画するか (中の図形ごとに不透明度を掛ける)、オフスクリーンのバッファーに描画した所までを重ねてから続きを描画し (どちらも中の重なりは濃くなる)、広げられないマスク・色つきの字形の合成を描画しなかった (広がるオフスクリーンのバッファーは、実際に広げた大きさで数える) | — |

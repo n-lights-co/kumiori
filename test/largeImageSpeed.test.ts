@@ -15,7 +15,7 @@ import { PDFDocument as LibDocument } from 'pdf-lib';
 import { PNG } from 'pdf-lib/cjs/utils/png';
 import { inflateFast, inflatedLength } from '../src/inflateFast';
 import { inflate } from '../src/psFilters';
-import { decodePngForPdf, encodePng, encodePngStored } from '../src/pixels';
+import { decodePngForPdf, decodePngForPdfSync, encodePng, encodePngStored } from '../src/pixels';
 import { embedPngChecked } from '../src/imageEmbed';
 import { fromBase64 } from '../src/base64';
 import { latin1 } from '../src/psInterp';
@@ -185,6 +185,8 @@ describe('PDF に入れるための PNG の展開 (decodePngForPdf)', () => {
         expect(Buffer.from(mine.rgb).equals(Buffer.from(ref.rgbChannel))).toBe(true);
         expect(!!mine.alpha).toBe(!!ref.alphaChannel);
         if (mine.alpha) expect(Buffer.from(mine.alpha).equals(Buffer.from(ref.alphaChannel!))).toBe(true);
+        // 同期版 (PNG に描画するとき) も同じ画素
+        expect(decodePngForPdfSync(png)).toEqual(mine);
       }
   });
   it('画素のデータが足りない PNG は broken、IHDR の組の無い形 (RGBA の 4 ビット・飛び越しの方式 2) は undefined。RGB・16 ビットも展開する', async () => {
@@ -192,6 +194,7 @@ describe('PDF に入れるための PNG の展開 (decodePngForPdf)', () => {
     const idat = chunks(png).find((c) => c.type === 'IDAT')!;
     const cut = Buffer.concat([png.subarray(0, 33), Buffer.from([0, 0, 0, 20]), Buffer.from('IDAT'), idat.data.subarray(0, 20), Buffer.alloc(4)]);
     expect(await decodePngForPdf(new Uint8Array(cut))).toBe('broken');
+    expect(decodePngForPdfSync(new Uint8Array(cut))).toBe('broken');
     await expect(embedPngChecked(await PDFDocument.create(), new Uint8Array(cut))).rejects.toThrow(/壊れて/);
     const rgb = await encodePng({ width: 2, height: 2, rgba: new Uint8Array(16).fill(255) });
     expect(await decodePngForPdf(rgb)).toMatchObject({ width: 2, height: 2, rgb: new Uint8Array(12).fill(255) });

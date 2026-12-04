@@ -790,7 +790,7 @@ The limits (also printed by `kumiori --list-limits`). A default shown as "(see t
 | Name | Default | Raise/lower | What it limits |
 | --- | --- | --- | --- |
 | `imagePixels` | 100,000,000 | raise or lower | pixels in one image (also the total of EPS images, and the images kept when writing PNG) |
-| `imagePixelsTotal` | 1,000,000,000 | raise or lower | total pixels of the raster images decoded to pixels in one call (GIF, BMP, WebP, TIFF, PNG; JPEG is not counted) |
+| `imagePixelsTotal` | 1,000,000,000 | raise or lower | total pixels of the raster images decoded to pixels in one call (GIF, BMP, WebP, TIFF, PNG, and JPEG decoded for downsampling, CMYK conversion or PNG rendering; JPEG embedded in PDF as is is not counted) |
 | `fileBytes` | 256MB | raise or lower | size of one given file or one fetched image (bytes; also the size of one EPUB entry when the browser app reads an EPUB, with the default value there) |
 | `cssBytes` | 16MB | raise or lower | size of one fetched CSS file (bytes) |
 | `fontBytes` | 128MB | raise or lower | size of one fetched font, or of a decoded WOFF font (bytes) |
@@ -832,12 +832,14 @@ The limits (also printed by `kumiori --list-limits`). A default shown as "(see t
 | `entityChars` | 134,217,728 | raise or lower | characters added by expanding XML internal entities |
 | `nestedSelectors` | 10,000 | raise or lower | selectors made by expanding nested CSS rules |
 | `selectorWork` | 30,000,000 | raise or lower | work for memoized selector matching |
+| `varSubstitutionChars` | 67,108,864 | raise or lower | total characters produced by substituting CSS `var()` in one call (summed over elements and declarations; later declarations with `var()` are invalid at computed-value time) |
 | `diagnosticsPerCode` | 200 | raise or lower | diagnostics with the same code (the rest are summarized as "n more") |
 | `tableColumns` | 1,000 | raise or lower | table columns (also col span and colspan) |
 | `tableSpannedCells` | 20,000 | raise or lower | spanned slots in a table structure |
 | `leaderRepeats` | 20,000 | raise or lower | characters repeated in one leader |
 | `mathGlyphs` | 20,000 | raise or lower | glyphs in one formula |
 | `gridTracks` | 10,000 | raise or lower | grid tracks after expanding repeat() |
+| `forcedBlankPages` | 10,000 | raise or lower | blank pages added by a numeric XSL-FO force-page-count (an Antenna House extension, with the compatibility option) (whole document) |
 | `svgElements` | 500,000 | raise or lower | SVG elements expanded by use |
 | `svgPathSegments` | 5,000,000 | raise or lower | absolute limit on expanded SVG path segments (the limit by file size is unchanged) |
 | `svgCssMatches` | 500,000 | raise or lower | CSS matches inside an SVG |

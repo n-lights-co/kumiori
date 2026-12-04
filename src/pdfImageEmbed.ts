@@ -633,7 +633,7 @@ export function withoutMcids(content: Uint8Array, resources: PDFDict | undefined
       continue;
     }
     const word = latin1(start, i);
-    if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(word) || word === 'true' || word === 'false' || word === 'null') {
+    if (/^[+-]?(\d+(?:\.\d*)?|\.\d+)$/.test(word) || word === 'true' || word === 'false' || word === 'null') {
       operands.push({ start, end: i, kind: 'other', text: word });
       continue;
     }

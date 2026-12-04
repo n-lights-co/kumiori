@@ -11,7 +11,7 @@
  *  5. 表は行単位でページをまたぎ、ヘッダ行を各ページ先頭に複製する。
  */
 import { exifToOrientation, NO_ORIENTATION, orientationSwapsAxes, sameOrientation } from './exifOrientation';
-import { limitsKey, limitTap, noteLimitReached, type LimitName } from './limits';
+import { limits, limitsKey, limitTap, noteLimitReached, type LimitName } from './limits';
 import { TableMarkerScope, collectTableRetrieves, extendAreas, replaceRetrieves, type GroupMarkers, type MarkerArea } from './tableMarkers';
 import { messageLang, msg } from './messages';
 import { cssBaselineRatio, type LoadedFont } from './fontManager';
@@ -176,6 +176,17 @@ export interface LayoutControl {
  * onceSteps (1 段の page-sequence) と layoutColumnPass (段組の page-sequence) が受けて、そこまでのページで、その回を終える
  */
 const PAGE_LIMIT: unique symbol = Symbol('kumiori.pageLimit');
+
+/**
+ * 見開きのまたがる領域 (axf:spread-region) へ流す流れで、その領域のあるページがもう来ない (領域の無いページを REGIONLESS_SKIP ページ続けて
+ * 飛ばした) ときに投げる印。addRegionFlows が受けて、そこまでのページで流れを終える (残りの中身は捨てて知らせる)
+ */
+const REGION_STOP: unique symbol = Symbol('kumiori.regionStop');
+/**
+ * 領域の無いページを続けて飛ばす数の上限。ページマスターの並び (fo:page-sequence-master) の、繰り返しの 1 回りのページの数がこれより多いと、
+ * その先の見開きに流せないが、白ページを挟む条件 (odd-or-even・blank-or-not-blank) の回りは 2 ページなので、ふつうの並びには足りる
+ */
+const REGIONLESS_SKIP = 8;
 
 /**
  * 倍率の参照 (fo:scaling-value-citation。XSL 1.1 §6.6.15。key は SCALE_CITATION_KEY の形) の字: 参照先の画像に当てた倍率 (scale-option の向き) に
@@ -434,7 +445,7 @@ function condenseCappedMessage(max: number | undefined): Diagnostic {
 /** 組み直しで収束しなかったこと (unsettled) を、木の警告と診断に足す */
 function addTreeDiagnostics(tree: Pick<AreaTree, 'warnings' | 'diagnostics'>, ds: readonly Diagnostic[]): void {
   if (!ds.length) return;
-  tree.warnings.push(...ds.map((d) => d.message));
+  pushAll(tree.warnings, ds.map((d) => d.message));
   tree.diagnostics = mergeDiagnostics([...(tree.diagnostics ?? []), ...ds]);
 }
 /** ページを 1 枚ずつ作るとき (layoutSheets・layoutLowMemory) の終わりの情報に、収束しなかったことを足す */
@@ -3334,7 +3345,7 @@ class Flow {
         const parts = (ilSpec?.endIndent || ilSpec?.adjacent ? this.initialLetterBands(placed, ilSpec, il) : undefined) ?? [placed];
         // XSL-FO のドロップキャップ: 置いたブロックの終わりで、後ろのブロックの扱いの印を付ける (closeFrame)
         const fr = this.host.xslSpace ? this.top() : undefined;
-        if (fr) (fr.ilFloats ??= []).push(...parts);
+        if (fr) pushAll((fr.ilFloats ??= []), parts);
       }
     }
   }
@@ -9621,7 +9632,7 @@ class Flow {
           // 段をページの高さにしても分かれるもの (greedy.split) は数えない)
           // 収まったら、最後の行の段が実際に使った高さまで下げても、組み方は変わらない (収まるかどうかだけで改行・改段を決めるので、使った高さまでなら
           // 同じ物が同じ段に入る。1 つの箱の段組の釣り合わせ (balanced) と同じ)。試す回数を減らす
-          if (r.roots.length <= rows * n && (this.host.xslSpace || !r.over || greedy.over) && r.split <= greedy.split) hi = Math.max(lo, Math.min(mid, Math.max(0, ...r.used.slice((rows - 1) * n)) + 0.01));
+          if (r.roots.length <= rows * n && (this.host.xslSpace || !r.over || greedy.over) && r.split <= greedy.split) hi = Math.max(lo, Math.min(mid, maxOf(r.used.slice((rows - 1) * n), 0) + 0.01));
           else lo = mid;
         }
         lastLimit = hi;
@@ -9961,7 +9972,7 @@ class Flow {
             const one = new Flow(this.host, { wm: wmC, markerSink: this.markerSink, footnotes: this.foot, rootI: Math.max(isize - desc.bpI, 0), abs: this.abs, pageSize: this.pageSize, referenceArea: true });
             one.layoutChildren([child], st);
             h = Math.max(h, one.finishAtomic());
-            ks.push(...one.root.children);
+            pushAll(ks, one.root.children);
           }
           return { used: h, kids: ks };
         };
@@ -9984,15 +9995,15 @@ class Flow {
             });
           const tables = node.children.filter((t): t is LTable => typeof t !== 'string' && t.type === 'table');
           const n = tables[0]?.body.rows.length ?? 0;
-          const maxOf = (hs: number[][]) => Array.from({ length: n }, (_v, j) => Math.max(0, ...hs.map((h) => h[j] ?? 0)));
+          const rowMaxOf = (hs: number[][]) => Array.from({ length: n }, (_v, j) => maxOf(hs.map((h) => h[j] ?? 0), 0));
           const withRows = (f: (r: LTableRow, j: number) => LTableRow) => node.children.map((t) => (typeof t !== 'string' && t.type === 'table' ? ({ ...t, body: { ...t.body, rows: t.body.rows.map(f) } } as LTable) : t)) as typeof node.children;
           const minRows = (m: number[]) => withRows((r, j) => ({ ...r, minHeight: Math.max(r.minHeight ?? 0, m[j] ?? 0) }));
           if (n && tables.length === node.children.length && tables.every((t) => t.body.rows.length === n)) {
             // 行をまたぐセルの中身を空にした組み (行の基準の高さ)
-            const base = maxOf(rowsOf(layer(withRows((r) => ({ ...r, cells: r.cells.map((c) => ((c.rowSpan ?? 1) > 1 ? { ...c, children: [] } : c)) }))).kids));
+            const base = rowMaxOf(rowsOf(layer(withRows((r) => ({ ...r, cells: r.cells.map((c) => ((c.rowSpan ?? 1) > 1 ? { ...c, children: [] } : c)) }))).kids));
             ({ used, kids } = layer(minRows(base)));
             const hs = rowsOf(kids);
-            const max = maxOf(hs);
+            const max = rowMaxOf(hs);
             if (hs.some((h) => h.some((v, j) => v < max[j] - EPS))) ({ used, kids } = layer(minRows(max)));
           }
         }
@@ -10522,7 +10533,7 @@ class Flow {
       const ref = room !== undefined ? run(room, false) : one;
       // 強制の段区切り (Fragmentation 3 §3.1 の break-before: column など) があると、高さを限らなくても段が分かれる。
       // 上限はいちばん高い段の高さ (その高さなら、どの段も区切りの所までで収まる)、下限は中身の全体を段数で割った高さ
-      const total = Math.max(0, ...one.used);
+      const total = maxOf(one.used, 0);
       let lo = one.used.reduce((a, b) => a + b, 0) / n;
       let hi = Math.max(total, lo);
       // 下端の float を段の内容の後ろに足すときは、1 段の高さに float が入るので、収まれば更に低い高さも探す
@@ -10562,7 +10573,7 @@ class Flow {
         if (!ok) lo = mid;
         // 収まったら、段が実際に使った高さまで下げても組み方は変わらない (収まるかどうかだけで改行・改段を決めるので、
         // 使った高さまでなら同じ物が同じ段に入る)。試す回数を減らす。下端の float がある段組は、float の分が使った高さに入らないので下げない
-        else hi = first.after ? mid : Math.max(lo, Math.min(mid, Math.max(0, ...r.used) + 0.01));
+        else hi = first.after ? mid : Math.max(lo, Math.min(mid, maxOf(r.used, 0) + 0.01));
       }
       // 二分探索は 0.5pt の幅で止まるので、収まる最小の高さが中身の端 (1 段に組んだときの行・箱の下端) にあるときは、その端まで下げる
       // (CSS Multi-column 1 §7.1 の balance: 収まる最小の高さ。Chromium も、足りない分だけ段を伸ばす)。下げないと、端の後ろの箱の
@@ -10570,8 +10581,8 @@ class Flow {
       if (!first.after && hi - lo > EPS) {
         // 試すのは、いちばん低い候補の 1 つだけ (入れ子の段組で、試し組みの回数が段ごとに何倍にもならないように)
         // (収まった組みの段が、その端より先まで使っている (端の後ろの箱を分けた) ときだけ)
-        const e = Math.min(Infinity, ...contentEdgesB(one.roots[0]).filter((x) => x > lo + EPS && x < hi - EPS));
-        if (Number.isFinite(e) && hiRun && Math.max(0, ...hiRun.used) > e + EPS && fits(run(e, false))) hi = e;
+        const e = minOf(contentEdgesB(one.roots[0]).filter((x) => x > lo + EPS && x < hi - EPS));
+        if (Number.isFinite(e) && hiRun && maxOf(hiRun.used, 0) > e + EPS && fits(run(e, false))) hi = e;
       }
       limit = hi;
       // 釣り合わせの方針 (CSS Multi-column 1 の balance は「できるだけ均等に」で、どの段を長くするかは定めていない):
@@ -10617,7 +10628,7 @@ class Flow {
           // 二分探索は 0.5pt の幅で止まるので、伸ばした高さの手前に中身の端があれば、そこで条件を満たすかを試す (上の、収まる最小の高さと同じ。
           // 試すのは、いちばん高い候補の 1 つだけ)。下げないと、端の後ろの箱の 0.4pt ほどの断片が、1 段目の終わりに残っていた
           if (h > limit + EPS) {
-            const e = Math.max(-Infinity, ...contentEdgesB(one.roots[0]).filter((x) => x > limit + EPS && x < h - EPS));
+            const e = maxOf(contentEdgesB(one.roots[0]).filter((x) => x > limit + EPS && x < h - EPS));
             if (Number.isFinite(e) && h - e < 0.5 + EPS && ok(e)) h = e;
           }
           limit = h;
@@ -10658,7 +10669,7 @@ class Flow {
     if (roots.length > n && !overflowCols) this.host.warn(withSource(diag('layout/column-overflow', msg(`段組のコンテナーに内容が収まりません (${n} 段)`, `the content does not fit in the multi-column container (${n} columns)`), { columns: n }), node));
     const kids: LNode[] = [];
     const filled = (k: number) => k < roots.length && roots[k].children.length > 0;
-    const height = contentB ?? Math.max(0, ...used.slice(0, n));
+    const height = contentB ?? maxOf(used.slice(0, n), 0);
     // 段は段組の箱の行の向きに並ぶ (Multi-column 1 §2)。右から左へ書く横書きの段組は、1 段目を右に置く。
     // 縦書きの rtl の段組は、行の頭が下なので、1 段目を下に置く (CSS Writing Modes 3 §2.1・§6.1。Chromium と同じ)
     const rtl = st.direction === 'rtl';
@@ -11833,7 +11844,7 @@ class Flow {
       useGrp();
       if (pending.length) cuts.push({ at: pending.length, s: linkStrength(i), row: i });
       else pendingRow = i;
-      pending.push(...grp);
+      pushAll(pending, grp);
       pendingLinked = !!rows[end].keepWithNext;
       return end + 1;
     };
@@ -12015,7 +12026,7 @@ class Flow {
         this.abs = origAbs;
         this.cellFloatY = prevFloatY;
         this.absLog = prevLog;
-        if (prevLog) prevLog.push(...absLog);
+        if (prevLog) pushAll(prevLog, absLog);
       }
       // 見込みの位置で回り込みを見た行の塊: 置く所 (placeRowsPut) が、置く位置かページが違えば、置く位置の回り込みで組み直す (cellRelay)
       // (いまの所に回り込みが無くても覚える: 送った先のページの頭に、送った回り込みがありうる)
@@ -12116,7 +12127,7 @@ class Flow {
       const cands: Array<{ at: number; s: number }> = [];
       // 並びの前: 並びが前の行とつながっていなければ、区切っても keep を破らない。この表の行を、いまのページにもう置いていること
       if (placedSerial === this.pageSerial) cands.push({ at: 0, s: pendingRow > 0 ? linkStrength(pendingRow) : Infinity });
-      cands.push(...cuts);
+      pushAll(cands, cuts);
       let best: { at: number; s: number } | undefined;
       for (const c of cands) if (height(pending.slice(c.at)) + edge.trailH <= cap + EPS && (!best || c.s < best.s || (c.s === best.s && c.at > best.at))) best = c;
       if (best && best.s < edge.trail) {
@@ -12660,7 +12671,7 @@ class Flow {
         : undefined;
       if (wrapMinCols?.length) frame.node.flexWhole = true;
       frame.node.flexContentI =
-        (wrapMinCols?.length ? Math.max(0, ...wrapMinCols.map((k) => contribOf(0, sizes[k] ?? 0, k))) : sizes.reduce((a, w, k) => contribOf(a, w, k), 0)) + (sp ? sp.i * spanCount(node, nC) : 0);
+        (wrapMinCols?.length ? maxOf(wrapMinCols.map((k) => contribOf(0, sizes[k] ?? 0, k)), 0) : sizes.reduce((a, w, k) => contribOf(a, w, k), 0)) + (sp ? sp.i * spanCount(node, nC) : 0);
       // 折り返す flex の行 (項目の列がどれも、width を書いて伸びない項目の列: LTableColumn.flexWrapPref) の min-content: 容器の min-content は
       // 項目の min-content の寄与のいちばん大きいもの (Flexbox 1 §9.9.1 の複数行の容器)。寄与は書いた幅を下回らない (§9.9.3。読み込みが行に
       // 分けたときに縮めた列の幅でなく)。Chromium と同じ。前は縮めた列の幅で数え、幅の狭い表のセルの中の折り返す flex の容器の min-content が
@@ -12670,7 +12681,7 @@ class Flow {
         const itemCols = new Set(placeCells([rows]).placed.filter(({ cell, cs }) => cs === 1 && cell.children.length).map(({ c: col }) => col));
         if ([...itemCols].every((k) => cols[k]?.flexWrapPref !== undefined)) {
           frame.node.flexWhole = true;
-          frame.node.flexContentI = Math.max(0, ...[...itemCols].map((k) => Math.max(cols[k].flexWrapPref!, typeof cols[k].width === 'number' ? (cols[k].width as number) : 0))) + (sp ? sp.i * 2 : 0);
+          frame.node.flexContentI = maxOf([...itemCols].map((k) => Math.max(cols[k].flexWrapPref!, typeof cols[k].width === 'number' ? (cols[k].width as number) : 0)), 0) + (sp ? sp.i * 2 : 0);
         }
       }
     }
@@ -13373,7 +13384,7 @@ class Flow {
     // 続きの断片を持つ塊の、最初の断片が入らないページの残り (前の部分がページの終わりまで伸ばしてある): 次のページの頭から置くものとして分ける
     // (分けた前の部分は、いまのページに入らないので、ふだんのとおり次のページへ送られる)
     if (carries) {
-      const need = Math.max(0, ...group.flatMap((r) => r.cells.map((c) => (c.presplit ? (c.presplit.node as LNode).bsize : 0))));
+      const need = maxOf(group.flatMap((r) => r.cells.map((c) => (c.presplit ? (c.presplit.node as LNode).bsize : 0))), 0);
       if (need > avail + EPS) avail = nextAvail;
     }
     if (!(avail > EPS)) return undefined;
@@ -13648,7 +13659,7 @@ class Flow {
         ...(!this.host.xslSpace && !(cell.keepTrailingSpace || cell.keepEdgeSpace) ? { discardEndMargin: true } : {}),
       });
       // line・indent: 回り込みをセルの流れに置く (改ページで流れの回り込みは空になるので、最初の断片だけに効く)
-      if (intr?.floats) flow.floats.push(...intr.floats);
+      if (intr?.floats) pushAll(flow.floats, intr.floats);
       flow.layoutChildren(cell.children, resolveStyle(rst, cell));
       flow.finishPaginated();
       // 表の外へ出す末尾の余白 (HTML のリストの最後の項目。cellNode と同じ): 表を閉じた後ろの余白と畳む (CSS 2.1 §8.3.1)
@@ -14221,7 +14232,7 @@ class Flow {
       const abs = rec ? rec.abs : this.abs;
       // セルは参照領域: 先頭の余白 (space-before) は捨てる (XSL §4.3.1)。CSS のセル (keepEdgeSpace) は残す
       const sub = new Flow(host, { wm: this.wm, rootI: contentI, abs, pageSize: this.pageSize, markerSink: this.markerSink, footnotes: this.foot, ...(cell.keepEdgeSpace ? {} : { discardLeading: true }), referenceArea: true, inCell: true, cellDepth: this.cellDepth + 1, collectAbs: true, ...(firstLineMinBelow !== undefined ? { firstLineMinBelow } : {}), ...(itemCap !== undefined ? { itemAtMaxWidth: width >= itemCap - EPS } : {}) });
-      if (intr?.floats) sub.floats.push(...intr.floats);
+      if (intr?.floats) pushAll(sub.floats, intr.floats);
       sub.layoutChildren(cell.children, cst);
       // 中身を組んだ後の所は別の関数にする (この関数のスタックフレームを小さく保つため)
       const done = this.cellNode(cell, width, sub, desc, intr?.s);
@@ -15778,6 +15789,11 @@ interface ColumnPassCtx {
   lin: { v: number };
   /** 本番の組版の、脚注の参照 (本文の並びの位置の順) */
   refs: Array<{ pos: number; e: FootEntry }>;
+  /**
+   * abs から先の、流れを置くページ (本文でない領域へ流す流れで、その領域の無いページを飛ばしたもの。LayoutEngine.regionlessMasters)。
+   * 領域のあるページが REGIONLESS_SKIP ページのうちに来なければ、本番の組版では REGION_STOP を投げ、試し組みでは飛ばすのをやめる
+   */
+  skip: (abs: number, trial: boolean) => number;
 }
 
 /** 入れ子の段組が、外の段組に先の段の高さを聞く段の行の数 (layoutColumnsPaged。その先の行は、最後に聞いた高さとみなす) */
@@ -16245,6 +16261,8 @@ interface ChainRect {
   isize: number;
   limit: number;
   rule?: number;
+  /** 段の矩形の物理の左端 (pt。つなぐ領域を囲む矩形の左端から。書字の向きによらない。見開きの左右の判定に使う) */
+  px: number;
 }
 /**
  * PageMaster.bodyChain (mm。つなぐ領域を囲む矩形の左上から) を、段ごとの論理の矩形 (pt) にする。lw・lh は囲む矩形の幅と高さ (pt)。
@@ -16266,7 +16284,8 @@ function chainRects(chain: NonNullable<PageMaster['bodyChain']>, wm: WritingMode
     const n = Math.max(1, Math.floor(r.columns ?? 1));
     const gap = n > 1 ? (r.gap !== undefined ? mm(r.gap) : 12) : 0;
     const ci = (is - gap * (n - 1)) / n;
-    for (let k = 0; k < n; k++) out.push({ i: i0 + k * (ci + gap), b: b0, isize: ci, limit: lim, ...(k > 0 ? { rule: gap } : {}) });
+    // 領域の段組は inline の向きに分けるので、縦書きでは段の物理の左端は領域の左端のまま
+    for (let k = 0; k < n; k++) out.push({ i: i0 + k * (ci + gap), b: b0, isize: ci, limit: lim, px: horiz ? x + k * (ci + gap) : x, ...(k > 0 ? { rule: gap } : {}) });
   }
   return out;
 }
@@ -16353,13 +16372,14 @@ export class LayoutEngine {
    * 置くページを作った (LayoutControl.page に知らせる)。local は、組んでいる page-sequence の中でいままでに作ったページの数
    * (pagesBuilt は、この回で組み終えた page-sequence のページ)。メモリ節約の組み直し (決まった回を PDF に描くために組み直すもの) では知らせない
    */
-  private notePage(local: number): void {
+  private notePage(local: number, width = 1): void {
     const n = this.pagesBuilt.length + local;
     const max = this.options.maxPages;
     if (max !== undefined && n > max) {
       // 先頭から N ページで止める: N + 1 ページ目 (見張りのページ) は組み、N + 2 ページ目を作った所で止める。
-      // 見張りのページは捨てる (進み具合にも数えない)。そのページを組む間の警告は、捨てるページのものなので、止めたときに除く
-      if (n === max + 1) this.lookaheadMark = this.warnings.length;
+      // 見張りのページは捨てる (進み具合にも数えない)。そのページを組む間の警告は、捨てるページのものなので、止めたときに除く。
+      // 見開きの仮のページ (width 2。左右の 2 ページ) は、N + 1 ページ目を含めば見張りのページにする
+      if (n - width + 1 <= max + 1) this.lookaheadMark = this.warnings.length;
       else {
         this.stopPass = true;
         throw PAGE_LIMIT;
@@ -16369,6 +16389,21 @@ export class LayoutEngine {
     const c = this.options.control;
     if (c && !this.replaySink) c.page(this.passIndex, n);
   }
+  /**
+   * 組んでいる page-sequence の仮のページの並び (右のページをまだ足していないもの) の、初めの k ページが作るページの数。
+   * 見開きのページ (PageMaster.spread) は 2 ページと数える (notePage に渡す数)
+   */
+  private physicalCount(pages: readonly PageBuild[], k = pages.length): number {
+    let n = k;
+    for (let i = 0; i < k; i++) if (pages[i]?.master.spread && !pages[i].spreadOf) n++;
+    return n;
+  }
+  /** 本文でない領域へ流す流れを組む間の、その領域の無いページマスター (addRegionFlows の conv が作ったもの。sequenceRun が飛ばす) */
+  private regionlessMasters?: WeakSet<PageMaster>;
+  /** 本文でない領域へ流す流れの段組の組み (layoutColumnPass) が、領域のあるページがもう来ないので流れを止めたか (addRegionFlows が見る) */
+  private regionStopped = false;
+  /** force-page-count の数値で足した白ページの数 (page-sequence ごと。組む回ごとに数え直す。文書の全体の上限 forcedBlankPages に使う) */
+  private forcedBlank = new Map<LPageSequence, number>();
   /** 先頭から N ページで止める (maxPages): この回で止めたか */
   private stopPass = false;
   /** 止めたときの、組んでいた page-sequence のページの並び (layoutSequence・layoutColumnPass・forcePageCount が置く) */
@@ -18260,6 +18295,7 @@ export class LayoutEngine {
   /** layoutOnce の中身 (page-sequence を組み始める前に yield する) */
   private *onceSteps(doc: LDocument): Generator<void, void> {
     this.passIndex++;
+    this.forcedBlank.clear();
     // メモリ節約: page-sequence を組み終えるごとに、柱などを組んでページを領域の木にし、渡す先 (sink)。柱の中の総ページ数は、前の回のページ数
     // (収束した回では、この回のページ数と同じ。収束しない回の結果は使わない)。1 回目は総ページ数が分からないので渡さない
     // 前の回を先頭から N ページで止めていたら、総ページ数は分からない (-1。sheetStatics が決まらない字にする)
@@ -18523,8 +18559,9 @@ export class LayoutEngine {
           rs.uncounted = (rs.uncounted ?? 0) + n;
         }
         if (seq.regionFlows?.length && !this.stopPass) body = this.addRegionFlows(seq, body, docStyle, host, first, li);
-        // 見開きのページの後ろに、右のページを足す (組んだ仮のページの右の半分。buildSheet が切り出す)
-        if (!this.stopPass) body = this.addSpreadPages(body);
+        // 見開きのページの後ろに、右のページを足す (組んだ仮のページの右の半分。buildSheet が切り出す)。先頭から N ページで止めた
+        // ときも足す (右のページの中身を落とさない。N ページを超えた分は cutPages が切る)
+        body = this.addSpreadPages(body);
         flowPages = body.length;
         // 段組の page-sequence を先頭から N ページで止めた (layoutColumnPass が受けた): 白ページは足さない
         return this.stopPass ? body : this.forcePageCount(body, seq, docStyle, first, li, nextIpn);
@@ -18548,7 +18585,8 @@ export class LayoutEngine {
         if (e !== PAGE_LIMIT) throw e;
         // 先頭から N ページで止めた (notePage): 組んでいたページの並びを取り、見張りのページを組む間の警告を除く。
         // 最後のページは分からないままなので、条件付きのマスター (§7.27.14) は、最後でないページとして選んだまま
-        built = this.seqBuilding;
+        // 見開きのページには、右のページを足す (layoutSequence と同じ)
+        built = this.addSpreadPages(this.seqBuilding);
         resetFlowDepth(host);
         this.dropLookaheadWarnings();
       }
@@ -18774,11 +18812,25 @@ export class LayoutEngine {
     this.seqBuilding = built;
     // 数値 (アンテナハウスの拡張): そのページ数になるまで白ページを足す
     if (typeof mode === 'number') {
+      // 足す白ページは、文書の全体で上限 (limits の forcedBlankPages) まで (小さな入力から多くのページを作らせない)。
+      // 同じ page-sequence を組み直したときは、前に足した数を数えから外す
+      this.forcedBlank.delete(seq);
+      let used = 0;
+      for (const v of this.forcedBlank.values()) used += v;
+      const cap = limits().forcedBlankPages;
+      let added = 0;
       while (built.length < Math.min(mode, 10000)) {
+        if (used + added >= cap) {
+          noteLimitReached('forcedBlankPages');
+          break;
+        }
+        const before = built.length;
         built.push(this.blankPage(seq, docStyle, built.length + 1, first + built.length, lastIndex));
         this.addSpreadTwin(built);
         this.notePage(built.length);
+        added += built.length - before;
       }
+      this.forcedBlank.set(seq, added);
       return built;
     }
     const ok = (count: number) => {
@@ -18801,10 +18853,17 @@ export class LayoutEngine {
         default: return true;
       }
     };
+    const start = built.length;
     for (let guard = 0; !ok(built.length) && guard < 2; guard++) {
       built.push(this.blankPage(seq, docStyle, built.length + 1, first + built.length, lastIndex));
       this.addSpreadTwin(built);
       this.notePage(built.length);
+    }
+    // 白ページに見開きのマスター (2 ページ) を選び、偶奇を合わせられなかった: 足した白ページを戻して知らせる (白ページを 1 ページずつ
+    // 足せば、2 回のうちに合う。合わないのは、見開きが偶奇を変えないときだけ)
+    if (!ok(built.length)) {
+      built.length = start;
+      this.warnings.push(diag('layout/force-page-count-unmet', msg(`force-page-count="${mode}" の白ページに見開きのページマスターが選ばれ、ページ数の偶奇を合わせられないので、白ページを足しませんでした`, `force-page-count="${mode}" could not be satisfied because the blank pages use a spread page master, which does not change the parity of the page count; no blank pages were added`), { mode }));
     }
     return built;
   }
@@ -18826,21 +18885,26 @@ export class LayoutEngine {
         continue;
       }
       // 領域を本文にしたページマスター: 余白を領域の外まで (段組・傍注は使わない)。回転は、領域の reference-orientation (XSL 1.1 §7.21.3)
+      const regionless = new WeakSet<PageMaster>();
       const conv = (m: PageMaster): PageMaster => {
-        // 領域の無いページマスター (見開きでないページ): 大きさの無い本文にする (置いた中身は、下で捨てる)
+        // 領域の無いページマスター (見開きでないページ): 大きさの無い本文にし、流れを置かずに飛ばす (regionlessMasters。sequenceRun の flowPage)
         const r = m.regions?.[rf.region] ?? { x: 0, y: 0, width: 0, height: 0 };
         const { columns: _c, sideNotes: _s, bodyRotation: _b, bodyChain: _bc, ...rest } = m;
         void _c, void _s, void _b, void _bc;
+        const mark = (c: PageMaster) => {
+          if (!m.regions?.[rf.region]) regionless.add(c);
+          return c;
+        };
         // 2 つ以上の領域へつなぐ流れ (regions の chain): 囲む矩形を本文にし、領域ごとの矩形を段にする (本文の流れのつなぎと同じ。
         // 脚注は、参照を置いた領域の下)
         const chain = r.chain && r.chain.length > 1 ? r.chain : undefined;
         const total = chain ? chain.reduce((t, c) => t + Math.max(1, Math.floor(c.columns ?? 1)), 0) : 0;
-        return {
+        return mark({
           ...rest,
           margins: { top: r.y, left: r.x, right: m.width - r.x - r.width, bottom: m.height - r.y - r.height },
           ...(r.rotation ? { bodyRotation: r.rotation } : {}),
           ...(chain ? { columns: { count: total, footnotePosition: 'column' as const }, bodyChain: chain } : {}),
-        };
+        });
       };
       const syn: LPageSequence = {
         ...seq,
@@ -18857,20 +18921,42 @@ export class LayoutEngine {
       // 領域の流れの脚注は、本文の脚注の番号の続きにしない (本文の page-sequence の最後の脚注の番号を、そのまま次へ渡す)
       const lastFoot = this.lastFoot;
       let built: PageBuild[];
+      let dropped = false;
+      const outer = this.regionlessMasters;
+      const outerStop = this.regionStopped;
+      this.regionlessMasters = spreadOnly ? regionless : undefined;
+      this.regionStopped = false;
       try {
         built = this.layoutSequence(syn, docStyle, host, first, lastIndex ?? body.length);
+        // 段組の組み (つないだ領域): layoutColumnPass が止めた
+        if (this.regionStopped) dropped = true;
+      } catch (e) {
+        if (e !== REGION_STOP) throw e;
+        // 領域のあるページがもう来ない: そこまでのページで流れを終え、残りの中身は捨てる
+        built = this.seqBuilding;
+        resetFlowDepth(host);
+        dropped = true;
       } finally {
         this.lastFoot = lastFoot;
+        this.regionlessMasters = outer;
+        this.regionStopped = outerStop;
       }
       const map = new Map<PageBuild, PageBuild>();
-      let dropped = false;
-      for (let k = 0; k < built.length; k++) {
+      // 中身を置いた最後のページ (その後ろの、領域の無いページは足さない)
+      let end = built.length;
+      while (end > 0 && regionless.has(built[end - 1].master)) end--;
+      for (let k = 0; k < end; k++) {
         const sp = built[k];
         let bp = out[k];
-        // 領域の無いページ (見開きのまたがる領域の流れの、見開きでないページ): 置けないので捨てて知らせる。本文より後ろのページは足さない
+        // 領域の無いページ (見開きのまたがる領域の流れの、見開きでないページ): 流れを置かずに飛ばした (1 段の組みは sequenceRun の flowPage、
+        // 段組の組み (つないだ領域) は layoutColumnPass の skip)。それでも中身があれば、捨てて知らせる
         if (spreadOnly && !(bp?.master ?? sp.master).regions?.[rf.region]) {
           if (sp.root.children.length || sp.abs.length) dropped = true;
-          if (!bp) break;
+          if (!bp) {
+            // 本文より後ろ: 後ろの見開きに置くために、本文の無いページを足す
+            const shift = out.reduce((t, q) => t + (q.master.spread ? 1 : 0), 0);
+            out.push(this.regionOnlyPage(seq, docStyle, k + 1 + shift, first + k + shift, lastIndex));
+          }
           continue;
         }
         if (!bp) {
@@ -18887,10 +18973,10 @@ export class LayoutEngine {
         if (sp.root.rot) node.rot = sp.root.rot;
         node.phys = { x: mm(r.left), y: mm(r.top) };
         bp.abs.push(node, ...sp.abs);
-        if (sp.markers.length) bp.markers.push(...sp.markers);
+        if (sp.markers.length) pushAll(bp.markers, sp.markers);
         // 見開きの右のページだけにある領域の流れに置いた id (spreadBodyRight)
         if (sp.spreadRightIds) for (const id of sp.spreadRightIds) (bp.spreadRightIds ??= new Set()).add(id);
-        if (sp.markerEnds?.length) (bp.markerEnds ??= []).push(...sp.markerEnds);
+        if (sp.markerEnds?.length) pushAll((bp.markerEnds ??= []), sp.markerEnds);
       }
       for (const ids of [this.idPageBuild, this.idPageBuildLast]) for (const [id, pb] of ids) { const to = map.get(pb); if (to) ids.set(id, to); }
       if (dropped) this.warnings.push(diag('layout/region-flow-overflow', msg(`見開きのまたがる領域 "${rf.region}" に収まらない中身を、見開きでないページに置けないので捨てました`, `content that did not fit in the spread region "${rf.region}" could not be placed on pages that are not spreads and was dropped`), { region: rf.region }));
@@ -19221,6 +19307,8 @@ export class LayoutEngine {
           else {
             abs++;
             col = 0;
+            // 本文でない領域へ流す流れの、その領域の無いページ (見開きのまたがる領域の流れの、見開きでないページ) は飛ばす (白ページは飛ばさない)
+            if (level !== 'blank') abs = cx.skip(abs, o.trial);
             top = reserves.top.get(abs) ?? 0;
             // 偶奇合わせの白ページに入る
             if (level === 'blank' && !o.trial) cx.markBlank(abs);
@@ -19304,10 +19392,10 @@ export class LayoutEngine {
       if (col === undefined || !spreadSeq) return n;
       const g = geoAt(abs);
       const sp = g.m.spread;
-      // 右のページの段 (横書き: 段の矩形の左端が、左のページの幅より右)
-      // region-body が 1 つだけの見開きは、その矩形が右のページにあれば右 (spreadBodyRight)
+      // 右のページの段: 段の矩形の物理の左端が、左のページの幅より右 (書字の向きによらず、物の置かれた位置で左右を決める。
+      // design/spread-page-master.md の 5 の 2)。region-body が 1 つだけの見開きは、その矩形が右のページにあれば右 (spreadBodyRight)
       if (sp && !g.rects) return spreadBodyRight(g.m) ? n + 1 : n;
-      return sp && wm === 'horizontal-tb' && g.rects?.[col] && mm(g.m.margins.left) + g.rects[col].i >= mm(sp.leftWidth) - 0.5 ? n + 1 : n;
+      return sp && g.rects?.[col] && mm(g.m.margins.left) + g.rects[col].px >= mm(sp.leftWidth) - 0.5 ? n + 1 : n;
     };
     const geoAt = (abs: number) => {
       const alt = this.selectMaster(seq, abs + 1 + shiftAt(abs), numAt(abs), lastIndex, blankAbs.has(abs));
@@ -19330,7 +19418,8 @@ export class LayoutEngine {
         const g = geoAt(pages.length);
         const root = newNode('region-body', wm, { isize: g.rootI, bsize: g.limit, ...(g.brot ? { rot: g.brot } : {}) });
         pages.push({ seq, number: numAt(pages.length), root, abs: [], markers: [], master: g.m, staticContent: g.alt.staticContent ?? seq.staticContent ?? [] });
-        this.notePage(pages.length);
+        // 見開きのページは 2 ページと数える (先頭から N ページで止めるときの数え)
+        this.notePage(pages.length + shiftAt(pages.length), g.m.spread ? 2 : 1);
       }
       return pages[abs];
     };
@@ -19462,7 +19551,21 @@ export class LayoutEngine {
       return r;
     };
     const refs: ColumnPassCtx['refs'] = [];
-    const cx: ColumnPassCtx = { seq, host, firstNumber, reserves, pageItems, bodyEnds, wm, flowSt, foot, beforeSep, pageMode, geoAt, numAt, ensurePage, sizeAt, markBlank, botAt, lin: { v: 0 }, refs };
+    // 本文でない領域へ流す流れの、その領域の無いページ (見開きのまたがる領域の流れの、見開きでないページ。addRegionFlows): 流れを置かずに
+    // 飛ばし、領域のあるページ (次の見開き) へ進む。領域のあるページがもう来なければ (REGIONLESS_SKIP)、流れを止める (REGION_STOP。1 段の組みの
+    // sequenceRun の flowPage と同じ)。試し組みは止めずに、そのページに置く (本番で止まる)
+    const regionless = this.regionlessMasters;
+    const skip: ColumnPassCtx['skip'] = (a, trial) => {
+      for (let k = 0; regionless?.has(geoAt(a).m); k++) {
+        if (k >= REGIONLESS_SKIP) {
+          if (trial) return a;
+          throw REGION_STOP;
+        }
+        a++;
+      }
+      return a;
+    };
+    const cx: ColumnPassCtx = { seq, host, firstNumber, reserves, pageItems, bodyEnds, wm, flowSt, foot, beforeSep, pageMode, geoAt, numAt, ensurePage, sizeAt, markBlank, botAt, lin: { v: 0 }, refs, skip };
     /** items を abs ページの top から組み、最後のページ番号とその使用量 (ページ先頭から) を返す */
     const run = (items: Array<LBlockLevel | LInlineLevel>, startAbs: number, startTop: number, o: RunOpts) => this.runColumnGroup(cx, items, startAbs, startTop, o);
 
@@ -19499,6 +19602,10 @@ export class LayoutEngine {
           if ((kind === 'odd-page' || kind === 'even-page') && ((numAt(abs) + this.sideDelta) % 2 === 1) !== (kind === 'odd-page')) markBlank(abs++);
           top = reserves.top.get(abs) ?? 0;
         }
+        // 領域の無いページ (本文でない領域へ流す流れ) は飛ばす (skip)
+        const from = abs;
+        abs = skip(abs, false);
+        if (abs !== from) top = reserves.top.get(abs) ?? 0;
         const opt: RunOpts = { span: g.span, trial: false, carry };
         // span の直前と、(column-fill="balance" なら) フローの末尾のグループの最後のページの段を釣り合わせる
         const balanceEnd = gi === groups.length - 1 && geoAt(abs).m.columns?.fill === 'balance';
@@ -19537,7 +19644,9 @@ export class LayoutEngine {
         if (blocks[blocks.length - 1] === g.items[g.items.length - 1]) forceNew = blocks[blocks.length - 1]?.breakAfter ?? null;
       });
     } catch (e) {
-      if (e !== PAGE_LIMIT) throw e;
+      if (e !== PAGE_LIMIT && e !== REGION_STOP) throw e;
+      // 領域のあるページがもう来ない (REGION_STOP): そこまでのページで流れを終え、残りの中身は捨てる (addRegionFlows が知らせる)
+      if (e === REGION_STOP) this.regionStopped = true;
       resetFlowDepth(host);
     }
     // ページ単位の領域: 前方 float は本文領域の上端、脚注は下端に、全段を貫いて置く。必要な高さは呼び出し側へ返す。
@@ -19600,8 +19709,8 @@ export class LayoutEngine {
         const safe = bodyEnd === undefined ? Infinity : g.limit - Math.max(bodyEnd, topH) + (host.lineFitTolerance ?? 0);
         const r = sameConts && want.b <= safe + EPS ? want : layoutFoots(safe, conts);
         for (const e of r.warns) host.warn(withSource(diag('layout/footnote-overflow', msg('脚注がページに収まらないため溢れます', 'a footnote does not fit on the page and overflows')), e.node));
-        carried.push(...r.out);
-        carriedWant.push(...want.out);
+        pushAll(carried, r.out);
+        pushAll(carriedWant, want.out);
         // 予約は、本文のあるページでは本文の 1 行半の高さを残す (脚注の領域が本文の領域をすべて締め出すと、段の高さが 1 行より低くなり、
         // 本文の行がはみ出して「行がページに収まりません」になる。脚注の参照の印を上付きにした行は、行の高さより高くなることがあるので、
         // 半行の余裕を足す。入らない脚注は、本番の配置で次のページへ続ける。予約を決める botAt の上限と同じ)
@@ -19629,7 +19738,7 @@ export class LayoutEngine {
         // 本文の途中の呼び出しを数えると、離れたページで 1 つの脚注の残りの高さがたまたま同じになっただけで止め、置けるはずの残りを捨てた
         // 先頭から N ページで止めるときは、見張りのページ (N + 1 ページ目) より後ろへ続けない (後ろのページは作らずに捨てる。
         // 続きがあるので、文書はそれより長い)
-        if (a + 1 >= pageCap) {
+        if (a + 1 + shiftAt(a + 1) >= pageCap) {
           carried = [];
           this.stopPass = true;
         } else if (a + 1 >= contentPages && !contGuard.next(host, carried)) carried = [];
@@ -19699,17 +19808,31 @@ export class LayoutEngine {
       const root = newNode('region-body', wm, { isize: rootI, bsize: limit, ...(brot ? { rot: brot } : {}) });
       const p: PageBuild = { seq, number, root, abs: [], markers: [], master: m, staticContent: alt.staticContent ?? seq.staticContent ?? [] };
       pages.push(p);
-      this.notePage(pages.length);
+      // 見開きのページは 2 ページと数える (先頭から N ページで止めるときの数え)
+      this.notePage(spreadSeq ? this.physicalCount(pages) : pages.length, m.spread ? 2 : 1);
       // 組みながらページを渡す: 次のページを作ったので、前のページまでは組み終えた。ただし、開いている箱に、閉じるときに断片を書き換える箱
       // (中の絶対配置の箱の基準の箱・position: relative でずらす箱) があれば、その断片のあるページは閉じるまで決まらないので、まだ渡さない
       // (閉じた後に作るページ・page-sequence の終わりで、まとめて渡す)
       if (this.emitState?.seq && !flow?.holdsFragments()) this.emitPages(pages, pages.length - 1);
       return { p, rootI, limit };
     };
+    // 本文でない領域へ流す流れの、その領域の無いページ (見開きのまたがる領域の流れの、見開きでないページ。addRegionFlows): 流れを置かずに
+    // 飛ばし、領域のあるページ (次の見開き) へ進む。領域のあるページがもう来なければ (REGIONLESS_SKIP)、流れを止める (REGION_STOP)
+    const regionless = this.regionlessMasters;
+    const flowPage = (blank = false) => {
+      let n = mkPage(blank);
+      for (let k = 0; !blank && regionless?.has(n.p.master); k++) {
+        if (k >= REGIONLESS_SKIP) throw REGION_STOP;
+        n = mkPage();
+      }
+      return n;
+    };
     /** 次に作るページ (白ページでないもの) の本文領域の block 方向の上限 (mkPage と同じ求め方。ページは作らない) */
     const nextPageLimit = () => {
       const shift = spreadSeq ? pages.reduce((t, q) => t + (q.master.spread ? 1 : 0), 0) : 0;
-      const m = this.selectMaster(seq, pages.length + 1 + shift, firstNumber + pages.length + shift, lastIndex, false).master;
+      // 領域の無いページは飛ばす (flowPage。飛ばすページは見開きでないので、shift は変わらない)
+      let m = this.selectMaster(seq, pages.length + 1 + shift, firstNumber + pages.length + shift, lastIndex, false).master;
+      for (let k = 1; k <= REGIONLESS_SKIP && regionless?.has(m); k++) m = this.selectMaster(seq, pages.length + 1 + shift + k, firstNumber + pages.length + shift + k, lastIndex, false).master;
       const rw = mm(m.width) - mm(m.margins.left) - mm(m.margins.right);
       const rh = mm(m.height) - mm(m.margins.top) - mm(m.margins.bottom);
       const brot = m.bodyRotation ?? 0;
@@ -19907,7 +20030,7 @@ export class LayoutEngine {
         pages.push(adopted[j]);
         recs.push({ ...r, warnStart: w0 + (r.warnStart - pb.warn) });
         this.emitSplicedCites(this.pagesBuilt.length + pages.length - 1, r);
-        this.notePage(pages.length);
+        this.notePage(spreadSeq ? this.physicalCount(pages) : pages.length, pages[pages.length - 1].master.spread ? 2 : 1);
       }
       // id のページは spliceCites が書いた。参照は、初めから組んだときと同じく、引き直した値で参照の記録に足す (ページの記録の値は、前の組版で
       // 引いた値で、字を差し替えた後のページの字と違いうる)
@@ -19969,7 +20092,7 @@ export class LayoutEngine {
         pages.push(adopted[j]);
         recs.push({ ...r, warnStart: w0 + (r.warnStart - t.rec.warnStart) });
         this.emitSplicedCites(this.pagesBuilt.length + pages.length - 1, r);
-        this.notePage(pages.length);
+        this.notePage(spreadSeq ? this.physicalCount(pages) : pages.length, pages[pages.length - 1].master.spread ? 2 : 1);
       }
       for (const [[id, last, format, physical, , style], v] of log) this.logCite(id, last, format, physical, v, style);
       this.pageRecs = recs;
@@ -20016,7 +20139,7 @@ export class LayoutEngine {
           },
           notePcs: (ids, which) => this.notePcsPage(ids, which, bodyNumber(cur), seq.pageNumberFormat, cur),
           nextPage: (level) => {
-            const n = mkPage(level === 'blank');
+            const n = flowPage(level === 'blank');
             cur = n.p;
             return { root: n.p.root, limit: n.limit, rootI: n.rootI };
           },
@@ -20058,7 +20181,7 @@ export class LayoutEngine {
         for (const r of recs) for (const [id, n, fmt, page] of r.ids) this.noteIdPage(id, n, fmt, page);
         this.pageRecs = recs;
         // 進み具合の知らせ (組み直すときは、境目までのページも、作るたびに知らせていた)
-        for (let k = 1; k <= b.index; k++) this.notePage(k);
+        for (let k = 1; k <= b.index; k++) this.notePage(spreadSeq ? this.physicalCount(pages, k) : k, pages[k - 1]?.master.spread ? 2 : 1);
       }
       if (host.nest) {
         host.nest.d = b.counts.nestD;
@@ -20148,7 +20271,7 @@ export class LayoutEngine {
             runFlow();
             return;
           }
-          firstPage = mkPage();
+          firstPage = flowPage();
           cur = firstPage.p;
           foot = makeFoot();
           flow = makeFlow();

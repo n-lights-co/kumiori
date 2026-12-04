@@ -62,14 +62,30 @@ class Bits {
 /** 関数の配列の長さの上限 */
 const MAX_FUNCTIONS = 32;
 
-/** 関数 (辞書・その配列・手続き) を、JavaScript の関数にする。nOut は出力の数 (手続きのとき) */
-export function makeFunction(G: Graphics, o: PSObj | undefined, nOut: number, depth = 0): Fn | undefined {
+/**
+ * 1 つの網かけの関数の木の、関数 (辞書・配列・手続き) の数の合計の上限。
+ * 配列や FunctionType 3 の Functions は同じオブジェクトを何度も指せるので、32 個の配列を数段入れ子にするだけで、木を展開した関数の数
+ * (作る手間と、1 回の評価で呼ぶ数) が 32^段 になる。実在の網かけの関数は、成分ごとの関数か、数十の区間のつなぎで、数十個に収まる
+ */
+const MAX_FUNCTION_NODES = 256;
+
+/**
+ * 関数 (辞書・その配列・手続き) を、JavaScript の関数にする。nOut は出力の数 (手続きのとき)。
+ * budget は、この木で作った関数の数を数える (MAX_FUNCTION_NODES を超えたら、作らずに undefined を返す)
+ */
+export function makeFunction(G: Graphics, o: PSObj | undefined, nOut: number, depth = 0, budget = { n: 0 }): Fn | undefined {
   if (!o || depth > 8) return undefined;
+  if (++budget.n > MAX_FUNCTION_NODES) return undefined;
+  // 作る手間を、解釈系の手間と時間の上限の勘定に積む
+  G.I.charge(1);
   if (o.t === 'array' && !isProc(o)) {
     // 関数の配列: それぞれ 1 出力の関数を、成分ごとに呼ぶ
-    // 関数の数は、色の成分の数まで (DeviceN の成分は 32 まで。PLRM 第 3 版の付録 B)。上限が無いと、大きな関数を何個でも並べられる
+    // 関数の数は、色の成分の数まで (DeviceN の成分は 32 まで。PLRM 第 3 版の付録 B)。上限が無いと、大きな関数を何個でも並べられる。
+    // 要素は 1 出力の関数 (辞書か手続き) で、配列の中に配列は来ない (PLRM 第 3 版 §4.9.3 の網かけの辞書の Function、
+    // ISO 32000-2 §8.7.4.5.1 の表 77 の Function: 1 つの関数か、n 個の 1 出力の関数の配列) ので、入れ子の配列は拒む
     if (arrItems(o).length > MAX_FUNCTIONS) return undefined;
-    const fs = arrItems(o).map((f) => makeFunction(G, f, 1, depth + 1));
+    if (arrItems(o).some((f) => f.t === 'array' && !isProc(f))) return undefined;
+    const fs = arrItems(o).map((f) => makeFunction(G, f, 1, depth + 1, budget));
     if (fs.some((f) => !f)) return undefined;
     return (x) => fs.flatMap((f) => f!(x));
   }
@@ -94,7 +110,11 @@ export function makeFunction(G: Graphics, o: PSObj | undefined, nOut: number, de
   }
   if (type === 3) {
     // つなぎ: Domain を Bounds で区切り、区間ごとに Encode で写して、その区間の関数を呼ぶ
-    const fs = (d.get('Functions') && d.get('Functions')!.t === 'array' ? arrItems(d.get('Functions') as never) : []).map((f) => makeFunction(G, f, nOut, depth + 1));
+    // Functions の数も縛る (k 個の区間ごとに 1 つ。ISO 32000-2 §7.10.4)。木の関数の数の合計は budget で縛る
+    const fo = d.get('Functions');
+    const items = fo && fo.t === 'array' ? arrItems(fo) : [];
+    if (items.length > MAX_FUNCTIONS) return undefined;
+    const fs = items.map((f) => makeFunction(G, f, nOut, depth + 1, budget));
     const bounds = nums(d.get('Bounds')) ?? [];
     const enc = nums(d.get('Encode')) ?? fs.flatMap(() => [0, 1]);
     if (!fs.length || fs.some((f) => !f)) return undefined;
@@ -198,10 +218,17 @@ function shadingColour(G: Graphics, sh: PSDict): { cs: ColorSpace; fn?: Fn; rgb:
   if (!cso) return undefined;
   const cs = G.parseColorSpace(cso);
   const fnO = sh.get('Function');
-  const fn = fnO ? makeFunction(G, fnO, cs.ncomp) : undefined;
+  const budget = { n: 0 };
+  const fn = fnO ? makeFunction(G, fnO, cs.ncomp, 0, budget) : undefined;
   if (fnO && !fn) return undefined;
   const cache = new Map<string, RGB>();
+  // 関数を呼ぶ手間 (1 回で、木の関数の数だけ呼ぶ) を、256 回ごとにまとめて、解釈系の手間と時間の上限の勘定に積む
+  let calls = 0;
   const rgb = (c: number[]): RGB => {
+    if (fn && ++calls === 256) {
+      calls = 0;
+      G.I.charge((256 * budget.n) / 64);
+    }
     const comps = fn ? fn(c) : c;
     const key = comps.map((v) => Math.round(v * 4096)).join(',');
     let r = cache.get(key);

@@ -17,6 +17,8 @@ import { cascadeStyles, HTML_UA_CSS } from '../src/cssCascade';
 import { counterText, parseCss, resolveVars, MAX_VAR_LENGTH } from '../src/htmlPaged';
 import { importHtml, gridTracks, MAX_GRID_REPEAT } from '../src/htmlImport';
 import { limitTreeDepth, MAX_TREE_DEPTH, MAX_IMPORTED_CSS_LENGTH, prepareHtml } from '../src/htmlPrepare';
+import { runInCall } from '../src/callContext';
+import { resolveLimits } from '../src/limits';
 import { fetchReportedImages } from '../src/documentResources';
 import { AssetStore } from '../src/assets';
 import { CounterStyles, parseCounterStyleRule, MAX_COUNTER_LENGTH } from '../src/counterStyle';
@@ -99,6 +101,43 @@ describe('HTM-05: @import の循環と var() の多重参照', () => {
   it('ふつうの入れ子の @import は今までどおり', async () => {
     const r = await prep({ 'a.css': '@import "b.css"; p{color:red}', 'b.css': '@import url(c.css); p{color:blue}', 'c.css': 'p{color:green}' });
     expect(r.authorCss.replace(/\s+/g, '')).toBe('p{color:green}p{color:blue}p{color:red}');
+  });
+
+  // 文書の参照しない CSS ファイル (コマンドは、入力のディレクトリの CSS を全部渡す) の @import を先に展開して、上限を使い切っていた
+  /** t0.css〜t9.css: それぞれ次のファイルを 10 回読む (展開すると 10^9 回の @import) */
+  const heavy = () => {
+    const files: Record<string, string> = {};
+    for (let k = 0; k < 10; k++) files[`t${k}.css`] = k < 9 ? `@import "t${k + 1}.css";`.repeat(10) : 'p{--t:9}';
+    return files;
+  };
+  const styleImport = '<html><head><style>@import "m.css";</style></head><body><p>x</p></body></html>';
+  it('文書の参照しない CSS の @import は展開せず、上限を使わない (文書の <style> の @import を読み、上限の警告を出さない)', async () => {
+    const files = { ...heavy(), 'm.css': 'p{color:#ff0000}' };
+    const r = await prepareHtml(styleImport, Object.entries(files).map(([name, t]) => ({ name, text: async () => t })), 'browser', DEF, lk, { unreferencedCss: 'ignore' });
+    expect(r.authorCss).toContain('color:#ff0000');
+    expect(r.warnings.some((w) => w.code === 'limit/css-import')).toBe(false);
+    // 参照されないファイルは、t0.css だけ (t1〜t9 は t0 から読まれる)
+    expect(r.warnings.find((w) => w.code === 'css/unreferenced-stylesheet')?.message).toMatch(/t0\.css(?![\s\S]*t\d\.css)/);
+  });
+  it('利用者のスタイルシートとして足す CSS より先に、文書の CSS の @import を展開する', async () => {
+    const files = { ...heavy(), 'm.css': 'p{color:#ff0000}' };
+    const r = await prep(files, styleImport);
+    expect(r.authorCss).toContain('color:#ff0000');
+    // 足した t0.css の展開は、上限で止まる (警告は、その名前で 1 度)
+    expect(r.authorCss).toContain('--t:9');
+    expect(r.warnings.filter((w) => w.code === 'limit/css-import')).toHaveLength(1);
+  });
+  it('当てない <link> の CSS の読む CSS も、参照された CSS として数える (利用者のスタイルシートとして足さない)', async () => {
+    const r = await prep({ 'a.css': '@import "b.css"; p{color:red}', 'b.css': 'p{color:blue}' }, '<html><head><link rel="stylesheet" media="screen" href="a.css"></head><body><p>x</p></body></html>');
+    expect(r.authorCss).not.toContain('color:blue');
+    expect(r.authorCss).not.toContain('color:red');
+  });
+  it('入れ子の @import の上限は、読み込んだファイルの元の長さで数える (展開した中身を 2 度数えない)', async () => {
+    // a → b → c。c は 600 字、b は c を読む 1 行。上限 700 字なら、b と c の元の長さ (約 620 字) で収まる
+    const files = { 'a.css': '@import "b.css";', 'b.css': '@import "c.css";', 'c.css': `p{--c:${'x'.repeat(590)}}` };
+    const r = await runInCall({ lang: 'ja', limits: resolveLimits({ importedCssChars: 700 }) }, () => prep(files));
+    expect(r.authorCss).toContain('--c:x');
+    expect(r.warnings.some((w) => w.code === 'limit/css-import')).toBe(false);
   });
 
   it('var() の多重参照は、長さの上限を超えたら宣言を無効にする (空にする)', () => {
@@ -330,5 +369,32 @@ describe('CSS-01: 長すぎるカウンターの表記', () => {
     expect(counterText('upper-roman', 1994)).toBe('MCMXCIV');
     expect(counterText('lower-roman', 3000000000).length).toBeLessThanOrEqual(MAX_COUNTER_LENGTH);
     expect(texts('<p class="x">a</p>', '.x{counter-reset: c 2000000000} .x::before{content: counter(c, upper-roman) " "}').length).toBeLessThan(MAX_COUNTER_LENGTH + 10);
+  });
+});
+
+// REV-44: 全部の要素に当たる同じ性質の規則が多い文書 (p { margin-left: Npx } を 5000 個 × 段落 2500 個) で、要素ごとに全部の宣言を確かめ直して
+// 重ね、規則の数 × 要素の数 の手間がかかった (直す前は組版の全体で 12.7 秒、2 万 × 5000 で 80 秒)。もっと強い宣言で値の決まった個別の性質の
+// 宣言は確かめず、当たった規則の並びが前の要素と同じ要素には、同じ宣言の並びと重ねた結果を使う
+describe('REV-44: 全部の要素に当たる規則が多い文書のカスケード', () => {
+  const style = (doc: Document, css: string) => cascadeStyles(doc, css, { uaCss: HTML_UA_CSS, viewport: { width: 600, height: 800 } });
+  it('p の規則 5000 個 × 段落 2500 個を、規則の数 × 要素の数 で確かめ直さずに求める', () => {
+    const css = Array.from({ length: 5000 }, (_, i) => `p { margin-left: ${i % 7}px; color: rgb(${i % 256}, 0, 0) }`).join('\n');
+    const doc = lk(page('<p>a</p>'.repeat(2500)));
+    const t0 = cpuClock();
+    const s = style(doc, css);
+    const ps = Array.from(doc.getElementsByTagName('p'));
+    const got = new Set(ps.map((p) => `${s.style(p).getPropertyValue('margin-left')} ${s.style(p).getPropertyValue('color')}`));
+    // 直す前は CPU 20 秒、直した後は 2 秒ほど
+    expect(cpuClock() - t0).toBeLessThan(scaled(5000));
+    // 後の規則 (4999 番) が勝つ
+    expect([...got]).toEqual([`${4999 % 7}px rgb(${4999 % 256}, 0, 0)`]);
+  });
+  it('兄弟で、style 属性・attr()・親の字の大きさ・当たる規則が違えば、それぞれの値になる', () => {
+    const css = 'p { margin-left: 2em; width: attr(data-w px, 5px) } .b { margin-left: 3px } div.big { font-size: 20px }';
+    const doc = lk(page('<div><p>a</p><p style="margin-left: 7px">b</p><p>c</p><p class="b">d</p><p>e</p><p data-w="40">f</p><p>g</p></div><div class="big"><p>h</p><p>i</p></div>'));
+    const s = style(doc, css);
+    const ps = Array.from(doc.getElementsByTagName('p'));
+    expect(ps.map((p) => s.style(p).getPropertyValue('margin-left'))).toEqual(['32px', '7px', '32px', '3px', '32px', '32px', '32px', '40px', '40px']);
+    expect(ps.map((p) => s.style(p).getPropertyValue('width'))).toEqual(['5px', '5px', '5px', '5px', '5px', '40px', '5px', '5px', '5px']);
   });
 });

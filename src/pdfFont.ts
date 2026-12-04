@@ -22,6 +22,7 @@
  * 次の flushPdf で、辞書を作り直す (pdf-lib と同じ)。
  */
 import { charStringWithoutOverlaps, compositeWithoutOverlaps, glyphWithoutOverlaps, type PathCommand } from './glyfOverlaps';
+import { GLYPH_UNION_BUDGET, type UnionBudget } from './outlineUnion';
 import { isCffInstance } from './fontInstancer';
 import { featureMap } from './featureValues';
 import { type PDFContext, PDFHexString, PDFRef, PDFString } from './pdfObjects';
@@ -32,7 +33,7 @@ import type { FontManager } from './fontManager';
 import { cffGidToCid, cffTable, subsetCff } from './cff';
 import { msg } from './messages';
 import { KumioriError } from './errors';
-import { rejoin, thisCall } from './callContext';
+import { currentCall, rejoin, thisCall } from './callContext';
 
 /** fontkit の字形 (使う所だけ) */
 export interface FkGlyph {
@@ -308,7 +309,7 @@ export class PdfFont {
             const rewrite = isCffInstance(this.bytes.buffer)
               ? (g: number, cs: Uint8Array) => {
                   try {
-                    return charStringWithoutOverlaps(cs, (this.fk.getGlyph(g) as unknown as { path: { commands: PathCommand[] } }).path.commands);
+                    return withUnionBudget(this, (budget) => charStringWithoutOverlaps(cs, (this.fk.getGlyph(g) as unknown as { path: { commands: PathCommand[] } }).path.commands, budget));
                   } catch {
                     return undefined;
                   }
@@ -427,6 +428,32 @@ export function decomposeLigatures(cps: number[]): number[] {
  * 部分フォントを書き出す (fontkit 2.0 から、encode が部分フォントのバイト列を返す)。壊れたフォント (glyf・loca・head の位置が範囲の外など) で
  * encode が投げた例外は、Promise の拒否にする (書き出しの全体は、呼ぶ側の埋め込みのエラーとして扱う)
  */
+/**
+ * 輪郭の重なりの除去 (glyfOverlaps.ts) にかける手間の、文書 (1 回の呼び出し) ごとの合計の予算 (outlineUnion.ts の UnionBudget の単位。
+ * 1 単位はおよそ 0.3 マイクロ秒で、全部で数秒)。字形ごとの予算 (GLYPH_UNION_BUDGET) と合わせて、重なりの印の付いた字形の多いフォントでも、
+ * 書き出しの時間が字の数に比例して伸び続けないようにする。使い切った後の字形は、重なりを取り除かずに元の字形のまま入れる
+ * (重なりのある輪郭も、非ゼロの規則で正しく塗られる。取り除くのは見た目のため)。ふつうの可変フォントの字形は 1 字形で数千〜数万単位なので、
+ * 使う字形が千を超えるほどの文書でなければ当たらない
+ */
+export const DOC_UNION_BUDGET = 20_000_000;
+/** 呼び出しの文脈 (無ければ部分フォント) ごとの、重なりの除去の予算の残り */
+const unionBudgets = new WeakMap<object, UnionBudget>();
+
+/** 字形 1 つの重なりの除去を、字形ごとの予算と、文書ごとの予算の残りの小さい方で走らせ、使った手間を文書の予算から引く (使い切った後は f を呼ばずに undefined。export は試験のため) */
+export function withUnionBudget<T>(owner: object, f: (budget: UnionBudget) => T): T | undefined {
+  const key = currentCall() ?? owner;
+  let doc = unionBudgets.get(key);
+  if (!doc) unionBudgets.set(key, (doc = { left: DOC_UNION_BUDGET }));
+  if (doc.left <= 0) return undefined;
+  const start = Math.min(GLYPH_UNION_BUDGET, doc.left);
+  const budget = { left: start };
+  try {
+    return f(budget);
+  } finally {
+    doc.left -= start - Math.max(budget.left, 0);
+  }
+}
+
 /** 部分フォントに、重なりを取り除いて書き直した字形の点と輪郭の数の最大を持たせる鍵 (patchFontkitSubset の _addGlyph) */
 const MAXP = Symbol('kumiori.subsetMaxp');
 
@@ -506,14 +533,14 @@ export function patchFontkitSubset(font: FontManager) {
   proto._addGlyph = function (gid: number) {
     const r = addGlyphOrEmpty(this as unknown as SubsetGlyphs, gid, orig);
     // 重なりのありうる印 (OVERLAP_SIMPLE) の付いた単純な字形は、輪郭の重なりを取り除いて入れる (可変フォントの実体の字形。glyfOverlaps.ts)。
-    // 部分フォントに入る字形 (使う字形) だけなので、手間は使う字の数に比例する
+    // 部分フォントに入る字形 (使う字形) だけなので、手間は使う字の数に比例する。字形ごとと文書ごとの手間の予算 (withUnionBudget) を超えたら、元の字形のまま
     const raw = this.glyf[this.glyf.length - 1];
-    let merged = raw.length ? glyphWithoutOverlaps(raw) : undefined;
+    let merged = raw.length ? withUnionBudget(this, (budget) => glyphWithoutOverlaps(raw, budget)) : undefined;
     // 部品の輪郭の重なりがありうる印 (OVERLAP_COMPOUND) の付いた複合の字形は、部品を合わせた輪郭から、重なりを取り除いた単純な字形にする
     if (!merged && raw.length >= 14 && raw[0] & 0x80) {
       try {
         const font = (this as unknown as { font: { getGlyph(g: number): { path: { commands: PathCommand[] } } } }).font;
-        merged = compositeWithoutOverlaps(raw, font.getGlyph(gid).path.commands);
+        merged = withUnionBudget(this, (budget) => compositeWithoutOverlaps(raw, font.getGlyph(gid).path.commands, budget));
       } catch {
         merged = undefined;
       }

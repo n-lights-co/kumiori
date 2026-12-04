@@ -539,6 +539,22 @@ describe('画像・埋め込む PDF の悪い入力 (0.9.0 の束 V)', () => {
     const r = await html(H('<p>あいう fi</p><p style="font-family:sans-serif">かき</p>'));
     expect(r.diagnostics.map((d) => d.code)).not.toContain('limit/reached');
   });
+  // SEC-39 (直した): 互換の指定の force-page-count の数値は、白ページを page-sequence ごとに 1 万ページまで足し、文書の全体の上限が無かった
+  // (直す前の main で、force-page-count="10000" の page-sequence を 30 個並べた 4.8KB の FO が 30 万ページ・76 秒・3.4GB)。
+  // 足す白ページの数を、文書の全体で limits.forcedBlankPages (既定 1 万) で止め、limit/reached を 1 件出す
+  it('force-page-count の数値で足す白ページは、文書の全体の上限で止まる', async () => {
+    const ps = '<fo:page-sequence master-reference="a" force-page-count="10000"><fo:flow flow-name="xsl-region-body"><fo:block>x</fo:block></fo:flow></fo:page-sequence>';
+    const fo = `<?xml version="1.0"?><fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format"><fo:layout-master-set><fo:simple-page-master master-name="a" page-width="100mm" page-height="100mm"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>${ps.repeat(30)}</fo:root>`;
+    const r = await typesetFo(fo, { loadFont: loadCachedFont, compat: 'antenna', limits: { forcedBlankPages: 40 } });
+    // 本文のページ (page-sequence ごとに 1 ページ) と、白ページ 40 ページ
+    expect(r.areaTree.sheets.length).toBe(40 + 30);
+    const reached = r.diagnostics.filter((d) => d.code === 'limit/reached');
+    expect(reached.map((d) => (d.args as { limit: string }).limit)).toEqual(['forcedBlankPages']);
+    // 上限の内なら、前と同じに足す
+    const ok = await typesetFo(fo.replace(ps.repeat(30), ps.replace('10000', '5').repeat(2)), { loadFont: loadCachedFont, compat: 'antenna', limits: { forcedBlankPages: 40 } });
+    expect(ok.areaTree.sheets.length).toBe(10);
+    expect(ok.diagnostics.map((d) => d.code)).not.toContain('limit/reached');
+  });
   it('埋め込む PDF の中身の、ID の無い BI の並びの読みは、長さに比例する', async () => {
     const bis = (n: number) => new TextEncoder().encode('q BI '.repeat(1) + 'BI '.repeat(n) + 'Q');
     await expectGrowth(8, (n) => withoutMcids(bis(n), undefined), 20_000, { label: 'withoutMcids の BI' });

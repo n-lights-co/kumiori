@@ -22,18 +22,17 @@ import type { FontManager } from './fontManager';
 import { parseColor } from './color';
 import { FAKE_BOLD, ITALIC_SLANT, paintArea, paintPlaceholder, paintSheet, pdfPlaceholderDiagnostic, type Line, type Painter, type PathSeg, type ClipGlyph } from './paint';
 import { clipGlyphsOutline, glyphAreaOutline } from './glyphOutline';
-import type { AssetStore } from './assets';
+import { headerSize, type AssetStore } from './assets';
 import { areaGlyphs, colorFontOf, COMPOSITE, plainStops, sweepSampler, type ColorFill, type ColorOp, type Rgb } from './colorGlyph';
 import { ensureSvgGlyphReader } from './colorGlyphSvg';
-import { decodePng } from './colorGlyphCanvas';
-import { decodeJpeg } from './jpeg';
+import { decodeJpegCounted } from './jpeg';
 import { apply, invert, mul, IDENTITY, type Matrix } from './matrix';
 import type { Area, GlyphArea, ImageArea, Rect, SheetArea } from './types';
 import { resolveNonScaling, type SvgBlend, type SvgDoc, type SvgGradient, type SvgPattern, type SvgShape, type XmlNode } from './svg';
 import { compositeOver, decodeShapeImage, gradientAt } from './svgFilterRaster';
 import { stopSearchWork, stopSpan } from './gradientStops';
 import { strokeOutline } from './strokeOutline';
-import { decodeBmp, decodeGif, encodePng, encodePngSync, type Pixels } from './pixels';
+import { decodeBmp, decodeGif, decodePngForPdfSync, encodePng, encodePngSync, pngWithinLimits, type Pixels } from './pixels';
 import { decodeWebp } from './webp';
 import { imageKey, pageImages, svgImageDocs } from './svgRenderer';
 import type { PdfRenderOptions } from './pdfRenderer';
@@ -654,6 +653,28 @@ export const PNG_PAGE_DECODE_PIXELS = 400_000_000;
  * 画素に戻した画像 (と、縮めたもの) の覚え。中身 (バイト列) ごと、縮める割合ごとに持ち、使った順の古いものから手放す
  * (元の大きさのものを先に手放す。縮めたものは小さく、同じ大きさで置く限り元に戻らずに済む)
  */
+/**
+ * 画素の画像の、頭に書かれた寸法の画素の数 (形式は頭の印で見分ける: PNG・JPEG・GIF・BMP・WebP)。分からなければ undefined。
+ * 1 枚の画像の上限 (limits.imagePixels) を超える寸法は、上限の数にする (復号器はそれより大きな画像を読まない)
+ */
+function headerPixels(b: Uint8Array): number | undefined {
+  const mime =
+    b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47
+      ? 'image/png'
+      : b[0] === 0xff && b[1] === 0xd8
+        ? 'image/jpeg'
+        : b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46
+          ? 'image/gif'
+          : b[0] === 0x42 && b[1] === 0x4d
+            ? 'image/bmp'
+            : b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46
+              ? 'image/webp'
+              : undefined;
+  const size = mime ? headerSize(b, mime) : undefined;
+  const n = size ? size.width * size.height : 0;
+  return n > 0 && Number.isFinite(n) ? Math.min(n, limits().imagePixels) : undefined;
+}
+
 export class RasterImages {
   /**
    * @param cacheLimit 覚える画素の数の合計の上限 (既定 PNG_IMAGE_CACHE_PIXELS)
@@ -750,8 +771,14 @@ export class RasterImages {
         // 手放して項目が消えたら、作り直す
         if (e && this.entries.get(key) !== e) e = undefined;
       }
+      // 戻す前に、頭の寸法の画素の数を、このページで戻した数に足す (戻せなかった画像も数える)。戻せなかった画像を数えないと、
+      // 復号の途中まで手間をかけてから失敗する画像 (成分の途中で量子化表の無いことが分かる大きな JPEG など) を並べたページで、上限が効かない。
+      // 寸法の分からない画像は、戻せなければ 1 と数え、戻せれば戻した大きさで数える
+      const pre = headerPixels(bytes);
+      this.decoded += pre ?? 0;
       const d = decode();
       if (!d) {
+        if (pre === undefined) this.decoded += 1;
         if (this.failedCount >= FAILED_MAX) {
           this.failed.clear();
           this.failedCount = 0;
@@ -760,7 +787,7 @@ export class RasterImages {
         this.failedCount++;
         return null;
       }
-      this.decoded += d.w * d.h;
+      this.decoded += d.w * d.h - (pre ?? 0);
       orig = d;
       fresh = true;
       if (collide) {
@@ -1780,7 +1807,7 @@ class RasterPainter implements Painter {
         if (this.warned.has(p.src)) return;
         this.warned.add(p.src);
         const name = p.src.startsWith('data:') ? p.src.slice(0, 40) + '…' : p.src;
-        this.warn(diag('png/image-not-drawn', msg(`画像 ${name} をラスタライズできないので、PNG に描画しません (CMYK の JPEG・インターレースの PNG など)`, `image ${name} cannot be decoded to pixels and is not drawn in the PNG (CMYK JPEG, interlaced PNG, etc.)`), { src: name }));
+        this.warn(diag('png/image-not-drawn', msg(`画像 ${name} をラスタライズできないので、PNG に描画しません (CMYK の JPEG・壊れた画像など)`, `image ${name} cannot be decoded to pixels and is not drawn in the PNG (CMYK JPEG, broken image, etc.)`), { src: name }));
       },
       p.src,
       part,
@@ -2071,13 +2098,30 @@ function toRgba8(l: Layer): Uint8Array {
   return out;
 }
 
+/**
+ * 文書の PNG の画素 (RGBA)。PDF に入れるときと同じ復号 (pixels.ts の decodePngForPdfSync) で、どの形の PNG も読み、同じ画素にする
+ * (灰・RGB の tRNS の色の画素は透明 (W3C の PNG の仕様 (Second Edition) §11.3.2.1)、Adam7 の飛び越し、16 ビットの tRNS も)。
+ * 大きさの上限は PDF のとき (pngWithinLimits: 1 枚の画像の上限 imagePixels と、展開の大きさ) と同じ
+ */
 function pngImg(bytes: Uint8Array): Img | undefined {
-  const p = decodePng(bytes);
-  return p ? { w: p.width, h: p.height, rgba: new Uint8Array(p.data.buffer, p.data.byteOffset, p.data.length) } : undefined;
+  if (!pngWithinLimits(bytes)) return undefined;
+  const p = decodePngForPdfSync(bytes);
+  if (!p || p === 'broken') return undefined;
+  const n = p.width * p.height;
+  const rgba = new Uint8Array(n * 4);
+  const { rgb, alpha } = p;
+  for (let i = 0, q = 0, o = 0; i < n; i++, q += 3, o += 4) {
+    rgba[o] = rgb[q];
+    rgba[o + 1] = rgb[q + 1];
+    rgba[o + 2] = rgb[q + 2];
+    rgba[o + 3] = alpha ? alpha[i] : 255;
+  }
+  return { w: p.width, h: p.height, rgba };
 }
 
 function jpegImg(bytes: Uint8Array): Img | undefined {
-  const j = decodeJpeg(bytes);
+  // 画素に戻すので、呼び出しのピクセルの合計 (imagePixelsTotal) に数える
+  const j = decodeJpegCounted(bytes);
   if (!j) return undefined;
   const rgba = new Uint8Array(j.width * j.height * 4);
   for (let i = 0; i < j.width * j.height; i++) {

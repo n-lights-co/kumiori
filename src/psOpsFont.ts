@@ -2,6 +2,7 @@
  * psOpsFont — 書体の演算子 (第 5 章: findfont・scalefont・setfont・show 系・charpath・definefont・composefont・eexec など) と、
  * 字の形の取り出し (Type 1・Type 3・CFF・CID・CMap)。字の形の命令そのものは psFonts.ts・psCff.ts
  */
+import { pushAll } from './arrayLoop';
 import { apply, applyVector, mul, type Seg } from './matrix';
 import {
   type Interp,
@@ -645,7 +646,7 @@ export function installFontStubs(I: Interp, G: Graphics) {
             for (const s of segs) p.push(s);
           }
           else {
-            fillSegs.push(...segs);
+            pushAll(fillSegs, segs);
             if (g.paintType === 2) stroke = { width: g.strokeWidth, m: mul(lin, g.m) };
           }
         }

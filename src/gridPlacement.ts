@@ -2,6 +2,7 @@
  * grid の項目の配置 (CSS Grid 1 §7.2.2・§7.3・§7.5〜§7.7・§8.3〜§8.5)。HTML の読み込み (行の帯の表を作る前に、項目の領域を決める) と、
  * カスケード (値の検査: grid-template-areas・grid-row-start などの文法) が使う。CSS の字句の読み手 (cssText) だけに頼る
  */
+import { pushAll } from './arrayLoop';
 import { GRID_REPEAT, splitTop } from './cssText';
 
 /**
@@ -105,7 +106,7 @@ export function expandTrackList(v: string, times: number, max: number): { sizes:
   if (!src || /^none$/i.test(src)) return { sizes, names };
   const addNames = (t: string) => {
     const inner = t.slice(1, -1).trim();
-    if (inner) names[names.length - 1].push(...inner.split(/\s+/));
+    if (inner) pushAll(names[names.length - 1], inner.split(/\s+/));
   };
   const addTrack = (t: string) => {
     if (sizes.length >= max) {
@@ -489,7 +490,7 @@ export function implicitTrackSizes(auto: string, before: number, sized: string[]
   const m = pat.length;
   const out: string[] = [];
   for (let j = before - 1; j >= 0; j--) out.push(pat[m - 1 - (j % m)]);
-  out.push(...sized);
+  pushAll(out, sized);
   for (let k = 0; out.length < total; k++) out.push(pat[k % m]);
   return out.slice(0, total);
 }

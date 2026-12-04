@@ -4,9 +4,12 @@
  * (漸進・再開の印・4:2:2 などの復号は、PIL (libjpeg-turbo) で作った JPEG を読み、PIL の画素と ±3 以内であることも手元で確かめた)
  */
 import { describe, expect, it } from 'vitest';
-import { decodeJpeg, downscale, encodeJpeg, jpegInfo, shrinkJpeg, type JpegPixels } from '../src/jpeg';
+import { decodeJpeg, decodeJpegCounted, downscale, encodeJpeg, jpegInfo, shrinkJpeg, type JpegPixels } from '../src/jpeg';
+import { runInCall } from '../src/callContext';
+import { resolveLimits } from '../src/limits';
 import { AC_CHROMA, AC_LUMA, DC_CHROMA, DC_LUMA, UNZIGZAG, ZIGZAG } from '../src/jpegTables';
 import { progressiveScans, quantize, writeJpeg } from './jpegStream';
+import { expectWithin } from './timing';
 
 /** なめらかな色の画像 */
 const smooth = (w: number, h: number, components: 1 | 3 = 3): JpegPixels => {
@@ -238,5 +241,128 @@ describe('標本化・再開の印・漸進 (テストの中で組み立てた�
     // 幅 14.4pt (0.2 インチ) に 96 画素 = 480dpi → 120dpi なら 24 画素
     const out = shrinkJpeg(jpg, 14.4, 9.6, 120)!;
     expect(jpegInfo(out)).toMatchObject({ width: 24, height: 16, components: 3, process: 0 });
+  });
+});
+
+describe('復号の手間 (係数が DC だけの区画・0 の行を飛ばす IDCT)', () => {
+  /** A.3.3 の IDCT を、全部の区画・全部の行で計算する復号 (濃淡・標本化 1×1)。速い道と同じ値になることを比べる */
+  const reference = (img: ReturnType<typeof quantize>): Uint8Array => {
+    const T = new Float64Array(64);
+    for (let x = 0; x < 8; x++) for (let u = 0; u < 8; u++) T[x * 8 + u] = ((u === 0 ? Math.SQRT1_2 : 1) / 2) * Math.cos(((2 * x + 1) * u * Math.PI) / 16);
+    const c = img.comps[0];
+    const q = img.quant[c.tq];
+    const W = c.bw * 8;
+    const plane = new Uint8Array(W * c.bh * 8);
+    const S = new Float64Array(64);
+    const tmp = new Float64Array(64);
+    for (let b = 0; b < c.bw * c.bh; b++) {
+      for (let k = 0; k < 64; k++) S[UNZIGZAG[k]] = c.coef[b * 64 + k] * q;
+      for (let v = 0; v < 8; v++)
+        for (let x = 0; x < 8; x++) {
+          let s = 0;
+          for (let u = 0; u < 8; u++) s += T[x * 8 + u] * S[v * 8 + u];
+          tmp[v * 8 + x] = s;
+        }
+      const bx = b % c.bw;
+      const by = Math.floor(b / c.bw);
+      for (let y = 0; y < 8; y++)
+        for (let x = 0; x < 8; x++) {
+          let s = 0;
+          for (let v = 0; v < 8; v++) s += T[y * 8 + v] * tmp[v * 8 + x];
+          const val = Math.round(s + 128);
+          plane[(by * 8 + y) * W + bx * 8 + x] = val < 0 ? 0 : val > 255 ? 255 : val;
+        }
+    }
+    const out = new Uint8Array(img.width * img.height);
+    for (let y = 0; y < img.height; y++) out.set(plane.subarray(y * W, y * W + img.width), y * img.width);
+    return out;
+  };
+
+  it('平らな区画 (DC だけ)・低い周波数だけの区画・細かい模様の区画が混じる画像で、全部の行を計算する IDCT と同じ画素', () => {
+    const w = 101;
+    const h = 67;
+    const data = new Uint8Array(w * h);
+    let seed = 7;
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const bx = x >> 3;
+        const by = y >> 3;
+        const kind = (bx + 3 * by) % 3;
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        data[y * w + x] = kind === 0 ? (bx * 37 + by * 11) & 255 : kind === 1 ? 128 + 90 * Math.sin(x / 9) : (seed >> 16) & 255;
+      }
+    const img = quantize({ width: w, height: h, components: 1, data }, [[1, 1]]);
+    // 係数が DC だけの区画も、0 の行のある区画もあること
+    const blocks = img.comps[0].bw * img.comps[0].bh;
+    let dcOnly = 0;
+    for (let b = 0; b < blocks; b++) if (img.comps[0].coef.subarray(b * 64 + 1, b * 64 + 64).every((v) => v === 0)) dcOnly++;
+    expect(dcOnly).toBeGreaterThan(10);
+    expect(dcOnly).toBeLessThan(blocks);
+    const ref = reference(img);
+    for (const jpg of [writeJpeg(img), writeJpeg(img, { scans: progressiveScans(1) })]) {
+      const got = decodeJpeg(jpg)!;
+      expect(got).toMatchObject({ width: w, height: h, components: 1 });
+      expect(got.data.every((v, i) => v === ref[i])).toBe(true);
+    }
+  });
+
+  /**
+   * 寸法の大きな漸進の濃淡の JPEG で、AC の最初の走査を 1 つ (EOBRUN 32,767 の符号の並び) だけ持つもの。DC の走査は無い (係数は全部 0)。
+   * 画素の数を、ファイルの大きさの縛り (JPEG_PIXELS_PER_BYTE) に収めるために、COM の印で埋める
+   */
+  const eobOnly = (W: number, H: number): Uint8Array => {
+    const out: number[] = [0xff, 0xd8];
+    const seg = (m: number, body: number[]) => out.push(0xff, m, (body.length + 2) >> 8, (body.length + 2) & 255, ...body);
+    for (let pad = Math.ceil((W * H) / 1024); pad > 0; pad -= 60_000) {
+      const n = Math.min(pad, 60_000);
+      out.push(0xff, 0xfe, (n + 2) >> 8, (n + 2) & 255);
+      for (let i = 0; i < n; i++) out.push(0);
+    }
+    seg(0xdb, [0, ...new Array(64).fill(1)]);
+    seg(0xc2, [8, H >> 8, H & 255, W >> 8, W & 255, 1, 1, 0x11, 0]);
+    // AC の表: 値 0xE0 (EOB14: EOBRUN は 2^14 + 14 ビットの値) の符号だけ (長さ 1 の符号 0)
+    seg(0xc4, [0x10, 1, ...new Array(15).fill(0), 0xe0]);
+    seg(0xda, [1, 1, 0x00, 1, 63, 0]);
+    let bits = '';
+    for (let n = Math.ceil(W / 8) * Math.ceil(H / 8); n > 0; n -= 32767) bits += '0' + '1'.repeat(14);
+    bits += '1'.repeat((8 - (bits.length % 8)) % 8);
+    for (let i = 0; i < bits.length; i += 8) {
+      const v = parseInt(bits.slice(i, i + 8), 2);
+      out.push(v);
+      if (v === 0xff) out.push(0);
+    }
+    out.push(0xff, 0xd9);
+    return Uint8Array.from(out);
+  };
+
+  it('係数の無い区画ばかりの大きな漸進の JPEG (2,500 万画素・24KB ほどのファイル) を、IDCT をせずに速く読む', async () => {
+    // 全部の区画で IDCT をしていたときは CPU で約 630ms (3 成分・1 億画素・98KB で 13 秒)、飛ばすと約 70ms
+    const jpg = eobOnly(5000, 5000);
+    const px = (await expectWithin(250, () => decodeJpeg(jpg), { label: '係数の無い区画の IDCT' }))!;
+    expect(px).toMatchObject({ width: 5000, height: 5000, components: 1 });
+    expect(px.data[0]).toBe(128);
+    expect(px.data[px.data.length - 1]).toBe(128);
+  });
+});
+
+describe('画素に戻す JPEG と、呼び出しのピクセルの合計 (imagePixelsTotal)', () => {
+  it('縮める (shrinkJpeg)・画素に戻す (decodeJpegCounted) JPEG は、頭の寸法で合計に数え、超えたら読まない', () => {
+    const jpg = encodeJpeg(smooth(300, 200));
+    const reached = new Set<string>();
+    runInCall({ lang: 'en', limits: resolveLimits({ imagePixelsTotal: 100_000 }), limitsReached: reached }, () => {
+      // 300 × 200 = 60,000 画素: 1 枚目は縮める、2 枚目は合計 (120,000) が上限を超えるので縮めない
+      expect(shrinkJpeg(jpg, 14.4, 9.6, 72)).toBeDefined();
+      expect(reached.size).toBe(0);
+      expect(shrinkJpeg(jpg, 14.4, 9.6, 72)).toBeUndefined();
+      expect([...reached]).toEqual(['imagePixelsTotal']);
+      expect(decodeJpegCounted(jpg)).toBeUndefined();
+    });
+    // 呼び出しの外 (復号器を直に呼ぶとき) は数えない
+    expect(decodeJpegCounted(jpg)).toMatchObject({ width: 300, height: 200 });
+    // 上限を超えない縮めない JPEG (置く大きさに対して粗い) は数えない
+    runInCall({ lang: 'en', limits: resolveLimits({ imagePixelsTotal: 100_000 }) }, () => {
+      for (let i = 0; i < 3; i++) expect(shrinkJpeg(jpg, 300, 200, 72)).toBeUndefined();
+      expect(shrinkJpeg(jpg, 14.4, 9.6, 72)).toBeDefined();
+    });
   });
 });

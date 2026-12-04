@@ -43,6 +43,7 @@ import { msg } from './messages';
 import { contentStreams } from './pdfContentStreams';
 import { ICC_CMYK_REGISTRY, iccDeviceClass, iccHasTag } from './iccRegistry';
 import { rejoin, thisCall } from './callContext';
+import { useWeakPdfLibPools } from './pdfLibPools';
 
 /** PDF/X-1a で使えない色空間の名前 (内容の流れの中の略記 RGB も) */
 const FORBIDDEN_SPACES_X1A = new Set(['DeviceRGB', 'CalRGB', 'CalGray', 'Lab', 'ICCBased', 'RGB']);
@@ -65,6 +66,8 @@ type PdfXVersion = 'X-1a:2001' | 'X-1a:2003' | 'X-3:2003' | 'X-4';
  * (subarray) にする (この読み込みの ByteStream だけを差し替える。オブジェクトストリームの中身は、展開した写しのまま)
  */
 export async function loadWithoutCopy(bytes: Uint8Array): Promise<PDFDocument> {
+  // 読んだ名前と参照を、pdf-lib の大域のプールに残さない (pdfLibPools.ts)
+  useWeakPdfLibPools();
   const parser = PDFParser.forBytesWithOptions(bytes, 100);
   const stream = (parser as unknown as { bytes?: { slice?: (start: number, end: number) => Uint8Array } }).bytes;
   if (stream && typeof stream.slice === 'function') stream.slice = (start: number, end: number) => bytes.subarray(start, end);

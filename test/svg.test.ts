@@ -634,3 +634,30 @@ describe('vector-effect', () => {
     expect(parseSvg(hid, parse, { rootOverflowVisible: true })!.noClip).toBeUndefined();
   });
 });
+
+describe('SVG の DOCTYPE の内部実体 (XML 1.0 §4.2.1・§4.4.2。Node の SVG の読み取り)', () => {
+  const run = async (svgText: string) => {
+    const { DEFAULT_FONTS, typesetToPdf } = await import('../src/index');
+    const { ensureFonts, loadCachedFont } = await import('./helpers');
+    await ensureFonts([...DEFAULT_FONTS.base]);
+    const r = await typesetToPdf('<img src="a.svg">', { loadFont: loadCachedFont, files: [{ name: 'a.svg', data: new TextEncoder().encode(svgText) }] });
+    return { diagnostics: r.diagnostics, ops: pageOps(await PDFDocument.load(r.pdf)) };
+  };
+  it('Illustrator の書き出しの形 (xmlns="&ns_svg;"・style="&st0;"・文字の中の実体) を展開して描く', async () => {
+    const ai =
+      '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [\n' +
+      '\t<!ENTITY ns_svg "http://www.w3.org/2000/svg">\n\t<!ENTITY ns_xlink "http://www.w3.org/1999/xlink">\n\t<!ENTITY st0 "fill:#FF0000;">\n\t<!ENTITY word "Kumiori">\n]>\n' +
+      '<svg version="1.1" xmlns="&ns_svg;" xmlns:xlink="&ns_xlink;" width="100" height="100"><rect width="100" height="50" style="&st0;"/><text y="80">&word;</text></svg>';
+    const { diagnostics, ops } = await run(ai);
+    expect(diagnostics.filter((d) => d.code.startsWith('image/'))).toEqual([]);
+    // 四角は赤 (前は塗りが既定の黒)。文字を描く (前は消えた)
+    expect(ops).toMatch(/1 0 0 rg/);
+    expect(ops).toMatch(/ Tj\n/);
+  }, 120_000);
+  it('展開の大きすぎる SVG (billion laughs) は、その画像だけを描画できないものにする (文書は組む)', async () => {
+    const ents = ['<!ENTITY a0 "lol">', ...Array.from({ length: 6 }, (_, i) => `<!ENTITY a${i + 1} "${`&a${i};`.repeat(100)}">`)].join('');
+    const bomb = `<?xml version="1.0"?><!DOCTYPE svg [${ents}]><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>&a6;</text></svg>`;
+    const { diagnostics } = await run(bomb);
+    expect(diagnostics.filter((d) => d.code === 'image/unsupported').map((d) => d.message).join('\n')).toMatch(/^画像 a.svg を描画できないため、プレースホルダーで描画します \(XML の解析に失敗しました: 内部実体の展開が大きすぎます\)$/);
+  }, 120_000);
+});

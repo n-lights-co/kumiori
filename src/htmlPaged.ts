@@ -16,6 +16,7 @@ import { MAX_COUNTER_LENGTH, parseCounterStyleRule, type CounterStyleRule } from
 import { FONT_WIDTH_KEYWORDS, parseVariationSettings } from './fontVariation';
 import type { AhFlags } from './cssCascade';
 import { msg } from './messages';
+import { currentCall } from './callContext';
 
 /** 特色の名前 → 濃度 100% の代わりの CMYK (0〜1)。PANTONE などの値は Kumiori は持たず、使う人が渡す */
 export type SpotColors = Record<string, [number, number, number, number]>;
@@ -462,8 +463,10 @@ export const MAX_NESTED_SELECTORS = 10_000;
  * a.x → [0, 0, ∞]、a.y → [0, 1, ∞]、a → [0, ∞]、b → [1, ∞] の順
  */
 export function layerRanks(names: Iterable<string>): Map<string, number> {
-  // 親 ('' は最上位) → 子の名前 (現れた順)。a.x だけが現れた a も層として数える
-  const children = new Map<string, string[]>();
+  // 親 ('' は最上位) → 子の名前 → 親の中で現れた順の番号。a.x だけが現れた a も層として数える
+  // (子を配列で持ち、重なりの確かめ (includes) と並べるときの比べ (indexOf) で並びをたどると、同じ親の下の層の数の 2 乗の手間になり、
+  // 8 万の名前の @layer 文 (549KB) で 27 秒かかった)
+  const children = new Map<string, Map<string, number>>();
   const all = new Set<string>();
   // 点で区切った段の数は MAX_LAYER_DEPTH まで見る (それより深い名前は、MAX_LAYER_DEPTH 段目の層と同じ順位にする)。段ごとに、そこまでの名前を
   // 作って並べるので、5000 段の名前 1 つ (10KB) で、段の数の 3 乗の手間になり、1 分を超えていた
@@ -476,18 +479,20 @@ export function layerRanks(names: Iterable<string>): Map<string, number> {
     for (let i = 1; i <= parts.length; i++) {
       const parent = parts.slice(0, i - 1).join('.');
       all.add(parts.slice(0, i).join('.'));
-      const c = children.get(parent) ?? [];
-      if (!c.includes(parts[i - 1])) c.push(parts[i - 1]);
-      children.set(parent, c);
+      let c = children.get(parent);
+      if (!c) children.set(parent, (c = new Map()));
+      if (!c.has(parts[i - 1])) c.set(parts[i - 1], c.size);
     }
   }
-  const keyOf = (name: string) => {
+  // 層ごとの比べの鍵 (親の中の番号の並び。末尾は親自身を表す Infinity) は、並べる前に 1 度だけ作る
+  const keys = new Map<string, number[]>();
+  for (const name of all) {
     const parts = name.split('.');
-    return [...parts.map((p, i) => children.get(parts.slice(0, i).join('.'))!.indexOf(p)), Infinity];
-  };
+    keys.set(name, [...parts.map((p, i) => children.get(parts.slice(0, i).join('.'))!.get(p)!), Infinity]);
+  }
   const sorted = [...all].sort((a, b) => {
-    const ka = keyOf(a);
-    const kb = keyOf(b);
+    const ka = keys.get(a)!;
+    const kb = keys.get(b)!;
     for (let i = 0; i < Math.min(ka.length, kb.length); i++) {
       const d = ka[i] - kb[i];
       if (d) return d;
@@ -787,6 +792,26 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
  */
 export const MAX_VAR_LENGTH = 2 * 1024 * 1024;
 
+/** 呼び出しごとの、var() の置き換えで作った文字の数の合計 (limits.varSubstitutionChars) */
+const varCharMeters = new WeakMap<object, { used: number }>();
+
+/**
+ * var() の置き換えで n 字を作ることを、呼び出しの合計 (limits.varSubstitutionChars) に数える。合計が上限を超えたら false を返し、
+ * 上限に当たったことを記録する (呼び出しの終わりに、1 件の limit/reached)。false のとき、置き換える側は、その宣言を計算値の時点で無効にする
+ * (CSS Variables 1 §3.3 の、長すぎる置き換えと同じ扱い)。
+ * 1 つの var() の展開の長さの上限 (MAX_VAR_LENGTH) だけでは、同じ長い値を要素ごと・宣言ごとに置き換え直し、置き換えた値を読み直す手間
+ * (展開の長さ × 要素の数) を縛れない (数 KB の HTML で、組版に数十秒と 1GB を使わせられた)。呼び出しの外 (試験で直に呼ぶとき) は数えない
+ */
+export function spendVarChars(n: number): boolean {
+  const call = currentCall();
+  if (!call) return true;
+  let m = varCharMeters.get(call);
+  if (!m) varCharMeters.set(call, (m = { used: 0 }));
+  if ((m.used += n) <= limits().varSubstitutionChars) return true;
+  noteLimitReached('varSubstitutionChars');
+  return false;
+}
+
 /**
  * var(--名前, 既定値) を、変数の値に置き換える (変数の中の var() も、深さ 10 まで)。
  * 置き換えた値の長さの合計 (と置き換えの回数) が上限 (MAX_VAR_LENGTH) を超えたら、宣言を無効として空の値を返す
@@ -800,7 +825,11 @@ export function resolveVars(v: string, vars: Record<string, string>, depth = 0, 
     const val = vars[name] ?? fb ?? '';
     // 空の値の置き換えも 1 と数える (長さが増えない置き換えを、指数的な回数だけ繰り返させない)
     budget.left -= val.length + 1;
-    if (budget.left < 0) return '';
+    // 呼び出しの合計の上限 (spendVarChars) に当たっても、宣言を無効にする
+    if (budget.left < 0 || !spendVarChars(val.length + 1)) {
+      budget.left = -1;
+      return '';
+    }
     return /var\(/.test(val) ? resolveVars(val, vars, depth + 1, budget) : val;
   });
   return budget.left < 0 ? '' : out;
@@ -928,49 +957,218 @@ function pageMarginSides(prop: string, wm: string, dir: string): Array<'top' | '
   return m[2] ? [side(m[2])] : [side('start'), side('end')];
 }
 
+/** @page 規則の詳細度 (名前 > :first・:blank・:nth() > :left・:right。CSS Paged Media 3 §4.2) */
+function pageRuleSpec(r: PageRule): number {
+  // :nth() の詳細度: CSS GCPM 3 §3.1 には詳細度の文が無いので、ページを番号で選ぶ似た擬似クラスの :first と同じにする (仕様に無く、:first に揃えた)
+  return (r.name ? 100 : 0) + r.pseudos.reduce((a, p) => a + (p === 'first' || p === 'blank' || p.startsWith('nth(') ? 10 : 1), 0);
+}
+
+/** @page 規則がページ (sel) に当てはまるか */
+function pageRuleMatches(r: PageRule, sel: PageSelect): boolean {
+  if (r.name && r.name !== sel.name) return false;
+  return r.pseudos.every((p) =>
+    p === 'first' ? !!sel.first && (!!r.name || sel.firstSequence !== false) : p === 'left' || p === 'right' ? sel.side === p : p === 'blank' ? !!sel.blank : p.startsWith('nth(') ? !!sel.nth?.includes(p) : false,
+  );
+}
+
+type PageDecls = Record<string, string>;
+type PageBoxes = Record<string, Record<string, string>>;
+
+/** 1 つの規則の宣言と余白の箱を、表 (decls・boxes) に重ねる (後の規則が勝つ) */
+function layerPageRule(decls: PageDecls, boxes: PageBoxes, r: PageRule, wm: string, dir: string): void {
+  // margin の一括指定は、個別の性質に分けてから重ねる (後の規則の margin が、前の規則の margin-top を上書きする)
+  for (const [k, v] of Object.entries(r.decls)) {
+    if (k === 'margin') {
+      const [t, rr = t, b = t, l = rr] = splitWords(v);
+      Object.assign(decls, { 'margin-top': t, 'margin-right': rr, 'margin-bottom': b, 'margin-left': l });
+    } else {
+      // 論理的な余白 (margin-block: 3cm 2cm など) も、物理の辺に分けて重ねる (後の規則の margin-top と正しく上書きし合う)
+      const sides = pageMarginSides(k, wm, dir);
+      if (sides) {
+        const ws = splitWords(v);
+        sides.forEach((sd, n) => (decls[`margin-${sd}`] = ws[n] ?? ws[0]));
+      } else if (k === 'size' && splitWords(v).some((w) => /^(-[\d.]|\+?0*\.?0+(?![\d.])[a-z]*$)/i.test(w.trim()))) {
+        // 負の長さ・0 の長さの size は無効 (CSS Paged Media 3 §7.1: 負の長さは無効。0 の用紙は組めない)。
+        // 無効な宣言は読み捨てる (CSS Syntax 3 §5.4.6) ので、前の規則の size が残る
+        continue;
+      } else setDecl(decls, k, v);
+    }
+  }
+  for (const [b, d] of Object.entries(r.boxes)) {
+    const box: Record<string, string> = { ...boxes[b] };
+    for (const [k, v] of Object.entries(d)) setDecl(box, k, v);
+    boxes[b] = box;
+  }
+}
+
 /**
  * ページに当てはまる @page 規則を、詳細度 (名前 > :first・:blank > :left・:right) と出現順で重ねる。
  * wm・dir はページの書字方向と向き (論理的な余白を物理の辺に写す基準。省略は横書き・左から右)
  */
-export function resolvePageRules(pages: PageRule[], sel: PageSelect, wm = 'horizontal-tb', dir = 'ltr'): { decls: Record<string, string>; boxes: Record<string, Record<string, string>> } {
-  // :nth() の詳細度: CSS GCPM 3 §3.1 には詳細度の文が無いので、ページを番号で選ぶ似た擬似クラスの :first と同じにする (仕様に無く、:first に揃えた)
-  const spec = (r: PageRule) => (r.name ? 100 : 0) + r.pseudos.reduce((a, p) => a + (p === 'first' || p === 'blank' || p.startsWith('nth(') ? 10 : 1), 0);
-  const matched = pages.filter((r) => {
-    if (r.name && r.name !== sel.name) return false;
-    return r.pseudos.every((p) =>
-      p === 'first' ? !!sel.first && (!!r.name || sel.firstSequence !== false) : p === 'left' || p === 'right' ? sel.side === p : p === 'blank' ? !!sel.blank : p.startsWith('nth(') ? !!sel.nth?.includes(p) : false,
-    );
-  });
-  const sorted = matched.map((r, k) => ({ r, k })).sort((a, b) => spec(a.r) - spec(b.r) || a.k - b.k);
+export function resolvePageRules(pages: PageRule[], sel: PageSelect, wm = 'horizontal-tb', dir = 'ltr'): { decls: PageDecls; boxes: PageBoxes } {
+  const matched = pages.filter((r) => pageRuleMatches(r, sel));
+  const sorted = matched.map((r, k) => ({ r, s: pageRuleSpec(r), k })).sort((a, b) => a.s - b.s || a.k - b.k);
   // 入力の名前 (宣言の名前・余白の箱の名前) で引く表なので、原型を持たないものにする
-  const decls: Record<string, string> = Object.create(null);
-  const boxes: Record<string, Record<string, string>> = Object.create(null);
-  for (const { r } of sorted) {
-    // margin の一括指定は、個別の性質に分けてから重ねる (後の規則の margin が、前の規則の margin-top を上書きする)
-    for (const [k, v] of Object.entries(r.decls)) {
-      if (k === 'margin') {
-        const [t, rr = t, b = t, l = rr] = splitWords(v);
-        Object.assign(decls, { 'margin-top': t, 'margin-right': rr, 'margin-bottom': b, 'margin-left': l });
-      } else {
-        // 論理的な余白 (margin-block: 3cm 2cm など) も、物理の辺に分けて重ねる (後の規則の margin-top と正しく上書きし合う)
-        const sides = pageMarginSides(k, wm, dir);
-        if (sides) {
-          const ws = splitWords(v);
-          sides.forEach((sd, n) => (decls[`margin-${sd}`] = ws[n] ?? ws[0]));
-        } else if (k === 'size' && splitWords(v).some((w) => /^(-[\d.]|\+?0*\.?0+(?![\d.])[a-z]*$)/i.test(w.trim()))) {
-          // 負の長さ・0 の長さの size は無効 (CSS Paged Media 3 §7.1: 負の長さは無効。0 の用紙は組めない)。
-          // 無効な宣言は読み捨てる (CSS Syntax 3 §5.4.6) ので、前の規則の size が残る
-          continue;
-        } else setDecl(decls, k, v);
-      }
-    }
-    for (const [b, d] of Object.entries(r.boxes)) {
-      const box: Record<string, string> = { ...boxes[b] };
-      for (const [k, v] of Object.entries(d)) setDecl(box, k, v);
-      boxes[b] = box;
-    }
-  }
+  const decls: PageDecls = Object.create(null);
+  const boxes: PageBoxes = Object.create(null);
+  for (const { r } of sorted) layerPageRule(decls, boxes, r, wm, dir);
   return { decls, boxes };
+}
+
+/**
+ * 宣言の表への、続けて重ねた規則の効き目 (setDecl の重ね方を、まとめて 1 度に当てる形にしたもの)。
+ * clear: その間に background の一括指定があった (それより前の背景の個別の性質を除く)。writes: 最後に残る値 (表に足す順)
+ */
+interface DeclEffect {
+  clear: boolean;
+  writes: PageDecls;
+}
+
+/** 効き目 e を表 out に当てる (e を作った規則を out に順に重ねたのと同じ表になる。表の名前の順も同じ) */
+function applyDeclEffect(out: PageDecls, e: DeclEffect): void {
+  if (e.clear) for (const n of Object.keys(out)) if (BACKGROUND_LONGHAND.test(n)) delete out[n];
+  Object.assign(out, e.writes);
+}
+
+/** 効き目 a の後に b を重ねた効き目 (a・b は書き換えない) */
+function composeDeclEffect(a: DeclEffect, b: DeclEffect): DeclEffect {
+  const writes: PageDecls = Object.create(null);
+  for (const [k, v] of Object.entries(a.writes)) if (!(b.clear && BACKGROUND_LONGHAND.test(k))) writes[k] = v;
+  Object.assign(writes, b.writes);
+  return { clear: a.clear || b.clear, writes };
+}
+
+/** 続けて重ねた規則の効き目 (宣言と、余白の箱ごと) */
+interface PageEffect {
+  decls: DeclEffect;
+  boxes: Map<string, DeclEffect>;
+}
+
+/**
+ * 規則の並び (rules) の効き目。空の表に順に重ねた表が、最後に残る値 (writes) になる (背景の一括指定の前の個別の性質は、
+ * そのときに表から消える)。一括指定があったかどうか (clear) は、規則の宣言の名前から分かる (規則の表 (declTable) では、
+ * 個別の性質は一括指定より後にしか無いので、規則の中の一括指定は、それより前の規則の個別の性質だけを消す)
+ */
+function pageRulesEffect(rules: PageRule[], wm: string, dir: string): PageEffect {
+  const decls: PageDecls = Object.create(null);
+  const boxes: PageBoxes = Object.create(null);
+  let clear = false;
+  const boxClear = new Set<string>();
+  for (const r of rules) {
+    layerPageRule(decls, boxes, r, wm, dir);
+    if (Object.hasOwn(r.decls, 'background')) clear = true;
+    for (const [n, d] of Object.entries(r.boxes)) if (Object.hasOwn(d, 'background')) boxClear.add(n);
+  }
+  const bm = new Map<string, DeclEffect>();
+  for (const n of Object.keys(boxes)) bm.set(n, { clear: boxClear.has(n), writes: boxes[n] });
+  return { decls: { clear, writes: decls }, boxes: bm };
+}
+
+/** 効き目 a の後に b を重ねた効き目 */
+function composePageEffect(a: PageEffect, b: PageEffect): PageEffect {
+  // 余白の箱の表は、初めて現れる箱の名前を、そのときに表の終わりに足す (Map の順と同じ)
+  const boxes = new Map(a.boxes);
+  for (const [n, e] of b.boxes) {
+    const x = boxes.get(n);
+    boxes.set(n, x ? composeDeclEffect(x, e) : e);
+  }
+  return { decls: composeDeclEffect(a.decls, b.decls), boxes };
+}
+
+/** 効き目を表に当てる */
+function applyPageEffect(decls: PageDecls, boxes: PageBoxes, e: PageEffect): void {
+  applyDeclEffect(decls, e.decls);
+  for (const [n, be] of e.boxes) {
+    const box: Record<string, string> = { ...boxes[n] };
+    applyDeclEffect(box, be);
+    boxes[n] = box;
+  }
+}
+
+/**
+ * resolvePageRules と同じ結果を返す関数を作る。:nth() のページ (PageSelect.nth) を多く引くとき
+ * (鍵ごとにページのマスターを作るとき) に使い、規則の数を R・鍵の数を K として、R×K でなく R + K ほどの手間にする。
+ *  - :nth() を持つ規則は、鍵で引ける表にする。1 つのページで調べるのは、:nth() の無い規則と、そのページの鍵の規則だけ
+ *  - :nth() の無い規則のうち当てはまるものを、名前・:first・左右・白の組ごとに 1 度だけ選び、詳細度と出現順に並べる (L)。
+ *    鍵の規則は、L の決まった位置に入るので、その位置の前までを重ねた表と、その位置から後ろの効き目を、組ごとに 1 度の
+ *    走査で作っておく (鍵の規則の入りうる位置だけ)
+ * 結果 (規則の重なりの順・詳細度。CSS Paged Media 3 §4.2、:nth() は CSS GCPM 3 §3.1) は resolvePageRules と同じ
+ */
+export function pageRuleResolver(pages: PageRule[], wm = 'horizontal-tb', dir = 'ltr'): (sel: PageSelect) => { decls: PageDecls; boxes: PageBoxes } {
+  type Entry = { r: PageRule; s: number; k: number };
+  const plain: Entry[] = [];
+  const nthRules: Entry[] = [];
+  const byKey = new Map<string, Entry[]>();
+  pages.forEach((r, k) => {
+    const e = { r, s: pageRuleSpec(r), k };
+    // :nth() の鍵がいくつあっても、ページの鍵の組に全部が入っていなければ当たらないので、初めの鍵の表に入れれば足りる
+    const key = r.pseudos.find((p) => p.startsWith('nth('));
+    if (key === undefined) plain.push(e);
+    else {
+      nthRules.push(e);
+      let list = byKey.get(key);
+      if (!list) byKey.set(key, (list = []));
+      list.push(e);
+    }
+  });
+  const before = (a: Entry, b: Entry) => a.s - b.s || a.k - b.k;
+  type Table = { decls: PageDecls; boxes: PageBoxes };
+  const copy = (t: Table): Table => ({ decls: Object.assign(Object.create(null), t.decls), boxes: Object.assign(Object.create(null), t.boxes) });
+  type Combo = { list: Entry[]; prefix: Map<number, Table>; suffix: Map<number, PageEffect> };
+  const combos = new Map<string, Combo>();
+  /** L の中で、詳細度と出現順が e より前のものの数 (e の入る位置) */
+  const pos = (list: Entry[], e: Entry) => {
+    let lo = 0;
+    let hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (before(list[mid], e) < 0) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const comboOf = (sel: PageSelect): Combo => {
+    const ck = JSON.stringify([sel.name ?? null, !!sel.first, sel.side ?? null, !!sel.blank, sel.firstSequence ?? null]);
+    let c = combos.get(ck);
+    if (c) return c;
+    const list = plain.filter((e) => pageRuleMatches(e.r, sel)).sort(before);
+    // 鍵の規則の入りうる位置 (この組のページに、鍵が合えば当たる規則のもの) と、L の終わり
+    const at = new Set<number>([list.length]);
+    for (const e of nthRules) if (pageRuleMatches(e.r, { ...sel, nth: e.r.pseudos })) at.add(pos(list, e));
+    const ps = [...at].sort((x, y) => x - y);
+    const prefix = new Map<number, Table>();
+    const t: Table = { decls: Object.create(null), boxes: Object.create(null) };
+    let i = 0;
+    for (const p of ps) {
+      for (; i < p; i++) layerPageRule(t.decls, t.boxes, list[i].r, wm, dir);
+      prefix.set(p, copy(t));
+    }
+    const suffix = new Map<number, PageEffect>();
+    let acc = pageRulesEffect([], wm, dir);
+    suffix.set(list.length, acc);
+    for (let j = ps.length - 2; j >= 0; j--) {
+      acc = composePageEffect(pageRulesEffect(list.slice(ps[j], ps[j + 1]).map((e) => e.r), wm, dir), acc);
+      suffix.set(ps[j], acc);
+    }
+    combos.set(ck, (c = { list, prefix, suffix }));
+    return c;
+  };
+  return (sel) => {
+    if (!sel.nth?.length) return resolvePageRules(pages, sel, wm, dir);
+    const c = comboOf(sel);
+    const extra = [...new Set(sel.nth.flatMap((k) => byKey.get(k) ?? []))].filter((e) => pageRuleMatches(e.r, sel)).sort(before);
+    if (!extra.length) return copy(c.prefix.get(c.list.length)!);
+    const first = pos(c.list, extra[0]);
+    const t = copy(c.prefix.get(first)!);
+    let i = first;
+    for (const e of extra) {
+      // 鍵の規則の間に入る L の規則は、ここで重ねる (鍵の規則が詳細度の違う 2 つ以上のときだけ)
+      for (const p = pos(c.list, e); i < p; i++) layerPageRule(t.decls, t.boxes, c.list[i].r, wm, dir);
+      layerPageRule(t.decls, t.boxes, e.r, wm, dir);
+    }
+    applyPageEffect(t.decls, t.boxes, c.suffix.get(i)!);
+    return t;
+  };
 }
 
 export type ContentToken = { kind: 'str'; v: string } | { kind: 'fn'; name: string; args: string[] } | { kind: 'ident'; v: string };

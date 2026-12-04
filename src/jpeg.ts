@@ -18,7 +18,7 @@
  * 算術符号・可逆・階層・12 ビット・4 成分 (CMYK)・上の場合以外の APP14 の画像は扱わない (読まずに undefined を返す)。
  */
 import { AC_CHROMA, AC_LUMA, DC_CHROMA, DC_LUMA, QUANT_CHROMA, QUANT_LUMA, UNZIGZAG, ZIGZAG, type HuffmanSpec } from './jpegTables';
-import { JPEG_PIXELS_PER_BYTE, pixelBudget } from './imageLimits';
+import { JPEG_PIXELS_PER_BYTE, pixelBudget, takeImagePixels } from './imageLimits';
 
 /** 画素: 濃淡 (1 画素 1 バイト) か RGB (1 画素 3 バイト)、上の行から */
 export interface JpegPixels {
@@ -136,22 +136,38 @@ const DCT_T = (() => {
   return t;
 })();
 
-/** 逆変換: 係数 S[v * 8 + u] (自然な順) から標本 s[y * 8 + x] (水準を戻す前) */
+/**
+ * 逆変換: 係数 S[v * 8 + u] (自然な順) から標本 s[y * 8 + x] (水準を戻す前)。
+ * 係数が全部 0 の行 (v) は、1 つ目の和が全部 0 になり、2 つ目の和に足しても値を変えない (浮動小数点でも x + 0 = x) ので、
+ * 和をとらずに飛ばす (どの行を飛ばしても、結果は全部の行で和をとったときと同じ)。ふつうの写真の区画は高い周波数の係数の大半が 0 なので、
+ * 手間の多くを省ける
+ */
 function idct(S: Float64Array, out: Float64Array, tmp: Float64Array) {
   // 行 (v ごと) に u について和をとる: tmp[v * 8 + x] = Σ_u T[x][u] S[v][u]
-  for (let v = 0; v < 8; v++)
+  let rows = 0;
+  for (let v = 0; v < 8; v++) {
+    let any = false;
+    for (let u = 0; u < 8; u++) if (S[v * 8 + u] !== 0) any = true;
+    if (!any) continue;
+    ROWS[rows++] = v;
     for (let x = 0; x < 8; x++) {
       let s = 0;
       for (let u = 0; u < 8; u++) s += DCT_T[x * 8 + u] * S[v * 8 + u];
       tmp[v * 8 + x] = s;
     }
+  }
   for (let y = 0; y < 8; y++)
     for (let x = 0; x < 8; x++) {
       let s = 0;
-      for (let v = 0; v < 8; v++) s += DCT_T[y * 8 + v] * tmp[v * 8 + x];
+      for (let i = 0; i < rows; i++) {
+        const v = ROWS[i];
+        s += DCT_T[y * 8 + v] * tmp[v * 8 + x];
+      }
       out[y * 8 + x] = s;
     }
 }
+/** idct の、0 でない係数のある行の番号 */
+const ROWS = new Int32Array(8);
 
 /** 順変換: 標本 s[y * 8 + x] (水準を移したもの) から係数 S[v * 8 + u] */
 function fdct(s: Float64Array, out: Float64Array, tmp: Float64Array) {
@@ -193,6 +209,8 @@ interface Component {
 
 class JpegError extends Error {}
 
+const EMPTY_COEF = new Int16Array(0);
+
 /**
  * 1 枚の画像の走査 (SOS) の数の上限。走査は 1 つごとに画像の全部の区画をたどるので、データの無い SOS を並べた小さなファイルで、
  * 走査の数 × 区画の数の手間になる。漸進 (progressive) の JPEG の実在の走査は、多くて十数個 (よく使われる走査の組み方で 10 個前後) なので、
@@ -217,6 +235,20 @@ export function decodeJpeg(b: Uint8Array): JpegPixels | undefined {
     if (e instanceof JpegError || e instanceof RangeError) return undefined;
     throw e;
   }
+}
+
+/**
+ * JPEG の画素を読む (decodeJpeg) 前に、画像の画素の数を、呼び出しのピクセルの合計 (limits.imagePixelsTotal) から使う。
+ * 合計を超えるなら読まずに undefined (上限の警告は takeImagePixels が出す)。
+ * PDF にそのまま入れる JPEG は画素にしないので数えないが、画素に戻す道 (imageMaxDpi で縮めるとき・PDF/X で CMYK にするとき・PNG に描画するとき) は、
+ * 1 枚ごとの上限 (imagePixels) だけでは、上限近くの JPEG を並べると、時間とメモリが枚数に比例して伸びるので、ほかの形式と同じく合計に数える。
+ * 頭の寸法を読めないもの (jpegInfo が undefined) は、読めたら、その大きさを後から数える
+ */
+export function decodeJpegCounted(b: Uint8Array): JpegPixels | undefined {
+  const info = jpegInfo(b);
+  if (info) return info.width * info.height > 0 && takeImagePixels(info.width * info.height) ? decodeJpeg(b) : undefined;
+  const px = decodeJpeg(b);
+  return px && takeImagePixels(px.width * px.height) ? px : undefined;
 }
 
 function decode(b: Uint8Array): JpegPixels | undefined {
@@ -354,9 +386,27 @@ function decode(b: Uint8Array): JpegPixels | undefined {
     const S = new Float64Array(64);
     const s = new Float64Array(64);
     const tmp = new Float64Array(64);
+    const t0 = DCT_T[0];
     for (let by = 0; by < c.bh; by++)
       for (let bx = 0; bx < c.bw; bx++) {
         const off = (by * c.bw + bx) * 64;
+        if (!c.nz[by * c.bw + bx]) {
+          // AC の係数が全部 0 の区画 (DC だけ): A.3.3 の式で、u = v = 0 の項だけが残り、どの標本も T[x][0] · T[y][0] · S00 = S00 / 8 になる。
+          // idct と同じ順に掛け (T · (T · S00))、同じ値にする (漸進の画像で EOBRUN に終わらせた区画・ふつうの写真の平らな所)
+          const val = Math.round(t0 * (t0 * (c.coef[off] * q[0])) + 128);
+          const v8 = val < 0 ? 0 : val > 255 ? 255 : val;
+          for (let r = by * 8 * W + bx * 8, y = 0; y < 8; y++, r += W) {
+            plane[r] = v8;
+            plane[r + 1] = v8;
+            plane[r + 2] = v8;
+            plane[r + 3] = v8;
+            plane[r + 4] = v8;
+            plane[r + 5] = v8;
+            plane[r + 6] = v8;
+            plane[r + 7] = v8;
+          }
+          continue;
+        }
         for (let i = 0; i < 64; i++) S[i] = c.coef[off + i] * q[i];
         idct(S, s, tmp);
         for (let y = 0; y < 8; y++)
@@ -365,6 +415,8 @@ function decode(b: Uint8Array): JpegPixels | undefined {
             plane[(by * 8 + y) * W + bx * 8 + x] = val < 0 ? 0 : val > 255 ? 255 : val;
           }
       }
+    // 係数は面を作れば要らないので手放す (3 成分の大きな画像で、係数 (1 標本 2 バイト) と面・RGB の配列を同時に持たない)
+    c.coef = EMPTY_COEF;
     return toFullSize(plane, W, Math.ceil((X * c.h) / hmax), Math.ceil((Y * c.v) / vmax), hmax / c.h, vmax / c.v, X, Y);
   });
   const n = comps.length as 1 | 3;
@@ -380,16 +432,37 @@ function decode(b: Uint8Array): JpegPixels | undefined {
     }
     return { width: X, height: Y, components: 3, data };
   }
-  for (let i = 0; i < X * Y; i++) {
-    // JFIF: YCbCr から RGB
+  // JFIF: YCbCr から RGB。R は Y と Cr だけ、B は Y と Cb だけで決まるので、256 × 256 の表で引く。G は Cb・Cr の項を表から取り、
+  // 式と同じ順に引く (表の値は式の積と同じ値なので、結果は式のとおりに計算したときと同じ)
+  const { r: RT, b: BT, gb: GB, gr: GR } = yccTables();
+  for (let i = 0, o = 0, n = X * Y; i < n; i++, o += 3) {
     const y = Yp[i];
-    const cb = Cb[i] - 128;
-    const cr = Cr[i] - 128;
-    data[3 * i] = clamp(y + 1.402 * cr);
-    data[3 * i + 1] = clamp(y - 0.34414 * cb - 0.71414 * cr);
-    data[3 * i + 2] = clamp(y + 1.772 * cb);
+    const cb = Cb[i];
+    const cr = Cr[i];
+    data[o] = RT[(y << 8) | cr];
+    data[o + 1] = clamp(y - GB[cb] - GR[cr]);
+    data[o + 2] = BT[(y << 8) | cb];
   }
   return { width: X, height: Y, components: 3, data };
+}
+
+let yccCache: { r: Uint8Array; b: Uint8Array; gb: Float64Array; gr: Float64Array } | undefined;
+/** YCbCr から RGB の表 (JFIF の式)。r[y * 256 + Cr]・b[y * 256 + Cb] は R・B の値、gb[Cb]・gr[Cr] は G の式の Cb・Cr の項 */
+function yccTables() {
+  if (yccCache) return yccCache;
+  const r = new Uint8Array(65536);
+  const b = new Uint8Array(65536);
+  const gb = new Float64Array(256);
+  const gr = new Float64Array(256);
+  for (let c = 0; c < 256; c++) {
+    gb[c] = 0.34414 * (c - 128);
+    gr[c] = 0.71414 * (c - 128);
+    for (let y = 0; y < 256; y++) {
+      r[(y << 8) | c] = clamp(y + 1.402 * (c - 128));
+      b[(y << 8) | c] = clamp(y + 1.772 * (c - 128));
+    }
+  }
+  return (yccCache = { r, b, gb, gr });
 }
 
 /**
@@ -947,7 +1020,7 @@ export function shrinkJpeg(bytes: Uint8Array, widthPt: number, heightPt: number,
   if (scale >= 1) return undefined;
   const tw = Math.max(1, Math.round(info.width * scale));
   const th = Math.max(1, Math.round(info.height * scale));
-  const px = decodeJpeg(bytes);
+  const px = decodeJpegCounted(bytes);
   if (!px) return undefined;
   const out = encodeJpeg(downscale(px, tw, th));
   return out.length < bytes.length ? out : undefined;
