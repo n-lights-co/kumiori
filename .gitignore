@@ -11,5 +11,6 @@ compare-view-out/
 compare-css-out/
 dist-lib
 docs/conformance/out
+docs/architecture-out
 dist-browser
 compare-base-out/

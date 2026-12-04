@@ -6,7 +6,7 @@
  * 小さなファイルの重い試験 (対応仕様説明書を組む test/conformance.test.ts など) が後に回り、終わりの数分をそのファイルだけが走ることがある。
  * ここでは、覚えの無いファイルの時間を、test/durations.json (主なファイルの、測った秒) から見積もって並べる。
  * 覚えのあるファイルは、覚えの時間で並べる (既定と同じ。落ちたものを先にするのも同じ)。どちらも無いファイルは、大きさで並べた既定の順で、その後ろに置く。
- * test/durations.json は、順を決めるためだけのもので、古くなっても試験の結果は変わらない (書き直し方は docs/development.md の「確かめの時間」)
+ * test/durations.json は、順を決めるためだけのもので、古くなっても試験の結果は変わらない (書き直し方は docs/development.md の「確認の時間」)
  */
 import fs from 'node:fs';
 import path from 'node:path';

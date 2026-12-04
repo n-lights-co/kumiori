@@ -12,7 +12,9 @@
  *    --head . は、作業の場所のいまのファイル (まだコミットしていない変更を含む) を後とする。
  *  - --intended: 組み比べた結果を、後の版の意図した変化の一覧 (test/intended-changes.json。書き方は scripts/intended-changes.mjs) と照らし、
  *    一覧に無い文書・ページの変化があれば、終わりの状態を 1 にする (npm run ci:local の compare のジョブ)。--base を付けなければ、
- *    一覧を空にした、いちばん新しいコミットを前とする (前と後が同じコミットなら、組まずに終える)
+ *    一覧を空にした、いちばん新しいコミットを前とする (前と後が同じコミットなら、組まずに終える)。
+ *    道具が落ちて組めなかった群 (対応仕様説明書を組む文書を作れない・確かめの文書を作る道具が落ちた) があっても、終わりの状態を 1 にする
+ *    (見本が手元に無くて飛ばした群では落とさない)
  *  - 2 つのコミットを一時的な場所に取り出し (git worktree。scripts/ci-local.mjs の --worktree と同じ作り)、それぞれで Node のコマンド (dist-cli) を作る。
  *    作ったコマンドは .cache/compare-base/<コミット>/ に置き、次からは作り直さない (--no-cache で作り直す)。
  *    依存 (node_modules) は、コミットの package-lock.json がいまのものと同じなら、このリポジトリのものを使い、違えば、その置き場に npm ci で入れる。
@@ -361,7 +363,7 @@ async function listDocs(revs) {
         break;
       }
     }
-    if (failed) skipped.push({ group: 'conformance', reason: failed });
+    if (failed) skipped.push({ group: 'conformance', reason: failed, failed: true });
     else
       for (const j of jobs)
         add({
@@ -403,7 +405,7 @@ async function listDocs(revs) {
       const r = spawnSync(process.execPath, [path.join(v.dir, g.script), dir], { encoding: 'utf8' });
       const meta = path.join(dir, 'meta.json');
       if (r.status !== 0 || !fs.existsSync(meta)) {
-        skipped.push({ group: 'generated', reason: `${g.script} で文書を作れない (${r.stderr.trim().split('\n').pop()})` });
+        skipped.push({ group: 'generated', reason: `${g.script} で文書を作れない (${r.stderr.trim().split('\n').pop()})`, failed: true });
         continue;
       }
       notes.push(`generated: ${g.script} は${{ head: '後の版', base: '前の版', worktree: '作業の場所' }[v.key]}のもので作った`);
@@ -657,6 +659,7 @@ function writeReport(revs, results, totalSec) {
           '',
           ...(intendedResult.unlisted.length ? ['一覧に無い変化:', '', ...intendedResult.unlisted.map((u) => `- ${u.id}: ${u.why}`)] : ['一覧に無い変化は無い']),
           ...(intendedResult.unused.length ? ['', '一覧にあるが、変わらなかった文書:', '', ...intendedResult.unused.map((u) => `- ${u.doc} (${u.commit})`)] : []),
+          ...(intendedResult.failedGroups.length ? ['', '組めなかった群 (変化を確かめていないので落とす):', '', ...intendedResult.failedGroups.map((g) => `- ${g.group}: ${g.reason}`)] : []),
         ]
       : []),
     '',
@@ -765,7 +768,7 @@ try {
   results.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || order.get(a.id) - order.get(b.id));
   fs.rmSync(path.join(outDir, 'tmp'), { recursive: true, force: true });
   fs.rmSync(path.join(outDir, 'work'), { recursive: true, force: true });
-  if (opt.intended) intendedResult = checkIntended(readIntended(root, opt.head), results);
+  if (opt.intended) intendedResult = checkIntended(readIntended(root, opt.head), results, skipped);
   writeReport(revs, results, (Date.now() - t0) / 1000);
   const changed = results.filter((r) => r.status === 'changed');
   console.log(`\n変わった文書: ${changed.length} / ${results.length}${changed.length ? ` (${changed.map((r) => r.id).join('、')})` : ''}`);
@@ -780,6 +783,11 @@ try {
       console.log('意図した変化なら、その文書とページを一覧に書き足す (書き方は docs/development.md の「意図した変化の一覧」)');
       process.exitCode = 1;
     } else console.log(`意図した変化の一覧 (${INTENDED_PATH}) に無い変化は無い`);
+    if (intendedResult.failedGroups.length) {
+      // 道具が落ちて組めなかった群は、変化を確かめていないので落とす (見本が無くて飛ばした群は落とさない)
+      console.log(`\n組めなかった群: ${intendedResult.failedGroups.map((g) => `${g.group} (${g.reason})`).join('、')}`);
+      process.exitCode = 1;
+    }
   }
 } finally {
   cleanup();

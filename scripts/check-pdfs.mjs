@@ -12,7 +12,8 @@
  *      conformance (対応仕様説明書 4 冊。PDF/UA-1・PDF/A-2b・PDF/X-4)、examples・samples (すべての組み方)、
  *      ah・css-print・weasyprint (外の見本。PDF/UA-1 だけ)。手元に無い見本の群は、理由を書いて飛ばす
  *  - --baseline: veraPDF の基準のファイル (既定は test/pdf-checks.json。外の見本の群 (ah・css-print・weasyprint) だけを組むときは
- *    test/pdf-checks-samples.json)。--update: 組んだ文書の基準を、いまの落ちた規則に書き直す (組まなかった文書の基準は残す)
+ *    test/pdf-checks-samples.json)。--update: 組んだ文書の基準を、いまの落ちた規則に書き直す (組まなかった文書の基準は残す)。
+ *    --update では、外の見本の群とほかの群を一緒に選べない (--baseline を付けたときのほかは、エラーにする)
  *  - --jobs: 文書を組むプロセスの数 (既定は CPU の数と、メモリ 5GB に 1 つの小さい方)。文書ごとに子のプロセスで組み、すべての組み方の PDF を書く
  *  - --out: PDF を書く場所 (既定は一時の場所。終われば消す。--keep で残す)
  *  - --no-build: 組版のビルド (.cache/pdf-check-build) を作り直さない
@@ -79,6 +80,10 @@ for (let i = 2; i < process.argv.length; i++) {
 }
 for (const g of [...args.only, ...args.skip]) if (!GROUPS.includes(g)) usage(`知らない群: ${g}`);
 const groups = args.only.filter((g) => !args.skip.includes(g));
+// 外の見本の群とリポジトリの文書の群を一緒に組んで --update すると、外の見本の基準が test/pdf-checks.json (kumiori にも写す基準) に入るので断る
+// (外の見本の群は kumiori-dev だけ。基準は test/pdf-checks-samples.json)。--baseline で基準のファイルを名指ししたときは断らない
+if (args.update && !args.baseline && groups.some((g) => SAMPLE_GROUPS.includes(g)) && !groups.every((g) => SAMPLE_GROUPS.includes(g)))
+  usage(`--update では、外の見本の群 (${SAMPLE_GROUPS.join('・')}) とほかの群を一緒に選べません (基準のファイルが分かれているので、--only を分けて 2 度走らせます)`);
 const weasyDir = args.weasyprint ?? path.resolve(process.env.KUMIORI_WEASYPRINT_SAMPLES ?? path.join(root, '..', 'weasyprint-samples'));
 const fontDir = process.env.KUMIORI_FONT_CACHE ? path.resolve(process.env.KUMIORI_FONT_CACHE) : path.join(root, '.cache', 'fonts');
 const buildDir = path.join(root, '.cache', 'pdf-check-build');

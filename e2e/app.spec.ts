@@ -453,6 +453,36 @@ test('画面: 読み込みの警告を左の欄に出す (落としたリンク�
   expect(errors).toEqual([]);
 });
 
+test('画面: CSS の解釈がブラウザーのとき、iframe に入れる前にイベントハンドラーの属性と javascript: の URL を取り除く。リンクを落とした警告は同じく出す', async ({ page }) => {
+  const errors = await open(page);
+  await openSettings(page);
+  await page.selectOption('#cssengine', 'browser');
+  const html =
+    '<!doctype html><body onload="document.title=\'run\'"><p onclick="x()" style="color: red">本文<a href="javascript:alert(1)">危ないリンク</a></p>' +
+    '<img src="javascript:x()" onerror="x()"><svg width="10" height="10"><rect width="10" height="10" onmouseover="x()"/></svg></body>';
+  // 読み込んだ文書 (iframe の中の文書) を、iframe を消す前に控える
+  const seen = await page.evaluate(async (t) => {
+    const w = window as unknown as { __kumioriLoadHtml: (t: string, n: string) => Promise<void>; __kumioriOnHtmlLoaded?: (l: { doc: Document }) => void };
+    let out = '';
+    w.__kumioriOnHtmlLoaded = (l) => {
+      out = l.doc.documentElement.outerHTML;
+    };
+    await w.__kumioriLoadHtml(t, 'active.html');
+    delete w.__kumioriOnHtmlLoaded;
+    return out;
+  }, html);
+  expect(seen).toContain('本文');
+  expect(seen).not.toMatch(/\son[a-z]+=/i);
+  expect(seen).not.toContain('javascript:x()');
+  // a の href は、読み込んだ後の文書に戻す (Kumiori はそれを読んで、リンクを落とした警告を出す)
+  expect(seen).toContain('href="javascript:alert(1)"');
+  await expect(page.locator('#status')).toContainText('active.html');
+  await expect(page.locator('#warnings li', { hasText: '[link/action-dropped]' })).toHaveCount(1);
+  await expect(page.locator('#sheets canvas')).toHaveCount(1);
+  expect(await page.title()).not.toBe('run');
+  expect(errors).toEqual([]);
+});
+
 test('画面: 既定の用紙 (@page で size を指定していない HTML の用紙) を、設定の引き出しで選ぶ', async ({ page }) => {
   const errors = await open(page);
   const load = (html: string, name: string) => page.evaluate(([h, n]) => (window as unknown as { __kumioriLoadHtml: (t: string, n: string) => Promise<void> }).__kumioriLoadHtml(h, n), [html, name]);

@@ -55,6 +55,40 @@ describe('意図した変化の一覧', () => {
     expect(checkIntended(intended, [{ id: 'conformance/x.fo', status: 'same' }]).unused).toEqual([{ commit: '見出しを直す', doc: 'conformance/x.fo' }]);
   });
 
+  it('kind を書いた項は、その種類の変化だけを許す', () => {
+    expect(() => parseIntended('{"changes":[{"commit":"x","docs":[{"doc":"a","kind":"pages"}]}]}')).toThrow(/kind/);
+    expect(() => parseIntended('{"changes":[{"commit":"x","docs":[{"doc":"a","kind":"bytes","pages":[1]}]}]}')).toThrow(/kind/);
+    const intended = parseIntended(
+      JSON.stringify({
+        changes: [
+          { commit: 'PDF の構造だけを直す', docs: [{ doc: 'conformance/*', kind: 'bytes' }] },
+          { commit: '警告の文を直す', docs: [{ doc: 'examples/*', kind: ['diagnostics', 'bytes'] }] },
+        ],
+      }),
+    );
+    const r = checkIntended(intended, [
+      { id: 'conformance/a.fo', status: 'looks-same' },
+      { id: 'conformance/b.fo', status: 'diagnostics' },
+      { id: 'conformance/c.fo', status: 'changed', pages: { base: 3, head: 3 }, changedPages: [{ page: 1 }] },
+      { id: 'examples/a.html', status: 'diagnostics' },
+      { id: 'examples/b.html', status: 'looks-same' },
+      { id: 'examples/c.html', status: 'changed', pages: { base: 3, head: 4 }, changedPages: [] },
+      { id: 'examples/d.html', status: 'only-head' },
+    ]);
+    expect(r.unlisted.map((u) => u.id)).toEqual(['conformance/b.fo', 'conformance/c.fo', 'examples/c.html', 'examples/d.html']);
+    expect(r.unused).toEqual([]);
+  });
+
+  it('組めなかった群 (道具の失敗) を落とす。見本が無くて飛ばした群は落とさない', () => {
+    const intended = parseIntended('{"changes":[{"commit":"x","docs":[{"doc":"conformance/*"}]}]}');
+    const r = checkIntended(intended, [], [
+      { group: 'conformance', reason: '組む文書を作れない', failed: true },
+      { group: 'ah', reason: '見本が無い' },
+    ]);
+    expect(r.failedGroups).toEqual([{ group: 'conformance', reason: '組む文書を作れない' }]);
+    expect(checkIntended(intended, []).failedGroups).toEqual([]);
+  });
+
   it('組み比べの前は、一覧を空にした、いちばん新しいコミット', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kumiori-intended-'));
     try {

@@ -13,7 +13,7 @@
  * draw.io のリポジトリ (src/main/webapp のあるディレクトリ) を渡す。
  * 中身は git のオブジェクト (コミットの木) から取り出すので、一覧は、タグの指すコミット (一覧の頭に書く) の中身になる。
  *
- * 取り先の版を上げるとき (docs/drawio.md の「取り先の版を上げるとき」):
+ * 取り先の版を上げるとき (docs/drawio.md の「取得先のバージョンを上げるとき」):
  *   1. src/drawio/drawioStencil.ts の DRAWIO_STENCILS_URL のタグを書き換える (その版の stencils/・img/ の LICENSE を確かめる)
  *   2. node scripts/drawio-hashes.mjs --tag <新しいタグ> で一覧を作り直す (タグは DRAWIO_STENCILS_URL と同じにする。
  *      test/drawioFetchHash.test.ts が、一覧のタグと DRAWIO_STENCILS_URL のタグが同じことを確かめる)

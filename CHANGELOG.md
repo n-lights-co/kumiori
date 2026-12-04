@@ -4,6 +4,10 @@
 
 バージョンの番号は [セマンティック バージョニング](https://semver.org/lang/ja/) に従います。0.x の間は、互換の無い変更も minor のバージョン (0.2.0 など) で出すことがあります。
 
+## 未公開
+
+- **文書 (構成のドキュメントの PDF)**: 構成のドキュメント (`docs/architecture.md` と構成図) を、Kumiori で組んだ PDF (A4 横。日本語版と英語版) にする `npm run docs:architecture` を追加した。リリースごとの PDF (`kumiori-architecture-<バージョン>.pdf`・`.en.pdf`) を、対応仕様説明書と一緒に GitHub のリリースに付ける。
+
 ## 0.8.0 (2026-11-26)
 
 - **`renderPage` は `Promise<void>` を返す。画像は描画するときにデコードし、Typesetter 全体のキャッシュに持つ** (**API の型が変わる**: `renderPage` の戻り値は `void` から `Promise<void>`。描画し終えたのは Promise が解決したときなので、描画した canvas を読む・画面へ送る (`transferToImageBitmap` など) 前に `await` を足す。範囲の外のページなどのエラーも、同期で投げずに、Promise の失敗で返す。同じ canvas に続けて呼んだ `renderPage` は、`await` しなくても、呼んだ順に描画する (後に呼んだページが canvas に残る)。描画の結果は変わらない。`Typesetter.memoryUsage()` に `cacheDetail`、`Typesetter.releaseCaches(kinds?)`、`TypesetterOptions.imageCache`、型 `TypesetterCacheDetail`・`ReleaseCacheKinds` を追加): ブラウザーでは、組んだ結果が、読み込みのときに全部の画像を `ImageBitmap` にして持っていた (使う側の測りで、本の全体の見積もり 328MB の大半)。読み込みのときは、読めるかと大きさを確認するために 1 度デコードしてすぐ閉じ、`renderPage` が、そのページの画像を、Typesetter 全体で 1 つのキャッシュから引き (無ければデコードして入れ)、そろってから 1 度に描画する。キャッシュのキーは画像の中身の SHA-256 で (当たったときに中身を比べずに済むように暗号のハッシュにした。別の文書の画像とキーが重なるように作った画像を混ぜても、別の画像を描画しない)、同じ画像を使う結果どうしは 1 つのデコードした画像を分け合う。上限は `createTypesetter({ imageCache: { maxBytes } })` (既定 256MB)。上限を超えたら、使っている結果 (`dispose()` していない結果) の無くなった画像を先に、残りは使った順の古いものから捨てる (描画している途中の画像は、描画を終えてから捨てる。`dispose()` は、ほかの結果と分け合う画像を閉じない。デコードできなかった画像はキャッシュせず、次の描画でデコードし直す)。`Typesetter.memoryUsage().caches` にこのキャッシュを数え、内訳 `cacheDetail` (`images`・`lines`・`pages`・`fontPrep`) を足した。`releaseCaches({ images: true })` のように、手放す種類を選べる (引数なしは、これまでどおり全部)。Typesetter を使わない `typeset` の結果は、結果ごとのキャッシュを持ち、`dispose()` で手放す。197 ページ・PNG 333 枚の本の結果 2 件を持ち、全部のページを描画したとき (`scripts/measure-render-memory.mjs`。Chromium 158 の Web Worker)、Chromium の RSS の山が 5,634MB から 1,598MB に下がった (上限に収まらない画像は描画するたびにデコードし直すので、全部のページの描画は 1.2 秒から 7.1 秒になった)
