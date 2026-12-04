@@ -3,7 +3,7 @@
  *  - 灰・RGB・CMYK の JPEG は、いままでの埋め込み (pdf-lib の embedJpg) と同じ番号・同じ辞書・同じ流れ (ファイルそのまま) になる
  *  - 頭 (SOF) の前の詰め物の 0xFF・長さの無い印・SOF でない C4・C8・CC の印 (ITU-T T.81 §B.1.1.2・表 B.1) を読み飛ばす。
  *    大きなバイト列の途中を指す JPEG (subarray) も、その位置から読む
- *  - 頭の読めない JPEG・成分の数が 1・3・4 でない JPEG は投げる
+ *  - 頭の読めない JPEG・成分の数が 1・3・4 でない JPEG・幅か高さが 0・精度が 8 か 12 でない・ピクセルの数が上限を超える JPEG は投げる
  */
 import { describe, expect, it } from 'vitest';
 import { PDFDocument, PDFRawStream, type PDFRef } from 'pdf-lib';
@@ -76,5 +76,17 @@ describe('JPEG の埋め込み (embedJpeg)', () => {
     const noSof = Uint8Array.from([0xff, 0xd8, ...seg(0xda, [1, 1, 0, 0, 63, 0]), 0xff, 0xd9]);
     expect(() => embedJpeg(pdf, noSof)).toThrow(/SOF/);
     expect(() => embedJpeg(pdf, jpeg({ comps: 2 }))).toThrow(/成分の数 2/);
+  });
+
+  it('幅・高さが 0 の JPEG・精度が 8 か 12 でない JPEG・ピクセルの数が上限 (limits.imagePixels) を超える JPEG は投げる (頭だけを確かめずに入れない)', async () => {
+    const pdf = await PDFDocument.create();
+    expect(() => embedJpeg(pdf, jpeg({ width: 0 }))).toThrow(/幅・高さ/);
+    expect(() => embedJpeg(pdf, jpeg({ height: 0 }))).toThrow(/幅・高さ/);
+    expect(() => embedJpeg(pdf, jpeg({ precision: 99 }))).toThrow(/精度 99/);
+    expect(() => embedJpeg(pdf, jpeg({ precision: 16 }))).toThrow(/精度 16/);
+    expect(() => embedJpeg(pdf, jpeg({ width: 65535, height: 65535 }))).toThrow(/ピクセル/);
+    // 12 ビットの JPEG (ITU-T T.81 の拡張の DCT) と、上限までの大きさは入れる
+    expect(() => embedJpeg(pdf, jpeg({ precision: 12 }))).not.toThrow();
+    expect(() => embedJpeg(pdf, jpeg({ width: 10_000, height: 10_000 }))).not.toThrow();
   });
 });

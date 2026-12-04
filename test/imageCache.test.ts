@@ -72,6 +72,23 @@ describe('描画のための画像のキャッシュ', () => {
     l.done();
   });
 
+  it('呼ぶ側が同じ配列に別の画像を入れて、別の結果で描画すると、新しい中身の画像を描画する (鍵の覚えは結果ごと)', async () => {
+    const { c, decoded } = cache(1 << 20);
+    const bytes = new Uint8Array([10, 0]);
+    const first = {};
+    const l1 = await c.lease(first, [{ bytes, mime: 'image/png' }]);
+    const a = l1.get(bytes);
+    l1.done();
+    c.release(first);
+    // dispose した後に、同じ配列へ別の画像を入れて、次の文書に渡す
+    bytes.set([20, 0]);
+    const l2 = await c.lease({}, [{ bytes, mime: 'image/png' }]);
+    expect(l2.get(bytes)).not.toBe(a);
+    expect(decoded).toEqual([10, 20]);
+    expect((l2.get(bytes) as unknown as FakeBitmap).width).toBe(20);
+    l2.done();
+  });
+
   it('上限を超えたら、使う結果の無くなった画像を先に捨て、残りは使った順の古いものから捨てる', async () => {
     // 1 枚 400 バイト (10 × 10 × 4)。上限 1,200 バイトで 3 枚まで
     const { c } = cache(1200);

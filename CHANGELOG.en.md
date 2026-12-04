@@ -7,6 +7,10 @@ Version numbers follow [Semantic Versioning](https://semver.org/). During 0.x, i
 ## Unreleased
 
 - **Documents (architecture PDF)**: added `npm run docs:architecture`, which turns the architecture document (`docs/architecture.md` and its diagrams) into PDFs typeset by Kumiori (A4 landscape, Japanese and English). The PDFs for each version (`kumiori-architecture-<version>.pdf` and `.en.pdf`) are attached to the GitHub release together with the Conformance Guide.
+- Objects of a placed PDF image that could not be read (such as unreadable dictionaries in a broken PDF) were written unencrypted, as plain text, into an encrypted PDF (`encrypt`, `--encrypt`). Such objects cannot be encrypted because their strings and streams cannot be told apart, so they are now written as null with the warning `pdf/invalid-object-dropped` (so that readers do not break them by decrypting plain text; part of the image may be missing). Without encryption, they are copied as before
+- In drawing (`renderPage`), when the caller put another image into the array (`Uint8Array` in `files`) passed to a disposed result and passed it to the next document, the previous image was drawn. The memo of image content keys is now kept per typeset result
+- The header of a JPEG put into the PDF is now checked: a JPEG with a zero width or height, a precision other than 8 or 12 bits, or more pixels than the limit (`limits.imagePixels`) is treated as an image that cannot be embedded, instead of being put in as a DCTDecode image as it is (header-only JPEGs used to be put in without checks). Names such as `toString` given to the command's `--deny` gave a confusing error; they are now reported as values that cannot be used
+- The CIDSet of font descriptors in a placed PDF image is now also removed when the producer does not write `/Type /FontDescriptor` in the descriptor (it used to be removed only from descriptors with `/Type`, so PDF/UA-1 and PDF/A check failures remained)
 
 ## 0.8.0 (2026-11-26)
 

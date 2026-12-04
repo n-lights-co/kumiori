@@ -23,6 +23,7 @@ import { parseCss } from '../src/htmlPaged';
 import { encodePngStored } from '../src/pixels';
 import { COMPOSITE, areaGlyphs, colorFontOf, orderByPresentation, paletteForFont, plainStops, prepareColorFont, presentationOf, sweepSampler, unrollStops, type ColorFill, type ColorFont, type ColorOp, type ColorStop } from '../src/colorGlyph';
 import { svgGlyphReader } from '../src/colorGlyphSvg';
+import { GLYPH_IMAGE_DONE, PdfColorGlyphs, type PreparedGlyphImages } from '../src/colorGlyphPdf';
 import { variationSuffix } from '../src/fontVariation';
 import { decodePng } from '../src/colorGlyphCanvas';
 import { DEFAULT_FONTS, typesetHtml, walkAreaTree, type FontSpec, type GlyphArea } from '../src/index';
@@ -530,6 +531,29 @@ describe('PDF: 色つきの書体の字は、Type 3 書体の字として書く'
     expect([image.dict.get(PDFName.of('Width')), image.dict.get(PDFName.of('Height'))].map((n) => (n as PDFNumber).asNumber())).toEqual([2, 3]);
     expect(image.dict.has(PDFName.of('SMask'))).toBe(true);
     expect(pageContent(pdf).match(/<21> Tj/g)).toHaveLength(3);
+  });
+  it('組みながら描画するとき: 埋め込んだ字形の画像も、用意してあると見る (ready)。用意し直さない', async () => {
+    const png = tinyPng();
+    const bitmap = withTables(tinos, { ...cbdt(gid('A'), png, { ppem: 100, width: 120, height: 110, bearingX: 5, bearingY: 90, advance: 125 }), glyf: null, loca: null });
+    const { fonts, layout, glyphs } = await setup({ Bitmap: bitmap });
+    const [g] = glyphs(layout([{ fontFamily: 'Bitmap', fontSize: 20, children: ['A'] }]));
+    const prepared: PreparedGlyphImages = new Map();
+    expect(PdfColorGlyphs.ready(fonts, g, prepared)).toBe(false);
+    const collector = PdfColorGlyphs.imageCollector(fonts);
+    collector.visit(g);
+    await PdfColorGlyphs.prepareGlyphImages(prepared, collector.images);
+    expect(PdfColorGlyphs.ready(fonts, g, prepared)).toBe(true);
+    // 初めて描く所で埋め込む (imageOf)。埋め込んだ後も、用意してあると見る (直す前は、用意した中身を消すので false になった)
+    const cg = PdfColorGlyphs.lazy(await PDFDocument.create(), fonts, prepared);
+    const imageOf = (data: Uint8Array) => (cg as unknown as { imageOf(d: Uint8Array): unknown }).imageOf(data);
+    const [data] = collector.images.keys();
+    const img = imageOf(data);
+    expect(img).toBeDefined();
+    expect(PdfColorGlyphs.ready(fonts, g, prepared)).toBe(true);
+    // 用意し直さず (中身を持ち直さない)、同じ XObject を使う
+    await PdfColorGlyphs.prepareGlyphImages(prepared, collector.images);
+    expect(prepared.get(data)).toBe(GLYPH_IMAGE_DONE);
+    expect(imageOf(data)).toBe(img);
   });
   it('sbix・SVG の表の書体も、落ちずに色つきで書ける。SVG を読めないとき (XML を読む関数が無い) は、輪郭を文字の色で描く', async () => {
     const numGlyphs = (fontkit.create(new Uint8Array(tinos)) as unknown as { numGlyphs: number }).numGlyphs;

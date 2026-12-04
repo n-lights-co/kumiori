@@ -156,13 +156,14 @@ describe('PDF の出力に埋め込む', () => {
     const d = r.diagnostics.filter((x) => x.code === 'image/pdf-font');
     expect(d.map((x) => x.args)).toEqual([{ src: 'a.pdf', font: 'Helvetica' }]);
   });
-  it('貼った PDF の書体の記述子の CIDSet は写さない (ISO 32000-2 §9.8.1 では任意。ほかの項目と書体のプログラムは写す)', async () => {
+  for (const typed of [true, false])
+  it(`貼った PDF の書体の記述子の CIDSet は写さない (ISO 32000-2 §9.8.1 では任意。ほかの項目と書体のプログラムは写す)${typed ? '' : '。/Type の無い記述子 (書体の辞書の FontDescriptor から指すもの) も'}`, async () => {
     const pdf = await PDFDocument.create({ updateMetadata: false });
     const page = pdf.addPage([200, 100]);
     const ctx = pdf.context;
     const file = ctx.register(ctx.stream(new Uint8Array(16), { Length1: 16 }));
     const cidSet = ctx.register(ctx.stream(Uint8Array.of(0x80, 0x00, 0x0f)));
-    const desc = ctx.register(ctx.obj({ Type: 'FontDescriptor', FontName: 'ABCDEF+Test', Flags: 4, FontBBox: [0, 0, 1000, 1000], ItalicAngle: 0, Ascent: 800, Descent: -200, CapHeight: 700, StemV: 80, FontFile2: file, CIDSet: cidSet }));
+    const desc = ctx.register(ctx.obj({ ...(typed ? { Type: 'FontDescriptor' } : {}), FontName: 'ABCDEF+Test', Flags: 4, FontBBox: [0, 0, 1000, 1000], ItalicAngle: 0, Ascent: 800, Descent: -200, CapHeight: 700, StemV: 80, FontFile2: file, CIDSet: cidSet }));
     const cid = ctx.register(ctx.obj({ Type: 'Font', Subtype: 'CIDFontType2', BaseFont: 'ABCDEF+Test', CIDSystemInfo: { Registry: PDFHexString.fromText('Adobe'), Ordering: PDFHexString.fromText('Identity'), Supplement: 0 }, FontDescriptor: desc, CIDToGIDMap: 'Identity' }));
     const font = ctx.register(ctx.obj({ Type: 'Font', Subtype: 'Type0', BaseFont: 'ABCDEF+Test', Encoding: 'Identity-H', DescendantFonts: [cid] }));
     page.node.Resources()!.set(PDFName.of('Font'), ctx.obj({ F1: font }));

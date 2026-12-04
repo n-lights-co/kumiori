@@ -22,9 +22,10 @@
  *
  * 暗号化 (PdfWriteOptions.encryption。pdfEncrypt.ts) するときは、書くオブジェクトの文字列とストリームを、書く所で (同期で) 暗号化する。
  * 暗号化の辞書・相互参照のストリームは暗号化しない。オブジェクトストリームにまとめるオブジェクトの文字列は個別に暗号化せず、オブジェクトストリームの全体を
- * 暗号化する (ISO 32000-2 §7.6.2・§7.5.7)。読めなかったオブジェクト (PDFInvalidObject) は中身を読めないので、そのまま書く
+ * 暗号化する (ISO 32000-2 §7.6.2・§7.5.7)。読めなかったオブジェクト (PDFInvalidObject) は中身を読めないので、暗号化しないときはそのまま書き、
+ * 暗号化するときは null にする (文字列とストリームを暗号化できず、平文のまま書くと、読む側が復号して壊すため。onInvalidObjectDropped で知らせる)
  */
-import { PDFCrossRefSection, PDFCrossRefStream, PDFDocument, PDFFlateStream, PDFHeader, PDFInvalidObject, PDFName, PDFNumber, PDFObjectStream, PDFRef, PDFStream, PDFTrailer, PDFTrailerDict, Cache } from 'pdf-lib';
+import { PDFCrossRefSection, PDFCrossRefStream, PDFDocument, PDFFlateStream, PDFHeader, PDFInvalidObject, PDFName, PDFNull, PDFNumber, PDFObjectStream, PDFRef, PDFStream, PDFTrailer, PDFTrailerDict, Cache } from 'pdf-lib';
 import type { PDFContext, PDFDict, PDFObject } from 'pdf-lib';
 import { KumioriError } from './errors';
 import { msg } from './messages';
@@ -50,6 +51,11 @@ export interface PdfWriteOptions {
    * (ほかのオブジェクトの番号を、暗号化しないときと同じにする。流して書くときも、辞書は流れでないので先に書かず、最後に書く)
    */
   encryption?: PdfEncryption;
+  /**
+   * 暗号化するとき、読めなかったオブジェクト (PDFInvalidObject。PDF の画像の写しに入りうる) を、暗号化できないので null に置き換えたら呼ぶ
+   * (オブジェクトごとに 1 度)
+   */
+  onInvalidObjectDropped?: (objectNumber: number) => void;
 }
 
 /** 流して書くとき (PdfWriter の 3 つ目の引数) */
@@ -327,12 +333,18 @@ export class PdfWriter {
   }
 
   /**
-   * 書くオブジェクトを暗号化したもの (暗号化しないときと、暗号化の辞書・読めなかったオブジェクトは、そのまま)。
-   * 相互参照のストリームは、ここを通さずに書く
+   * 書くオブジェクトを暗号化したもの (暗号化しないときと、暗号化の辞書は、そのまま)。相互参照のストリームは、ここを通さずに書く。
+   * 読めなかったオブジェクト (PDFInvalidObject) は、中身の文字列・ストリームを見分けられず暗号化できないので、暗号化するときは null にする
+   * (ISO 32000-2 §7.6.2 は、暗号化した文書の文字列とストリームをすべて暗号化する。平文のまま書くと、読む側が復号して壊す。
+   * null のオブジェクトへの参照は、無いオブジェクトへの参照と同じく null と読まれる: §7.3.9・§7.3.10)
    */
   private seal(o: Indirect): Indirect {
     const enc = this.opts.encryption;
-    if (!enc || o[0] === this.context.trailerInfo.Encrypt || o[1] instanceof PDFInvalidObject) return o;
+    if (!enc || o[0] === this.context.trailerInfo.Encrypt) return o;
+    if (o[1] instanceof PDFInvalidObject) {
+      this.opts.onInvalidObjectDropped?.(o[0].objectNumber);
+      return [o[0], PDFNull];
+    }
     return [o[0], enc.encryptObject(o[1])];
   }
 

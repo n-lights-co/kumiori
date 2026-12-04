@@ -16,6 +16,7 @@ import { decodePngForPdf, pngFilterBytesOk, pngWithinLimits, type PngPixelsForPd
 import { imageDeflater, inflateZlib, type ImageDeflate } from './imageDeflate';
 import { msg } from './messages';
 import { rejoin, thisCall } from './callContext';
+import { maxPixels } from './imageLimits';
 
 /** 埋め込んだ画像 (画像の XObject の番号と、画素の幅・高さ) */
 export interface PdfImage {
@@ -115,6 +116,12 @@ export function prepareJpeg(jpg: Uint8Array): PreparedImage {
   if (!h) throw new Error(msg('JPEG: 画像のヘッダー (SOF) が読めません', 'JPEG: cannot read the frame header (SOF)'));
   const colorSpace = ({ 1: 'DeviceGray', 3: 'DeviceRGB', 4: 'DeviceCMYK' } as Record<number, string>)[h.components];
   if (!colorSpace) throw new Error(msg(`JPEG: 成分の数 ${h.components} の画像は入れられません`, `JPEG: images with ${h.components} components are not supported`));
+  // 中身はデコードせずにそのまま入れるので、頭の値を確かめる (頭だけの JPEG・壊れた頭を、読む側に渡さない)。
+  // 幅は 1 以上 (ITU-T T.81 §B.2.2 の X)。高さ 0 は DNL の印で後から決める形 (§B.2.5) で、PDF の画像の辞書 (ISO 32000-2 §8.9.5.1 の Height) に書けない。
+  // 精度は、DCT の符号化では 8 か 12 (§B.2.2 の P。表 B.2)。ピクセルの数は、ほかの画像と同じ上限 (limits.imagePixels)
+  if (!h.width || !h.height) throw new Error(msg(`JPEG: 幅・高さが 0 の画像 (${h.width}×${h.height}) は入れられません`, `JPEG: images with a zero width or height (${h.width}×${h.height}) are not supported`));
+  if (h.precision !== 8 && h.precision !== 12) throw new Error(msg(`JPEG: 精度 ${h.precision} ビットの画像は入れられません (8 か 12)`, `JPEG: images with a precision of ${h.precision} bits are not supported (8 or 12)`));
+  if (h.width * h.height > maxPixels()) throw new Error(msg(`JPEG: ${h.width}×${h.height} の画像は、ピクセルの数が上限 (${maxPixels()}) を超えるので入れられません`, `JPEG: the ${h.width}×${h.height} image has more pixels than the limit (${maxPixels()})`));
   return { width: h.width, height: h.height, make: (context) =>
     context.stream(jpg, {
       Type: 'XObject',

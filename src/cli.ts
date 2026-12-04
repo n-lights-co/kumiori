@@ -453,7 +453,8 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
       const list = value(k++);
       if (!list.trim()) throw new UsageError(msg(`--deny の値が空です (${Object.keys(DENY_NAMES).join('・')} を , で区切って書きます)`, `--deny cannot be empty (give ${Object.keys(DENY_NAMES).join(', ')}, separated by commas)`));
       for (const name of list.split(',').map((x) => x.trim()).filter(Boolean)) {
-        const key = DENY_NAMES[name];
+        // 名前の表の自前の項目だけを読む (toString・constructor など、Object.prototype の名前を権限として読まない)
+        const key = Object.hasOwn(DENY_NAMES, name) ? DENY_NAMES[name] : undefined;
         if (!key) throw new UsageError(msg(`--deny の値 "${name}" は使えません (${Object.keys(DENY_NAMES).join('・')})`, `--deny cannot be "${name}" (${Object.keys(DENY_NAMES).join(', ')})`));
         permissions[key] = false;
       }

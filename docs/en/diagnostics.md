@@ -151,6 +151,7 @@ Diagnostics with the same code and text but different locations are separate dia
 | `pdf/color-glyph-image` | error | an image of a color glyph could not be embedded in the PDF | — |
 | `pdf/color-glyph-svg` | warning | some glyphs of the SVG table cannot be made into shapes (drawn with outlines) | `font` |
 | `pdf/color-glyph-plus` | warning | the PLUS compositing of color glyphs was drawn as normal overlap | — |
+| `pdf/invalid-object-dropped` | warning | in an encrypted PDF, objects of a placed PDF image that could not be read could not be encrypted, so they were written as null | `objects` (the count) |
 | `png/image-not-drawn` | error | `renderPageToPng` did not draw images that cannot be decoded to pixels (CMYK JPEG, interlaced PNG and so on) | `src` (for images inside SVG, the `src` of the SVG image that contains them) |
 | `png/image-limit` | error | `renderPageToPng` decoded more image pixels on one page than the limit (400 million pixels in total), so the remaining images were not drawn | `src` (for images inside SVG, the `src` of the SVG image that contains them) |
 | `png/raster-budget` | error | `renderPageToPng` took more than the limit to rasterize the page, so the remaining shapes, glyphs and images were not drawn (SVG images that could not be finished are drawn as placeholder boxes) | — |
