@@ -202,6 +202,22 @@ describe('直した悪い入力', () => {
     // 閉じない <li> の形 (上の HTM-204 のもの) と比べる元。1 万個で 2.5 秒ほど
     await expectGrowth(8, (n) => html(H('<ul>' + '<li>x</li>'.repeat(n) + '</ul>')), 500, { label: '<li> の並び' });
   }, 120_000);
+  // CSS-27 (直した形の種): 行内要素の境目をまたぐ字の単位・前後の単位の文脈 (inlineFlatten.ts の contextPass)。要素の先頭の結合文字は、
+  // 前の要素の字とまとめて組み直す。要素の数だけ組み直しても、同じ字を 1 つの要素に書いた文書の数倍に収まる
+  it('要素ごとに結合文字を分けた文書 (e<span>&#x301;</span> の並び) も、合成済みの字の文書の数倍で組む', async () => {
+    const n = 2000;
+    await expectRatio(4, () => html(H(`<p>${'e<span>&#x301;</span>'.repeat(n)}</p>`)), () => html(H(`<p>${'<span>é</span>'.repeat(n)}</p>`)), { label: '要素の先頭の結合文字' });
+  }, 300_000);
+  // CSS-27 (直した形の種): 点線の丸を補う並び (独立の母音字 + 母音記号) と、文脈で組む用字の字の並び (書体の無い字。豆腐の書体で組む)
+  it('点線の丸を補う並びと、文脈で組む用字の書体の無い字の並びも、ふつうの字の文書の数倍で組む', async () => {
+    const n = 3000;
+    await expectRatio(4, () => html(H(`<p lang="hi">${'अा'.repeat(n)} ${'মনোভাব '.repeat(n / 6)}</p>`)), () => html(H(`<p lang="hi">${'ab'.repeat(n)} ${'abcdefg '.repeat(n / 6)}</p>`)), { label: '点線の丸・文脈の字' });
+  }, 300_000);
+  // NC-30 (直した形の種): 熟語ルビ (ruby-merge: auto) の、親文字の多い熟語 (JLREQ 付録 F の置き方。空きの量を 2 分探しで決める)
+  it('親文字の多い熟語ルビも、親文字ごとのルビ (separate) の数倍で組む', async () => {
+    const pairs = '漢<rt>かんかんかん</rt>'.repeat(400);
+    await expectRatio(3, () => html(H(`<p><ruby style="ruby-merge: auto">${pairs}</ruby></p>`)), () => html(H(`<p><ruby>${pairs}</ruby></p>`)), { label: '熟語ルビ' });
+  }, 300_000);
 });
 
 /** 白紙の CCITT G4 の TIFF (行ごとに V0 の 1 ビット。side は 8 の倍数) */

@@ -459,7 +459,11 @@ All that htmlImport receives from the browser is a StyleSource (`style()`, `isAu
    - If html is a flex container, body is positioned within the page area by `justify-content` and `align-items`
    - Rounded corners: `border-*-radius` is read (per corner, percentages, ellipses. `BorderRadius.corners` in the layout engine). It works via the browser too
    - Multi-column containers (`column-count`): if they do not fit on the page, the columns continue across pages (the first page uses the rest of the page, the last page is balanced).
-     Previously they were a single box and the overflow was cut off (indexes, etc.)
+     Previously they were a single box and the overflow was cut off (indexes, etc.).
+     A multi-column container with block-direction borders or padding is laid out as a block holding the borders, padding and background, with the multi-column box inside it, and each fragment of the block holds the columns of its page
+     (the borders and padding at the breaks follow `box-decoration-break`. CSS Multi-column 1 §8.1, CSS Fragmentation 3 §5.4). A multi-column box inside a column of another one (nested) is split across the outer columns,
+     and its columns are balanced to the heights of the following outer columns. Multi-column boxes with borders or padding continue across pages only up to 2 levels of multi-column nesting (deeper ones are a single box,
+     to keep the number of layout passes down)
    - The extensions `-ah-content-width` / `-ah-content-height` (the size of an image's content. % is a factor of the intrinsic size)
    - Monospace (`monospace`, `Courier`, `source-code-pro, monospace`, etc.; decided by the first recognizable name in the list): Latin text uses Cousine (width-compatible with Courier New;
      loaded only for documents that specify monospace), Japanese uses Noto Sans JP (XSL-FO uses Noto Serif JP)

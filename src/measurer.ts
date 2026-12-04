@@ -13,7 +13,7 @@ import { withOpticalSize } from './fontVariation';
 import type { WritingMode } from './types';
 import { isFullWidth, verticalTreatment, type VerticalTreatment } from './jis';
 import { clusterUnits, mayCluster } from './grapheme';
-import { NOT_WORD_INITIAL } from './fontkitShaping';
+import { CONTEXT_MARK, LANGUAGE_MARK, NOT_WORD_INITIAL, contextFeature, languageFeature } from './fontkitShaping';
 import { ligatureTable } from './ligature';
 import { kernablePair } from './orthographicSyllable';
 
@@ -227,6 +227,102 @@ export class Measurer {
     this.extLig = null;
     this.stackCache.clear();
     this.clusterLigCache.clear();
+    this.langCache.clear();
+    this.contextCache.clear();
+  }
+
+  /** 前後の単位の文脈で字形が変わるか (contextMark)・単位をまたぐ合字か (ligatesAcross) の覚え。書体ごと */
+  private contextCache = new Map<LoadedFont, Map<string, boolean>>();
+
+  /** 文脈・合字の確かめに渡す機能 (組版の印のうち、言語と語の途中の印は残し、文脈の印は外す) */
+  private static shapingFeatures(features: readonly string[] | undefined, vertical: boolean): Record<string, boolean> {
+    return { kern: false, liga: false, clig: false, ...(vertical ? { vert: true } : {}), ...Object.fromEntries((features ?? []).filter((f) => !f.startsWith(CONTEXT_MARK)).map((f) => [f, true])) };
+  }
+
+  private memoContext(font: LoadedFont, key: string, f: () => boolean): boolean {
+    let m = this.contextCache.get(font);
+    if (!m) this.contextCache.set(font, (m = new Map()));
+    let v = m.get(key);
+    if (v === undefined) {
+      try {
+        v = f();
+      } catch {
+        v = false;
+      }
+      if (m.size > 50000) m.clear();
+      m.set(key, v);
+    }
+    return v;
+  }
+
+  /**
+   * 字の単位 unit を、前の単位 before・後ろの単位 after を文脈にして組むと (書体の文脈の規則が単位の外を見る)、字形か位置が変わるなら、
+   * その文脈の印 (fontkitShaping.ts の contextFeature。字の単位の書式の機能に足す) を返す。変わらない・文脈で切り出せないなら undefined
+   * (design/cross-boundary-shaping.md の 2.3)
+   */
+  contextMark(font: LoadedFont, before: string, unit: string, after: string, features: readonly string[] | undefined, vertical = false): string[] | undefined {
+    if (!before && !after) return undefined;
+    const mark = contextFeature(before, after);
+    const key = `c\u0000${mark[0]}\u0000${vertical ? 'v' : 'h'}\u0000${(features ?? []).join(',')}\u0000${unit}`;
+    const v = this.memoContext(font, key, () => {
+      const base = Measurer.shapingFeatures(features, vertical);
+      const a = font.fk.layout(unit, base as never);
+      const b = font.fk.layout(unit, { ...base, [mark[0]]: true } as never);
+      // 最後の字形の送りの違いは見ない (後ろの単位との詰め (kern・dist)。組版が字の組の詰めとして別に引く)
+      const last = a.glyphs.length - 1;
+      return a.glyphs.length !== b.glyphs.length || a.glyphs.some((g, k) => g.id !== b.glyphs[k].id || (k < last && a.positions[k].xAdvance !== b.positions[k].xAdvance) || a.positions[k].xOffset !== b.positions[k].xOffset || a.positions[k].yOffset !== b.positions[k].yOffset);
+    });
+    return v ? mark : undefined;
+  }
+
+  /**
+   * 隣り合う 2 つの字の単位 a・b を続けて組むと、字形が、別々に組んだ数より減るか (単位をまたぐ合字。タイ文字の ฤๅ (標準の合字 liga) など)。
+   * 減るなら、組版は 2 つを 1 つの単位にする (design/cross-boundary-shaping.md の 2.3)
+   */
+  ligatesAcross(font: LoadedFont, a: string, b: string, features: readonly string[] | undefined, ligatures: readonly string[] = []): boolean {
+    return this.memoContext(font, `l\u0000${(features ?? []).join(',')}\u0000${ligatures.join(',')}\u0000${a}\u0001${b}`, () => {
+      // ligatures: 有効な合字の機能 (liga など。標準の合字が有効なら clig も)
+      const f = { ...Measurer.shapingFeatures(features, false), ...Object.fromEntries(ligatures.map((x) => [x, true])) };
+      const n = (t: string) => font.fk.layout(t, f as never).glyphs.length;
+      return n(a + b) < n(a) + n(b);
+    });
+  }
+
+  /** 字の単位ごとの、言語系で字形が変わるか (languageMark) の覚え。書体ごと */
+  private langCache = new Map<LoadedFont, Map<string, boolean>>();
+
+  /**
+   * 字の単位 unit (書体 font で、機能 features で組む) を、言語系の候補 tags (languageTag.ts の openTypeLanguages) で組むと、字形か位置が変わるなら、
+   * その言語の印 (fontkitShaping.ts の languageFeature。字の単位の書式の機能に足す) を返す。変わらなければ undefined。
+   * CSS Fonts 4 §6.2: 内容の言語が分かれば、その言語から OpenType の言語系を決めて、字形を選び・置くのに使う (地域別の字形 locl・言語ごとの
+   * 字の組の詰めなど)。言語で字形の変わらない字には印を付けない (組んだ結果のエリアツリーは、これまでと同じ)。
+   * script (OpenType の用字のタグ。hani・kana・latn など) は、共通の字 (Unicode の Script が Common・Inherited の字。引用符・ダッシュなど) に
+   * 当てる、前後の字の用字 (inlineFlatten.ts の contextScript)。書体の言語系は用字ごとに選ぶので、共通の字は前後の字の用字で引く
+   * (HarfBuzz の用字の区切り (UAX #24) と同じ)。vertical は縦書き用の字形 (vert) と一緒に組むか
+   */
+  languageMark(font: LoadedFont, unit: string, features: readonly string[] | undefined, tags: readonly string[], script: string | undefined, vertical = false): string[] | undefined {
+    const tag = fontLanguageTag(font, tags);
+    if (!tag) return undefined;
+    const mark = languageFeature(script ? `${tag}:${script}` : tag);
+    let m = this.langCache.get(font);
+    if (!m) this.langCache.set(font, (m = new Map()));
+    const key = `${mark[0]}\u0000${vertical ? 'v' : 'h'}\u0000${(features ?? []).join(',')}\u0000${unit}`;
+    let v = m.get(key);
+    if (v === undefined) {
+      v = false;
+      try {
+        const base = { kern: false, liga: false, clig: false, ...(vertical ? { vert: true } : {}), ...Object.fromEntries((features ?? []).filter((f) => !f.startsWith(LANGUAGE_MARK)).map((f) => [f, true])) };
+        const text = this.clusterText(unit, font);
+        const a = font.fk.layout(text, base as never);
+        const b = font.fk.layout(text, { ...base, [mark[0]]: true } as never);
+        v = a.glyphs.length !== b.glyphs.length || a.glyphs.some((g, k) => g.id !== b.glyphs[k].id || a.positions[k].xAdvance !== b.positions[k].xAdvance || a.positions[k].xOffset !== b.positions[k].xOffset || a.positions[k].yOffset !== b.positions[k].yOffset);
+      } catch {
+        v = false;
+      }
+      if (m.size > 50000) m.clear();
+      m.set(key, v);
+    }
+    return v ? mark : undefined;
   }
 
   /** 測った幅が変わりうる状態 (測り方と書体の登録)。行分けの結果を覚えたものが古くなったかを見る */
@@ -357,8 +453,10 @@ export class Measurer {
     if (fa !== (this.fonts.getForCluster(style.fontFamily, w, b) ?? this.fonts.getForChar(style.fontFamily, w, b0))) return 0;
     let pairs = this.kernPairs.get(fa);
     if (!pairs) this.kernPairs.set(fa, (pairs = new Map()));
-    const fA = style.featuresA ?? [];
-    const fB = style.featuresB ?? [];
+    // 前後の単位の文脈の印は外す (2 つの単位を続けて組むので、組そのものが文脈になる)
+    const noCtx = (f: string[] | undefined) => (f?.some((x) => x.startsWith(CONTEXT_MARK)) ? f.filter((x) => !x.startsWith(CONTEXT_MARK)) : (f ?? []));
+    const fA = noCtx(style.featuresA);
+    const fB = noCtx(style.featuresB);
     const k = `\u0001${a}\u0000${b}\u0000${fA.join(',')}\u0000${fB.join(',')}`;
     const hit = pairs.get(k);
     if (hit !== undefined) return hit;
@@ -455,13 +553,14 @@ export class Measurer {
     let t = verticalTreatment(ch, (c) => this.fonts.hasGlyph(font, c), style.orientation, (c) => this.hasVert(font, c), this.hasVertFeature(font));
     // 縦書きでも、字形を差し替える機能 (font-feature-settings・font-variant-*。CSS Fonts 4 §6・§7) を当てる。正立の字は縦書き用の字形 (vert) と
     // 一緒に、横倒しの字は横書きと同じに。字の位置を動かす機能 (kern・palt など。行の向きの調整) は、縦書きの字には当てない (verticalFeatures)
-    const vf = verticalFeatures(style.features).filter((f) => featuresOfFont(font).has(f));
+    const vf = verticalFeatures(style.features).filter((f) => shapingMark(f) || featuresOfFont(font).has(f));
     if (vf.length) {
       if (t.mode === 'rotate') return { ch, font, fontSize: fs, advance: this.emAdvance(font, ch, vf) * fs, cross: fs, naturalWidth: this.emAdvance(font, ch, vf) * fs, vertical: { ...t, features: vf } };
       t = { ...t, features: [...(t.features ?? []), ...vf.filter((f) => !t.features?.includes(f))] };
     }
-    // 横倒し字は 90° 回すので進行方向の長さは元の水平幅。正立の字は 1em 送り (text-orientation: upright の欧字・書体の縦書き用の字形も)
-    const advance = t.mode === 'rotate' ? natural : isFullWidth(ch) || style.orientation === 'upright' || t.features ? fs : natural;
+    // 横倒し字は 90° 回すので進行方向の長さは元の水平幅。正立の字は 1em 送り (text-orientation: upright の欧字・書体の縦書き用の字形も)。
+    // 言語の印・文脈の印だけの機能は、字形を差し替える機能に数えない
+    const advance = t.mode === 'rotate' ? natural : isFullWidth(ch) || style.orientation === 'upright' || t.features?.some((f) => !shapingMark(f)) ? fs : natural;
     const nat = t.features ? this.emAdvance(font, ch, t.features) * fs : t.glyph === ch ? natural : this.emAdvance(font, t.glyph) * fs;
     return { ch, font, fontSize: fs, advance, cross: fs, naturalWidth: nat, vertical: t };
   }
@@ -637,10 +736,14 @@ export class Measurer {
       if (k !== 1) return { ch: base, font, fontSize: fs, advance: natural * k, cross: fs, naturalWidth: natural * k, scaleX: k, draw: unit };
       return { ch: base, font, fontSize: fs, advance: natural, cross: fs, naturalWidth: natural, draw: unit };
     }
-    const t = verticalTreatment(base, (c) => this.fonts.hasGlyph(font, c), style.orientation, (c) => this.hasVert(font, c), this.hasVertFeature(font));
+    let t = verticalTreatment(base, (c) => this.fonts.hasGlyph(font, c), style.orientation, (c) => this.hasVert(font, c), this.hasVertFeature(font));
+    // 言語の印・文脈の印は、縦書きのクラスタにも付ける (送りの判定には数えない)
+    const marks = style.features?.filter(shapingMark);
+    const realFeatures = !!t.features?.length;
+    if (marks?.length) t = { ...t, features: [...(t.features ?? []), ...marks] };
     // 基底の字を縦書き用の字 (VERTICAL_FORMS の字) に替えたときも、後ろの結合文字は残す
     const text = t.glyph === base ? unit : t.glyph + unit.slice(base.length);
-    const advance = t.mode === 'rotate' ? natural : isFullWidth(base) || style.orientation === 'upright' || t.features ? fs : natural;
+    const advance = t.mode === 'rotate' ? natural : isFullWidth(base) || style.orientation === 'upright' || realFeatures ? fs : natural;
     const nat = t.features ? this.emAdvance(font, text, t.features) * fs : text === unit ? natural : this.emAdvance(font, text) * fs;
     return { ch: base, font, fontSize: fs, advance, cross: fs, naturalWidth: nat, vertical: { ...t, glyph: text } };
   }
@@ -740,7 +843,7 @@ export class Measurer {
       const { features: _f, ...plain } = rubyStyle;
       const probe = this.glyphs(rubyText + (underText ?? ''), plain, wm);
       const fonts = new Set(probe.map((g) => g.font));
-      const f = rubyFeatures.filter((x) => [...fonts].some((font) => featuresOfFont(font).has(x)));
+      const f = [...rubyFeatures.filter((x) => [...fonts].some((font) => featuresOfFont(font).has(x))), ...(style.features ?? []).filter(shapingMark)];
       rubyStyle = f.length ? { ...plain, features: f } : plain;
       if (!f.length && !underText) rubyGlyphs = probe;
     }
@@ -783,6 +886,31 @@ export class Measurer {
 }
 
 /** 書体が持つ OpenType の機能 (GSUB・GPOS の機能の名前) */
+/**
+ * 書体 font の GSUB・GPOS に、言語系の候補 tags (先に書いたものから) のどれかの言語系があれば、そのタグ (無ければ undefined)。
+ * 言語系 (LangSysRecord) は用字ごとにあるので、どれかの用字にあればよい。書体ごとに覚える
+ */
+const fontLangSystems = new WeakMap<object, Set<string>>();
+/** 組版が字の単位に足す印のうち、縦書きでも残すもの (言語の印・文脈の印。書体の機能の名前ではない) */
+const shapingMark = (f: string): boolean => f.startsWith(LANGUAGE_MARK) || f.startsWith(CONTEXT_MARK);
+export function fontLanguageTag(font: LoadedFont, tags: readonly string[]): string | undefined {
+  if (!tags.length) return undefined;
+  let set = fontLangSystems.get(font);
+  if (!set) {
+    set = new Set();
+    try {
+      for (const t of ['GSUB', 'GPOS'] as const) {
+        const tab = (font.fk as unknown as Record<string, { scriptList?: Array<{ script: { langSysRecords: Array<{ tag: string }> } }> } | undefined>)[t];
+        for (const sc of tab?.scriptList ?? []) for (const l of sc.script.langSysRecords) set.add(l.tag.trim());
+      }
+    } catch {
+      /* 表の読めない書体は、言語系が無いものとする */
+    }
+    fontLangSystems.set(font, set);
+  }
+  return tags.find((t) => set.has(t));
+}
+
 const fontFeatureSets = new WeakMap<object, Set<string>>();
 export function featuresOfFont(font: LoadedFont): Set<string> {
   let set = fontFeatureSets.get(font);

@@ -24,7 +24,7 @@ import { countedDiagnostics, diag, type Diagnostic } from './diagnostics';
 import { walkAreas } from './areaTree';
 import { loadHtml } from './htmlFrame';
 import { readEpub } from './epub';
-import { FONT_SPECS, FontNameTable, LATIN_ITALIC_SPECS, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, hasMissingEmoji, hasMissingGlyphs, setupDefaultFonts, usedItalicWeights } from './fontMapping';
+import { FONT_SPECS, FontNameTable, LATIN_ITALIC_SPECS, applyRegionalFonts, planRegionalFonts, regionalSpecsFor, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, hasMissingEmoji, hasMissingGlyphs, setupDefaultFonts, usedItalicWeights } from './fontMapping';
 import { fetchGuarded } from './resources';
 import { fetchLimits } from './imageLimits';
 import { formatsOf } from './imageFormats';
@@ -38,6 +38,8 @@ let emojiTried = false;
 let monoTried = false;
 /** 読み込みを試した斜体の書体 (「ファミリー|太さ」) */
 const italicTried = new Set<string>();
+/** 読み込みを試した地域の書体 (「ファミリー|太さ」) */
+const regionalTried = new Set<string>();
 
 /**
  * 文書の文字に、読み込み済みのどの書体も持たない字があれば、記号の書体を読み込む。それでも無い絵文字があれば、絵文字の書体も読み込む
@@ -58,6 +60,16 @@ async function ensureSymbolFont(doc: LDocument) {
     italicTried.add(key);
     await fonts.load(spec, setStatus).catch(noteError);
   }
+  // 既定の和文の書体で組む中国語・韓国語の字があれば、地域の書体を読み込み (書体と太さごとに 1 度だけ。取れなければ和文の書体で組む)、
+  // その所を地域の書体で組む
+  for (const [key, weights] of planRegionalFonts(fonts, doc))
+    for (const spec of regionalSpecsFor(key, weights)) {
+      const k = `${spec.family}|${spec.weight}`;
+      if (regionalTried.has(k)) continue;
+      regionalTried.add(k);
+      await fonts.load(spec, setStatus).catch(noteError);
+    }
+  applyRegionalFonts(fonts, doc);
   if (!symbolsTried && hasMissingGlyphs(fonts, doc)) {
     symbolsTried = true;
     await fonts.load(SYMBOL_SPEC, setStatus).catch(noteError);

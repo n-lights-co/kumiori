@@ -54,7 +54,7 @@ export type { TypesetProgress } from './callContext';
 import { DEFAULT_LIMITS, isStackExhausted, limits, noteLimitReached, raisedLimits, resolveLimits, stackExhaustedError, type KumioriLimits, type LimitName, type Limits } from './limits';
 import { tooComplexTotal } from './htmlPaged';
 import { FO_COMPATS, HTML_STYLES, styleCascadeOptions, compatLayoutOptions, compatPdfOptions, htmlImportCompatOptions, isAhCompat, loadFoHyphenators, type FoCompat } from './compat';
-import { FONT_SPECS, FontNameTable, GENERIC_FONT_KEYS, LATIN_ITALIC_SPECS, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, faceFileWeights, hasMissingEmoji, hasMissingGlyphs, missingCharKinds, missingGlyphChars, setGenericFont, setupDefaultFonts, usedItalicWeights, type GenericFontKey } from './fontMapping';
+import { FONT_SPECS, FontNameTable, GENERIC_FONT_KEYS, LATIN_ITALIC_SPECS, applyRegionalFonts, planRegionalFonts, regionalSpecsFor, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, faceFileWeights, hasMissingEmoji, hasMissingGlyphs, missingCharKinds, missingGlyphChars, setGenericFont, setupDefaultFonts, usedItalicWeights, type GenericFontKey } from './fontMapping';
 import { hyphenPositions, loadDocumentHyphenators } from './hyphenation';
 import { xhtmlToHtml } from './xhtml';
 import { collectResources, documentChars, fetchGuarded, refBasename } from './resources';
@@ -1918,6 +1918,12 @@ async function typesetDocumentBody(
   };
   const mono = mapping.usesMono() || rejoin(thisCall(), await svgMono());
   if (mono) for (const spec of MONO_SPECS) rejoin(thisCall(), await loadSpec(fonts, spec).catch(fontLoadFailed(spec)));
+  // 既定の和文の書体で組む中国語・韓国語の字があれば、その地域の書体 (Noto Sans・Serif の SC・TC・HK・KR) を、使う太さと明朝・ゴシックの
+  // 組の分だけ読み込み、その所を地域の書体で組む (CSS Fonts 4 §5.2: 総称・後備の書体は内容の言語で選んでよい)。読み込めなければ知らせて、
+  // 既定の和文の書体で組む
+  for (const [key, weights] of planRegionalFonts(fonts, res.document))
+    for (const spec of regionalSpecsFor(key, weights)) rejoin(thisCall(), await loadSpec(fonts, spec).catch(fontLoadFailed(spec)));
+  applyRegionalFonts(fonts, res.document);
   // 斜体の字があれば、既定の欧文の書体 (と等幅の書体) の斜体を読み込む (使う太さだけ)。読めなければ、知らせずに、これまでどおり立体を
   // 傾けて描く (斜体の合成。CSS Fonts 4 §5.2 の後の font-synthesis-style)
   const italicWeights = usedItalicWeights(res.document);

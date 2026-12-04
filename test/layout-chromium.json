@@ -512,6 +512,489 @@
      [0, 30, 45, 15]
     ]
    }
+  },
+  {
+   "name": "段組の入れ子: 罫線・padding のある中の段組が、外の段をまたいで分かれる",
+   "body": "<div style=\"columns:2;column-gap:20px;height:240px;column-fill:auto\"><div style=\"background:#403020\">0</div><div style=\"background:#657755\">1</div><div style=\"columns:2;column-gap:10px;padding:6px 0;border-top:2px solid;border-bottom:2px solid\"><div style=\"background:#8abe8a\">2</div><div style=\"background:#af47bf\">3</div><div style=\"background:#d48e2c\">4</div><div style=\"background:#59d561\">5</div><div style=\"background:#7e5e96\">6</div><div style=\"background:#a3a5cb\">7</div><div style=\"background:#c8ec38\">8</div><div style=\"background:#4d756d\">9</div><div style=\"background:#72bca2\">10</div><div style=\"background:#9745d7\">11</div><div style=\"background:#bc8c44\">12</div><div style=\"background:#41d379\">13</div><div style=\"background:#665cae\">14</div><div style=\"background:#8ba3e3\">15</div><div style=\"background:#b0ea50\">16</div><div style=\"background:#d57385\">17</div><div style=\"background:#5ababa\">18</div><div style=\"background:#7f4327\">19</div><div style=\"background:#a48a5c\">20</div><div style=\"background:#c9d191\">21</div><div style=\"background:#4e5ac6\">22</div><div style=\"background:#73a133\">23</div><div style=\"background:#98e868\">24</div><div style=\"background:#bd719d\">25</div><div style=\"background:#42b8d2\">26</div><div style=\"background:#67413f\">27</div><div style=\"background:#8c8874\">28</div><div style=\"background:#b1cfa9\">29</div><div style=\"background:#d658de\">30</div><div style=\"background:#5b9f4b\">31</div><div style=\"background:#80e680\">32</div><div style=\"background:#a56fb5\">33</div><div style=\"background:#cab622\">34</div><div style=\"background:#4f3f57\">35</div></div><div style=\"background:#74868c\">36</div><div style=\"background:#99cdc1\">37</div></div>",
+   "boxes": {
+    "#403020": [
+     [0, 0, 172.5, 15]
+    ],
+    "#657755": [
+     [0, 15, 172.5, 15]
+    ],
+    "#8abe8a": [
+     [0, 36, 82.5, 15]
+    ],
+    "#af47bf": [
+     [0, 51, 82.5, 15]
+    ],
+    "#d48e2c": [
+     [0, 66, 82.5, 15]
+    ],
+    "#59d561": [
+     [0, 81, 82.5, 15]
+    ],
+    "#7e5e96": [
+     [0, 96, 82.5, 15]
+    ],
+    "#a3a5cb": [
+     [0, 111, 82.5, 15]
+    ],
+    "#c8ec38": [
+     [0, 126, 82.5, 15]
+    ],
+    "#4d756d": [
+     [0, 141, 82.5, 15]
+    ],
+    "#72bca2": [
+     [0, 156, 82.5, 15]
+    ],
+    "#9745d7": [
+     [90, 36, 82.5, 15]
+    ],
+    "#bc8c44": [
+     [90, 51, 82.5, 15]
+    ],
+    "#41d379": [
+     [90, 66, 82.5, 15]
+    ],
+    "#665cae": [
+     [90, 81, 82.5, 15]
+    ],
+    "#8ba3e3": [
+     [90, 96, 82.5, 15]
+    ],
+    "#b0ea50": [
+     [90, 111, 82.5, 15]
+    ],
+    "#d57385": [
+     [90, 126, 82.5, 15]
+    ],
+    "#5ababa": [
+     [90, 141, 82.5, 15]
+    ],
+    "#7f4327": [
+     [90, 156, 82.5, 15]
+    ],
+    "#a48a5c": [
+     [187.5, 0, 82.5, 15]
+    ],
+    "#c9d191": [
+     [187.5, 15, 82.5, 15]
+    ],
+    "#4e5ac6": [
+     [187.5, 30, 82.5, 15]
+    ],
+    "#73a133": [
+     [187.5, 45, 82.5, 15]
+    ],
+    "#98e868": [
+     [187.5, 60, 82.5, 15]
+    ],
+    "#bd719d": [
+     [187.5, 75, 82.5, 15]
+    ],
+    "#42b8d2": [
+     [187.5, 90, 82.5, 15]
+    ],
+    "#67413f": [
+     [187.5, 105, 82.5, 15]
+    ],
+    "#8c8874": [
+     [277.5, 0, 82.5, 15]
+    ],
+    "#b1cfa9": [
+     [277.5, 15, 82.5, 15]
+    ],
+    "#d658de": [
+     [277.5, 30, 82.5, 15]
+    ],
+    "#5b9f4b": [
+     [277.5, 45, 82.5, 15]
+    ],
+    "#80e680": [
+     [277.5, 60, 82.5, 15]
+    ],
+    "#a56fb5": [
+     [277.5, 75, 82.5, 15]
+    ],
+    "#cab622": [
+     [277.5, 90, 82.5, 15]
+    ],
+    "#4f3f57": [
+     [277.5, 105, 82.5, 15]
+    ],
+    "#74868c": [
+     [187.5, 126, 172.5, 15]
+    ],
+    "#99cdc1": [
+     [187.5, 141, 172.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "段組の入れ子: 罫線・padding のある外の段組の中の、padding のある段組",
+   "body": "<div style=\"columns:2;column-gap:20px;height:260px;column-fill:auto;padding:4px 0;border:3px solid\"><div style=\"background:#9ab252\">50</div><div style=\"background:#bf3b87\">51</div><div style=\"background:#4482bc\">52</div><div style=\"columns:3;column-gap:6px;padding:8px 0\"><div style=\"background:#69c929\">53</div><div style=\"background:#8e525e\">54</div><div style=\"background:#b39993\">55</div><div style=\"background:#d8e0c8\">56</div><div style=\"background:#5d6935\">57</div><div style=\"background:#82b06a\">58</div><div style=\"background:#a7399f\">59</div><div style=\"background:#cc80d4\">60</div><div style=\"background:#51c741\">61</div><div style=\"background:#765076\">62</div><div style=\"background:#9b97ab\">63</div><div style=\"background:#c0dee0\">64</div><div style=\"background:#45674d\">65</div><div style=\"background:#6aae82\">66</div><div style=\"background:#8f37b7\">67</div><div style=\"background:#b47e24\">68</div><div style=\"background:#d9c559\">69</div><div style=\"background:#5e4e8e\">70</div><div style=\"background:#8395c3\">71</div><div style=\"background:#a8dc30\">72</div><div style=\"background:#cd6565\">73</div><div style=\"background:#52ac9a\">74</div><div style=\"background:#7735cf\">75</div><div style=\"background:#9c7c3c\">76</div><div style=\"background:#c1c371\">77</div><div style=\"background:#464ca6\">78</div><div style=\"background:#6b93db\">79</div><div style=\"background:#90da48\">80</div><div style=\"background:#b5637d\">81</div><div style=\"background:#daaab2\">82</div><div style=\"background:#5f33e7\">83</div><div style=\"background:#847a54\">84</div><div style=\"background:#a9c189\">85</div><div style=\"background:#ce4abe\">86</div><div style=\"background:#53912b\">87</div><div style=\"background:#78d860\">88</div><div style=\"background:#9d6195\">89</div><div style=\"background:#c2a8ca\">90</div><div style=\"background:#473137\">91</div><div style=\"background:#6c786c\">92</div><div style=\"background:#91bfa1\">93</div><div style=\"background:#b648d6\">94</div><div style=\"background:#db8f43\">95</div><div style=\"background:#60d678\">96</div><div style=\"background:#855fad\">97</div></div></div>",
+   "boxes": {
+    "#9ab252": [
+     [2.25, 5.25, 170.25, 15]
+    ],
+    "#bf3b87": [
+     [2.25, 20.25, 170.25, 15]
+    ],
+    "#4482bc": [
+     [2.25, 35.25, 170.25, 15]
+    ],
+    "#69c929": [
+     [2.25, 56.25, 53.74, 15]
+    ],
+    "#8e525e": [
+     [2.25, 71.25, 53.74, 15]
+    ],
+    "#b39993": [
+     [2.25, 86.25, 53.74, 15]
+    ],
+    "#d8e0c8": [
+     [2.25, 101.25, 53.74, 15]
+    ],
+    "#5d6935": [
+     [2.25, 116.25, 53.74, 15]
+    ],
+    "#82b06a": [
+     [2.25, 131.25, 53.74, 15]
+    ],
+    "#a7399f": [
+     [2.25, 146.25, 53.74, 15]
+    ],
+    "#cc80d4": [
+     [2.25, 161.25, 53.74, 15]
+    ],
+    "#51c741": [
+     [2.25, 176.25, 53.74, 15]
+    ],
+    "#765076": [
+     [60.5, 56.25, 53.74, 15]
+    ],
+    "#9b97ab": [
+     [60.5, 71.25, 53.74, 15]
+    ],
+    "#c0dee0": [
+     [60.5, 86.25, 53.74, 15]
+    ],
+    "#45674d": [
+     [60.5, 101.25, 53.74, 15]
+    ],
+    "#6aae82": [
+     [60.5, 116.25, 53.74, 15]
+    ],
+    "#8f37b7": [
+     [60.5, 131.25, 53.74, 15]
+    ],
+    "#b47e24": [
+     [60.5, 146.25, 53.74, 15]
+    ],
+    "#d9c559": [
+     [60.5, 161.25, 53.74, 15]
+    ],
+    "#5e4e8e": [
+     [60.5, 176.25, 53.74, 15]
+    ],
+    "#8395c3": [
+     [118.75, 56.25, 53.74, 15]
+    ],
+    "#a8dc30": [
+     [118.75, 71.25, 53.74, 15]
+    ],
+    "#cd6565": [
+     [118.75, 86.25, 53.74, 15]
+    ],
+    "#52ac9a": [
+     [118.75, 101.25, 53.74, 15]
+    ],
+    "#7735cf": [
+     [118.75, 116.25, 53.74, 15]
+    ],
+    "#9c7c3c": [
+     [118.75, 131.25, 53.74, 15]
+    ],
+    "#c1c371": [
+     [118.75, 146.25, 53.74, 15]
+    ],
+    "#464ca6": [
+     [118.75, 161.25, 53.74, 15]
+    ],
+    "#6b93db": [
+     [118.75, 176.25, 53.74, 15]
+    ],
+    "#90da48": [
+     [187.5, 5.25, 53.74, 15]
+    ],
+    "#b5637d": [
+     [187.5, 20.25, 53.74, 15]
+    ],
+    "#daaab2": [
+     [187.5, 35.25, 53.74, 15]
+    ],
+    "#5f33e7": [
+     [187.5, 50.25, 53.74, 15]
+    ],
+    "#847a54": [
+     [187.5, 65.25, 53.74, 15]
+    ],
+    "#a9c189": [
+     [187.5, 80.25, 53.74, 15]
+    ],
+    "#ce4abe": [
+     [245.75, 5.25, 53.74, 15]
+    ],
+    "#53912b": [
+     [245.75, 20.25, 53.74, 15]
+    ],
+    "#78d860": [
+     [245.75, 35.25, 53.74, 15]
+    ],
+    "#9d6195": [
+     [245.75, 50.25, 53.74, 15]
+    ],
+    "#c2a8ca": [
+     [245.75, 65.25, 53.74, 15]
+    ],
+    "#473137": [
+     [245.75, 80.25, 53.74, 15]
+    ],
+    "#6c786c": [
+     [304, 5.25, 53.74, 15]
+    ],
+    "#91bfa1": [
+     [304, 20.25, 53.74, 15]
+    ],
+    "#b648d6": [
+     [304, 35.25, 53.74, 15]
+    ],
+    "#db8f43": [
+     [304, 50.25, 53.74, 15]
+    ],
+    "#60d678": [
+     [304, 65.25, 53.74, 15]
+    ],
+    "#855fad": [
+     [304, 80.25, 53.74, 15]
+    ]
+   }
+  },
+  {
+   "name": "段組の中の break-inside: avoid-page は、段を区切る",
+   "body": "<div style=\"columns:2;column-gap:20px\"><div style=\"background:#547684\">100</div><div style=\"background:#79bdb9\">101</div><div style=\"background:#9e4626\">102</div><div style=\"background:#c38d5b\">103</div><div style=\"background:#48d490\">104</div><div style=\"background:#6d5dc5\">105</div><div style=\"background:#92a432\">106</div><div style=\"break-inside:avoid-page\"><div style=\"background:#b7eb67\">107</div><div style=\"background:#dc749c\">108</div><div style=\"background:#61bbd1\">109</div><div style=\"background:#86443e\">110</div><div style=\"background:#ab8b73\">111</div><div style=\"background:#d0d2a8\">112</div></div><div style=\"background:#555bdd\">113</div><div style=\"background:#7aa24a\">114</div><div style=\"background:#9fe97f\">115</div><div style=\"background:#c472b4\">116</div><div style=\"background:#49b921\">117</div><div style=\"background:#6e4256\">118</div><div style=\"background:#93898b\">119</div><div style=\"background:#b8d0c0\">120</div><div style=\"background:#dd592d\">121</div></div>",
+   "boxes": {
+    "#547684": [
+     [0, 0, 172.5, 15]
+    ],
+    "#79bdb9": [
+     [0, 15, 172.5, 15]
+    ],
+    "#9e4626": [
+     [0, 30, 172.5, 15]
+    ],
+    "#c38d5b": [
+     [0, 45, 172.5, 15]
+    ],
+    "#48d490": [
+     [0, 60, 172.5, 15]
+    ],
+    "#6d5dc5": [
+     [0, 75, 172.5, 15]
+    ],
+    "#92a432": [
+     [0, 90, 172.5, 15]
+    ],
+    "#b7eb67": [
+     [0, 105, 172.5, 15]
+    ],
+    "#dc749c": [
+     [0, 120, 172.5, 15]
+    ],
+    "#61bbd1": [
+     [0, 135, 172.5, 15]
+    ],
+    "#86443e": [
+     [0, 150, 172.5, 15]
+    ],
+    "#ab8b73": [
+     [187.5, 0, 172.5, 15]
+    ],
+    "#d0d2a8": [
+     [187.5, 15, 172.5, 15]
+    ],
+    "#555bdd": [
+     [187.5, 30, 172.5, 15]
+    ],
+    "#7aa24a": [
+     [187.5, 45, 172.5, 15]
+    ],
+    "#9fe97f": [
+     [187.5, 60, 172.5, 15]
+    ],
+    "#c472b4": [
+     [187.5, 75, 172.5, 15]
+    ],
+    "#49b921": [
+     [187.5, 90, 172.5, 15]
+    ],
+    "#6e4256": [
+     [187.5, 105, 172.5, 15]
+    ],
+    "#93898b": [
+     [187.5, 120, 172.5, 15]
+    ],
+    "#b8d0c0": [
+     [187.5, 135, 172.5, 15]
+    ],
+    "#dd592d": [
+     [187.5, 150, 172.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "段組の中の break-inside: avoid は、段を区切らない",
+   "body": "<div style=\"columns:2;column-gap:20px\"><div style=\"background:#4a9e7a\">130</div><div style=\"background:#6fe5af\">131</div><div style=\"background:#946ee4\">132</div><div style=\"background:#b9b551\">133</div><div style=\"background:#de3e86\">134</div><div style=\"background:#6385bb\">135</div><div style=\"background:#88cc28\">136</div><div style=\"break-inside:avoid\"><div style=\"background:#ad555d\">137</div><div style=\"background:#d29c92\">138</div><div style=\"background:#57e3c7\">139</div><div style=\"background:#7c6c34\">140</div><div style=\"background:#a1b369\">141</div><div style=\"background:#c63c9e\">142</div></div><div style=\"background:#4b83d3\">143</div><div style=\"background:#70ca40\">144</div><div style=\"background:#955375\">145</div><div style=\"background:#ba9aaa\">146</div><div style=\"background:#dfe1df\">147</div><div style=\"background:#646a4c\">148</div><div style=\"background:#89b181\">149</div><div style=\"background:#ae3ab6\">150</div><div style=\"background:#d38123\">151</div></div>",
+   "boxes": {
+    "#4a9e7a": [
+     [0, 0, 172.5, 15]
+    ],
+    "#6fe5af": [
+     [0, 15, 172.5, 15]
+    ],
+    "#946ee4": [
+     [0, 30, 172.5, 15]
+    ],
+    "#b9b551": [
+     [0, 45, 172.5, 15]
+    ],
+    "#de3e86": [
+     [0, 60, 172.5, 15]
+    ],
+    "#6385bb": [
+     [0, 75, 172.5, 15]
+    ],
+    "#88cc28": [
+     [0, 90, 172.5, 15]
+    ],
+    "#ad555d": [
+     [0, 105, 172.5, 15]
+    ],
+    "#d29c92": [
+     [0, 120, 172.5, 15]
+    ],
+    "#57e3c7": [
+     [0, 135, 172.5, 15]
+    ],
+    "#7c6c34": [
+     [0, 150, 172.5, 15]
+    ],
+    "#a1b369": [
+     [0, 165, 172.5, 15]
+    ],
+    "#c63c9e": [
+     [0, 180, 172.5, 15]
+    ],
+    "#4b83d3": [
+     [187.5, 0, 172.5, 15]
+    ],
+    "#70ca40": [
+     [187.5, 15, 172.5, 15]
+    ],
+    "#955375": [
+     [187.5, 30, 172.5, 15]
+    ],
+    "#ba9aaa": [
+     [187.5, 45, 172.5, 15]
+    ],
+    "#dfe1df": [
+     [187.5, 60, 172.5, 15]
+    ],
+    "#646a4c": [
+     [187.5, 75, 172.5, 15]
+    ],
+    "#89b181": [
+     [187.5, 90, 172.5, 15]
+    ],
+    "#ae3ab6": [
+     [187.5, 105, 172.5, 15]
+    ],
+    "#d38123": [
+     [187.5, 120, 172.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "段組の中の break-after: avoid-page は、段を区切る",
+   "body": "<div style=\"columns:2;column-gap:20px\"><div style=\"background:#40c670\">160</div><div style=\"background:#654fa5\">161</div><div style=\"background:#8a96da\">162</div><div style=\"background:#afdd47\">163</div><div style=\"background:#d4667c\">164</div><div style=\"background:#59adb1\">165</div><div style=\"background:#7e36e6\">166</div><div style=\"background:#a37d53\">167</div><div style=\"background:#c8c488\">168</div><div style=\"background:#4d4dbd\">169</div><div style=\"break-after:avoid-page;background:#103070\">h</div><div style=\"background:#97db5f\">171</div><div style=\"background:#bc6494\">172</div><div style=\"background:#41abc9\">173</div><div style=\"background:#663436\">174</div><div style=\"background:#8b7b6b\">175</div><div style=\"background:#b0c2a0\">176</div><div style=\"background:#d54bd5\">177</div><div style=\"background:#5a9242\">178</div><div style=\"background:#7fd977\">179</div><div style=\"background:#a462ac\">180</div></div>",
+   "boxes": {
+    "#40c670": [
+     [0, 0, 172.5, 15]
+    ],
+    "#654fa5": [
+     [0, 15, 172.5, 15]
+    ],
+    "#8a96da": [
+     [0, 30, 172.5, 15]
+    ],
+    "#afdd47": [
+     [0, 45, 172.5, 15]
+    ],
+    "#d4667c": [
+     [0, 60, 172.5, 15]
+    ],
+    "#59adb1": [
+     [0, 75, 172.5, 15]
+    ],
+    "#7e36e6": [
+     [0, 90, 172.5, 15]
+    ],
+    "#a37d53": [
+     [0, 105, 172.5, 15]
+    ],
+    "#c8c488": [
+     [0, 120, 172.5, 15]
+    ],
+    "#4d4dbd": [
+     [0, 135, 172.5, 15]
+    ],
+    "#103070": [
+     [0, 150, 172.5, 15]
+    ],
+    "#97db5f": [
+     [187.5, 0, 172.5, 15]
+    ],
+    "#bc6494": [
+     [187.5, 15, 172.5, 15]
+    ],
+    "#41abc9": [
+     [187.5, 30, 172.5, 15]
+    ],
+    "#663436": [
+     [187.5, 45, 172.5, 15]
+    ],
+    "#8b7b6b": [
+     [187.5, 60, 172.5, 15]
+    ],
+    "#b0c2a0": [
+     [187.5, 75, 172.5, 15]
+    ],
+    "#d54bd5": [
+     [187.5, 90, 172.5, 15]
+    ],
+    "#5a9242": [
+     [187.5, 105, 172.5, 15]
+    ],
+    "#7fd977": [
+     [187.5, 120, 172.5, 15]
+    ],
+    "#a462ac": [
+     [187.5, 135, 172.5, 15]
+    ]
+   }
   }
  ]
 }

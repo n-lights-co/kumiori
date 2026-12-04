@@ -95,8 +95,8 @@ describe('typeset の warnings', () => {
     const ok = await typesetHtml(page('ruby { ruby-position: under; ruby-align: center; ruby-merge: merge; ruby-overhang: auto }'), { name: 't.html', loadFont });
     expect(ok.warnings.filter((w) => /未対応|知らない/.test(w))).toEqual([]);
     const ng = await typesetHtml(page('ruby { ruby-position: inter-character; ruby-merge: auto }'), { name: 't.html', loadFont });
-    // 熟語ルビ (ruby-merge: auto) で 1 組にまとまるので、inter-character は 1 つ
-    expect(ng.warnings.find((w) => w.startsWith('未対応の CSS を無視しました: '))).toBe('未対応の CSS を無視しました: ruby-position: inter-character (横書き)');
+    // 熟語ルビ (ruby-merge: auto) は親文字ごとの組で置くので (JLREQ 付録 F)、モノルビと同じく組の数 (2) を数える
+    expect(ng.warnings.find((w) => w.startsWith('未対応の CSS を無視しました: '))).toBe('未対応の CSS を無視しました: ruby-position: inter-character (横書き) (2)');
   });
   it('XSL-FO: 読めない要素・プロパティを知らせる', async () => {
     const fo =

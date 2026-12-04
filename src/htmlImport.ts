@@ -4680,11 +4680,14 @@ class HtmlImporter {
     return '';
   }
 
+  /** 熟語ルビの印の通し番号 (LRuby.jukugo) */
+  private jukugoSeq = 0;
+
   /**
-   * 熟語ルビ (ruby-merge: auto。CSS Ruby 1 §4.2 の auto は、処理系の決める組み方で、JLREQ §3.3 の熟語ルビを例に挙げる) で、
+   * 2 段の熟語ルビ (ruby-merge: auto。CSS Ruby 1 §4.2 の auto は、処理系の決める組み方で、JLREQ §3.3 の熟語ルビを例に挙げる) で、
    * 区切りの注釈をまとめるか。親文字ごとの注釈の幅が、どれも親文字の幅以下なら、親文字ごとに置く (モノルビと同じ。まとめない)。
-   * どれかが親文字より長ければ、区切りの全体をまとめた注釈にする (JLREQ §3.3.6 の熟語ルビで、はみ出した注釈を同じ熟語の
-   * ほかの親文字の上に掛ける組み方を、熟語の全体に掛けるグループルビで行う)。幅は、要素の書体・字の大きさで測る (textWidth)
+   * どれかが親文字より長ければ、区切りの全体をまとめた注釈にする (JLREQ 付録 F の決まりは 1 段のルビのもの。1 段の熟語ルビは、
+   * 親文字ごとの組に熟語の印を付けて組版が置く)。幅は、要素の書体・字の大きさで測る (textWidth)
    */
   private jukugoMerges(items: Array<{ base: string; rt: string; baseEl?: Element; rtEl?: Node }>, ruby: Element): boolean {
     return items.some((it) => {
@@ -5770,8 +5773,9 @@ class HtmlImporter {
     // box-decoration-break: clone (CSS Fragmentation 3 §5.4): ページ・段で分かれた断片のそれぞれを、罫線と内側の余白で包み直す
     // (初期値 slice は、切れ目に罫線も余白も入れない)。余白 (margin) は、ブロックの箱では切れ目で 0 に切り詰める (§5.4 の注)
     if (c('box-decoration-break') === 'clone') o.edgeRetain = { borderBefore: true, paddingBefore: true, borderAfter: true, paddingAfter: true };
-    // slice (初期値) の箱で、背景の画像・グラデーションか罫線の画像があれば、分かれた断片をつないだ 1 つの箱に描いて切り分ける (§5.4)
-    else if (o.backgroundImage || o.borderImage) o.decorationSlice = true;
+    // slice (初期値) の箱で、背景の画像・グラデーションか罫線の画像か影 (box-shadow) があれば、分かれた断片をつないだ 1 つの箱に描いて
+    // 切り分ける (§5.4。影は CSS Backgrounds 3 §7.2: slice の箱の影は、断片をつないだ箱の影を、断片ごとに切り分けたもの)
+    else if (o.backgroundImage || o.borderImage || o.boxShadow) o.decorationSlice = true;
     // 改ページ (break-before / after。left・right・recto・verso は偶数・奇数ページ。column は段組の文脈の中だけ。forcedBreak)
     const bb = this.forcedBreak(c('break-before') || c('page-break-before'), el);
     const ba = this.forcedBreak(c('break-after') || c('page-break-after'), el);
@@ -5782,10 +5786,20 @@ class HtmlImporter {
     // avoid-region も、領域をつなぐ流れが無いので効かない
     let multicol: boolean | undefined;
     const avoids = (v: string) => v === 'avoid' || v === 'avoid-page' || (v === 'avoid-column' && (multicol ??= this.inMulticol(el)));
-    if (avoids(c('break-inside') || c('page-break-inside'))) o.keepTogether = true;
-    if (avoids(c('break-after') || c('page-break-after'))) o.keepWithNext = true;
+    const bi = c('break-inside') || c('page-break-inside');
+    const baf = c('break-after') || c('page-break-after');
+    const bbf = c('break-before') || c('page-break-before');
+    if (avoids(bi)) o.keepTogether = true;
+    if (avoids(baf)) o.keepWithNext = true;
     // break-before: avoid は、直前の箱との間で分けない (CSS Fragmentation 3 §3.1。例: 索引の項目の直後の説明)
-    if (avoids(c('break-before') || c('page-break-before'))) o.keepWithPrevious = true;
+    if (avoids(bbf)) o.keepWithPrevious = true;
+    // avoid-page は、ページの区切りだけを避け、段組の中の段の区切りは避けない (§3.1・§3.2: avoid-page は page break を避ける値で、
+    // column break は避けない)。page-break-inside などの古い名前の avoid は、avoid と同じ (§3.4)
+    const po: NonNullable<LBlock['keepPageOnly']> = {};
+    if (c('break-inside') === 'avoid-page') po.together = true;
+    if (c('break-after') === 'avoid-page') po.next = true;
+    if (c('break-before') === 'avoid-page') po.previous = true;
+    if (po.together || po.next || po.previous) o.keepPageOnly = po;
     // clear: その側の回り込みの下まで下げる (左右は行の始端・終端。右から左へ書く段落では入れ替わる)
     const cl = c('clear');
     if (cl && cl !== 'none') {
@@ -8085,7 +8099,8 @@ class HtmlImporter {
       // rtEl・underEl: 注釈の要素 (rt・rtc。ルビの字の色と ruby-align を取る)。con・underCon: 段の入れ物が rtc のとき、その要素
       // (ruby-position・ruby-overhang を取る。無名の入れ物は ruby から継承する)。baseEl: 親文字の要素 (rb)。
       // merged・underMerged: ruby-merge: merge でまとめた段 (ruby-align は入れ物の値を使う。CSS Ruby 1 §4.3)
-      const pairs: Array<{ base: string; rt: string; under?: string; rtEl?: Node; underEl?: Node; con?: Element; underCon?: Element; baseEl?: Element; merged?: boolean; underMerged?: boolean }> = [];
+      // jukugo: 熟語ルビ (ruby-merge: auto) の、同じ熟語の親文字ごとの組に付ける番号 (組版が JLREQ 付録 F の決まりで置く)
+      const pairs: Array<{ base: string; rt: string; under?: string; rtEl?: Node; underEl?: Node; con?: Element; underCon?: Element; baseEl?: Element; merged?: boolean; underMerged?: boolean; jukugo?: number }> = [];
       const conOf = (l: { con?: Element } | undefined) => l?.con ?? el;
       // rtc (ルビの段の入れ物): rt の後の rtc は 2 段目 (ruby-position: alternate で下側。Ruby 1 §4.1)。
       // それまでの組をまとめた親文字に掛ける (rt の無い最初の rtc は 1 段目)
@@ -8138,10 +8153,13 @@ class HtmlImporter {
           // ruby-merge: merge (CSS Ruby 1 §4.2): 区切りの中の注釈をつなげて、親文字すべてに掛かる 1 つの注釈にする (グループルビ)。
           // 段の入れ物 (rtc。無名の入れ物は ruby) の値。2 つの段の片方だけが merge で、もう片方が親文字ごとの注釈のときは、
           // 組を分けたまま (separate) にして、未対応として知らせる
-          // ruby-merge: auto (§4.2) は熟語ルビ (JLREQ §3.3): 親文字ごとの注釈が、どれも親文字の幅に収まれば親文字ごと (モノルビと同じ)、
-          // どれかがはみ出せば、区切りの全体に掛けるまとめた注釈 (merge と同じ) にする (jukugoMerges)
+          // ruby-merge: auto (§4.2) は熟語ルビ (JLREQ §3.3.7)
+          // 1 段だけの熟語ルビは、親文字ごとの組に同じ熟語の印 (jukugo) を付け、組版が JLREQ 付録 F の決まりで置く (はみ出したルビを、同じ熟語の
+          // ほかの親文字・前後の仮名に掛け、足りなければ親文字の前後を空ける。inlineLayout.ts の placeJukugo)。2 段の熟語ルビは、どちらかが
+          // はみ出せば、区切りの全体をまとめた注釈にする (付録 F は 1 段のルビの決まり)
           const autoOf = (l: Level | undefined) => !!l && !l.anon && nb > 1 && this.rubyDecl(conOf(l), 'ruby-merge') === 'auto';
-          const jukugo = (l: Level | undefined) => autoOf(l) && this.jukugoMerges(sg.bases.map((b, k) => ({ base: b, baseEl: sg.baseEls[k], rt: per(l, k), rtEl: l!.nodes[Math.min(k, l!.nodes.length - 1)] })), el);
+          const single = autoOf(l1) && !l2;
+          const jukugo = (l: Level | undefined) => !single && autoOf(l) && this.jukugoMerges(sg.bases.map((b, k) => ({ base: b, baseEl: sg.baseEls[k], rt: per(l, k), rtEl: l!.nodes[Math.min(k, l!.nodes.length - 1)] })), el);
           const mergeOf = (l: Level | undefined) => !!l && !l.anon && nb > 1 && (this.rubyDecl(conOf(l), 'ruby-merge') === 'merge' || jukugo(l));
           let [m1, m2] = [mergeOf(l1), mergeOf(l2)];
           // 熟語ルビの 2 段は、片方がまとまれば、もう片方もまとめる (片方だけをまとめた組は作れない)
@@ -8152,10 +8170,12 @@ class HtmlImporter {
           }
           if (!nb || l1?.anon || l2?.anon || m1 || m2)
             pairs.push({ base: sg.bases.join(''), rt: l1?.items.join('') ?? '', rtEl: l1?.nodes[0], con: l1?.con, baseEl: sg.baseEls[0], ...(m1 ? { merged: true } : {}), ...(l2 ? { under: l2.items.join(''), underEl: l2.nodes[0], underCon: l2.con, ...(m2 ? { underMerged: true } : {}) } : {}) });
-          else
+          else {
+            const jk = single && sg.bases.every((b, k) => b.trim() && per(l1, k).trim()) ? ++this.jukugoSeq : undefined;
             sg.bases.forEach((b, k) =>
-              pairs.push({ base: b, rt: per(l1, k), rtEl: l1?.nodes[Math.min(k, l1.nodes.length - 1)], con: l1?.con, baseEl: sg.baseEls[k], ...(l2 ? { under: per(l2, k), underEl: l2.nodes[Math.min(k, l2.nodes.length - 1)], underCon: l2.con } : {}) }),
+              pairs.push({ base: b, rt: per(l1, k), rtEl: l1?.nodes[Math.min(k, l1.nodes.length - 1)], con: l1?.con, baseEl: sg.baseEls[k], ...(l2 ? { under: per(l2, k), underEl: l2.nodes[Math.min(k, l2.nodes.length - 1)], underCon: l2.con } : {}), ...(jk ? { jukugo: jk } : {}) }),
             );
+          }
         }
       } else {
         let base = '';
@@ -8176,12 +8196,16 @@ class HtmlImporter {
         // 対になるルビの無い親文字は、ふつうの字
         if (base.trim()) pairs.push({ base, rt: '' });
         // rb を使わない書き方の、続いた親文字と rt (rtc の無いもの) は 1 つの区切り (CSS Ruby 1 §2.2 の無名の箱)。ruby-merge (§4.2) の
-        // merge は、区切りの注釈をつなげて親文字すべてに掛ける 1 つの注釈にし、auto は熟語ルビ (JLREQ §3.3。jukugoMerges) にする
+        // merge は、区切りの注釈をつなげて親文字すべてに掛ける 1 つの注釈にし、auto は熟語ルビ (JLREQ §3.3.7・付録 F) にする
         const merge = this.rubyDecl(el, 'ruby-merge');
         const plain = pairs.length > 1 && pairs.every((p) => p.base.trim() && p.rt.trim() && !p.con && p.under === undefined);
-        if (plain && (merge === 'merge' || (merge === 'auto' && this.jukugoMerges(pairs.map((p) => ({ base: p.base.trim(), rt: p.rt.trim(), rtEl: p.rtEl })), el)))) {
+        if (plain && merge === 'merge') {
           const group = pairs.splice(0, pairs.length);
           pairs.push({ base: group.map((g) => g.base.trim()).join(''), rt: group.map((g) => g.rt.trim()).join(''), rtEl: group[0].rtEl, merged: true });
+        } else if (plain && merge === 'auto') {
+          // 熟語ルビ: 親文字ごとの組に同じ熟語の印を付ける (組版が JLREQ 付録 F の決まりで置く)
+          const jk = ++this.jukugoSeq;
+          for (const p of pairs) p.jukugo = jk;
         }
       }
       // ルビの字の大きさ: 最初の rt (無ければ rtc) の計算値の、ruby の字の大きさに対する比 (UA の既定は 50%。CSS Ruby 1 付録 A.1)
@@ -8252,6 +8276,7 @@ class HtmlImporter {
           ...(ab ? { rubyAlignBase: ab } : {}),
           ...(oh ? { rubyOverhang: oh === 'auto' } : {}),
           ...(rtFeats ? { rubyFeatures: rtFeats } : {}),
+          ...(pr.jukugo ? { jukugo: pr.jukugo } : {}),
         } as LRuby);
       }
       // タグ付き PDF: 親文字とルビの組ごとに Ruby (RB・RT。ISO 32000-1 §14.8.4.3.5)。rp (括弧) は描かないので書かない
@@ -8922,6 +8947,8 @@ class HtmlImporter {
       const ba = rc('break-after') || rc('page-break-after');
       if (/avoid/.test(rc('break-inside') || rc('page-break-inside'))) {
         row.keepTogether = true;
+        // avoid-page は、段組の中の段の区切りは避けない (CSS Fragmentation 3 §3.2)
+        if (rc('break-inside') === 'avoid-page') row.keepPageOnly = true;
         // 新しいページにも入らない高さの行は、avoid を緩めて行の中で分ける (CSS Fragmentation 3 §4.4: 区切りを避ける指定は、
         // ほかに区切れる所が無ければ守らない)。アンテナハウス互換では、これまでどおりはみ出させる
         if (!this.opts.avoidRowOverflowAh) row.keepTogetherYields = true;

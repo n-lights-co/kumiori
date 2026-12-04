@@ -15,11 +15,12 @@ The fonts for typesetting are included neither in this repository nor in the npm
 | STIX Two Math | When there are formulas (MathML). MathML is typeset with the values of this font's MATH table | SIL Open Font License 1.1 |
 | Noto Sans Symbols 2 | When the document contains symbols (such as ✈) found in none of the loaded fonts | SIL Open Font License 1.1 |
 | Noto Emoji | When the document contains emoji (such as 😀 or flags) not found in the symbol font either. Monochrome outline emoji (for color emoji, pass a font such as Noto Color Emoji with `--font` or `@font-face`) | SIL Open Font License 1.1 |
+| SC, TC, HK and KR of Noto Serif and Noto Sans (Regular and Bold of each) | When the document has text in Chinese or Korean (by `lang` or `xml:lang`) with no font specified (or only a generic family). Such text is typeset in the regional font instead of the Japanese font (SC for Simplified Chinese, TC for Traditional Chinese such as Taiwan, HK for Traditional Chinese of Hong Kong and Macao and for Cantonese, KR for Korean). Only the weights and the Mincho/Gothic styles used are loaded (7 to 20MB each). If they cannot be fetched, a notice is given and the Japanese font is used | SIL Open Font License 1.1 |
 
 - Every document loads the eight files of the first two rows (four Japanese and four Latin). They are about 29MB in total, of which Noto Serif JP is 8.0MB per file and Noto Sans JP 5.7MB per file. The others are loaded only when the document needs them.
 - Bold text is typeset in the Bold of the same font (bold text in Mincho uses Noto Serif JP Bold). Italic Latin text is typeset in the Italic or Bold Italic of the same font (the Japanese fonts have no italics, so italic Japanese text is drawn by slanting upright glyphs).
 - The fonts used by default can also be found in the library's `DEFAULT_FONTS`.
-- Fonts for Arabic, Thai, Devanagari, Hangul, Simplified and Traditional Chinese, color emoji and the like are not among the default fonts; pass them with `--font` or `fonts` ("Other scripts" in [`docs/en/features.md`](features.md)).
+- Fonts for Arabic, Thai, Devanagari, color emoji and the like are not among the default fonts; pass them with `--font` or `fonts` ("Other scripts" in [`docs/en/features.md`](features.md)).
 
 ## Pointing to fonts from the document
 

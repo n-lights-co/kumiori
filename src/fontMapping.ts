@@ -8,6 +8,8 @@ import { normalizeFamily } from './fontLoader';
 import { parseCss, type ParsedCss } from './htmlPaged';
 import { diag } from './diagnostics';
 import { rejoin, thisCall } from './callContext';
+import { openTypeLanguages } from './languageTag';
+import { splitVariation } from './fontVariation';
 
 /**
  * 組版用フォント (和文): Google Fonts の gstatic (TTF) を ArrayBuffer として取得。ローカル /fonts を後備に。
@@ -63,6 +65,210 @@ export const MONO_ITALIC_SPECS: FontSpec[] = [
   { family: 'Cousine', weight: 400, style: 'italic', urls: ['https://fonts.gstatic.com/s/cousine/v31/d6lKkaiiRdih4SpP_SEvyQ.ttf', '/fonts/Cousine-Italic.ttf'] },
   { family: 'Cousine', weight: 700, style: 'italic', urls: ['https://fonts.gstatic.com/s/cousine/v31/d6lPkaiiRdih4SpP_SEXdTvM1w.ttf', '/fonts/Cousine-BoldItalic.ttf'] },
 ];
+
+/** 地域の書体の種類: 簡体字中国語 (SC)・繁体字中国語 (TC)・香港の繁体字中国語 (HK)・韓国語 (KR) */
+export type RegionalFontKey = 'SC' | 'TC' | 'HK' | 'KR';
+const REGIONAL_FAMILY: Record<RegionalFontKey, Record<'serif' | 'sans', string>> = {
+  SC: { serif: 'Noto Serif SC', sans: 'Noto Sans SC' },
+  TC: { serif: 'Noto Serif TC', sans: 'Noto Sans TC' },
+  HK: { serif: 'Noto Serif HK', sans: 'Noto Sans HK' },
+  KR: { serif: 'Noto Serif KR', sans: 'Noto Sans KR' },
+};
+const regionalSpec = (family: string, weight: 400 | 700, url: string): FontSpec => ({
+  family,
+  weight,
+  urls: [url, `/fonts/${family.replace(/ /g, '')}-${weight === 700 ? 'Bold' : 'Regular'}.ttf`],
+});
+/**
+ * 地域の書体 (Noto Sans・Noto Serif の SC・TC・HK・KR。SIL Open Font License 1.1。1 つ 7〜20MB)。既定の和文の書体 (Noto Serif JP・
+ * Noto Sans JP) で組む字 (書体を指定していない字・総称の書体の字) のうち、言語が中国語・韓国語の字を、その地域の書体で組む
+ * (CSS Fonts 4 §5.2: 総称の書体と処理系の後備の書体は、内容の言語で選んでよい。§2.1.5: 総称の書体は、字の範囲・言語で別の書体を
+ * 組み合わせたものでよい)。地域の書体の字形 (簡体字・繁体字・香港・韓国の字形) と、韓国語のハングルの字形を持つ。
+ * 文書にその言語の字があるときだけ、使う太さと明朝・ゴシックの組の分を読み込む (planRegionalFonts)。
+ * URL は Google Fonts の CSS (family=Noto+Sans+SC:wght@400;700 など) が返したもの (2026-11-27 に取得できることを確認)
+ */
+export const REGIONAL_FONT_SPECS: Record<RegionalFontKey, Record<'serif' | 'sans', FontSpec[]>> = {
+  SC: {
+    serif: [
+      regionalSpec('Noto Serif SC', 400, 'https://fonts.gstatic.com/s/notoserifsc/v36/H4cyBXePl9DZ0Xe7gG9cyOj7uK2-n-D2rd4FY7SCqyWv.ttf'),
+      regionalSpec('Noto Serif SC', 700, 'https://fonts.gstatic.com/s/notoserifsc/v36/H4cyBXePl9DZ0Xe7gG9cyOj7uK2-n-D2rd4FY7RlrCWv.ttf'),
+    ],
+    sans: [
+      regionalSpec('Noto Sans SC', 400, 'https://fonts.gstatic.com/s/notosanssc/v41/k3kCo84MPvpLmixcA63oeAL7Iqp5IZJF9bmaG9_FnYw.ttf'),
+      regionalSpec('Noto Sans SC', 700, 'https://fonts.gstatic.com/s/notosanssc/v41/k3kCo84MPvpLmixcA63oeAL7Iqp5IZJF9bmaGzjCnYw.ttf'),
+    ],
+  },
+  TC: {
+    serif: [
+      regionalSpec('Noto Serif TC', 400, 'https://fonts.gstatic.com/s/notoseriftc/v37/XLYzIZb5bJNDGYxLBibeHZ0BnHwmuanx8cUaGX9aMOpD.ttf'),
+      regionalSpec('Noto Serif TC', 700, 'https://fonts.gstatic.com/s/notoseriftc/v37/XLYzIZb5bJNDGYxLBibeHZ0BnHwmuanx8cUaGX-9N-pD.ttf'),
+    ],
+    sans: [
+      regionalSpec('Noto Sans TC', 400, 'https://fonts.gstatic.com/s/notosanstc/v40/-nFuOG829Oofr2wohFbTp9ifNAn722rq0MXz76Cy_Co.ttf'),
+      regionalSpec('Noto Sans TC', 700, 'https://fonts.gstatic.com/s/notosanstc/v40/-nFuOG829Oofr2wohFbTp9ifNAn722rq0MXz70e1_Co.ttf'),
+    ],
+  },
+  HK: {
+    serif: [
+      regionalSpec('Noto Serif HK', 400, 'https://fonts.gstatic.com/s/notoserifhk/v13/BngdUXBETWXI6LwlBZGcqL-B_KuJFcgfwP_9RMd-K2Rm.ttf'),
+      regionalSpec('Noto Serif HK', 700, 'https://fonts.gstatic.com/s/notoserifhk/v13/BngdUXBETWXI6LwlBZGcqL-B_KuJFcgfwP_9RMeZLGRm.ttf'),
+    ],
+    sans: [
+      regionalSpec('Noto Sans HK', 400, 'https://fonts.gstatic.com/s/notosanshk/v36/nKKF-GM_FYFRJvXzVXaAPe97P1KHynJFP716qHB--oU.ttf'),
+      regionalSpec('Noto Sans HK', 700, 'https://fonts.gstatic.com/s/notosanshk/v36/nKKF-GM_FYFRJvXzVXaAPe97P1KHynJFP716qJd5-oU.ttf'),
+    ],
+  },
+  KR: {
+    serif: [
+      regionalSpec('Noto Serif KR', 400, 'https://fonts.gstatic.com/s/notoserifkr/v32/3JnoSDn90Gmq2mr3blnHaTZXbOtLJDvui3JOncjmeM52.ttf'),
+      regionalSpec('Noto Serif KR', 700, 'https://fonts.gstatic.com/s/notoserifkr/v32/3JnoSDn90Gmq2mr3blnHaTZXbOtLJDvui3JOncgBf852.ttf'),
+    ],
+    sans: [
+      regionalSpec('Noto Sans KR', 400, 'https://fonts.gstatic.com/s/notosanskr/v40/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLQ.ttf'),
+      regionalSpec('Noto Sans KR', 700, 'https://fonts.gstatic.com/s/notosanskr/v40/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzg01eLQ.ttf'),
+    ],
+  },
+};
+
+/**
+ * 言語のタグ (HTML の lang・XSL-FO の xml:lang、language と country) の地域の書体の種類。OpenType の言語系の選び方 (openTypeLanguages) と同じに、
+ * 中国語は文字と地域で分ける (繁体字の香港・マカオ・広東語は HK、ほかの繁体字は TC、簡体字・地域の無い中国語は SC)。韓国語は KR。ほかは無し
+ */
+export function regionalFontKey(lang: string | undefined): RegionalFontKey | undefined {
+  const ot = openTypeLanguages(lang);
+  if (!ot.length) return undefined;
+  if (ot.includes('ZHH')) return 'HK';
+  if (ot[0] === 'ZHT') return 'TC';
+  if (ot[0] === 'ZHS') return 'SC';
+  if (ot[0] === 'KOR') return 'KR';
+  return undefined;
+}
+
+/** 地域の書体で組む字 (漢字・ハングル・注音符号・仮名・和文の約物と全角の字)。これを含む字の並びのある所だけ、地域の書体を読み込む */
+const REGIONAL_CHAR = /[\p{Script=Han}\p{Script=Hangul}\p{Script=Bopomofo}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff01-\uff60]/u;
+
+/**
+ * 文書の木を、書体の指定 (fontFamily・fontWeight) と言語 (language) を受け継ぎながらたどり、字の並びごとに visit を呼ぶ。
+ * set を返す visit は、その節に書体の名前を置く (子は、それを受け継ぐ)
+ */
+function walkRegional(
+  doc: LDocument,
+  visit: (text: string, family: string, region: RegionalFontKey, weight: number) => void,
+  rewrite?: (family: string, region: RegionalFontKey | undefined) => string,
+) {
+  const TEXT = new Set(['children', 'text', 'baseText', 'rubyText', 'rubyTextUnder', 'label']);
+  // family: 元の指定 (受け継いだもの)、placed: 書き換えた後の、この節が受け継ぐ書体の名前
+  const walk = (v: unknown, key: string, family: string, placed: string, region: RegionalFontKey | undefined, weight: number) => {
+    if (typeof v === 'string') {
+      if (region && TEXT.has(key) && REGIONAL_CHAR.test(v)) visit(v, family, region, weight);
+    } else if (Array.isArray(v)) for (const x of v) walk(x, key, family, placed, region, weight);
+    else if (v && typeof v === 'object') {
+      const o = v as { type?: unknown; fontFamily?: unknown; fontWeight?: unknown; language?: unknown };
+      const f = typeof o.fontFamily === 'string' ? o.fontFamily : family;
+      const r = typeof o.language === 'string' ? regionalFontKey(o.language) : region;
+      const w = typeof o.fontWeight === 'number' ? o.fontWeight : weight;
+      let p = typeof o.fontFamily === 'string' ? o.fontFamily : placed;
+      if (rewrite && typeof o.type === 'string') {
+        const want = rewrite(f, r);
+        if (want !== p) (o as { fontFamily?: string }).fontFamily = p = want;
+      }
+      for (const [k, x] of Object.entries(v)) if (k !== 'fontFamily' && k !== 'fontWeight' && k !== 'language') walk(x, k, f, p, r, w);
+    }
+  };
+  walk(doc, '', SERIF, SERIF, undefined, 400);
+}
+
+/**
+ * 書体の名前 (組の名前を含む) が使う既定の和文の書体の種類 (Noto Serif JP は serif、Noto Sans JP は sans)。組 (defineStack) は、その中の名前もたどる。
+ * 総称の和文の書体を差し替えたとき (setGenericFont の serif-cjk・sans-serif-cjk。既定の和文の書体の名前が組になる) は、その種類を数えない
+ */
+function defaultCjkKinds(fonts: FontManager, family: string, out = new Set<'serif' | 'sans'>(), seen = new Set<string>()): Set<'serif' | 'sans'> {
+  const name = splitVariation(family)[0];
+  if (seen.has(name)) return out;
+  seen.add(name);
+  if (name === SERIF || name === SANS) {
+    if (!fonts.stackOf(name)) out.add(name === SERIF ? 'serif' : 'sans');
+    return out;
+  }
+  const s = fonts.stackOf(name);
+  if (s) for (const n of [s.base, ...(s.list ?? [])]) defaultCjkKinds(fonts, n, out, seen);
+  return out;
+}
+
+/**
+ * 文書のうち、既定の和文の書体で組む中国語・韓国語の字 (REGIONAL_CHAR) のある所の、地域の書体の種類と、明朝・ゴシックと太さの組
+ * (鍵は「SC|serif」など。値は 400・700)。これだけを読み込む (REGIONAL_FONT_SPECS)。太さ 600 以上は 700
+ */
+export function planRegionalFonts(fonts: FontManager, doc: LDocument): Map<string, Set<400 | 700>> {
+  const out = new Map<string, Set<400 | 700>>();
+  const memo = new Map<string, Set<'serif' | 'sans'>>();
+  walkRegional(doc, (_t, family, region, weight) => {
+    let kinds = memo.get(family);
+    if (!kinds) memo.set(family, (kinds = defaultCjkKinds(fonts, family)));
+    for (const k of kinds) {
+      const key = `${region}|${k}`;
+      let set = out.get(key);
+      if (!set) out.set(key, (set = new Set()));
+      set.add(weight >= 600 ? 700 : 400);
+    }
+  });
+  return out;
+}
+
+/** planRegionalFonts の鍵の書体の指定 (使う太さだけ) */
+export function regionalSpecsFor(key: string, weights: ReadonlySet<number>): FontSpec[] {
+  const [region, kind] = key.split('|') as [RegionalFontKey, 'serif' | 'sans'];
+  return REGIONAL_FONT_SPECS[region][kind].filter((s) => weights.has(s.weight === 700 ? 700 : 400));
+}
+
+/**
+ * 文書の中国語・韓国語の所の書体の指定を、既定の和文の書体の代わりに、読み込めた地域の書体で組む組の名前に書き換える
+ * (planRegionalFonts の後、地域の書体を読み込んでから呼ぶ)。読み込めなかった地域の書体の所は、既定の和文の書体のまま。
+ * 地域の書体の組は、既定の和文の書体と同じ欧文の書体 (Tinos・Arimo) を持つ。総称・既定の書体を含む組 (font-family の並び・読み込んだ書体 +
+ * 和文の書体の組) は、その中の既定の和文の書体を地域の書体にした組を作る。中国語・韓国語の中の日本語の要素は、元の書体に戻す
+ */
+export function applyRegionalFonts(fonts: FontManager, doc: LDocument) {
+  const loaded = (region: RegionalFontKey, kind: 'serif' | 'sans') => fonts.has(REGIONAL_FAMILY[region][kind]);
+  const memo = new Map<string, string>();
+  const derivePlain = (name: string, region: RegionalFontKey): string | undefined => {
+    if (name === SERIF || name === SANS) {
+      const kind = name === SERIF ? 'serif' : 'sans';
+      if (fonts.stackOf(name) || !loaded(region, kind)) return undefined;
+      const alias = `Kumiori ${region} ${kind === 'serif' ? 'Serif' : 'Sans'}`;
+      fonts.defineStack(alias, REGIONAL_FAMILY[region][kind], fonts.latinFallbackOf(name));
+      return alias;
+    }
+    const s = fonts.stackOf(name);
+    if (!s) return undefined;
+    if (s.list) {
+      const list = s.list.map((n) => derivePlain(n, region) ?? n);
+      if (list.every((n, i) => n === s.list![i])) return undefined;
+      const alias = `list:${list.join('|')}`;
+      fonts.defineStack(alias, derivePlain(s.base, region) ?? s.base, undefined, { list });
+      return alias;
+    }
+    const base = derivePlain(s.base, region);
+    if (base === undefined) return undefined;
+    const alias = `${name}\u0002${region}`;
+    fonts.defineStack(alias, base, s.latin, { ...(s.first ? { first: true } : {}), ...(s.symbol ? { symbol: s.symbol } : {}) });
+    return alias;
+  };
+  walkRegional(
+    doc,
+    () => {},
+    (family, region) => {
+      if (!region) return family;
+      const key = `${family}\u0000${region}`;
+      let hit = memo.get(key);
+      if (hit === undefined) {
+        const [plain, , suffix] = splitVariation(family);
+        const d = derivePlain(plain, region);
+        memo.set(key, (hit = d === undefined ? family : d + suffix));
+      }
+      return hit;
+    },
+  );
+}
 
 /**
  * 文書の中の斜体の字 (fontStyle: italic の所の字) の太さの組: 400 (立体の太さ) と 700 (太字。font-weight が 600 以上)。
