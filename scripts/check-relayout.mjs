@@ -19,7 +19,8 @@
  *   --seed: 直す所を選ぶ乱数の種 (既定 1。文書ごとに、種と文書の名前から種を作る)。--edits: 重ねて直す回数 (既定 3)。
  *     組む並びは「元の文書・直したもの (edits 個)・元の文書に戻したもの」で、どれも 2 つの器で組んで比べる。直しは字の直しが多く、
  *     5 回に 1 回ほどは、ブロック (fo:block・p・li) を 1 つ消すか、同じものをもう 1 つ足す直し、5 回に 1 回ほどは、ブロックの開きタグに組み方の属性 (keep・区切り・widows・orphans) を足す直し、7 回に 1 回ほどは、ページのマスターだけの直し
- *     (XSL-FO の領域・HTML の @page に背景の色を足す。本文は変えない)
+ *     (XSL-FO の領域・HTML の @page に背景の色を足す。本文は変えない)。HTML では、残りの 3 割ほどを、要素のスタイルの直し (class を文書の中のほかの名前に替える・
+ *     消す、style 属性・lang を足す。カスケードの再利用を試す) にする
  *   --jobs: 文書を分けて、いくつのプロセスで組むか (既定 1。空いたプロセスに、重い文書から 1 つずつ渡す。同時に組む文書のメモリの見積もりは、機械のメモリの 8 割まで。子のヒープの上限は 4GB)。--no-pdf: PDF のバイト列を比べない (速い)
  *   --subjects: 比べる器 (既定 reuse)。splice-verify … 使い回しをする器で、前の組版と揃った境目で繋がずに終わりまで組み、繋いだはずの
  *     前の組版のページ・id の記録・警告と同じかを確かめる (resumeProbe.spliceVerify。違えば、境目の状態の比べに漏れがある)。reuse … 使い回しをする器。resume … 使い回しをする器で、1 段の page-sequence の続きから組める境目の
@@ -219,7 +220,7 @@ if (args.jobs > 1 && !args.shard) {
     try {
       const doc = await d.load();
       const loadFont = createFontLoader({ cacheDir: fontDir, log: () => {} });
-      const versions = args.edits > 0 ? editSequence(doc.text, { seed: seedOf(args.seed, d.id), edits: args.edits, attrRate: 0.2, masterRate: 0.15, blockRate: 0.2 }) : [{ label: '元の文書', text: doc.text }];
+      const versions = args.edits > 0 ? editSequence(doc.text, { seed: seedOf(args.seed, d.id), edits: args.edits, attrRate: 0.2, masterRate: 0.15, blockRate: 0.2, styleRate: 0.3 }) : [{ label: '元の文書', text: doc.text }];
       let last = hits;
       let lastSeq = seqHits;
       let lastSplice = spliceHits;

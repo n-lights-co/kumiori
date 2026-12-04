@@ -314,6 +314,7 @@ if (used() > budget) typesetter.releaseCaches();
   | `lines` | 段落の行分け (`reuse`) |
   | `pages` | 前の文書のページ (`reuse`。ページツリーとページの区切りの記録) |
   | `fontPrep` | フォントのファイルの下ごしらえ (`reuse`。WOFF・WOFF2 を戻したものなど) |
+  | `styles` | (実験的) 前の文書の HTML のカスケードの結果 (`reuse`。要素の形とスタイルの計算値。再組版で、直していない要素の計算値を再利用する) |
 
 - `typesetter.releaseCaches(kinds?)` は、キャッシュを手放します (読み込んだフォントは手放しません)。`kinds` に、手放す種類を `true` にしたオブジェクトを渡すと、その種類だけを手放します
   (名前は `cacheDetail` の欄と同じ。例: `releaseCaches({ images: true })` は描画のための画像だけ、`releaseCaches({ lines: true, pages: true })` は行分けと前の文書のページだけ)。
@@ -996,6 +997,9 @@ async function showPreview(bodyHtml: string, container: HTMLElement) {
     組む計算量の内部の上限の近くの文書、組む間に上限 (`limits`) に当たったかフォントの情報 (フォントの整形の表のエラーなど) の出た page-sequence、警告の言語の違う文書でも、再利用せずに組みます。
     `typesetToPdf`・`typesetToPdfStream` (ページごとに書いて手放す組版) はページをキャッシュしません (前に `typeset` でキャッシュしたページは使います)。
     HTML と CSS 編の対応仕様説明書 (147 ページ・page-sequence 1) で 1 段落を直して組み直すと、`typeset` が約 9.5〜9.9 秒から約 6.0〜6.3 秒 (組版の分は約 5.6〜6.1 秒から約 2.0〜2.1 秒) になります (`scripts/profile-relayout.mjs --edit` の 3・4 回目)。
+    HTML の文書では、読み込みのスタイルの計算 (カスケード) も、前の文書の要素と対応させ、直していない要素は前の文書の計算値を再利用します
+    (直した所 (属性・子の要素の並び・文字) から、スタイルが変わりうる要素だけを計算し直します。CSS やオプションを変えたとき・互換モード・`:has()` のある CSS では、全部を計算します)。
+    前の文書のカスケードの結果の分のメモリ (対応仕様説明書の HTML で約 33MB。`memoryUsage()` の `cacheDetail.styles`) を使います。
     キャッシュする分のメモリ (前の文書 1 つ分の段落の行分けで、140 ページほどの本で約 200MB、上限は約 400MB。ページを再利用するときは、前の文書のページツリーとページの区切りの記録もその分持ちます。
     組み直しの 2 回目からの回で組み直した page-sequence は、1 回目のページも持ちます) を使うので、要らなければ `createTypesetter({ reuse: false })` で切れます。
     前の文書のページツリーは、節の数がおよそ 200 万 (Node で約 400MB) を超える所からの page-sequence をキャッシュしません (キャッシュしなかった page-sequence は、次の文書で全部を組みます)。
@@ -1208,6 +1212,7 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 | `Typesetter.measureText`・`Typesetter.breakLines`・`TextStyle`・`MeasuredText`・`MeasuredLine` | 文書を作らずに文字列を測る ([文書を作らずに文字列を測る](#文書を作らずに文字列を測る-measuretextbreaklines)) |
 | `SystemFontSource`・`SystemFontRequest`・`SystemFontMatch`・`SystemFontKind` | OS のフォントを探す受け口を自分で作るとき (`createSystemFonts()` を渡す使い方は安定) |
 | `RenderPageSvgOptions.pageHref` | ページの SVG の、別のページへのリンクの書き先 (リンクの書き方も) |
+| `TypesetterCacheDetail.styles` | Typesetter のメモリの内訳の、前の文書の HTML のカスケードの結果 (`releaseCaches({ styles: true })` で手放す種類の名前も) |
 | `PdfOptions.spacingActualText` | 広げた字の間の空きに、元の字の並び (ActualText) を書き添えるか ([PDF にする](#pdf-にする-topdf)) |
 | `KumioriLimits.svgFilterWorkTotal` | SVG の filter をピクセルで計算する計算量の、文書の全体の上限 ([入力の上限](#入力の上限-limits)) |
 | `AreaTree.structure`・`AreaStructure`・`StructNode`・`ArtifactKind` | タグ付き PDF の構造の木 |

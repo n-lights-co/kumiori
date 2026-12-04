@@ -128,3 +128,47 @@ describe('使い回しの有無で、乱数の所を直しながら組んだ結�
     }, 300_000);
   }
 });
+
+/** カスケードの再利用 (design/incremental-cascade.md) を試す HTML: 兄弟の結合子・構造の擬似クラス・カウンター・目次の target-counter (2 回の変換)・
+ * しおり (見出しに id を付けて DOM を書き換える)・attr() の生成内容・dir="auto"・:empty・パーセント値の幅・カスタムプロパティ */
+function styleHtml(): string {
+  const sec = (i: number) => `<section class="${i % 2 ? 'odd' : 'even'}"><h2 id="s${i}">節 ${i}</h2><p class="lead">節 ${i} の初めの段落。The first paragraph.</p>
+<p>本文の段落 ${i}。<span class="em">強め</span>と<a href="#s${(i + 1) % 6}">次の節</a>。</p><p></p><ul><li>項目 a</li><li class="x">項目 b</li><li data-n="${i}">項目 c</li></ul>
+<div class="box"><p dir="auto">שלום ${i}</p><p class="wide">幅の段落</p></div><h3>小見出し ${i}</h3><table><tr><td>セル</td><td class="r">右</td></tr></table></section>`;
+  return `<!doctype html><html lang="ja"><head><style>
+@page { size: 105mm 148mm; margin: 10mm }
+:root { --accent: #336699; counter-reset: fig }
+nav a::after { content: leader(dotted) target-counter(attr(href url), page) }
+h2 { counter-increment: sec; break-before: auto } h2::before { content: counter(sec) ". " }
+h2 + p { font-weight: bold } h3 ~ table { margin-top: 1em } p.lead + p { text-indent: 1em }
+li:first-child { color: green } li:nth-child(2n) { color: purple } li:last-of-type::after { content: " (" attr(data-n) ")" }
+p:empty { display: none } .odd .em { color: var(--accent) } .even > p { line-height: 1.8 }
+.box { border: 1px solid gray; padding: 2px; width: 80% } .wide { width: 50%; max-width: 60mm }
+:dir(rtl) { text-align: right } td.r { text-align: right } section.x h2 { color: red }
+</style></head><body><nav>${Array.from({ length: 6 }, (_, i) => `<p><a href="#s${i}">節 ${i}</a></p>`).join('')}</nav>${Array.from({ length: 6 }, (_, i) => sec(i)).join('\n')}</body></html>`;
+}
+
+describe('使い回しの有無で、スタイルを直しながら組んだ結果が同じ (カスケードの再利用)', () => {
+  let check: string | undefined;
+  beforeAll(() => {
+    // 再利用した計算値を、計算し直したものと比べる (違えば例外)
+    check = process.env.KUMIORI_CASCADE_REUSE_CHECK;
+    process.env.KUMIORI_CASCADE_REUSE_CHECK = '1';
+  });
+  afterAll(() => {
+    if (check === undefined) delete process.env.KUMIORI_CASCADE_REUSE_CHECK;
+    else process.env.KUMIORI_CASCADE_REUSE_CHECK = check;
+  });
+  const htmlDocs = [
+    { name: 'カスケードの再利用の試しの HTML', text: styleHtml(), options: { kind: 'html' } },
+    ...docs().filter((d) => (typeof d.options === 'function' ? d.options() : d.options).kind === 'html'),
+  ];
+  for (const d of htmlDocs)
+    it(d.name, async () => {
+      const versions = editSequence(d.text, { seed: 13, edits: 4, styleRate: 0.6, blockRate: 0.2 });
+      expect(versions.some((v) => v.edit?.op === 'style')).toBe(true);
+      const r = await checkRelayout({ lib, setup: { loadFont: loadCachedFont }, options: d.options, versions });
+      expect(failures(r.versions)).toEqual([]);
+      expect(r.ok).toBe(true);
+    }, 300_000);
+});

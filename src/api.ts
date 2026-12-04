@@ -41,7 +41,7 @@ import { clearAreaTree, estimateAreaTreeBytes, walkAreas, type AreaNode } from '
 import { memoryRuntime } from './memoryEstimate';
 import { splitVariation } from './fontVariation';
 import { documentMode, prepareHtml, type HtmlDefaults } from './htmlPrepare';
-import { ALL_AH, cascadeStyles, HTML_UA_CSS } from './cssCascade';
+import { ALL_AH, cascadeSnapshotBytes, cascadeStyles, HTML_UA_CSS, type CascadeReuseStats, type CascadeSnapshot } from './cssCascade';
 import { patchHtmlParserStack } from './htmlParserStack';
 import { ensureHtmlLocations, setDocumentSource } from './sourceLocation';
 import { countedDiagnostics, diag, DIAGNOSTIC_CODES, DiagnosticList, type Diagnostic, type DiagnosticCode, type DiagnosticSource } from './diagnostics';
@@ -399,10 +399,15 @@ export interface TypesetterCacheDetail {
   pages: number;
   /** フォントのファイルの下ごしらえ (reuse。WOFF・WOFF2 を戻したものなど) */
   fontPrep: number;
+  /**
+   * 前の文書の HTML のカスケードの結果 (reuse。要素の形と、スタイルの計算値。再組版で、直していない要素の計算値を再利用する)
+   * @experimental
+   */
+  styles: number;
 }
 
 /** キャッシュの種類の名前 (TypesetterCacheDetail のキー) */
-const CACHE_KINDS: ReadonlyArray<keyof TypesetterCacheDetail> = ['images', 'lines', 'pages', 'fontPrep'];
+const CACHE_KINDS: ReadonlyArray<keyof TypesetterCacheDetail> = ['images', 'lines', 'pages', 'fontPrep', 'styles'];
 
 /** Typesetter.releaseCaches で手放すキャッシュの種類 (true にしたものだけを手放す。名前は TypesetterCacheDetail と同じ) */
 export type ReleaseCacheKinds = { [K in keyof TypesetterCacheDetail]?: boolean };
@@ -1268,6 +1273,7 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
   // 覚えは、文書ごとの書体の組の写し (fork) と分け合う。器の初めの書体 (上の既定の書体・fonts) は 1 度しか読まないので、覚えに入れない
   // 段落の行分けの結果も、段落の中身が同じなら次の文書でも使う (SharedLineMemo。書体の組の印が同じときだけ)
   const sharedLines = setup.reuse !== false ? new SharedLineMemo() : undefined;
+  if (sharedLines) cascadeMemos.set(sharedLines, {});
   if (setup.reuse !== false) {
     base.prepCache = new FontPrepCache();
     base.sharePrep = true;
@@ -1342,8 +1348,9 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
         lines: sharedLines?.lineBytes() ?? 0,
         pages: sharedLines?.pageBytes() ?? 0,
         fontPrep: base.prepCache?.memoryBytes((b) => givenBuffers.has(b)) ?? 0,
+        styles: (sharedLines && cascadeMemos.get(sharedLines)?.bytes) ?? 0,
       };
-      const caches = cacheDetail.images + cacheDetail.lines + cacheDetail.pages + cacheDetail.fontPrep;
+      const caches = cacheDetail.images + cacheDetail.lines + cacheDetail.pages + cacheDetail.fontPrep + cacheDetail.styles;
       return { total: fonts + caches, fonts, caches, cacheDetail };
     },
     releaseCaches: (kinds?: ReleaseCacheKinds) => {
@@ -1356,6 +1363,7 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
       if (all || kinds.lines) sharedLines?.clearLines();
       if (all || kinds.pages) sharedLines?.clearPages();
       if (all || kinds.fontPrep) base.prepCache?.clear();
+      if ((all || kinds.styles) && sharedLines) cascadeMemos.set(sharedLines, {});
     },
   });
 }
@@ -1515,6 +1523,24 @@ async function typesetDocument(
     throw e;
   }
 }
+
+/**
+ * 前の文書のカスケードの結果 (タイプセッターの reuse。design/incremental-cascade.md)。HTML の読み込みが、次の文書のカスケードで、
+ * 直していない要素の計算値に再利用する。行分けのキャッシュ (SharedLineMemo) ごとに 1 つ (タイプセッターごとに 1 つ)
+ */
+interface CascadeMemo {
+  prev?: CascadeSnapshot;
+  /** prev のメモリの見積もり (cascadeSnapshotBytes。memoryUsage の cacheDetail.styles) */
+  bytes?: number;
+  /** 最後の文書のカスケードの再利用の数 (確かめの道具が読む。公開しない) */
+  stats?: CascadeReuseStats;
+}
+const cascadeMemos = new WeakMap<SharedLineMemo, CascadeMemo>();
+
+/** 開発用の環境変数 (組むたびに読む。ブラウザーでは無い) */
+const devEnv = (name: string) => !!(globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[name];
+/** 確かめの道具 (scripts/check-relayout.mjs など) が、再利用したカスケードの計算値を、計算し直したものと比べる (環境変数 KUMIORI_CASCADE_REUSE_CHECK) */
+const cascadeReuseCheck = () => devEnv('KUMIORI_CASCADE_REUSE_CHECK');
 
 /** タイプセッターのキャッシュ (フォントの下ごしらえ・行分け) の、1 つの文書の印 (startDocument が返す番号) */
 type DocumentMarks = { prep?: number; lines?: number };
@@ -1749,12 +1775,12 @@ async function typesetDocumentBody(
   // XHTML は XML の構文で読み、名前空間に従って HTML に書き直してから組む
   const html = kind === 'xhtml' ? xhtmlToHtml(text) : text;
   reportProgress({ phase: 'import' });
-  let res = isFo ? rejoin(thisCall(), await importFo(text, options, compat, mapping, assets, mathOpts)) : rejoin(thisCall(), await importHtmlText(html, options, style, files, mapping, assets, measurer, mathOpts, kind === 'xhtml', { ...(options.name !== undefined ? { name: options.name } : {}), original: kind !== 'xhtml' }));
+  let res = isFo ? rejoin(thisCall(), await importFo(text, options, compat, mapping, assets, mathOpts)) : rejoin(thisCall(), await importHtmlText(html, options, style, files, mapping, assets, measurer, mathOpts, kind === 'xhtml', { ...(options.name !== undefined ? { name: options.name } : {}), original: kind !== 'xhtml' }, sharedLines ? cascadeMemos.get(sharedLines) : undefined));
   // ブラウザの既定のスタイル (line-height: normal を既定の書体の値でも決める。compat.ts の BROWSER_HTML_IMPORT_OPTIONS): 等幅の書体 (Cousine) は、
   // 読み込みの中で等幅の指定が分かってから読むので、読み込みの時点では normal の値を引けない (和文の書体の値になる)。読んでから読み込み直す
   if (!isFo && htmlImportCompatOptions(style).normalLineHeightAllFonts && mapping.usesMono() && !fonts.has('Cousine')) {
     for (const spec of MONO_SPECS) rejoin(thisCall(), await loadSpec(fonts, spec).catch(fontLoadFailed(spec)));
-    if (fonts.has('Cousine')) res = rejoin(thisCall(), await importHtmlText(html, options, style, files, mapping, assets, measurer, mathOpts, kind === 'xhtml', { ...(options.name !== undefined ? { name: options.name } : {}), original: kind !== 'xhtml' }));
+    if (fonts.has('Cousine')) res = rejoin(thisCall(), await importHtmlText(html, options, style, files, mapping, assets, measurer, mathOpts, kind === 'xhtml', { ...(options.name !== undefined ? { name: options.name } : {}), original: kind !== 'xhtml' }, sharedLines ? cascadeMemos.get(sharedLines) : undefined));
   }
   // 文書の言語の指定 (documentLang): 入力に言語が無ければ、構造の木の根元 (文書) の言語にする
   const docStruct = res.document.structure?.[0];
@@ -2312,6 +2338,8 @@ async function importHtmlText(
   xml: boolean,
   /** 診断の場所: 入力のファイルの名前と、html が入力の文字そのものか (違えば、行・列を付けない) */
   source: { name?: string; original: boolean } = { original: false },
+  /** 前の文書のカスケードの結果 (タイプセッターの reuse。読み込みを終えたら、この文書の結果に替える) */
+  cascadeMemo?: CascadeMemo,
 ): Promise<Imported> {
   const parsed0 = rejoin(thisCall(), await parsers()).html;
   const parseHtml = (t: string) => {
@@ -2334,7 +2362,11 @@ async function importHtmlText(
   const fontFiles = files.filter((f) => /\.(ttf|otf|woff2?)$/i.test(f.name));
   // アンテナハウス互換の bolder・lighter は、@font-face の書体の太さで決める (記述子の無い face は、書体のファイルの太さ。compat.ts の ahCascadeOptions)
   const ahWeights = style === 'ah' ? rejoin(thisCall(), await faceFileWeights(prepared.sheet, fontFiles)) : undefined;
-  const styles = cascadeStyles(prepared.doc, prepared.authorSheet, { uaCss: HTML_UA_CSS, uaExtraCss: prepared.uaSheet, quirksMode: documentMode(prepared.doc, xml), viewport: { width: Math.max(prepared.bodyWidthPx, 100), height: prepared.pageHeightPx }, pageWidths: prepared.pageWidthsPx, pageHeights: prepared.pageHeightsPx, ...styleCascadeOptions(style, prepared.sheet, ahWeights), onInvalidAttr: (p, v) => (invalidAttr[`${p}: ${v}`] = (invalidAttr[`${p}: ${v}`] ?? 0) + 1), onSelectorBudget: () => (selectorBudget = true) });
+  // 前の文書のカスケードの結果の再利用 (タイプセッターの reuse)。キーには、カスケードのオプションの値から読めないもの (アンテナハウス互換の
+  // bolder・lighter の元の @font-face の太さ) を入れる (CSS とオプションの値は、カスケードがキーに入れる)
+  const reuseStats: CascadeReuseStats | undefined = cascadeMemo ? { reused: 0, computed: 0, dirty: 0 } : undefined;
+  const reuse = cascadeMemo ? { key: JSON.stringify([style, ahWeights ? [...ahWeights] : null]), ...(cascadeMemo.prev ? { prev: cascadeMemo.prev } : {}), stats: reuseStats!, ...(cascadeReuseCheck() ? { verify: true } : {}) } : undefined;
+  const styles = cascadeStyles(prepared.doc, prepared.authorSheet, { uaCss: HTML_UA_CSS, uaExtraCss: prepared.uaSheet, quirksMode: documentMode(prepared.doc, xml), viewport: { width: Math.max(prepared.bodyWidthPx, 100), height: prepared.pageHeightPx }, pageWidths: prepared.pageWidthsPx, pageHeights: prepared.pageHeightsPx, ...styleCascadeOptions(style, prepared.sheet, ahWeights), onInvalidAttr: (p, v) => (invalidAttr[`${p}: ${v}`] = (invalidAttr[`${p}: ${v}`] ?? 0) + 1), onSelectorBudget: () => (selectorBudget = true), ...(reuse ? { reuse } : {}) });
   // @font-face の書体 (TTF・OTF と、ふつうの書体のファイルに戻して使う WOFF・WOFF2)
   // アンテナハウス互換 (style ah) では、font-weight の記述子の無い face を、書体のファイルの太さで登録する (fontMapping.loadFontFaces)
   // 当たるファイルの無かった face は、次の書体で組み (CSS Fonts 4 §4.3)、警告で知らせる
@@ -2363,6 +2395,14 @@ async function importHtmlText(
     ...(o.tagged ? { tagged: true } : {}),
     ...math,
   });
+  // この文書のカスケードの結果を、次の文書に渡す (読み込みを終えた後。読み込みが DOM を書き換える前に決めたものだけが入る)
+  if (cascadeMemo) {
+    cascadeMemo.prev = styles.snapshot();
+    cascadeMemo.bytes = cascadeMemo.prev ? cascadeSnapshotBytes(cascadeMemo.prev) : 0;
+    cascadeMemo.stats = reuseStats;
+    // 開発用: 再利用の数を出す (環境変数 KUMIORI_CASCADE_REUSE_STATS)
+    if (devEnv('KUMIORI_CASCADE_REUSE_STATS')) console.error(`[cascade reuse] ${JSON.stringify(reuseStats)}`);
+  }
   const unsupported = { ...imported.report.unsupported };
   for (const [k, n] of Object.entries(cssRep.unsupported)) unsupported[k] = (unsupported[k] ?? 0) + n;
   if (selectorBudget) unsupported[tooComplexTotal()] = (unsupported[tooComplexTotal()] ?? 0) + 1;

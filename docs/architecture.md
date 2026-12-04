@@ -42,7 +42,7 @@ HTML+CSS ・ XSL-FO
 
 ![読み込み: 文書から論理ツリーへ](images/architecture/02-import.svg)
 
-先にフォントと画像を用意し、文書の種類を判定します。HTML+CSS と XSL-FO は別々に読み込み、同じ論理ツリー (`LDocument`) にします。ブラウザーを使わず、CSS のカスケードも自前で行います。論理ツリーができたら、文書が使う文字を見て、足りないフォント (等幅・記号・絵文字・数式・OS のフォント) を追加で読み込みます。
+先にフォントと画像を用意し、文書の種類を判定します。HTML+CSS と XSL-FO は別々に読み込み、同じ論理ツリー (`LDocument`) にします。ブラウザーを使わず、CSS のカスケードも自前で行います。タイプセッター (`createTypesetter`) で再組版するときは、前の文書の要素と対応させ、直していない要素は前の文書の計算値を再利用します (`cascadeReuse`)。論理ツリーができたら、文書が使う文字を見て、足りないフォント (等幅・記号・絵文字・数式・OS のフォント) を追加で読み込みます。
 HTML の解析は htmlparser2 と linkedom、XML の解析は @xmldom/xmldom で行います。
 
 ### 3. 組版エンジンの回
@@ -133,7 +133,7 @@ PDF のオブジェクトの形と描画の命令 (`src/pdfObjects.ts`・`src/pd
 | `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfFont.ts`, `src/pdfForm.ts`, `src/pdfObjects.ts`, `src/pdfDocument.ts`, `src/pdfOperators.ts`, `src/pdfWriter.ts`, `src/matrix.ts` | Canvas / PDF レンダラー、PDF へのフォントの埋め込み、PDF のフォームの欄、PDF のオブジェクトの形・文書とページ・描画の命令・書き手、行列と Seg |
 | `src/sampleData.ts`, `src/main.ts`, `index.html` | 究極のサンプルとプレビュー UI |
 | `src/htmlImport.ts`, `src/htmlPaged.ts`, `src/htmlPrepare.ts`, `src/htmlFrame.ts` | HTML+CSS の読み込み (計算値 → 論理ツリー、ページの組版の CSS、CSS の集め方、画面での読み込み (既定は自前のカスケード、比較用にブラウザーの iframe)) |
-| `src/cssCascade.ts`, `src/cssSelector.ts`, `src/cssText.ts` | ブラウザーを使わない CSS の解釈 (カスケード・計算値・セレクター)、CSS の字句の補助 (区切り・長さ・色) |
+| `src/cssCascade.ts`, `src/cssSelector.ts`, `src/cssText.ts`, `src/cascadeReuse.ts` | ブラウザーを使わない CSS の解釈 (カスケード・計算値・セレクター)、CSS の字句の補助 (区切り・長さ・色)、再組版で前の文書の計算値を再利用するための DOM の対応とセレクターの依存 |
 | `src/xslfoImport.ts`, `src/foExpr.ts`, `src/foDom.ts`, `src/foContext.ts`, `src/foPageMaster.ts`, `src/foMathFallback.ts` | XSL-FO の読み込み (属性 → 論理ツリー、式の評価、最小 DOM、ページマスター、数式フォントが無いときの MathML の組版) |
 | `src/svg.ts`, `src/svgFilterRaster.ts`, `src/mathLayout.ts` | SVG を図形にする (図形で近似できない filter はピクセルで計算する)、MathML の組版 |
 | `src/jpeg.ts`, `src/webp.ts`, `src/vp8.ts`, `src/pixels.ts`, `src/ccitt.ts`, `src/imageLimits.ts`, `src/metafile.ts`, `src/cgm.ts`, `src/eps.ts`, `src/ps*.ts` (`psInterp`・`psGraphics`・演算子ごとの `psOps*`・`psResources`・`psColorSpace`・`psFonts`・`psCff`・`psEncodings`・`psShading`・`psFilters`), `src/imageInfo.ts`, `src/imageFormats.ts`, `src/base64.ts` | 画像の復号 (JPEG・WebP・GIF・BMP・TIFF) と上限、WMF/EMF・CGM・EPS (PostScript の解釈器) の図形化、画像の大きさの読み取り、本体の外に置いて要るときだけ読み込む画像の形式の受け口 |

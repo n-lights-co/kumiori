@@ -189,6 +189,40 @@ export function editBlock(text, rng) {
   return { text: text.slice(0, end) + whole + text.slice(end), edit: { op: 'block-insert', at: end, line: lineAt(text, end), removed: '', inserted: whole } };
 }
 
+/** スタイルの直しで足す style 属性の宣言 (見た目と字の大きさ・継承するもの・しないもの) */
+const STYLE_DECLS = ['color: #336699', 'font-size: 110%', 'margin-left: 1em', 'font-weight: bold', 'letter-spacing: 0.05em', 'padding: 2px', '--kumiori-check: 1'];
+
+/**
+ * HTML の要素のスタイルを変える直し (カスケードの再利用を試す。design/incremental-cascade.md): body の中の乱数の要素の開きタグの
+ * class を、文書の中にあるほかの class の名前に替える・class を消す・style 属性を足す・lang を足す、のどれか。
+ * 子孫の結合子・兄弟の結合子・:nth-child() などに効くかは、文書の CSS による (文書の中の class の名前を使うので、どれかの規則に当たりやすい)。
+ * 直せるタグが無ければ (XSL-FO の文書など)、そのまま返す
+ */
+export function editStyle(text, rng) {
+  const body = text.search(/<body[\s>]/i);
+  if (body < 0) return { text, edit: undefined };
+  const tags = [...text.slice(body).matchAll(/<([a-z][a-z0-9]*)(?=[\s>])([^>]*)>/g)].filter((m) => !/^(body|script|style|svg|math|br|wbr|img|input|col|hr)$/.test(m[1]));
+  if (!tags.length) return { text, edit: undefined };
+  const classes = [...new Set([...text.slice(body).matchAll(/\sclass="([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/).filter(Boolean)))];
+  const m = tags[Math.floor(rng() * tags.length)];
+  const at = body + m.index;
+  const open = m[0];
+  const cls = /\sclass="([^"]*)"/.exec(m[2]);
+  const r = rng();
+  let next;
+  if (r < 0.4 && classes.length) {
+    const c = classes[Math.floor(rng() * classes.length)];
+    next = cls ? open.replace(cls[0], ` class="${c}"`) : `<${m[1]} class="${c}"${m[2]}>`;
+  } else if (r < 0.55 && cls) next = open.replace(cls[0], '');
+  else if (r < 0.9) {
+    const d = STYLE_DECLS[Math.floor(rng() * STYLE_DECLS.length)];
+    const st = /\sstyle="([^"]*)"/.exec(m[2]);
+    next = st ? open.replace(st[0], ` style="${st[1]}; ${d}"`) : `<${m[1]} style="${d}"${m[2]}>`;
+  } else next = /\slang="/.test(m[2]) ? open.replace(/\slang="[^"]*"/, ' lang="en"') : `<${m[1]} lang="en"${m[2]}>`;
+  if (next === open) return { text, edit: undefined };
+  return { text: text.slice(0, at) + next + text.slice(at + open.length), edit: { op: 'style', at, line: lineAt(text, at), removed: open, inserted: next } };
+}
+
 /** ページのマスター (XSL-FO の領域・HTML の @page) に足す背景の色。直しごとに替える */
 const MASTER_COLORS = ['#fffbe8', '#eef6ff', '#f3fff0', '#fff0f3'];
 
@@ -217,9 +251,10 @@ export function editMaster(text, rng) {
 /**
  * 直した文書の並び: 元の文書・n 回まで重ねて直したもの・元の文書 (最後に戻すと、覚えの当たる組み直しになる)。直しは字の直し (editOnce) で、
  * attrRate (0〜1。既定 0) を渡すと、その割合で属性の直し (editAttr) にし、masterRate (0〜1。既定 0) を渡すと、その割合でページのマスターだけの直し
- * (editMaster) にし、blockRate (0〜1。既定 0) を渡すと、その割合でブロックの足し消し (editBlock) にする。返すのは [{ text, edit, label }]
+ * (editMaster) にし、blockRate (0〜1。既定 0) を渡すと、その割合でブロックの足し消し (editBlock) にし、styleRate (0〜1。既定 0) を渡すと、
+ * その割合で HTML の要素のスタイルの直し (editStyle。class・style 属性・lang) にする。返すのは [{ text, edit, label }]
  */
-export function editSequence(text, { seed = 1, edits = 3, revert = true, attrRate = 0, masterRate = 0, blockRate = 0 } = {}) {
+export function editSequence(text, { seed = 1, edits = 3, revert = true, attrRate = 0, masterRate = 0, blockRate = 0, styleRate = 0 } = {}) {
   const rng = seededRandom(seed);
   const out = [{ text, edit: undefined, label: '元の文書' }];
   let cur = text;
@@ -228,6 +263,7 @@ export function editSequence(text, { seed = 1, edits = 3, revert = true, attrRat
     let r = blockRate > 0 && rng() < blockRate ? editBlock(cur, rng) : undefined;
     if (!r?.edit) r = masterRate > 0 && rng() < masterRate ? editMaster(cur, rng) : undefined;
     if (!r?.edit) r = attrRate > 0 && rng() < attrRate ? editAttr(cur, rng) : undefined;
+    if (!r?.edit) r = styleRate > 0 && rng() < styleRate ? editStyle(cur, rng) : undefined;
     if (!r?.edit) r = editOnce(cur, rng);
     const { text: next, edit } = r;
     if (!edit) break;
@@ -241,7 +277,7 @@ export function editSequence(text, { seed = 1, edits = 3, revert = true, attrRat
 /** 直し方の短い説明 (報告に出す) */
 export function describeEdit(e) {
   const clip = (s) => JSON.stringify(s.length > 16 ? `${s.slice(0, 16)}…` : s);
-  const name = { insert: '足す', delete: '消す', replace: '置き換える', attr: '属性を足す', master: 'ページのマスターを直す', 'block-insert': 'ブロックを足す', 'block-delete': 'ブロックを消す' }[e.op];
+  const name = { insert: '足す', delete: '消す', replace: '置き換える', attr: '属性を足す', master: 'ページのマスターを直す', 'block-insert': 'ブロックを足す', 'block-delete': 'ブロックを消す', style: 'スタイルを変える' }[e.op];
   return `${e.line} 行目で${name} (${e.removed ? `消す字 ${clip(e.removed)}` : ''}${e.removed && e.inserted ? '・' : ''}${e.inserted ? `足す字 ${clip(e.inserted)}` : ''})`;
 }
 
