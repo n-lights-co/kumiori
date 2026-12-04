@@ -1085,6 +1085,8 @@ interface TableRows {
 interface TableOpen {
   /** layoutTable が受けた表 (診断の場所) */
   table: LTable;
+  /** float の横に置いた表 (LNode.besideFloat) */
+  besideFloat?: boolean;
   node: LTable;
   st: ResolvedStyle;
   desc: BoxDesc;
@@ -12017,14 +12019,25 @@ class Flow {
     // CSS: 表の罫線の箱は、同じブロック整形文脈の float に重ならない (CSS 2.1 §9.5)。上端の高さで float の横に入れば、その幅に縮めて
     // 横に置き、入らなければ float の下へ下げる (新しいブロック整形文脈を作るブロック (LBlock.bfc) と同じ。入るかは、幅の決まった表は
     // その幅、幅が auto の表は字の 2 つ分で見る)。続きのページから組む表は、もう置き場所が決まっている
-    if (!resuming && !this.host.xslSpace && this.floats.length && this.wm === 'horizontal-tb') {
+    // (縦書きの流れも同じ。行の向きと block の向きの論理の座標で決める: CSS Writing Modes 3 §7.1。前は横書きだけで、縦書きの float の横の表が float に重なった)
+    let tableBesideFloat = false;
+    if (!resuming && !this.host.xslSpace && this.floats.length) {
       const y0 = this.cursor + Math.max(this.pendingValue(), desc.m.bs);
       const r = this.lineRange(y0, y0 + 1, false);
       if (r.intruded) {
         const cI = this.contentI();
-        const need = desc.isizeExplicit != null ? desc.isizeExplicit + desc.bpI : Math.min(st.fontSize * 2, cI);
-        if (r.width + EPS >= need) desc = { ...desc, m: { ...desc.m, is: Math.max(desc.m.is, r.shift + (cssBox && !cssAuto ? cssBox.is : 0)), ie: Math.max(desc.m.ie, cI - r.shift - r.width + (cssBox && !cssAuto ? cssBox.ie : 0)) } };
-        else this.pendMin = Math.max(this.pendMin, r.clearTo - this.cursor);
+        // 幅が auto の表は、表の最小の幅 (列の最小の幅の和と枠・間隔。CSS 2.1 §17.5.2.2: 表はそれより狭くならない) が入れば横に置く
+        // (Chromium と同じ。前は字の 2 つ分で見て、狭い空きに入る小さい表も float の下へ下げた)
+        const minTable = () => {
+          const sp = node.borderCollapse !== 'collapse' && node.borderSpacing ? node.borderSpacing.i : 0;
+          const ws = this.measureColumns(node, st, 0);
+          return ws.reduce((a, w) => a + w, 0) + desc.bpI + (ws.length ? sp * (ws.length + 1) : 0);
+        };
+        const need = desc.isizeExplicit != null ? desc.isizeExplicit + desc.bpI : Math.min(r.width + EPS >= Math.min(st.fontSize * 2, cI) ? 0 : minTable(), cI);
+        if (r.width + EPS >= need) {
+          desc = { ...desc, m: { ...desc.m, is: Math.max(desc.m.is, r.shift + (cssBox && !cssAuto ? cssBox.is : 0)), ie: Math.max(desc.m.ie, cI - r.shift - r.width + (cssBox && !cssAuto ? cssBox.ie : 0)) } };
+          tableBesideFloat = true;
+        } else this.pendMin = Math.max(this.pendMin, r.clearTo - this.cursor);
       }
     }
     // 罫線を分ける表のセルの間隔 (border-separation / border-spacing) の、列の数ぶんの合計 (表の端の分も含む)
@@ -12080,7 +12093,7 @@ class Flow {
     if (this.host.xslSpace && !node.collapseSpillAh) this.pendSpill -= out.bs;
     desc = this.rtlEdge(desc, node, ps);
     const outerI = this.contentI();
-    return { table, node, st, desc, out, autoFree, autoRtl, caps, capIs, capTableI, bottomMargin, bottomCaptions, gridWhole, outerI };
+    return { table, node, st, desc, out, autoFree, autoRtl, caps, capIs, capTableI, bottomMargin, bottomCaptions, gridWhole, outerI, ...(tableBesideFloat ? { besideFloat: true } : {}) };
   }
 
   /**
@@ -12089,6 +12102,7 @@ class Flow {
    */
   private tableOpen(o: TableOpen, step: TableStep | undefined, resuming: boolean): { ctx: TableCtx; rows: boolean } {
     const { table, st, out, autoFree, autoRtl, caps, capIs, capTableI, bottomMargin, bottomCaptions, gridWhole, outerI } = o;
+    const tableBesideFloat = !!o.besideFloat;
     let { node } = o;
     let desc = o.desc;
     // 前の箱の break-after (openFrame の初めと同じ所。ここで効かせるので、openFrame の中では効かせるものが無い)
@@ -12116,6 +12130,8 @@ class Flow {
       if (total > ci + EPS) desc = { ...desc, m: { ...desc.m, is: desc.m.is - (total - ci) * overShare, ie: desc.m.ie + (total - ci) * overShare } };
     }
     const frame = this.openFrame(desc, 'table');
+    // float の横に置いた表 (中身の幅を測る組版で、max-content に float の幅を足す。LNode.besideFloat。ブロックの bfc の箱と同じ)
+    if (tableBesideFloat && this.intrinsic) frame.node.besideFloat = true;
     // auto の余白で寄せた表: ページごとに本文領域の幅が違うとき、続きの断片を寄せ直す (表の幅は最初の断片のまま。Frame.autoM)
     if (autoFree !== undefined && node.autoMargins && this.wm === 'horizontal-tb') frame.autoM = { am: node.autoMargins, free: autoFree, parentI: outerI, boxI: 0, ...(autoRtl ? { rtl: true as const } : {}) };
     if (this.host.xslSpace && !node.collapseSpillAh && out.bs > 0) frame.spillBs = out.bs;
@@ -13436,6 +13452,11 @@ class Flow {
       if (sbOf(p.row)) p.node.b = sbOf(p.row);
       // display-align: 行の高さに余りがあれば、内容を中央・末尾へ寄せる
       const extra = p.node.bsize - natural;
+      // 大きさの決まった行 (高さの決まった 1 行の flex の行・grid の行) より高い中身: 中央・終わりに揃える項目は、はみ出す分だけ前へずらす
+      // (CSS Box Alignment 3 §4.4 の unsafe: 揃えた位置を保って両側へはみ出す。Chromium と同じ。前は行を中身の高さまで伸ばした)
+      if (extra < -EPS && !this.host.xslSpace && rows[p.row]?.maxHeight !== undefined && (p.align === 'center' || p.align === 'end')) {
+        for (const c of p.node.children) if (!c.outOfFlow) c.b += p.align === 'center' ? extra / 2 : extra;
+      }
       if (extra > EPS && (p.align === 'center' || p.align === 'end' || p.align === 'last-baseline')) {
         // アンテナハウス互換 (rowspanMiddleAh): 中央寄せでは、またいだ行の間の間隔を除いた高さで中央を出す
         const ahGap = this.rowspanMiddleAh ? sb * (p.span - 1) : 0;
@@ -13454,7 +13475,7 @@ class Flow {
       // grid の、大きさを決めた行 (maxHeight) で中身が行より高い伸ばす項目: 項目の箱を行の高さに縮める (CSS Grid 1 §10.4 の stretch は
       // 項目を領域の大きさにする。§6.6: 決まった大きさの行だけをまたぐ項目の自動の最小の大きさは 0。中身は箱からはみ出す)。
       // Chromium と同じ。前は項目が中身の高さのままで、行より高くなった
-      else if (extra < -EPS && this.gridRows && !this.host.xslSpace && p.stretch && inflow.length === 1 && inflow[0].kind === 'block' && inflow[0].wm === p.node.wm) {
+      else if (extra < -EPS && (this.gridRows || rows[p.row]?.maxHeight !== undefined) && !this.host.xslSpace && p.stretch && inflow.length === 1 && inflow[0].kind === 'block' && inflow[0].wm === p.node.wm) {
         const kid = inflow[0];
         const room = p.node.bsize - kid.b - kid.margin.bottom;
         if (kid.bsize > room + EPS) kid.bsize = Math.max(room, 0);

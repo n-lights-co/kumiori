@@ -758,4 +758,20 @@ SAMPLES.push(
     name: 'inline-block の min-width・max-width (縦書きは min-height) は幅の下限・上限。縦並びの flex の縦書きの項目の flex-basis は項目の行の向きの大きさ (CSS 2.1 §10.4・Flexbox 1 §9.2)',
     body: '<div style="background:#c00000;min-width:80px;height:10px;display:inline-block"></div><div style="background:#00c000;max-width:30px;display:inline-block">xxx xxx xxx</div><div style="writing-mode:vertical-lr"><div style="background:#0000c0;width:94px;min-height:71px;display:inline-block"></div></div><div style="background:#c0c000;display:flex;flex-direction:column-reverse"><div style="writing-mode:vertical-lr;flex:2 1 40px"></div></div>',
   },
+  {
+    name: 'flex: 高さの決まった 1 行の flex の行は容器の高さ。大きい項目の center ははみ出して揃え、伸ばす項目は行の高さ (Flexbox 1 §9.4 の 15・CSS Box Alignment 3 §4.4)',
+    body: '<div style="height:79px;display:flex;align-items:center;margin-top:20px"><div style="background:#c00000;width:29px;height:85px"></div></div><div style="height:30px;display:flex;margin-top:20px"><div style="background:#00c000;width:29px">x<br>y<br>z</div></div><div style="writing-mode:vertical-lr;width:79px;display:flex;align-items:center"><div style="background:#0000c0;width:85px;height:29px"></div></div>',
+  },
+  {
+    name: '書字方向: 縦書きの流れの float の横の表は float を避け、表の最小の幅が入れば横に置く (CSS 2.1 §9.5)',
+    body: '<div style="writing-mode:vertical-rl;height:200px"><div style="width:50px;height:29px;float:left;background:#c00000"></div><table style="background:#00c000;border-spacing:0"><tr><td style="padding:0">x</td></tr></table></div>',
+  },
+  {
+    name: '段組の inline-block: 段組に組み、幅は段の数 × 段の中身の幅 + 段の間。grid の項目の幅を書いた表は書いた幅 (CSS Multi-column 1 §2・§3.4・CSS Grid 1 §10.3)',
+    body: '<div style="background:#c00000;column-count:2;display:inline-block">xx</div><div style="width:200px"><div style="background:#00c000;column-count:2;display:inline-block">xx xx xx xx xx xx xx xx xx xx xx xx xx xx xx</div></div><div style="display:grid"><table style="width:186px;border-spacing:0"><tr><td style="padding:0"><div style="background:#0000c0;height:22px"></div></td></tr></table></div>',
+  },
+  {
+    name: 'flex: 折り返す行で伸ばした項目は、中身による最小の大きさを下回らず、残りをほかの項目で分け直す (Flexbox 1 §9.7 の 4)',
+    body: '<div style="width:212px"><div style="display:flex;flex-wrap:wrap"><div style="flex:1;background:#c00000"><div style="width:54px;padding:5px"></div></div><div style="background:#00c000;flex:2 1 40px;height:5px"></div></div></div>',
+  },
 );

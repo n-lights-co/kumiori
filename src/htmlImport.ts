@@ -2878,6 +2878,21 @@ class HtmlImporter {
           const growSum = g.reduce((a, it) => a + it.grow, 0);
           const unknown = g.filter((it) => it.w === undefined);
           const stars = g.map((it) => (growSum > 0 ? it.grow : unknown.length && it.w === undefined ? 1 : 0));
+          // 折り返す行で伸ばす項目: 伸ばした大きさが項目の下限 (中身による最小の大きさ。Info.floor) を下回る項目は、下限で止め (伸ばさない列にする)、
+          // 残りの余りをほかの項目で分け直す (Flexbox 1 §9.7 の 4 の c・d)。1 行の容器 (nowrap) は、組版エンジンが組むときの幅で分ける (flexLate)。
+          // 前は下限を見ず、伸ばす項目が中身より狭くなった
+          if (growSum > 0 && unknown.length === 0 && c('flex-wrap') !== 'nowrap' && !this.src.rect) {
+            const gapsW = colGap * Math.max(shown - 1, 0);
+            for (let guard = 0; guard < g.length; guard++) {
+              const gs = g.reduce((a, it, k) => a + (stars[k] > 0 ? it.grow : 0), 0);
+              if (!(gs > 0)) break;
+              const free = W - gapsW - g.reduce((a, it) => a + (it.w ?? 0), 0);
+              const k = g.findIndex((it, j) => stars[j] > 0 && !it.el.collapse && (it.w ?? 0) + (free * it.grow) / Math.max(gs, 1) < it.floor - 0.01);
+              if (k < 0) break;
+              g[k].w = g[k].floor;
+              stars[k] = 0;
+            }
+          }
           // 項目の margin-left / margin-right: auto は、伸びる項目が無ければ余りを吸い取る (Flexbox 1 §8.1。バーコードを右端に寄せるなど)
           // 列の並びは主軸の始めから。右から左の行 (rtl) では、物理の左の margin が終わりの側になる
           const autoM = g.map((it) => {
@@ -3031,7 +3046,7 @@ class HtmlImporter {
         const jcv = c('justify-content');
         const mainStartRight = rowReverse !== rtl;
         const overflowLeft = (mainStartRight && /^(normal|flex-start|space-between|stretch)$/.test(jcv)) || (!mainStartRight && jcv === 'flex-end') || (jcv === 'end' && !rtl) || (jcv === 'start' && rtl);
-        const lineTable = { type: 'table', columns, flexLine: true, ...(!vert && overflowLeft ? { flexOverflowStart: true } : {}), ...(!vert && c('justify-content') === 'center' ? { flexOverflowCenter: true } : {}), ...(stretchLines ? { flexGrow: 1 } : {}), ...(k > 0 && rowGap > 0 ? { margin: { top: rowGap } } : {}), body: { type: 'table-body', rows: [{ type: 'table-row', ...(fullLine ? { minHeight: innerH } : {}), cells }] } } as LTable;
+        const lineTable = { type: 'table', columns, flexLine: true, ...(!vert && overflowLeft ? { flexOverflowStart: true } : {}), ...(!vert && c('justify-content') === 'center' ? { flexOverflowCenter: true } : {}), ...(stretchLines ? { flexGrow: 1 } : {}), ...(k > 0 && rowGap > 0 ? { margin: { top: rowGap } } : {}), body: { type: 'table-body', rows: [{ type: 'table-row', ...(fullLine ? { minHeight: innerH, ...(c('flex-wrap') === 'nowrap' && !this.src.rect ? { maxHeight: innerH } : {}) } : {}), cells }] } } as LTable;
         this.flexLineBreaks(lineTable, cells.filter((_, j) => !!line[j].el && !line[j].strut));
         children.push(lineTable);
       });
@@ -3183,7 +3198,7 @@ class HtmlImporter {
       const sizes = sizesOf(it);
       // 長さで幅の決まった項目は、ブロックも、高さを決めた容器 (block-container: 高さを書いた grid・flex の容器など) も、その幅のまま
       // (前は block-container の項目の width を消し、項目が列いっぱいに広がった。Chromium は書いた幅)
-      const cell = itemCell(it, sizes.size !== undefined && !it.anon && !it.ps && !REPLACED_ITEM.test(it.el.localName) && (it.node.type === 'block' || (it.node.type === 'block-container' && !(it.node as LBlockContainer).absolutePosition)));
+      const cell = itemCell(it, sizes.size !== undefined && !it.anon && !it.ps && !REPLACED_ITEM.test(it.el.localName) && (it.node.type === 'block' || it.node.type === 'table' || (it.node.type === 'block-container' && !(it.node as LBlockContainer).absolutePosition)));
       const kc = ics(it);
       // 項目の break-before・break-after は、その項目の並ぶ grid の行へ伝わる (CSS Grid 1 §12)。項目からは外す (残すと、その項目だけを次の
       // ページへ送る)。避ける値は、行の前 (後ろ) で分けない (CSS Fragmentation 3 §4.4)。break-inside の避ける値は、項目の行を分けない
@@ -9319,6 +9334,17 @@ class HtmlImporter {
         ...(box as Omit<LInlineContainer, 'type' | 'children'>),
         children: control ? control.children : this.flowChildren(el),
       };
+      // 段組の inline-block (column-count・column-width): 中身を段組のコンテナで包む (CSS Multi-column 1 §2: 段組のコンテナはブロックの容器。
+      // inline-block も。前は段組を読まず、1 段に組んだ)。幅が auto なら、中身の幅は段の数 × 段の中身の幅 + 段の間 (§3.4。組版が測る)
+      if (!control) {
+        const ownW = !/^vertical/.test(c('writing-mode')) ? this.src.contentWidth?.(el) : undefined;
+        const cols = this.columnsOf(el, typeof box.width === 'number' ? box.width : ownW !== undefined ? ownW * PT_PER_PX : this.area.width);
+        if (cols) {
+          const { fill, ...colSpecBase } = cols;
+          const colSpec: NonNullable<LBlockContainer['columns']> = fill === 'auto' ? { ...colSpecBase, fill: 'auto' } : colSpecBase;
+          ic.children = [{ type: 'block-container', columns: colSpec, children: ic.children as LBlockContainer['children'] } as LBlockContainer];
+        }
+      }
       if (control?.fieldSize !== undefined && this.src.isAuto?.(el, 'width') !== false) ic.fieldSize = control.fieldSize;
       // (幅の指定の無い select は、いちばん広い option の文字の幅を中身の幅にする。box-sizing は、幅を指定したときだけ効くので、中身の幅として置く)
       if (control?.width !== undefined && this.src.isAuto?.(el, 'width') !== false && ic.width === undefined) Object.assign(ic, { width: control.width, boxSizing: 'content-box' });
