@@ -19,18 +19,18 @@ import { documentNodes as nodesOfDocument } from "./sourceRef";
 
 /**
  * 入力 (LDocument) の節の並び。Area の sourceRef はこの並びの位置 (sourceRef.ts)
- * @deprecated 内部の入力の木 (LDocument) を受ける関数で、公開の API から LDocument を得る方法が無いので、次の主なバージョンで公開から外す。
+ * @deprecated 内部の入力の木 (LDocument) を受ける関数で、公開の API から LDocument を得る方法が無いので、次のメジャーバージョンで公開から外す。
  * Area の入力の場所は、診断・pageBreaks の source (ファイル・行・列・要素) で読む
  */
 export const documentNodes: (doc: import("./types").LDocument) => object[] = (doc) => nodesOfDocument(doc);
 
 /**
- * Area Tree の形の版。欄の意味や子の持ち方を変えたら上げる。
- *  - 1: 最初の版
- *  - 2: 表の罫線の重ね合わせの描き方 (paintWidth・noPaint・tableEdge) を、BorderSide の欄から BorderSide.collapse の下に移した
- *  - 3: collapse.paintWidth が width より小さい辺 (線を箱の縁から内へずらして描く) を足した (表の太さの違う罫線の中心をそろえる)。
- *       版 2 の木は、そのまま版 3 の木として読める
- * 無くてもよい欄を足すだけのとき (diagnostics・structure・実験的な pageBreaks) は上げない (前の版の木の形は変わらない)
+ * Area Tree の形のバージョン。フィールドの意味や子の持ち方を変えたら上げる。
+ *  - 1: 最初のバージョン
+ *  - 2: 表の罫線の重ね合わせの描画の方法 (paintWidth・noPaint・tableEdge) を、BorderSide のフィールドから BorderSide.collapse の下に移した
+ *  - 3: collapse.paintWidth が width より小さい辺 (線をボックスの縁から内へずらして描画する) を追加した (表の太さの違う罫線の中心をそろえる)。
+ *       バージョン 2 の木は、そのままバージョン 3 の木として読める
+ * 無くてもよいフィールドを追加するだけのとき (diagnostics・structure・実験的な pageBreaks) は上げない (前のバージョンの木の形は変わらない)
  */
 export const AREA_TREE_SCHEMA_VERSION = 3;
 
@@ -52,7 +52,7 @@ function upgradeSide(side: unknown) {
 export type AreaNode = Area | SheetArea;
 
 /**
- * 節の子を、描く順 (先のものが下) に返す。
+ * 節の子を、描画する順 (先のものが下) に返す。
  *  - sheet: page
  *  - page: behindAreas (本文の背面) → regionBody → absoluteAreas
  *  - ruby: base (親文字) → ruby (ルビ)
@@ -79,8 +79,8 @@ export function childrenOf(a: AreaNode): Area[] {
 }
 
 /**
- * 節を深さ優先・前順 (親が先、子は描く順) にたどる。visit が false を返すと、その節の子はたどらない。
- * parent は親の節 (根では undefined)、depth は根からの深さ (根は 0)
+ * 節を深さ優先・前順 (親が先、子は描画する順) にたどる。visit が false を返すと、その節の子はたどらない。
+ * parent は親の節 (ルートでは undefined)、depth はルートからの深さ (ルートは 0)
  */
 export function walkAreas(
   root: AreaNode,
@@ -174,7 +174,7 @@ const AREA_TYPES = new Set(['sheet', 'page', 'region-body', 'block', 'line', 'in
 
 /**
  * Area Tree を JSON の文字列にする。共有している物 (凍結した余白の物など) は、JSON では別々の物になる。
- * undefined の欄は書かない (JSON の決まり)
+ * undefined のフィールドは書かない (JSON の規則)
  */
 export function serializeAreaTree(tree: AreaTree): string {
   try {
@@ -187,7 +187,7 @@ export function serializeAreaTree(tree: AreaTree): string {
   }
 }
 
-/** 読み直した Area Tree の形の誤り (code は area-tree/format) */
+/** 読み直した Area Tree の形のエラー (code は area-tree/format) */
 export class AreaTreeFormatError extends KumioriInputError {
   // name は文字で決め打つ (errors.ts の KumioriError を見る)
   override name = 'AreaTreeFormatError';
@@ -197,9 +197,9 @@ export class AreaTreeFormatError extends KumioriInputError {
 }
 
 /**
- * JSON の文字列から Area Tree を読む。版 (schemaVersion) と、節の形 (種類・位置と大きさの数・子の欄) を確かめる。
- * 形が合わなければ AreaTreeFormatError。読んだ木は、描く処理 (paintSheet・renderPdf) にそのまま渡せる
- * (書体と画像は、書いたときと同じ FontManager・AssetStore が要る)
+ * JSON の文字列から Area Tree を読む。バージョン (schemaVersion) と、節の形 (種類・位置と大きさの数・子のフィールド) を確認する。
+ * 形が合わなければ AreaTreeFormatError。読んだ木は、描画する処理 (paintSheet・renderPdf) にそのまま渡せる
+ * (フォントと画像は、書いたときと同じ FontManager・AssetStore が要る)
  */
 export function parseAreaTree(json: string): AreaTree {
   let tree: AreaTree;

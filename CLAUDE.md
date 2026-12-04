@@ -20,6 +20,11 @@
 ## 確かめ方
 
 - 変えたら `npm run typecheck` と `npm test` を通す。画面 (`index.html`・`src/main.ts`) の動きを変えたら `npm run e2e` も通す。
+- 文書だけの変更の確かめ方。
+  - `design/`・この CLAUDE.md だけを変えたときは、何も走らせなくてよい (読む試験も、型の検査の対象も無い)。
+  - 配る文書 (README・CHANGELOG・SECURITY・`docs/`・`samples/`・`examples/`) を変えたときは、`npm test` を通す (`.md` だけなら typecheck は要らない。`examples/` の `.ts` を変えたら typecheck も)。
+    文書を読む試験が多い (日英の対・台帳の番号・見えない字の `test/docsRules.test.ts`、説明書の表と `src` の対の `test/docsTables.test.ts`・`test/cliDocs.test.ts`、
+    対応仕様説明書の `test/conformance.test.ts`、構成図の `test/architectureDiagrams.test.ts` など)。
 - 組版の結果 (字・線・画像の位置や形) が変わる修正をしたら、直す前のコミットと組み比べて (`npm run compare:base -- --base <直す前のコミット> --head .`。
   リポジトリの文書と、手元にある見本 (アンテナハウスのサンプル FO 集・『CSSページ組版入門』第 4 版・WeasyPrint の見本) を前と後で組み、変わった文書とページを一覧にする)、
   変わった文書とページが直したかった所だけかを確かめ、どこがどう変わったかを、PR に書く。

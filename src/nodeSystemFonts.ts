@@ -22,8 +22,8 @@ import type { SystemFontKind, SystemFontMatch, SystemFontRequest, SystemFontSour
 /** createSystemFonts の設定 */
 export interface SystemFontOptions {
   /**
-   * 探すディレクトリ (文字列の配列)。省略すれば systemFontDirs() (OS の書体の場所)。試験や、探す所を絞るときに。
-   * 相対の道は、createSystemFonts を呼んだときのカレントディレクトリから決める。空の配列なら、どこも探さない
+   * 探すディレクトリ (文字列の配列)。省略すれば systemFontDirs() (OS のフォントの場所)。試験や、探す所を絞るときに。
+   * 相対パスは、createSystemFonts を呼んだときのカレントディレクトリから決める。空の配列なら、どこも探さない
    */
   dirs?: readonly string[];
   /** 探すファイルの数の上限 (既定 20000)。超えた分は探さない */
@@ -51,11 +51,11 @@ const FONT_FILE = /\.(ttf|otf|ttc|otc)$/i;
 // ───────────────────────── OS の書体の場所 ─────────────────────────
 
 /**
- * OS の書体の場所。環境変数・OS・home を引数で差し替えられる (試験のため)。
- *  - Windows: %WINDIR%\Fonts と、利用者ごとに入れた書体の %LOCALAPPDATA%\Microsoft\Windows\Fonts
- *  - macOS: /System/Library/Fonts・/Library/Fonts・~/Library/Fonts (後から取り込む書体の置き場は探さない)
+ * OS のフォントの場所。環境変数・OS・home を引数で差し替えられる (試験のため)。
+ *  - Windows: %WINDIR%\Fonts と、利用者ごとに入れたフォントの %LOCALAPPDATA%\Microsoft\Windows\Fonts
+ *  - macOS: /System/Library/Fonts・/Library/Fonts・~/Library/Fonts (後から取り込むフォントの格納先は探さない)
  *  - ほか (Linux など): fontconfig の設定 (FONTCONFIG_FILE → FONTCONFIG_PATH の fonts.conf → /etc/fonts/fonts.conf) の <dir>。
- *    設定のファイルが無ければ、XDG Base Directory の決まりの $XDG_DATA_HOME/fonts・$XDG_DATA_DIRS の各 fonts と ~/.fonts
+ *    設定のファイルが無ければ、XDG Base Directory の規則の $XDG_DATA_HOME/fonts・$XDG_DATA_DIRS の各 fonts と ~/.fonts
  */
 export function systemFontDirs(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home: string | undefined = os.homedir()): string[] {
   if (platform === 'win32') {
@@ -617,10 +617,10 @@ function faceData(f: SystemFace): ArrayBuffer {
 }
 
 /**
- * OS の書体を探す部品 (TypesetOptions.systemFonts に渡す)。字の範囲の索引は、初めて find を呼んだときに作り、この部品が持つ
- * (器 (createTypesetter) やコマンドの --watch で、1 つの部品を使い回せば、索引を作るのは 1 度だけ)。索引は、間をあけながら作り
- * (書体の多い機械でもイベントループを長く止めない)、止める合図 (signal) が来たら待つのをやめる。索引を作った後に書体のファイルが
- * 変わったと分かったら (書体を読むときに、大きさ・更新の時刻が違う)、次の find で作り直す。
+ * OS のフォントを探すモジュール (TypesetOptions.systemFonts に渡す)。文字の範囲の索引は、初めて find を呼んだときに作り、このモジュールが持つ
+ * (タイプセッター (createTypesetter) やコマンドの --watch で、1 つのモジュールを再利用すれば、索引を作るのは 1 度だけ)。索引は、間をあけながら作り
+ * (フォントの多い機械でもイベントループを長く止めない)、止めるシグナル (signal) が来たら待つのをやめる。索引を作った後にフォントのファイルが
+ * 変わったと分かったら (フォントを読むときに、大きさ・更新の時刻が違う)、次の find で作り直す。
  *
  *   import { createTypesetter } from 'kumiori';
  *   import { createSystemFonts } from 'kumiori/node';

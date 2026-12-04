@@ -2,11 +2,11 @@
  * ci-local — CI (.github/workflows/ci.yml) のジョブと、GitHub Pages (.github/workflows/pages.yml) の画面のビルドと同じ手順を、手元で走らせる。
  *
  * 使い方 (リポジトリの直下で):
- *   node scripts/ci-local.mjs                     (npm run ci:local と同じ。build・pages・e2e・relayout・compare・pdf のジョブ。node-min は Node の下限に切り替えて、下のように別に走らせる)
+ *   node scripts/ci-local.mjs                     (npm run ci:local と同じ。build・pages・e2e・relayout・compare・pdf・properties・layout-fuzz のジョブ。node-min は Node の下限に切り替えて、下のように別に走らせる。fuzz は --job fuzz で)
  *   node scripts/ci-local.mjs --job node-min      (Node の下限のジョブ。Node 22.12.x で走らせる)
  *   node scripts/ci-local.mjs --job build --job e2e --no-install --worktree
  *
- *  - --job <名前> (何度でも): 走らせるジョブ (build・pages・node-min・e2e・relayout・compare・pdf)。無ければ node-min のほかの全部。
+ *  - --job <名前> (何度でも): 走らせるジョブ (build・pages・node-min・e2e・relayout・compare・pdf・properties・layout-fuzz・fuzz)。無ければ node-min と fuzz のほかの全部。
  *    node-min は、動かせる Node の下限 (package.json の engines) で確かめるジョブなので、Node 22.12.x で走らせたときだけ動く
  *    (このスクリプトは Node を切り替えない。nvm などで切り替えてから走らせる)。
  *    pages は、pages.yml の build のジョブと同じく、アセットの土台 (base) をリポジトリ名にして画面を作る (下の pagesBase)。
@@ -18,12 +18,18 @@
  *    一覧に無い文書・ページの変化があれば落とす (リポジトリの文書の全部。git の履歴と poppler が要る)。
  *    pdf は、リポジトリの文書 (群 conformance・examples・samples) を PDF/UA-1・PDF/A・PDF/X で組み、出来た PDF を qpdf --check・Poppler・veraPDF で検査する
  *    (scripts/check-pdfs.mjs。veraPDF の落ちた規則は test/pdf-checks.json の基準と比べる。qpdf・poppler・Java が要る。veraPDF は .cache/verapdf に無ければ取る)。
+ *    properties は、生成した文書で組版の性質を確かめる (scripts/check-properties.mjs。字の保存と順・同じバイト列・差分の再組版の一致・PDF/UA・箱の大きさ)。
+ *    layout-fuzz は、文法から作った文書で Chromium と箱の位置を比べる (scripts/layout-chromium-fuzz.mjs。KUMIORI_CHROMIUM の Chromium)。
+ *    どちらも、既知の失敗の基準 (test/properties-known.json・test/layout-chromium-fuzz-known.json) に無い失敗で落ちる。
+ *    fuzz は、ファジングを決めた時間 (既定 1800 秒。環境変数 KUMIORI_FUZZ_SECONDS で変えられる) 走らせる (scripts/fuzz.mjs)。時間がかかるので、既定の並びに入れず、--job fuzz で走らせる。
+ *    この 3 つの出力 (落ちたときに縮めた入力) は、このリポジトリの .cache/ci-local/<ジョブ> に置く
  *  - --no-install: 初めの npm ci (package-lock.json のとおりに依存を入れ直す) をしない
  *  - --worktree: いまのコミット (HEAD) を一時的な場所に取り出して (git worktree)、そこで走らせる。CI と同じく、コミットした中身だけを試す
  *    (まだコミットしていない変更・前のビルドの出力 (dist-*) が混ざらない)。終われば取り出した場所を消す。
  *    テストの書体・Unicode の適合試験・e2e の書体・veraPDF の置き場は、このリポジトリの .cache を使う (取り直さない)
  *
- * ジョブの手順は ci.yml・pages.yml と同じ (actions/checkout・setup-node・cache・upload-pages-artifact・Pages への配置は、手元に当たるものが無いので除く)。
+ * ジョブの手順は ci.yml・pages.yml と同じ (actions/checkout・setup-node・cache・upload-pages-artifact・Pages への配置は、手元に当たるものが無いので除く。
+ * properties・layout-fuzz・fuzz のジョブは ci.yml に無い)。
  * ci.yml・pages.yml を変えたら、下の JOBS も合わせる。1 つのジョブの中では、失敗した手順で止め、次のジョブへ進む (CI のジョブは互いに別に動くため)。
  * e2e の Chromium は入れない (CI の npx playwright install --with-deps chromium に当たる)。初めは npx playwright install chromium を走らせるか、
  * KUMIORI_CHROMIUM で入っている Chromium を指す (scripts/chromium.mjs)
@@ -31,6 +37,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
+import { memoryLimitBytes } from './doc-sources.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shellArg } from './shellArg.mjs';
@@ -109,7 +116,7 @@ function checkApiDocs() {
  * 組み直しの再利用の確かめと組み比べで、同時に組む数。CPU の数と、メモリ 5GB に 1 つの小さい方
  * (check-relayout.mjs は、1 つのプロセスで基準と比べる対象の組版を並べて持つので、大きな文書 (対応仕様説明書の HTML) で 4GB ほどになる)
  */
-const cpus = String(Math.max(1, Math.min(os.availableParallelism?.() ?? os.cpus().length, Math.floor(os.totalmem() / 5 / 2 ** 30))));
+const cpus = String(Math.max(1, Math.min(os.availableParallelism?.() ?? os.cpus().length, Math.floor(memoryLimitBytes() / 5 / 2 ** 30))));
 /**
  * 組み直しの再利用の確かめ (check-relayout.mjs・check-resume.mjs) で同時に組む数は、CPU の数。check-relayout.mjs が、同時に組む文書のメモリの見積もりの合計を
  * 機械のメモリの 8 割までに抑える (重い文書を重ねない。scripts/doc-sources.mjs の docMemoryGB) ので、メモリで数を減らさない
@@ -143,11 +150,16 @@ const pdfCheckStep = (groups, extra = () => []) => ({ label: `check-pdfs (${grou
 
 /** compare のジョブの組み比べの出力の場所 (一時の場所。終われば消す) */
 const compareOuts = [];
+/**
+ * properties・layout-fuzz・fuzz のジョブの出力の場所。落ちたときに縮めた入力を見られるように、このリポジトリの .cache/ci-local/<ジョブ> に置く
+ * (--worktree でも、取り出した場所でなく、このリポジトリに置く。走らせるたびに書き直す)
+ */
+const tmpOut = (job) => path.join(root, '.cache', 'ci-local', job);
 
 /**
  * ci.yml・pages.yml のジョブ (npm ci の後の手順)。
  * 手順は npm の引数の配列か、それを返す関数 (走らせる場所 dir を受け取る)、または { label, fn } (このスクリプトの中で確かめるもの。真を返せば通った)、
- * { label, node } (node の引数の並びを返す関数。いまの Node で、走らせる場所のスクリプトを動かす)
+ * { label, node } (node の引数の並びを返す関数。いまの Node で、走らせる場所のスクリプトを動かす)。
  */
 const JOBS = {
   // Node 22。画面・ライブラリ・ブラウザ用の 1 ファイルを作り、単体テスト (中で Node のコマンドも作る) を走らせる
@@ -174,11 +186,17 @@ const JOBS = {
   compare: [compareStep(REPO_GROUPS)],
   // 出来た PDF の検査 (リポジトリの文書。対応仕様説明書・examples・samples)。軽い組は npm test (test/pdfChecks.test.ts) に入っている
   pdf: [pdfCheckStep(PDF_GROUPS)],
+  // 組版の性質の試験 (生成した文書で、字の保存と順・同じバイト列・差分の再組版の一致・PDF/UA・箱の大きさ)。少しの文書の組は npm test (test/properties.test.ts) に入っている
+  properties: [{ label: 'check-properties', node: () => ['scripts/check-properties.mjs', '--out', tmpOut('properties')] }],
+  // Chromium との箱の位置の組み比べ (文法から作った文書)。許す一覧は test/layout-chromium-fuzz-allow.json
+  'layout-fuzz': [{ label: 'layout-chromium-fuzz', node: () => ['scripts/layout-chromium-fuzz.mjs', '--out', tmpOut('layout-fuzz')] }],
+  // ファジング (時間を決めて走らせる。既定 30 分)。見つけたものは test/fuzz-seeds.json に縮めて足す
+  fuzz: [{ label: 'fuzz (1800 秒)', node: () => ['scripts/fuzz.mjs', '--time', process.env.KUMIORI_FUZZ_SECONDS ?? '1800', '--quiet', '--out', tmpOut('fuzz')] }],
 };
 
 function usage(message) {
   if (message) console.error(message);
-  console.error('使い方: node scripts/ci-local.mjs [--job build|pages|node-min|e2e|relayout|compare|pdf]... [--no-install] [--worktree]');
+  console.error('使い方: node scripts/ci-local.mjs [--job build|pages|node-min|e2e|relayout|compare|pdf|properties|layout-fuzz|fuzz]... [--no-install] [--worktree]');
   process.exit(2);
 }
 
@@ -197,7 +215,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--help' || a === '-h') usage();
   else usage(`知らない選択肢: ${a}`);
 }
-if (!jobs.length) jobs.push('build', 'pages', 'e2e', 'relayout', 'compare', 'pdf');
+if (!jobs.length) jobs.push('build', 'pages', 'e2e', 'relayout', 'compare', 'pdf', 'properties', 'layout-fuzz');
 
 // node-min は Node 22.12.x で走らせたときだけ (ほかの版で走らせても、下限で確かめたことにならない)
 const [major, minor] = process.versions.node.split('.').map(Number);

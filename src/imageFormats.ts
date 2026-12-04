@@ -20,15 +20,15 @@ import { limits, type Limits } from './limits';
 import { DRAWIO_FORMAT, drawioFormat, type DrawioOptions } from './drawio/index';
 
 /**
- * 文字の書体 (文字の幅を測るとき)
+ * 文字のフォント (文字の幅を測るとき)
  *
  * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
  * @experimental
  */
 export interface MeasureFont {
-  /** 書体の名前 (font-family の最初の名前) */
+  /** フォントの名前 (font-family の最初の名前) */
   family: string;
-  /** 字の大きさ (px) */
+  /** 文字の大きさ (px) */
   size: number;
   /** 太字か */
   bold: boolean;
@@ -37,39 +37,39 @@ export interface MeasureFont {
 }
 
 /**
- * 形式が読み込むときに使える、本体の道具
+ * 形式が読み込むときに使える、本体のツール
  *
  * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
  * @experimental
  */
 export interface ImageFormatContext {
-  /** 文字の幅 (px) を、描く書体で測る (Node は PDF に SVG の文字を描く書体、画面はブラウザの canvas)。測れなければ undefined */
+  /** 文字の幅 (px) を、描画するフォントで測る (Node は PDF に SVG の文字を描画するフォント、画面はブラウザーの canvas)。測れなければ undefined */
   measureText?: (text: string, font: MeasureFont) => number | undefined;
   /**
-   * http(s) の資源 (図が URL で指す画像など) を、文書の画像と同じ決まり (resolveResource・fetchImages・大きさの上限) で取る。
-   * 取れない・許されていなければ undefined
+   * http(s) のリソース (図が URL で指す画像など) を、文書の画像と同じ規則 (resolveResource・fetchImages・大きさの上限) で取得する。
+   ** 取得できない・許されていなければ undefined
    */
   fetchResource?: (url: string) => Promise<Uint8Array | undefined>;
   /**
-   * http(s) の資源を取る。fetchImages の決まりは見ない (形式の選択肢 (drawio.fetchStencils など) で、利用者がはっきり許したもの (図形ライブラリの配布物など) だけに使う)。
-   * 大きさの上限 (画像と同じ)・時限 (fetchTimeoutMs)・転送の扱い (https から http への転送は断る) は本体と同じ。取れなければ undefined
+   * http(s) のリソースを取得する。fetchImages の規則は見ない (形式のオプション (drawio.fetchStencils など) で、利用者がはっきり許したもの (図形ライブラリの配布物など) だけに使う)。
+   * 大きさの上限 (画像と同じ)・時限 (fetchTimeoutMs)・転送の扱い (https から http への転送は拒否する) は本体と同じ。取得できなければ undefined
    */
   fetch?: (url: string) => Promise<Uint8Array | undefined>;
-  /** 取るときの時限 (ミリ秒。TypesetOptions.fetchTimeoutMs) */
+  /** 取得するときの時限 (ミリ秒。TypesetOptions.fetchTimeoutMs) */
   fetchTimeoutMs?: number;
-  /** 組版の警告に出す (画像ごとでない警告。読めない選択肢のファイルなど。画像ごとの警告は ImageFormatResult.warnings) */
+  /** 組版の警告に出す (画像ごとでない警告。読めないオプションのファイルなど。画像ごとの警告は ImageFormatResult.warnings) */
   warn?: (message: string) => void;
   /**
    * 画像の参照の URL の fragment (# の後ろ。# は含まない。%xx は戻さずに渡す)。無ければ undefined。
-   * 1 つのファイルに図・ページが幾つもある形式は、これで描くものを選ぶ (RFC 3986 §3.5: fragment の意味は資源の形式が決める)。
-   * 同じファイルを fragment の違う参照で指したときは、参照ごとに load を呼ぶ (AssetStore は、fragment を含む参照の名前で、別の画像として覚える)
+   * 1 つのファイルに図・ページが幾つもある形式は、これで描画するものを選ぶ (RFC 3986 §3.5: fragment の意味はリソースの形式が決める)。
+   * 同じファイルを fragment の違う参照で指したときは、参照ごとに load を呼ぶ (AssetStore は、fragment を含む参照の名前で、別の画像としてキャッシュする)
    */
   fragment?: string;
   /** 警告の文の言語 (TypesetOptions.lang。コマンドは --lang・環境で決めたもの)。プラグインは、この言語で警告を書く */
   lang?: 'ja' | 'en';
   /**
-   * 入力の上限 (TypesetOptions.limits を既定で埋めたもの。読むだけ)。形式が自分の手間を合わせられるように渡す
-   * (draw.io の図は drawio* の上限を使う)。結果の大きさ・SVG の長さ・時限は、Kumiori の側でも format* の上限で確かめる
+   * 入力の上限 (TypesetOptions.limits を既定で埋めたもの。読むだけ)。形式が自分の計算量を合わせられるように渡す
+   * (draw.io の図は drawio* の上限を使う)。結果の大きさ・SVG の長さ・時限は、Kumiori の側でも format* の上限で確認する
    */
   limits?: Limits;
 }
@@ -87,12 +87,12 @@ export interface ImageFormatResult {
   width: number;
   /** 高さ (CSS px) */
   height: number;
-  /** 描けなかったもの (組版の警告に出す。画像の notes) */
+  /** 描画できなかったもの (組版の警告に出す。画像の notes) */
   warnings: string[];
 }
 
 /**
- * プラグインが足す画像の形式 (KumioriPlugin.imageFormats)。中身で見分け (sniff)、SVG にして読み込む (load)
+ * プラグインが追加する画像の形式 (KumioriPlugin.imageFormats)。中身で見分け (sniff)、SVG にして読み込む (load)
  *
  * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
  * @experimental
@@ -100,7 +100,7 @@ export interface ImageFormatResult {
 export interface ImageFormat {
   /** 形式の名前 (警告に出す) */
   name: string;
-  /** MIME の種類 (描けないときの仮の枠の画像の mime) */
+  /** MIME の種類 (描画できないときのプレースホルダーの枠の画像の mime) */
   mime: string;
   /** 拡張子 (小文字、. を付けない)。文書・CSS に名前が出てくるファイルを画像として拾うのに使う */
   extensions: readonly string[];
@@ -150,7 +150,7 @@ export const MAX_FORMAT_FRAGMENTS = 64;
 export const IMAGE_FORMATS: readonly ImageFormat[] = [DRAWIO_FORMAT];
 
 /**
- * プラグインの受け口の版。受け口を互換の無い形に変えたら上げる (古い版のプラグインは、読めないものとして断る)
+ * プラグインの受け口のバージョン。受け口を互換の無い形に変えたら上げる (古いバージョンのプラグインは、読めないものとして拒否する)
  *
  * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
  * @experimental
@@ -164,9 +164,9 @@ export const PLUGIN_API_VERSION = 1;
  * @experimental
  */
 export interface KumioriPlugin {
-  /** 受け口の版 (PLUGIN_API_VERSION と同じ 1) */
+  /** 受け口のバージョン (PLUGIN_API_VERSION と同じ 1) */
   apiVersion: 1;
-  /** プラグインの名前 (誤り・警告に出す) */
+  /** プラグインの名前 (エラー・警告に出す) */
   name: string;
   /** 画像の形式 (先に書いたものから判定する) */
   imageFormats?: readonly ImageFormat[];

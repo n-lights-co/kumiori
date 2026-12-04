@@ -12,11 +12,11 @@ import type { Limits } from './limits';
 import type { MessageLang } from './messages';
 
 /**
- * 進み具合 (TypesetOptions.onProgress に渡すもの)。段階 (phase) は、この並びの順に来る (使わない段階は飛ばす)。
- *  - 'fonts': 書体の読み込み (createTypesetter と、typeset・typesetToPdf の初めの既定の書体・fonts の書体)。loaded / total は書体の数
- *  - 'resources': 文書の資源の読み込み (CSS・@font-face の書体・画像・数式などの書体)。loaded は読み終えた数 (total は前もって分からないので無い)
+ * 進捗 (TypesetOptions.onProgress に渡すもの)。段階 (phase) は、この並びの順に来る (使わない段階は飛ばす)。
+ *  - 'fonts': フォントの読み込み (createTypesetter と、typeset・typesetToPdf の初めの既定のフォント・fonts のフォント)。loaded / total はフォントの数
+ *  - 'resources': 文書のリソースの読み込み (CSS・@font-face のフォント・画像・数式などのフォント)。loaded は読み終えた数 (total は前もって分からないので無い)
  *  - 'import': 文書の読み込み・カスケード (HTML・XSL-FO を組版の木にする)。始まりに 1 回
- *  - 'layout': 組版。pass は組み直しの回 (1 から)、pages はその回で作ったページの数。ページを作るたびに 1 回
+ *  - 'layout': 組版。pass は再組版の回 (1 から)、pages はその回で作ったページの数。ページを作るたびに 1 回
  *  - 'pdf': PDF の書き出し。pages は書いたページの数、total は総ページ数
  */
 export interface TypesetProgress {

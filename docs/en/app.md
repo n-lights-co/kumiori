@@ -49,7 +49,7 @@ They are the same warnings as the CLI and the API give:
 - layout warnings
 - unsupported CSS and XSL-FO, and unknown CSS properties
 - links whose actions were not written to the PDF for safety
-- nesting deeper than 128 levels and too many `@import`s
+- nesting deeper than the limit (128 levels for HTML, 250 for XSL-FO and so on) and too many `@import`s
 - EPUB items skipped for exceeding the limits
 - images not fetched
 - font notices (fonts that could not be fetched and so on)

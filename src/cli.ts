@@ -64,7 +64,7 @@
  *    X-1a・X-3 でもプロファイルが要る) を渡す
  *  - --tagged (既定) / --no-tagged: タグ付き PDF にする・しない (文書の構造・読む順・図の代わりの文・言語を PDF に入れ、背景・罫線・柱を飾り (Artifact) にする。
  *    HTML・XSL-FO の入力)。--tagged と書いたときは --pdfx x1a・x3 とは一緒に使えない。書かなければ、x1a・x3 ではタグを付けない
- *  - --no-spacing-actual-text (実験的): 広げた字の間の空きに、元の字の並び (ActualText) を書き添えない (既定は書き添える。--spacing-actual-text)
+ *  - --no-spacing-actual-text (実験的): 広げた空きに、元の文字の並び (ActualText) を書き添えない (既定は書き添える。--spacing-actual-text)
  *  - --pdfua: PDF/UA-1 (ISO 14289-1) の印を付ける (--tagged を含む。XMP の pdfuaid・dc:title、DisplayDocTitle。字形の無い字は描かない。
  *    足りないもの (題・言語・図と数式の代わりの文・見出しの順) を警告に出す)。--document-lang <言語>: 入力に言語が無いときの文書の言語
  *  - --pdfa 2b|3b: 長期保存用の PDF/A-2b・PDF/A-3b の印を付ける (出力意図は sRGB。ファイルを開く動作 (Launch)・フォームの欄・字形の無い字は書かない。
@@ -182,7 +182,7 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     imageMaxDpi?: number;
     /** 透視の入る変換のボックスを画像にする解像度 (--perspective-dpi。実験的) */
     perspectiveDpi?: number;
-    /** 広げた字の間の空きに、元の字の並び (ActualText) を書き添えるか (--spacing-actual-text・--no-spacing-actual-text。書かなければ既定 (付ける)) */
+    /** 広げた空きに、元の文字の並び (ActualText) を書き添えるか (--spacing-actual-text・--no-spacing-actual-text。書かなければ既定 (付ける)) */
     spacingActualText?: boolean;
     /** PDF の作成日・更新日 (--date か、環境変数 SOURCE_DATE_EPOCH。main が sourceDateEpoch で読む。--date が優先) */
     date?: Date;
@@ -1844,7 +1844,7 @@ export const USAGE_JA = [
   '',
   '  -o, --output <PDF>        出力の PDF (--format svg・png では SVG・PNG。入力が複数か、既にあるディレクトリか、/ で終わるときは出力先のディレクトリ (ディレクトリにするのは、標準入力のときは使えない)。- は標準出力)',
   '  --format pdf|svg|png      出力の形式 (既定 pdf。-o の拡張子が .svg・.png ならその形式。-o がディレクトリのときは拡張子を見ない)。svg・png はページごとに書く (文字はフォントのアウトライン、画像は埋め込み。複数ページの文書は、1 ページだけ選んでも <名前>-<番号>.svg。-o の拡張子と食い違う形式はエラー)',
-  '  --pages <範囲>            書くページ (1 から数える。1-3,5,7- のように , で区切る。既定はすべて。PDF では、書かないページを指すリンク・しおりは飛び先の無いものにし、タグを付けない)',
+  '  --pages <範囲>            書くページ (1 から数える。1-3,5,7- のように , で区切る。既定はすべて。PDF では、書かないページを指すリンク・しおりはリンク先の無いものにし、タグを付けない)',
   '  --dpi <値>                PNG の解像度 (1 インチあたりのピクセルの数。既定 96)',
   '  --max-pages <N>           先頭から N ページまで組んだら止める (長い文書のプレビュー。N より後ろを指すページ番号の参照・総ページ数は "?" で組み、警告を出す)',
   '  --style <名前>            HTML の既定のスタイル (kumiori・browser・browser-margin・ah・vivliostyle・weasyprint。既定 kumiori)',
@@ -1871,8 +1871,8 @@ export const USAGE_JA = [
   '  --output-condition <名前>  印刷条件の名前 (既定は --output-profile の説明 (desc)、それも無ければ JC200103。ICC のレジストリに無い名前なら、x1a・x3 でも --output-profile が要る)',
   '  --tagged                  タグ付き PDF にする (既定。見出し・段落・リスト・図・リンク・表・脚注の構造、読む順、図の代替テキスト、言語を入れる。--pdfx x1a・x3 とは使えない。指定しなければ、x1a・x3 ではタグを付けない)',
   '  --no-tagged               タグを付けない (0.4 までの既定と同じ PDF)',
-  '  --spacing-actual-text     広げた字の間の空き (字間・両端揃え・和欧の間の空き・フォントの変わる所) に、元の字の並び (ActualText) を書き添える (既定) [実験的]',
-  '  --no-spacing-actual-text  書き添えない (PDF から字を取り出すと、空きに空白が入ることがある) [実験的]',
+  '  --spacing-actual-text     広げた空き (字間・両端揃え・和欧の間の空き・フォントの変わる所) に、元の文字の並び (ActualText) を書き添える (既定) [実験的]',
+  '  --no-spacing-actual-text  書き添えない (PDF から文字を取り出すと、空きに空白が入ることがある) [実験的]',
   '  --pdfua                   PDF/UA-1 の印を付ける (--tagged を含む。XMP の pdfuaid・DisplayDocTitle を書き、字形の無い文字を描画しない。タイトル・言語・図と数式の代替テキスト・見出しの順の足りないものを警告に出す)',
   '  --document-lang <言語>     文書の言語 (ja・en-US など。入力に言語が無いときだけ使う)',
   '  --hyphenation-exceptions <言語>=<ファイル>  ハイフネーションの例外の語 (分け目にハイフンを入れた語を空白・改行で区切ったファイル。アンテナハウスの例外辞書の XML も読む。何度でも) [実験的]',
@@ -1890,7 +1890,7 @@ export const USAGE_JA = [
   '  --no-fetch-styles         文書が http(s) で参照する CSS を取得しない',
   '  --no-outside-files        文書が file: の URL や ../ で指した、入力のディレクトリの外のファイルを読まない (他人の書いた文書を組むとき)',
   '  --low-memory              メモリを節約して組む (再組版で前の回のページを再利用しない。数千ページの文書でメモリが 4 割ほど、時間は 1.5 倍ほど)',
-  '  --explain-breaks          改ページの説明: 区切りごとの規則 (強制の区切り・keep・widows/orphans・脚注・浮動・入りきらない箱) を、出力の名前の .breaks.json に書く [実験的]',
+  '  --explain-breaks          改ページの説明: 区切りごとの規則 (強制の区切り・keep・widows/orphans・脚注・浮動・入りきらないボックス) を、出力の名前の .breaks.json に書く [実験的]',
   '  --inspect                 組版の検品の報告: 組版の傷 (段落の最後の行の 1 文字・ページの末の見出し・約物の続き・語間の川・ハイフネーションの続きなど) を、出力の名前の .inspect.json に書く [実験的]',
   '  --link-schemes <a,b>      PDF に動作を書くリンクの URL のスキーム (既定 http,https,mailto,tel。* はすべて。ほかのスキームのリンクは文字だけを組む)',
   '  --link-launch             ファイルを開く動作のリンク (PDF でない相対のファイル・絶対パス・//host/…) も PDF に書く (既定は書かない)',

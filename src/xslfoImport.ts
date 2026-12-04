@@ -5447,7 +5447,7 @@ class Importer {
       this.missElement(n, msg(`fo:${tag} (${this.inFolio} の中)`, `fo:${tag} (in ${this.inFolio})`));
       return [];
     }
-    // relative-position="relative" (§7.13.5): 組版が受けられるのは横書きの fo:block だけ (組んだ箱をずらす)。ほかの要素では読まずに報告する
+    // relative-position="relative" (§7.13.5): fo:block は blockElement、ほかの要素は relativeOut がずらす (縦書きも)
     switch (tag) {
       // 表の見出し (table-caption) は、自身の書式 (文字の大きさ・揃え・余白) を持つブロックとして組む
       case 'table-caption':

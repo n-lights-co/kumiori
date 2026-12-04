@@ -62,10 +62,10 @@ main はルールセットで守っているので、バージョンの変更も
    publish.yml が、タグと `package.json` のバージョンが同じで、タグのコミットが main に入っていることを確認し、型検査・テスト・3 つのビルドをして tarball を作る (build ジョブ)。その tarball を、別のジョブ (publish) が `npm publish` する。npm へ公開する権限 (OIDC) を持つのは publish ジョブだけで、そこではプロジェクトの依存を入れず (Trusted Publishing に要る npm 11.5.1 以上だけを入れる)、スクリプトも走らせない。Actions の「Publish」の実行で結果を見る。
    一度公開したバージョンは取り消せても同じ番号を使い直せない
 5. GitHub の Releases で、そのタグのリリースを作り、CHANGELOG の項目 (日本語と英語) を本文にする。
-   リリースを公開すると、`.github/workflows/conformance-pdf.yml` がそのタグのコミットで対応仕様説明書を組み、PDF 4 冊 (v0.1.1 なら `kumiori-xsl-fo-v0.1.1.pdf`・`kumiori-html-css-v0.1.1.pdf` と、それぞれの `.en.pdf`) をリリースに付ける。Actions の「Conformance PDF」の実行で結果を見る。
+   リリースを公開すると、`.github/workflows/conformance-pdf.yml` がそのタグのコミットで対応仕様説明書と構成のドキュメント (`docs/architecture.md`) を組み、PDF 6 冊 (v0.1.1 なら `kumiori-xsl-fo-v0.1.1.pdf`・`kumiori-html-css-v0.1.1.pdf`・`kumiori-architecture-v0.1.1.pdf` と、それぞれの `.en.pdf`) をリリースに付ける。Actions の「Conformance PDF」の実行で結果を見る。
    失敗したときや付け直すときは、「Conformance PDF」を「Run workflow」で動かし、タグを入れる (同じ名前のファイルは置き換える)
 6. 確認: 別のディレクトリで `npx kumiori@<版> --version` が動くこと、`https://cdn.jsdelivr.net/npm/kumiori@<版>/dist-browser/kumiori.js` が開けること、GitHub Pages の画面と API リファレンス (`/api/`) が新しくなっていること
-7. 意図した変化の一覧 (`test/intended-changes.json`) を空にする (`"changes": []` にするだけのコミットを main に入れる)。次のバージョンの組み比べ (`npm run ci:local` の compare のジョブ) は、そのコミットからの変化を一覧と比較する
+7. 意図した変化の一覧 (`test/intended-changes.json`) を空にする (`"changes": []` にするだけのコミットを main に入れる)。次のバージョンの組み比べ (CI の compare のジョブ。kumiori-dev では `npm run ci:local` の compare のジョブ) は、そのコミットからの変化を一覧と比較する
 
 ### Trusted Publishing の設定 (最初に 1 度だけ)
 
@@ -89,4 +89,4 @@ npm の Trusted Publishing では、GitHub Actions が OIDC で npm に認証す
 - フォントは npm のパッケージにも Pages にも入れていない。初回の実行時に Google Fonts から取得する (Node のコマンドはキャッシュに保存する)
 - ライブラリは ES モジュールだけ。`require()` でも読める (ES モジュールを、フラグ無しで `require()` で読める Node 22.12.0 以降。`exports` の条件は `types` と `default`)。動かせる Node は 22.12.0 以降 (`engines` は `>=22.12.0`。`require()` で ES モジュールを読めるバージョン。Node 20 はサポートが終わったので 0.7.0 で外した。CI は下限の 22.12.0 と、22 の新しいバージョンで確認する)
 - Trusted Publishing の仕組みと条件 (npm 11.5.1 以上・Node 22.14.0 以上・GitHub のホストのランナー) は npm の説明 ([Trusted publishing for npm packages](https://docs.npmjs.com/trusted-publishers)) にある
-- ワークフローの Action は、コミットの SHA で固定している (`uses: actions/checkout@<SHA> # v6.1.0`)。バージョンを上げるのは Dependabot の PR (`.github/dependabot.yml`。週に 1 度)。手で上げるときは、`git ls-remote --tags https://github.com/actions/<名前>` でタグの指すコミットを確認し、SHA とバージョンのコメントを一緒に書き換える
+- ワークフローの Action は、コミットの SHA で固定している (`uses: actions/checkout@<SHA> # v7.0.1`)。バージョンを上げるのは Dependabot の PR (`.github/dependabot.yml`)。手で上げるときは、`git ls-remote --tags https://github.com/actions/<名前>` でタグの指すコミットを確認し、SHA とバージョンのコメントを一緒に書き換える

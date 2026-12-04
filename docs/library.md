@@ -82,11 +82,11 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `DIAGNOSTIC_CODES` | 診断の名前の一覧 ([`docs/diagnostics.md`](diagnostics.md)) |
 | `walkAreas`・`childrenOf`・`serializeAreaTree`・`parseAreaTree`・`AreaTreeFormatError`・`AREA_TREE_SCHEMA_VERSION` | Area Tree をたどる・JSON に書く・読む関数と、形のバージョン ([`docs/area-tree.md`](area-tree.md)) |
 | `PLUGIN_API_VERSION` | プラグインの受け口のバージョン ([プラグイン](#プラグイン)) |
-| `DRAWIO_MIME`・`isDrawio`・`createDrawioStencilRegistry` | draw.io の図の MIME の型・図のファイルかを見分ける関数・図形ライブラリの登録所を作る関数 ([draw.io の図](#drawio-の図)) |
+| `DRAWIO_MIME`・`isDrawio`・`createDrawioStencilRegistry` | draw.io の図の MIME の型・図のファイルかを見分ける関数・図形ライブラリのレジストリを作る関数 ([draw.io の図](#drawio-の図)) |
 
 - `typeset` はファイルシステムに触りません。ネットワークを使うのは、既定のフォントの取得 (`loadFont` で差し替えられる) と、文書が `http(s):` で参照する画像・CSS の取得 (`fetchImages`・`fetchStyles` で止められる) だけです。なので、ブラウザーでも Node でも動きます。
 - `text` は文字列です。ファイルから読むときは `decodeDocumentText(bytes)` で文字列にしてください (UTF-8 と決めて読むと、Shift_JIS の FO などが化けます)。
-- 何度も組むとき (エディタのプレビューなど) は `await createTypesetter(setup)` でタイプセッターを作ります。フォントの取得と解析を毎回しないので速くなります (数式・等幅・記号のフォントは、使う文書を初めて組むときに読み込みます)。
+- 何度も組むとき (エディターのプレビューなど) は `await createTypesetter(setup)` でタイプセッターを作ります。フォントの取得と解析を毎回しないので速くなります (数式・等幅・記号のフォントは、使う文書を初めて組むときに読み込みます)。
 - フォントまわりなど、何度組んでも同じオプション (`fonts`・`genericFonts`・`loadFont`・`systemFonts`・`fetchTimeoutMs`・`deflate`・`reuse`・`imageCache`。型は `TypesetterOptions`) は、タイプセッターを作るときに `setup` で渡します。`fetchTimeoutMs`・`deflate` は文書ごとのオプションにも書け、その文書の取得 (画像・CSS など) の時限と PDF の圧縮に使います (タイプセッターの既定のフォントの取得の時限は、`setup` の値です)。`limits` は、タイプセッターと文書ごとの両方に書けます (タイプセッターの `limits` は、タイプセッターのフォントの読み込みに当て、文書ごとの既定になります。文書の `limits` は、名前ごとに上に重ねます)。`typesetter.typeset`・`typesetter.typesetToPdf` の文書ごとのオプション (型は `DocumentOptions`) には無く、`fonts`・`genericFonts`・`loadFont`・`systemFonts`・`reuse` を渡しても使われず、`api/setup-option-ignored` の警告が出ます。`setup` の `signal`・`onProgress` はタイプセッターを作る間だけ効き、文書ごとの `signal`・`onProgress` は、その文書を組む間に効きます ([組版を止める・進捗](#組版を止める進捗-signalonprogress))。
 - FO の DOCTYPE の内部サブセットに宣言した内部実体 (`<!ENTITY nbsp "&#160;">` など) は、読み込みの前に展開します (外部実体は読みません)。
 
@@ -132,7 +132,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | オプション | 中身 | コマンド |
 | --- | --- | --- |
 | `tagged` | タグ付き PDF にする。既定 `true`。`false` でタグを付けない | `--tagged`・`--no-tagged` |
-| `pdfua` | PDF/UA-1 の PDF にする (タグ付き PDF を含む)。`true` か `{ warnings }` | `--pdfua` |
+| `pdfua` | PDF/UA-1 の PDF にする (タグ付き PDF を含む)。`true` と書く (`{ warnings }` の形は非推奨で、渡すと警告 `api/deprecated-option`。足りないものの警告は `diagnostics` の `pdfua/*` で見分ける) | `--pdfua` |
 | `documentLang` | 入力に言語が無いときの文書の言語 (BCP 47 の言語タグ) | `--document-lang` |
 | `print` | 塗り足しとトンボ | `--print` |
 | `spotColors` | 特色の代わりの CMYK | `--spot-colors` |
@@ -194,11 +194,11 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `pdfx` | 入稿用の PDF/X の印 (下) |
 | `pdfa` | 長期保存用の PDF/A の印 (下) |
 | `imageMaxDpi` | ラスター画像の解像度の上限 (dpi)。置かれる大きさに対してこれより細かい画像を縮めて符号化し直す (PDF が小さくなるときだけ)。JPEG は JPEG に、ほかのラスター画像 (PNG・GIF・TIFF・WebP・BMP など) は可逆の圧縮のまま縮める |
-| `spacingActualText` | (実験的) 広げた字の間の空き (letter-spacing・両端揃え・ルビの均等割り・和欧の間の空き・フォントや行内の箱の変わる所の空き) に、元の字の並びを置き換えの文字列 (ActualText) として書き添えるか。既定 `true`。PDF から字を取り出す側 (コピー・検索・pdftotext など) は、字の間の広さから空白を推測するので、`false` にすると、空きに空白が入ることがある。書き添えた字の並びは、ビューアーによっては 1 字ずつ選べない (まとめて選ばれる)。`false` でも、字形と字の対応のために要る ActualText (字形を並べ替える用字・右から左の文字・縦中横・ハイフネーションのハイフン) は書く。ページの見た目は変わらない。コマンドでは `--no-spacing-actual-text` |
+| `spacingActualText` | (実験的) 広げた字間の空き (letter-spacing・両端揃え・ルビの均等割り・和欧の間の空き・フォントや行内のボックスの変わる所の空き) に、元の文字の並びを置き換えの文字列 (ActualText) として書き添えるか。既定 `true`。PDF から文字を取り出す側 (コピー・検索・pdftotext など) は、字間の広さから空白を推測するので、`false` にすると、空きに空白が入ることがある。書き添えた文字の並びは、ビューアーによっては 1 字ずつ選べない (まとめて選ばれる)。`false` でも、字形と文字の対応のために要る ActualText (字形を並べ替える用字・右から左の文字・縦中横・ハイフネーションのハイフン) は書く。ページの見た目は変わらない。コマンドでは `--no-spacing-actual-text` |
 | `date` | PDF の作成日・更新日 (Info と XMP) と、添付ファイルの更新日に書く日時 (`Date`。秒より下は切り捨てる)。無ければ PDF を書き出す時刻。同じバージョンの Kumiori で、同じ入力・同じフォント・同じ設定と同じ `date` で組めば、同じ環境 (Node のバージョン・ブラウザー) では同じバイトの PDF になる。`deflate` を渡さないとき、画像のストリームは環境の zlib (Node の zlib・ブラウザーの `CompressionStream`) で圧縮するので、環境をまたぐと、画像のある PDF のバイトが違いうる (見た目は同じ)。どこでも同じバイトにしたいときは、`deflate` に決まった関数 (pako の `deflate` など) を渡す。正しくない `Date` と 0〜9999 年の外は `KumioriOptionError` (`option` は `'date'`)。コマンドでは環境変数 `SOURCE_DATE_EPOCH` |
 | `encrypt` | PDF を暗号化する (AES-256。パスワードと権限。[下](#pdf-を暗号化する-encrypt))。PDF/X・PDF/A とは一緒に使えない |
-| `viewer` | (実験的) PDF を開いたときの表示と印刷の設定 (`PdfViewerSettings`): `pageLayout` (ページの並べ方。`SinglePage`・`OneColumn`・`TwoColumnLeft`・`TwoColumnRight`・`TwoPageLeft`・`TwoPageRight`)・`pageMode` (パネル。`UseNone`・`UseOutlines`・`UseThumbs`・`FullScreen`・`UseOC`・`UseAttachments`)・`openAction` (開いたときのページ `{ page }` か、決まった名前の動作 `{ named: 'FirstPage' \| 'LastPage' \| 'NextPage' \| 'PrevPage' }`)・`hideToolbar`・`hideMenubar`・`hideWindowUI`・`fitWindow`・`centerWindow`・`displayDocTitle`・`duplex` (印刷の両面の既定。`Simplex`・`DuplexFlipLongEdge`・`DuplexFlipShortEdge`)。文書に書いた設定 (XSL-FO の `axf:document-info` の `pagelayout` など) に欄ごとに重ねる。PDF/X では `openAction` を書かない。範囲の外のページは書かずに警告 `pdf/open-action-page`。コマンドでは `--page-layout`・`--page-mode`・`--duplex`・`--open-page` |
-| `pages` | (実験的) PDF に書くページ (1 から数えるページの番号の並び。例: `[1, 2, 3, 7]`)。選ばないページは書かず、書かないページを指すリンク・しおりは飛び先の無いものにする。ページラベルは元のページの番号のまま。タグ付き PDF・PDF/UA とは一緒に使えない (`tagged` を指定していなければ、タグを付けずに書く)。文書のページの数を超える番号は無視し、どれも無ければエラー。コマンドでは `--pages` |
+| `viewer` | (実験的) PDF を開いたときの表示と印刷の設定 (`PdfViewerSettings`): `pageLayout` (ページの並べ方。`SinglePage`・`OneColumn`・`TwoColumnLeft`・`TwoColumnRight`・`TwoPageLeft`・`TwoPageRight`)・`pageMode` (パネル。`UseNone`・`UseOutlines`・`UseThumbs`・`FullScreen`・`UseOC`・`UseAttachments`)・`openAction` (開いたときのページ `{ page }` か、決まった名前の動作 `{ named: 'FirstPage' \| 'LastPage' \| 'NextPage' \| 'PrevPage' }`)・`hideToolbar`・`hideMenubar`・`hideWindowUI`・`fitWindow`・`centerWindow`・`displayDocTitle`・`duplex` (印刷の両面の既定。`Simplex`・`DuplexFlipLongEdge`・`DuplexFlipShortEdge`)。文書に書いた設定 (XSL-FO の `axf:document-info` の `pagelayout` など) にフィールドごとに重ねる。PDF/X では `openAction` を書かない。範囲の外のページは書かずに警告 `pdf/open-action-page`。コマンドでは `--page-layout`・`--page-mode`・`--duplex`・`--open-page` |
+| `pages` | (実験的) PDF に書くページ (1 から数えるページの番号の並び。例: `[1, 2, 3, 7]`)。選ばないページは書かず、書かないページを指すリンク・しおりはリンク先の無いものにする。ページラベルは元のページの番号のまま。タグ付き PDF・PDF/UA とは一緒に使えない (`tagged` を指定していなければ、タグを付けずに書く)。文書のページの数を超える番号は無視し、どれも無ければエラー。コマンドでは `--pages` |
 | `signal` | PDF の書き出しを止めるシグナル (組んだときのシグナルは引き継がない。[組版を止める・進捗](#組版を止める進捗-signalonprogress)) |
 | `onProgress` | PDF の書き出しの進捗 (`phase` は `pdf`) |
 
@@ -210,16 +210,17 @@ PDF には、ページ番号の書式 (XSL-FO の `format`・`initial-page-numbe
 
 ### PDF/X と PDF/A
 
-**PDF/X** は `pdfx: { version, condition, info, profile, warnings }` です (コマンドの `--pdfx`・`--output-profile` と同じ)。
+**PDF/X** は `pdfx: { version, condition, info, profile }` です (コマンドの `--pdfx`・`--output-profile` と同じ)。
 
 - `version` は `'X-1a'`・`'X-1a:2003'`・`'X-3'`・`'X-4'`。既定は X-3 です。ほかの値 (`'x4'` のような大文字小文字の違い、`'X-1a:2001'`・`'X-3:2003'` のような別名も) は、オプションのエラー `KumioriOptionError` (`option` は `'pdfx.version'`) になります。
 - RGB の色・画像を CMYK にします。X-1a・X-3 は透明をフラット化します。
 - X-4 は、CMYK の出力機器の ICC プロファイル `profile` が要ります。X-1a・X-3 で `condition` が ICC のレジストリに無ければ、`profile` が要ります。`profile` は、ヘッダーとタグの表が ICC.1 の形どおり (説明のタグ desc もある) のものに限ります (合わなければ `pdfx/profile-invalid`)。
 - `condition` を書かなければ、`profile` を渡したときはプロファイルの説明 (desc) を印刷条件の名前にし、出力インテントにレジストリ (RegistryName) を書きません。`profile` も無ければ `JC200103` (Japan Color 2001 Coated の登録名) です。
 - どのバージョンも、書き出した PDF が要件に合うかを調べます。
-- ページの中のリンク・注釈・フォームフィールドと、動作 (しおりの外へのリンク先など) は書かずに、件数を `warnings` に追加します。しおりは、タイトルと文書の中のリンク先を残します。
+- ページの中のリンク・注釈・フォームフィールドと、動作 (しおりの外へのリンク先など) は書かずに、件数を診断 (`pdfx/annotations-dropped`・`pdfx/actions-dropped`) で通知します。しおりは、タイトルと文書の中のリンク先を残します。
+- PDF/X の通知 (`pdfx/*`) は、組んだ結果の `diagnostics` に追加します (`warnings` には入れません)。PDF/A の警告 (`pdfa/*`) は、`warnings` と `diagnostics` に追加します。`pdfx.warnings`・`pdfa.warnings` に配列を渡す形は非推奨です (渡すとその配列に文を追加し、警告 `api/deprecated-option` を出します。次の主なバージョンで外します)。
 
-**PDF/A** は `pdfa: { version: 'A-2b' | 'A-3b', warnings }` です (コマンドの `--pdfa` と同じ)。`pdfx` と合わせるときは `pdfx.profile` が要ります。
+**PDF/A** は `pdfa: { version: 'A-2b' | 'A-3b' }` です (コマンドの `--pdfa` と同じ)。`pdfx` と合わせるときは `pdfx.profile` が要ります。
 
 **規格の本文との関係**
 
@@ -242,7 +243,7 @@ PDF には、ページ番号の書式 (XSL-FO の `format`・`initial-page-numbe
 文字はフォントファイルのアウトラインから描画するので、ページの CSS や `@font-face` に左右されません。
 描画し終えたときに解決する `Promise<void>` を返します (0.8.0 から。前は `void`)。無いページ番号は、`KumioriRangeError` (`RangeError` を継ぐ。code は `api/page-out-of-range`) で失敗します。
 
-- 画像 (PNG・JPEG・GIF・WebP・BMP) は、組むときにはピクセルを持たず (読めるかと大きさを確かめるために 1 度デコードし、すぐ閉じます)、描画するときにデコードします。
+- 画像 (PNG・JPEG・GIF・WebP・BMP) は、組むときにはピクセルを持たず (読めるかと大きさを確認するために 1 度デコードし、すぐ閉じます)、描画するときにデコードします。
   `renderPage` は、そのページの画像を、Typesetter 全体の画像のキャッシュから引き (無ければデコードして入れ)、そろってから 1 度に描画します (canvas に、途中まで描画した形は見えません)。
   キャッシュの上限と捨てる順は [メモリの見積もりと手放す](#メモリの見積もりと手放す-memoryusagedisposereleasecaches) にあります。
 - 同じ canvas に、前の `renderPage` が終わる前に次の `renderPage` を呼んでも、描画は呼んだ順に行い、後に呼んだページが残ります (画像のデコードは並べて進め、描画だけを前の描画の後にします。別の結果の `renderPage` でも、同じ canvas なら同じです)。使い方の例は [ブラウザーで印刷プレビューを出す](#ブラウザーで印刷プレビューを出す) にあります。
@@ -310,7 +311,7 @@ if (used() > budget) typesetter.releaseCaches();
 ```
 
 - どれも、おおよその見積もり (バイト) です。エリアツリー・フォントの表・再利用のキャッシュの分は、数 (領域・グリフ・行分けのキャッシュの大きさなど) に 1 つあたりの大きさを掛けたもので、処理系によって違います。数え方と係数は、互換の約束の外で、バージョンで変わることがあります (呼び方と結果の形は保ちます)。
-  JS の物の大きさは処理系で違う (V8 のポインタの圧縮: Node は使わず、Chromium は使う) ので、係数は、Node (`process.versions.node` のある処理系) では Node 22 で、それ以外 (ブラウザー・Web Worker) では Chromium 158 の Web Worker で測った値を使います。Firefox・Safari は測っていませんが、Chromium の係数を使います。
+  JS のオブジェクトの大きさは処理系で違う (V8 のポインターの圧縮: Node は使わず、Chromium は使う) ので、係数は、Node (`process.versions.node` のある処理系) では Node 22 で、それ以外 (ブラウザー・Web Worker) では Chromium 158 の Web Worker で測った値を使います。Firefox・Safari は測っていませんが、Chromium の係数を使います。
 - `result.memoryUsage()` (`{ total, images, fonts, layout }`) は、その結果を `dispose()` すると減る分です。
   Typesetter と共有するもの (Typesetter のフォント・OS のフォント (`systemFonts`)・再利用のキャッシュ) と、呼ぶ側が渡した中身をそのまま持つもの (`files`・`resolveResource` のフォントのファイル・添付のファイル) は数えません。
   - `images`: 画像のファイルの中身のうち、Kumiori が作って持つもの (data: の URL を戻したもの・ネットワークから取得したもの・SVGZ を展開したもの・Node で GIF などを PNG にしたもの。
@@ -322,7 +323,7 @@ if (used() > budget) typesetter.releaseCaches();
 - `typesetter.memoryUsage()` (`{ total, fonts, caches, cacheDetail }`): `fonts` は Typesetter が読み込んだフォント (既定のフォントと `fonts`・数式や等幅などのフォント・OS のフォント)、
   `caches` は描画のための画像のキャッシュと、再利用のキャッシュ (`reuse`) です。組んだ結果の分は入りません。`cacheDetail` は `caches` の内訳です (和が `caches`)。
 
-  | `cacheDetail` の欄 | 中身 |
+  | `cacheDetail` のフィールド | 中身 |
   | --- | --- |
   | `images` | 描画 (`renderPage`) のためにデコードした画像 (`ImageBitmap`。幅 × 高さ × 4 バイト。ブラウザーだけ。Node では 0) |
   | `lines` | 段落の行分け (`reuse`) |
@@ -331,12 +332,12 @@ if (used() > budget) typesetter.releaseCaches();
   | `styles` | (実験的) 前の文書の HTML のカスケードの結果 (`reuse`。要素の形とスタイルの計算値。再組版で、直していない要素の計算値を再利用する) と、XSL-FO の読み込みの結果 (XML の木と page-sequence ごとの記録。再組版で、直していない page-sequence に再利用する) |
 
 - `typesetter.releaseCaches(kinds?)` は、キャッシュを手放します (読み込んだフォントは手放しません)。`kinds` に、手放す種類を `true` にしたオブジェクトを渡すと、その種類だけを手放します
-  (名前は `cacheDetail` の欄と同じ。例: `releaseCaches({ images: true })` は描画のための画像だけ、`releaseCaches({ lines: true, pages: true })` は行分けと前の文書のページだけ)。
+  (名前は `cacheDetail` のフィールドと同じ。例: `releaseCaches({ images: true })` は描画のための画像だけ、`releaseCaches({ lines: true, pages: true })` は行分けと前の文書のページだけ)。
   渡さなければ全部です。次の `typeset` は、再利用するものが無いので、初めて組むときと同じだけ時間がかかります。画像を手放した後の `renderPage` は、画像をデコードし直します。
-  組んだ結果は変わりません。組んでいる途中にも、描画している途中 (`renderPage` を `await` している間) にも呼んで構いません。描画している途中のページの画像は、そのページを描き終えるまで捨てません。
+  組んだ結果は変わりません。組んでいる途中にも、描画している途中 (`renderPage` を `await` している間) にも呼んで構いません。描画している途中のページの画像は、そのページを描画し終えるまで捨てません。
   行分け・前の文書のページ・フォントの下ごしらえのキャッシュは組版だけが使い、描画 (組んだ結果のエリアツリーを読む) には関わりません。
 - `typesetter.dispose()` は、タイプセッターを手放します (キャッシュを手放し、読み込んだフォントへの参照を捨てます。ほかに使っている所が無ければ、ガベージコレクションで回収されます)。後で `typeset`・`typesetToPdf`・`typesetToPdfStream`・`measureText`・`breakLines` を呼ぶと、`KumioriError` (code は `api/typesetter-disposed`) で失敗します。走っている組版はそのまま終わり、組んだ結果 (`TypesetResult`) は、それぞれの `dispose()` まで使えます。フォントの組を替えるときは、前のタイプセッターを手放してから、新しいタイプセッターを作ります。
-- **描画のための画像のキャッシュ** (0.8.0 から): `renderPage` がデコードした画像は、Typesetter 全体で 1 つのキャッシュに持ちます。鍵は画像の中身なので、同じ画像を使う結果どうし
+- **描画のための画像のキャッシュ** (0.8.0 から): `renderPage` がデコードした画像は、Typesetter 全体で 1 つのキャッシュに持ちます。キーは画像の中身なので、同じ画像を使う結果どうし
   (同じ文書を再組版した結果・共通の画像を使う章など) は、1 つのデコードした画像を分け合います。
   - 上限は `createTypesetter({ imageCache: { maxBytes } })` で決めます (バイト。デコードした画像の幅 × 高さ × 4 の合計。既定 256MB)。
   - 上限を超えたら、使っている結果 (`dispose()` していない結果) の無くなった画像を先に、残りは使った順の古いものから (LRU) 捨て、`close()` します。
@@ -409,7 +410,7 @@ if (used() > budget) typesetter.releaseCaches();
   PDF/X・PDF/A・OS のフォント (`systemFonts`) を使う文書・`maxPages`・メモリ節約 (`lowMemory`) と、Typesetter が `typeset` で前の文書の組版をキャッシュしているとき
   (前の文書のページを再利用します) は、組みながら描画しません。出来る PDF は、組みながら描画してもしなくても同じです
   (どの書き出しでも、フォントと画像は、初めて使うページの直前で PDF に入れます。PDF/X・PDF/A は、描画する前に全部を入れます)。
-- `typesetToPdfStream` で、書き出し先 (`WritableStream`・Promise を返す関数) が待たせるときは、page-sequence と再組版の回の境目ごとに待ち、待たせている量が 4MB を超えたら、組みながらの描画を休みます (組版は 1 つの page-sequence の中では待てないため)。
+- `typesetToPdfStream` で、書き出し先 (`WritableStream`・Promise を返す関数) が待たせるときは、page-sequence と再組版の回の境界ごとに待ち、待たせている量が 4MB を超えたら、組みながらの描画を休みます (組版は 1 つの page-sequence の中では待てないため)。
 - PDF だけを作るときは、用意し終えた画像の中身を、画像の格納先から手放します (`files`・`resolveResource` で渡した中身は、コピーせずに持つので、呼ぶ側が持つ分は残ります)。
 - `layoutMs` は、ページを組んだ結果にする時間を含みません (PDF を書く時間に入ります)。組みながら描画したときは、そのページを描画する時間を含みます。
 - Node のコマンドも、これで PDF を作ります。`createTypesetter()` のタイプセッターにも `typesetter.typesetToPdf(text, options, pdfOptions)` があります。
@@ -518,7 +519,7 @@ const { pdf } = await typesetToPdf(html, { loadFont }, {
 ## 文書を作らずに文字列を測る (measureText・breakLines)
 
 `createTypesetter` の `Typesetter` の `measureText(text, style)` と `breakLines(text, width, style)` で、文書を作らずに、文字列の長さ・行分け・行数を測れます
-(テンプレート・エディタで、名前や見出しが枠に収まるかを先に知るときなど)。フォントは Typesetter が読み込んだもの (既定のフォント・`fonts`・`systemFonts`) を使います。
+(テンプレート・エディターで、名前や見出しが枠に収まるかを先に知るときなど)。フォントは Typesetter が読み込んだもの (既定のフォント・`fonts`・`systemFonts`) を使います。
 (実験的) 1.0 の後も minor のバージョンで変わることがあります。
 `breakLines` の 0.8 までの引数の並び `(text, style, width)` も受けますが、非推奨です (次の minor のバージョンで受けなくなります)。
 
@@ -574,7 +575,7 @@ lines.lines.map((l) => l.text); // 行ごとの文字
 ## 組版を止める・進捗 (signal・onProgress)
 
 `signal` (`AbortSignal`) を渡すと、組版を途中で止められます。`onProgress` を渡すと、進捗を受け取れます。
-エディタのプレビューで、打つたびに前の組版を止めて再組版するときや、サーバーで 1 つの文書にかける時間を区切るときに使います。
+エディターのプレビューで、打つたびに前の組版を止めて再組版するときや、サーバーで 1 つの文書にかける時間を区切るときに使います。
 どちらも省けば、前と同じに動き、速さも変わりません。
 
 ```ts
@@ -670,16 +671,16 @@ for (const i of r.inspection.issues) console.log(i.kind, i.pageIndex, i.text, i.
 
 改ページの説明 (`PageBreakInfo`) の 1 件は、1 つの区切りです。
 
-| 欄 | 中身 |
+| フィールド | 中身 |
 | --- | --- |
 | `pageIndex` | 区切りの前のページ (0 から。0.8 までの名前 `sheet` も同じ値で持ちますが、非推奨で、次の minor のバージョンで外します) |
 | `level` | `page` (ページの区切り) か `column` (同じページの中の段の区切り) |
 | `column` | 段組のページの、区切りの前の段 (0 から) |
-| `rule` | 区切りを決めた規則: `forced` (`break-before`・`break-after` などの強制の区切り。種類は `kind`)・`keep-with-next`・`keep-with-previous`・`keep-together` (`break-inside: avoid` も)・`orphans`・`widows`・`footnote` (参照する行と脚注が一緒に入らない)・`float` (浮動・先頭の大きな文字の箱が入らない)・`unbreakable` (分けられない箱がページの残りに入らない)・`fill` (ふつうの区切り) |
-| `violated` | `keep-together`・`orphans`・`widows` を守れずに分けた区切り (箱や行が新しいページにも入りきらないので、指定を緩めた) だけに `true` |
+| `rule` | 区切りを決めた規則: `forced` (`break-before`・`break-after` などの強制の区切り。種類は `kind`)・`keep-with-next`・`keep-with-previous`・`keep-together` (`break-inside: avoid` も)・`orphans`・`widows`・`footnote` (参照する行と脚注が一緒に入らない)・`float` (浮動・先頭の大きな文字のボックスが入らない)・`unbreakable` (分けられないボックスがページの残りに入らない)・`fill` (ふつうの区切り) |
+| `violated` | `keep-together`・`orphans`・`widows` を守れずに分けた区切り (ボックスや行が新しいページにも入りきらないので、指定を緩めた) だけに `true` |
 | `source` | 規則を持つ要素 (`fill` では次へ送った中身) の入力の場所 (診断の `source` と同じ形: `file`・`line`・`column`・`element`・`sourceRef`) |
 
-組版の傷 (`TypesetIssue`) は、`kind`・`pageIndex` (0 から。非推奨の `sheet` も同じ値)・`rect` (傷の行の箱。シートの座標の pt)・`text` (行の文字)・`lines` (続く行の数)・`source` (段落の入力の場所) を持ちます。`inspect: { kinds: ['river', 'loose-line'] }` のように、探す種類を絞れます。
+組版の傷 (`TypesetIssue`) は、`kind`・`pageIndex` (0 から。非推奨の `sheet` も同じ値)・`rect` (傷の行のボックス。シートの座標の pt)・`text` (行の文字)・`lines` (続く行の数)・`source` (段落の入力の場所) を持ちます。`inspect: { kinds: ['river', 'loose-line'] }` のように、探す種類を絞れます。
 
 | `kind` | 傷 | 基準 |
 | --- | --- | --- |
@@ -717,7 +718,7 @@ Node では、`kumiori/node` の `createFileResolver({ root })` が、`file:` �
 - Node では、転送を 1 つずつ確認してたどり (20 回まで)、許されない先へは要求を出しません。
 - `https:` から `http:` への転送と、`http(s):` でない先への転送は、関数に聞かずに拒否します (真偽の `true` のときも同じ)。
 - ブラウザーでは、転送の先をスクリプトから前もって読めないので、たどった後の最後の URL を関数に聞き、許されなければ応答を使いません (このとき、要求そのものは転送の先に届いています)。
-- Kumiori が関数に渡すのは URL の文字列だけです。内部のアドレスに解決されるホスト名を断るには、関数の中で名前を引いて (`Promise` を返して) 確かめます。ただし、確かめた後に名前の解決の結果が変わるもの (DNS rebinding) は、関数では防げません。他人の書いた文書をサーバーで組むときに内部のネットワークを守るには、実行環境の側 (外向きの通信の制限・外向きのプロキシ) でも絞ってください。
+- Kumiori が関数に渡すのは URL の文字列だけです。内部のアドレスに解決されるホスト名を拒否するには、関数の中で名前を引いて (`Promise` を返して) 確認します。ただし、確認した後に名前の解決の結果が変わるもの (DNS rebinding) は、関数では防げません。他人の書いた文書をサーバーで組むときに内部のネットワークを守るには、実行環境の側 (外向きの通信の制限・外向きのプロキシ) でも絞ってください。
 
 ネットワークから取得するものの大きさには上限があります。
 
@@ -746,7 +747,7 @@ const result = await typeset(html, {
 });
 ```
 
-- Node では、`kumiori/node` の `createFontLoader({ fontDir })` で、手元のディレクトリ (とフォントのキャッシュ) から既定のフォントを読めます。見つからないときだけネットワークへ進むので、ネットワークに出ないことを確かめるには、上のように `loadFont` が `null` を返す関数を渡してください。
+- Node では、`kumiori/node` の `createFontLoader({ fontDir })` で、手元のディレクトリ (とフォントのキャッシュ) から既定のフォントを読めます。見つからないときだけネットワークへ進むので、ネットワークに出ないことを確認するには、上のように `loadFont` が `null` を返す関数を渡してください。
 - draw.io の図の図形ライブラリは、既定でネットワークから取得しません (`drawio.fetchStencils` の既定は `false`)。
 - `file:` の参照を読むのは `resolveResource` を渡したときだけです (`typeset` はファイルシステムに触りません)。
 
@@ -768,7 +769,7 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 - `nestingDepth` の既定の 300 は、いちばん大きい種類 (MathML・変換の入れ子) の値です。**実際の既定は種類ごと**で、HTML は 128、XSL-FO と SVG は 250、
   draw.io の図の XML は 256 です (HTML が 300 段まで組めるわけではありません)。値を渡すと、種類ごとの既定とその値の小さい方を使うので、下げると全部の種類に効きます。
   HTML は、上限より深い要素を上限の段の要素の後ろに並べて組み、警告 `limit/nesting-depth` を出します。XSL-FO は、上限より深い入れ子をエラー (`KumioriLimitError`、code は `limit/nesting-depth`) にします。
-- 既定の上限いっぱいの入れ子は、どの形 (ブロック・表・リスト・flex・grid・float・行内の箱・XSL-FO の表やリスト・SVG・MathML など) でも、
+- 既定の上限いっぱいの入れ子は、どの形 (ブロック・表・リスト・flex・grid・float・行内のボックス・XSL-FO の表やリスト・SVG・MathML など) でも、
   **512KB の呼び出しのスタック** (Node と Chrome の既定の 984KB の約半分) で組め、PDF にでき、描画できます。ブラウザーの worker など、スタックがもっと小さい環境で、
   深い入れ子のためにスタックが尽きたときは、生の `RangeError` ではなく `KumioriLimitError` (code は `limit/nesting-depth`) になります。
   そのときは、`nestingDepth` を下げると組めます (HTML は、下げた深さより深い要素を平らにして組みます)。
@@ -795,11 +796,11 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 | `cssBytes` | 16MB | 上げ下げ | 取得する CSS 1 件の大きさ (バイト) |
 | `fontBytes` | 128MB | 上げ下げ | 取得するフォント 1 件・WOFF を戻したフォントの大きさ (バイト) |
 | `fontCollectionBytes` | 1GB | 上げ下げ | フォントの集まり (TTC・OTC) から取り出すフォントの合計 (バイト) |
-| `fontReadsTotal` | 32,000,000 | 上げ下げ | 1 回の呼び出しで読むフォントの表の読みの回数の合計 (フォントを確かめる読み・整形の表・CFF の輪郭) |
+| `fontReadsTotal` | 32,000,000 | 上げ下げ | 1 回の呼び出しで読むフォントの表の読みの回数の合計 (フォントを確認する読み・整形の表・CFF のアウトライン) |
 | `systemFontFaces` | 16 | 上げ下げ | 1 つの文書で使う OS のフォントの数 (systemFonts) |
 | `imageFetchTotalMs` | (説明のとおり) | 上げ下げ | 文書の画像の取得の全体の時限 (ミリ秒。既定は fetchTimeoutMs の 10 倍) |
 | `fetchTotalMs` | (説明のとおり) | 上げ下げ | 1 回の呼び出しのネットワークからの取得 (CSS・フォント・画像・図の中の画像) の全体の時限 (ミリ秒。最初の取得から数える。既定は fetchTimeoutMs の 20 倍) |
-| `fetchTotalBytes` | 512MB | 上げ下げ | 1 回の呼び出しでネットワークから取って持つ資源 (画像・CSS・フォント) の大きさの合計 (バイト。gzip などを解いた後の大きさで数える) |
+| `fetchTotalBytes` | 512MB | 上げ下げ | 1 回の呼び出しでネットワークから取得して持つリソース (画像・CSS・フォント) の大きさの合計 (バイト。gzip などを解いた後の大きさで数える) |
 | `redirects` | 20 | 下げるだけ | 転送 (redirect) をたどる回数 |
 | `styleRefs` | 500 | 上げ下げ | 集める CSS・フォントの参照の数 |
 | `importDepth` | 8 | 下げるだけ | 取得する CSS の @import の段の数 |
@@ -839,7 +840,7 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 | `leaderRepeats` | 20,000 | 上げ下げ | 1 つのリーダーに並べる文字の数 |
 | `mathGlyphs` | 20,000 | 上げ下げ | 1 つの数式の文字の数 |
 | `gridTracks` | 10,000 | 上げ下げ | グリッドの列の並びを展開した数 (repeat()) |
-| `forcedBlankPages` | 10,000 | 上げ下げ | XSL-FO の force-page-count の数値 (アンテナハウスの拡張。互換の指定のとき) で足す白ページの数 (文書の全体) |
+| `forcedBlankPages` | 10,000 | 上げ下げ | XSL-FO の force-page-count の数値 (アンテナハウスの拡張。互換の指定のとき) で追加する白ページの数 (文書の全体) |
 | `svgElements` | 500,000 | 上げ下げ | SVG の use で広げた要素の数 |
 | `svgPathSegments` | 5,000,000 | 上げ下げ | SVG の広げたパスの区間の数の絶対の上限 (ファイルの大きさによる制約は変えない) |
 | `svgCssMatches` | 500,000 | 上げ下げ | SVG の中の CSS の照合の回数 |
@@ -850,7 +851,7 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 | `pngImageCachePixels` | (説明のとおり) | 上げ下げ | PNG に書き出すときにキャッシュする画像のピクセルの合計 (既定は imagePixels と同じ) |
 | `pngPageImagePixels` | 400,000,000 | 上げ下げ | PNG の 1 ページでラスタライズする画像の合計 |
 | `pngRasterWork` | 128 | 上げ下げ | PNG の 1 ページをラスタライズする計算量 (1 ピクセルあたり。基本の 6,400 万も同じ比で動かす) |
-| `perspectivePagePixels` | 64,000,000 | 上げ下げ | 透視の入る変換の箱 (perspective) を画像にするとき、1 ページで画素にするピクセルの数の合計 (超えた箱は、透視の無い 2D の変換で近似して描画する。1 つの箱は 1,600 万ピクセルまでで、超えるときは解像度を下げる) |
+| `perspectivePagePixels` | 64,000,000 | 上げ下げ | 透視の入る変換のボックス (perspective) を画像にするとき、1 ページでラスタライズするピクセルの数の合計 (超えたボックスは、透視の無い 2D の変換で近似して描画する。1 つのボックスは 1,600 万ピクセルまでで、超えるときは解像度を下げる) |
 | `sceneSplits` | 4,096 | 上げ下げ | 3D の文脈 (`transform-style: preserve-3d`) の交わる面を切り分けた面の数 (面の数の 16 倍とこの値の小さい方。超えた文脈は、切り分けずに面の中央の奥行きの順に描画し、診断 `limit/reached` を出す) |
 | `pngLayerPixels` | 64,000,000 | 上げ下げ | PNG を描画する間に同時に持つオフスクリーンのバッファーの大きさ (ピクセルの数) の絶対の上限 (広がるバッファーは、実際に広げた大きさで数える) |
 | `canvasSvgPixels` | 16,000,000 | 上げ下げ | 画面 (renderPage) で SVG の画像をラスタライズするときのピクセルの数 |
@@ -923,9 +924,9 @@ Kumiori の投げるエラーは、種類の名前 `code` を持つ `KumioriErro
 | オプション | 中身 |
 | --- | --- |
 | `stencils` | 図形ライブラリ (`js/stencils.min.js` か、ライブラリの XML) と配布物の画像 (名前が `.svg`・`.png`・`.jpg` のもの) のファイル。`{ name, data }` の配列で、`data` は中身か、使うときだけ読む関数 |
-| `fetchStencils` | `stencils` に無い図形ライブラリ・画像を、draw.io の配布物からネットワークで取得するか。既定 `false` (取得せずに、描画できない形は文字だけ描画して警告する)。`true` はバージョンを決めた draw.io の公開のリポジトリから取得し、中身の SHA-256 をそのバージョンの一覧と比較する。文字列 (URL) は、その `stencils.min.js` と、同じ場所の下の画像 (`…/js/stencils.min.js` に対して `…/img/lib/…`) から取得する (比較しない)。関数 `(path, { url, fetch }) => 中身` は、要るときに配布物の中のパスを受けて呼ぶ (手元にキャッシュしておくときなど。`url` は既定の取得先、`fetch` は本体と同じ上限・時限・転送の守りで取得する関数)。取得したものは、同じ URL について、プロセス・画面の中で再利用する |
+| `fetchStencils` | `stencils` に無い図形ライブラリ・画像を、draw.io の配布物からネットワークで取得するか。既定 `false` (取得せずに、描画できない形は文字だけ描画して警告する)。`true` は `stencilsUrl` か、無ければバージョンを決めた draw.io の公開のリポジトリから取得する (図形ライブラリは `stencils.min.js`、画像は同じ場所の下の `…/img/lib/…`)。既定の取得先から取得したものは、中身の SHA-256 をそのバージョンの一覧と比較する (`stencilsUrl` で取得先を決めたときは比較しない)。関数 `(path, { url, fetch }) => 中身` は、要るときに配布物の中のパスを受けて呼ぶ (手元にキャッシュしておくときなど。`url` は取得先の URL、`fetch` は本体と同じ上限・時限・転送の守りで取得する関数)。文字列 (取得先の `stencils.min.js` の URL) は非推奨で、警告 `api/deprecated-option` を出す (`fetchStencils: true, stencilsUrl: 'URL'` と同じ。次の minor のバージョンで外す)。取得したものは、同じ URL について、プロセス・画面の中で再利用する |
 | `stencilsUrl` | 取得する先の `stencils.min.js` の URL (`fetchStencils` が `true` か関数のとき。無ければ、バージョンを決めた draw.io の公開のリポジトリ) |
-| `provideStencils` | 足りない図形ライブラリ・画像の名前を受けて、図形ライブラリの登録所を返す関数 (渡すと `stencils`・`fetchStencils` は使わない) |
+| `provideStencils` | 足りない図形ライブラリ・画像の名前を受けて、図形ライブラリのレジストリを返す関数 (渡すと `stencils`・`fetchStencils` は使わない) |
 
 書き方・ページの選び方・描画するものは [`docs/drawio.md`](drawio.md) にあります。
 
@@ -1033,7 +1034,7 @@ npm に公開したものは、jsDelivr や unpkg の CDN からそのまま読�
 `result.renderPage(canvas, ページ番号, { scale })` で、組んだページを canvas に描画できます。
 ブラウザーの画面では、HTML をブラウザーの DOMParser で読みます (linkedom は、Node と、[Web Worker](#web-worker-の中で組む) の中で使います)。
 
-例: エディタで編集している HTML を、手が止まるたびに組んでプレビューに並べる
+例: エディターで編集している HTML を、手が止まるたびに組んでプレビューに並べる
 
 ```ts
 import { typeset } from 'kumiori';
@@ -1086,7 +1087,7 @@ async function showPreview(bodyHtml: string, container: HTMLElement) {
     HTML の文書では、読み込みのスタイルの計算 (カスケード) も、前の文書の要素と対応させ、直していない要素は前の文書の計算値を再利用します
     (直した所 (属性・子の要素の並び・文字) から、スタイルが変わりうる要素だけを計算し直します。CSS やオプションを変えたとき・互換モード・`:has()` のある CSS では、全部を計算します)。
     前の文書のカスケードの結果の分のメモリ (対応仕様説明書の HTML で約 33MB。`memoryUsage()` の `cacheDetail.styles`) を使います。
-    XSL-FO の文書では、中身 (XML の部分木) と読み始めの状態 (前の page-sequence から受け継ぐ報告・索引の範囲・構造の木など) が前の文書と同じ page-sequence は、読み込み直さずに前の文書の結果を使います
+    XSL-FO の文書では、中身 (XML の部分木) と読み始めの状態 (前の page-sequence から受け継ぐ報告・索引の範囲・構造ツリーなど) が前の文書と同じ page-sequence は、読み込み直さずに前の文書の結果を使います
     (レイアウトマスター・`fo:declarations`・`fo:root` の属性やオプションを変えたとき、変更バー・`fo:color-profile`・`fo:folio-prefix`・`fo:folio-suffix` のある文書では、全部を読み込みます)。
     前の文書の読み込みの結果の分のメモリ (XML の字数の約 12 倍。`cacheDetail.styles` に入れます) を使います。
     キャッシュする分のメモリ (前の文書 1 つ分の段落の行分けで、140 ページほどの本で約 200MB、上限は約 400MB。ページを再利用するときは、前の文書のページツリーとページの区切りの記録もその分持ちます。
@@ -1096,7 +1097,7 @@ async function showPreview(bodyHtml: string, container: HTMLElement) {
 - 動くサンプル: `npm run dev` の後、http://localhost:5173/examples/preview/ を開きます (`examples/preview/`)。
   左の編集欄、その下の「HTML」フィールド (見出し・ルビ・表などを直接書ける。編集欄と互いに同期する)、印刷の CSS を書き換えると、手が止まったところで右に再組版します。
   Kumiori の公開 API だけを使い、ほかの依存はありません。
-  ほかのエディタとつなぐときは、エディタの中身が変わったときの通知で、サンプルの `schedule(エディタの HTML)` に当たる処理を呼びます。
+  ほかのエディターとつなぐときは、エディターの中身が変わったときの通知で、サンプルの `schedule(エディターの HTML)` に当たる処理を呼びます。
 
 ## JS が組み上げたページを組む (snapshotDocument)
 
@@ -1229,7 +1230,7 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 ### 画像の扱いと上限
 
 - Worker にはブラウザーの画像 (`<img>`) が無いので、SVG の画像は、PDF では Node と同じく図形で描画し、`renderPage` では図形をラスタライズして描画します (倍率に合わせた解像度で描画し直します)。
-  ほかの形式の画像は `createImageBitmap` で読みます (組むときは、読めるかと大きさを確かめてすぐ閉じ、描画するときに Typesetter の画像のキャッシュでデコードし直します。画面の中で組んだときも同じです)。
+  ほかの形式の画像は `createImageBitmap` で読みます (組むときは、読めるかと大きさを確認してすぐ閉じ、描画するときに Typesetter の画像のキャッシュでデコードし直します。画面の中で組んだときも同じです)。
 - `renderPage` で SVG の画像をラスタライズするときの上限:
   - 1 つの画像は 1,600 万ピクセルまでです。それより大きく置いた画像は、解像度を下げて描画します。
   - 図形をラスタライズする計算量 (図形の数 × ピクセルの数) にも上限があり、図形の多い画像を大きく置いたときも、解像度を下げて描画します。
@@ -1259,7 +1260,7 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 公開の API (`kumiori`・`kumiori/node`・`kumiori/browser` から出すものと、コマンド) を、安定のもの・実験的なもの・別の番号で互換を示すもの・約束の外のものに分けます。
 0.x の間は、互換の無い変更も minor のバージョン (0.8.0 から 0.9.0 など) で出すことがあります。patch のバージョン (0.8.0 から 0.8.1 など) では、どれも互換を崩しません。
 1.0.0 からは、安定のものを [セマンティック バージョニング](https://semver.org/lang/ja/) のとおりに扱います (互換を崩すのは major のバージョンだけ)。
-実験的なものは、1.0 の後も minor のバージョンで互換の無い形に変えることがあります (patch では変えません)。型の宣言に `@experimental`、この説明書に「(実験的)」、コマンドの `--help` に `[実験的]` の印を付けます。
+実験的なものは、1.0 の後も minor のバージョンで互換の無い形に変えることがあります (patch では変えません)。型定義に `@experimental`、このドキュメントに「(実験的)」、コマンドの `--help` に `[実験的]` の印を付けます。
 
 ### 安定のもの
 
@@ -1293,17 +1294,17 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 
 1.0 で安定にする前に、次の形を見直し、理由とともに約束にします。
 
-- **`warnings` と `diagnostics` の両方を持つ**: `warnings` は人が読むための文の配列で、`diagnostics` と同じ出来事を並べます。プログラムで見分けるときは `diagnostics` の `code` を使ってください (文は約束の外)。
+- **`warnings` と `diagnostics` の両方を持つ**: `warnings` は人が読むための文の配列で、`diagnostics` と同じイベントを並べます。プログラムで見分けるときは `diagnostics` の `code` を使ってください (文は約束の外)。
   `toPdf`・`toPdfStream`・`renderPageToSvg`・`renderPageToPng` などが、書き出しの間の警告を、組んだ結果の `warnings`・`diagnostics` の配列に後から足す動きも約束です (組んだ後に配列が伸びます)。
 - **既定でネットワークに出る**: ブラウザーで手軽に使えるように、既定のフォントと `http(s):` の画像・CSS を取得します。出ない組み方は [ネットワークに出ずに組む](#ネットワークに出ずに組む) にあります。
-- **`KumioriOptionError` は `TypeError` を継ぐ**: 引数の型と値の誤りを、JavaScript の決まり (`TypeError`) のとおりに `instanceof TypeError` で見分けられるようにするためで、`KumioriError` の下ではありません。
+- **`KumioriOptionError` は `TypeError` を継ぐ**: 引数の型と値のエラーを、JavaScript の規則 (`TypeError`) のとおりに `instanceof TypeError` で見分けられるようにするためで、`KumioriError` の下ではありません。
   `code` (`api/invalid-option`) と `option` (誤ったオプションの名前) を持ち、`args`・`source` は持ちません。Kumiori のエラーをまとめて見分けるときは `isKumioriError(e)` を使ってください (`KumioriError`・`KumioriOptionError`・`KumioriRangeError` のどれでも真)。
 - **`pdfua` は組む設定 (`TypesetOptions`) に置く**: PDF/UA は、タグの付け方・字形の無い文字の描画など、組み方に効くので、組む側の設定にしています (`PdfOptions` の `pdfx`・`pdfa` は、組んだ結果を書き出すときに決めます)。
 - **互換の指定は、XSL-FO の `compat` と HTML の `style` の 2 つ**: XSL-FO は既定値の流儀 (XSL-FO 1.1 の初期値か、AH Formatter に合わせるか)、HTML は既定のスタイルと組み方を選ぶもので、選べる製品も違うので、分けたままにします。
   AH Formatter に合わせる指定は、どちらも `ah` と書けます (`compat: 'ah'` は `compat: 'antenna'` の別名)。
-- **ライブラリーとコマンドの既定の違い**: `unreferencedCss` の既定は、ライブラリーが `'user-stylesheet'` (渡したファイルを使う)、コマンドが `'ignore'` (フォルダーの中の関わりの無い CSS を拾わない) です。渡し方の違い (ライブラリーは使うものだけを `files` で渡し、コマンドはフォルダーを読む) に合わせた既定で、1.0 でも保ちます。
+- **ライブラリとコマンドの既定の違い**: `unreferencedCss` の既定は、ライブラリが `'user-stylesheet'` (渡したファイルを使う)、コマンドが `'ignore'` (フォルダーの中の関わりの無い CSS を拾わない) です。渡し方の違い (ライブラリは使うものだけを `files` で渡し、コマンドはフォルダーを読む) に合わせた既定で、1.0 でも保ちます。
 - **PDF/X の既定の版は X-3**: `pdfx: {}` は X-3 (透明をフラット化し、タグを付けない) です。X-4 は出力の ICC プロファイルが要るので既定にできません。透明を残すときは `version: 'X-4'` と `profile` を書いてください。
-- **読み直した Area Tree は調べるためのもの**: `serializeAreaTree`・`parseAreaTree` は安定ですが、読み直した木から PDF・SVG を作る公開の API はありません (フォントと画像は `resources` の SHA-256 だけを持ちます)。描画するときは、元の文書を組み直してください。
+- **読み直した Area Tree は調べるためのもの**: `serializeAreaTree`・`parseAreaTree` は安定ですが、読み直した木から PDF・SVG を作る公開の API はありません (フォントと画像は `resources` の SHA-256 だけを持ちます)。描画するときは、元の文書から再組版してください。
 
 1.0 で変えるものは、0.9 で非推奨の警告を出しています: 知らないオプションの名前 (0.9 は警告 `api/unknown-option`、1.0 で `KumioriOptionError`)、`createFileResolver` の `root` を省くこと (1.0 で要るものに)、変更履歴に書いた非推奨の書き方 (`api/deprecated-option`・`api/deprecated-call`)。
 また 0.9 から、警告とエラーの文の言語の既定を、実行環境のロケールで決めます (`lang` の説明)。
@@ -1324,7 +1325,7 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 | `TypesetOptions.perspectiveDpi` | 透視の入る変換のボックス (perspective) を画像にする解像度 (既定 300 dpi。PNG の書き出しでは PNG の解像度と大きい方) |
 | `PdfOptions.spacingActualText` | 広げた字の間の空きに、元の字の並び (ActualText) を書き添えるか ([PDF にする](#pdf-にする-topdf)) |
 | `KumioriLimits.svgFilterWorkTotal` | SVG の filter をピクセルで計算する計算量の、文書の全体の上限 ([入力の上限](#入力の上限-limits)) |
-| `AreaTree.structure`・`AreaStructure`・`StructNode`・`ArtifactKind` | タグ付き PDF の構造の木 |
+| `AreaTree.structure`・`AreaStructure`・`StructNode`・`ArtifactKind` | タグ付き PDF の構造ツリー |
 | `TypesetOptions.explainBreaks`・`AreaTree.pageBreaks`・`PageBreakInfo`・`PageBreakRule` | 改ページの説明 ([改ページの説明と組版の検品の報告](#改ページの説明と組版の検品の報告-explainbreaksinspect)) |
 | `TypesetOptions.inspect`・`TypesetResult.inspection`・`TypesetInspection`・`TypesetIssue`・`TypesetIssueKind` | 組版の検品の報告 (同じ節) |
 | `TypesetOptions.hyphenationExceptions` | ハイフネーションの例外の語 |

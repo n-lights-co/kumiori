@@ -459,7 +459,7 @@ export function hasMissingEmoji(fonts: FontManager, doc: LDocument): boolean {
  * ui-serif・ui-sans-serif・ui-monospace は、serif・sans-serif・monospace と同じ写し先 (createFontMapping の POSITIONED_GENERIC)。
  * ほかの総称 (cursive・fantasy・system-ui・math など) は、当てる書体を持たない
  */
-/** 差し替えられる総称の書体の名前 (TypesetOptions.genericFonts の鍵) */
+/** 差し替えられる総称ファミリーの名前 (TypesetOptions.genericFonts のキー) */
 export type GenericFontKey = 'serif' | 'sans-serif' | 'monospace' | 'serif-cjk' | 'sans-serif-cjk';
 export const GENERIC_FONT_KEYS: readonly GenericFontKey[] = ['serif', 'sans-serif', 'monospace', 'serif-cjk', 'sans-serif-cjk'];
 

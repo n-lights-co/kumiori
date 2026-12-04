@@ -463,8 +463,8 @@ kumiori book.html -o page.png --dpi 150 --lang ja
 
 ```text
 page.png: 1 ページを PNG に書きました (文書は 1 ページ。組版 135ms)
-  警告 [css/unknown-property] book.html:3:12: 知らない CSS のプロパティを無視しました (綴りの誤りか未対応): colr
-  誤り [image/not-found] book.html:4:37 (img): 画像 missing.png が見つからないか、中身を画像として読めません
+  警告 [css/unknown-property] book.html:3:12: 知らない CSS のプロパティを無視しました (スペルミスか未対応): colr
+  エラー [image/not-found] book.html:4:37 (img): 画像 missing.png が見つからないか、中身を画像として読めません
 ```
 
 ### An invalid combination

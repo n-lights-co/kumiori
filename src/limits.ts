@@ -83,7 +83,7 @@ export interface KumioriLimits {
   // 画像・ファイル・取得
   /** 1 枚の画像のピクセルの数 (EPS の画像の合計、PNG に書き出すときにキャッシュする画像も)。上げ下げできる */
   imagePixels?: number;
-  /** 1 回の呼び出しで読むフォントの表の読みの回数の合計 (フォントを確かめる読み・整形の表・CFF の輪郭)。上げ下げできる */
+  /** 1 回の呼び出しで読むフォントの表の読みの回数の合計 (フォントを確認する読み・整形の表・CFF のアウトライン)。上げ下げできる */
   fontReadsTotal?: number;
   /**
    * 1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG と、縮小・CMYK への変換・PNG への描画・CGM のタイルで展開する JPEG。PDF にそのまま入れる JPEG は数えない) のピクセルの合計。上げ下げできる
@@ -101,7 +101,7 @@ export interface KumioriLimits {
   systemFontFaces?: number;
   /** 文書の画像の取得の全体の時限 (ミリ秒。既定は fetchTimeoutMs の 10 倍)。上げ下げできる */
   imageFetchTotalMs?: number;
-  /** 1 回の呼び出しでネットワークから取って持つ資源 (画像・CSS・フォント) の大きさの合計 (バイト。gzip などを解いた後の大きさで数える)。上げ下げできる */
+  /** 1 回の呼び出しでネットワークから取得して持つリソース (画像・CSS・フォント) の大きさの合計 (バイト。gzip などを解いた後の大きさで数える)。上げ下げできる */
   fetchTotalBytes?: number;
   /**
    * 1 回の呼び出しのネットワークからの取得 (CSS・フォント・画像・図の中の画像) の全体の時限 (ミリ秒。最初の取得から数える。既定は fetchTimeoutMs の 20 倍)。
@@ -194,9 +194,9 @@ export interface KumioriLimits {
   mathGlyphs?: number;
   /** グリッドの列の並びを展開した数 (repeat())。上げ下げできる */
   gridTracks?: number;
-  /** force-page-count の数値 (アンテナハウスの拡張) で足す白ページの数 (文書の全体)。上げ下げできる */
+  /** force-page-count の数値 (アンテナハウスの拡張) で追加する白ページの数 (文書の全体)。上げ下げできる */
   forcedBlankPages?: number;
-  /** 3D の文脈の交わる面を切り分けた面の数 (既定 4096。面の数の 16 倍とこの値の小さい方。超えた文脈は切り分けずに描く) */
+  /** 3D の文脈の交わる面を切り分けた面の数 (既定 4096。面の数の 16 倍とこの値の小さい方。超えた文脈は切り分けずに描画する) */
   sceneSplits?: number;
   // SVG
   /** SVG の use で広げた要素の数。上げ下げできる */
@@ -227,7 +227,7 @@ export interface KumioriLimits {
   pngRasterWork?: number;
   /** PNG を描画する間に同時に持つオフスクリーンのバッファーのピクセルの数の絶対の上限 (広がるバッファーは、実際に広げた大きさで数える)。上げ下げできる */
   pngLayerPixels?: number;
-  /** 透視の入る変換の箱 (perspective) を画像にするとき、1 ページで画素にするピクセルの数の合計。上げ下げできる (1 つの箱は 1,600 万ピクセルまで) */
+  /** 透視の入る変換のボックス (perspective) を画像にするとき、1 ページでラスタライズするピクセルの数の合計。上げ下げできる (1 つのボックスは 1,600 万ピクセルまで) */
   perspectivePagePixels?: number;
   /** 画面 (renderPage) で SVG の画像をラスタライズするときのピクセルの数。上げ下げできる */
   canvasSvgPixels?: number;
@@ -257,7 +257,7 @@ export type LimitName = keyof KumioriLimits;
  */
 export const LIMIT_DEFS = {
   // 画像・ファイル・取得
-  fontReadsTotal: { def: 32_000_000, kind: 'size', ceiling: 2 ** 40, ja: '1 回の呼び出しで読むフォントの表の読みの回数の合計 (フォントを確かめる読み・整形の表・CFF の輪郭)', en: 'total number of reads of font tables in one call (checking fonts, layout tables, CFF outlines)' },
+  fontReadsTotal: { def: 32_000_000, kind: 'size', ceiling: 2 ** 40, ja: '1 回の呼び出しで読むフォントの表の読みの回数の合計 (フォントを確認する読み・整形の表・CFF のアウトライン)', en: 'total number of reads of font tables in one call (checking fonts, layout tables, CFF outlines)' },
   imagePixelsTotal: { def: 1e9, kind: 'size', ceiling: PIXELS_CEILING * 100, ja: '1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG と、縮小・CMYK への変換・PNG への描画・CGM のタイルで展開する JPEG。PDF にそのまま入れる JPEG は数えない) のピクセルの合計', en: 'total pixels of the raster images decoded to pixels in one call (GIF, BMP, WebP, TIFF, PNG, and JPEG decoded for downsampling, CMYK conversion, PNG rendering or CGM tiles; JPEG embedded in PDF as is is not counted)' },
   imagePixels: { def: 1e8, kind: 'size', ceiling: PIXELS_CEILING, ja: '1 枚の画像のピクセルの数 (EPS の画像の合計、PNG に書き出すときにキャッシュする画像も)', en: 'pixels in one image (also the total of EPS images, and the images kept when writing PNG)' },
   fileBytes: { def: 256 * MB, kind: 'size', ceiling: BYTES_CEILING, ja: '渡したファイル 1 つ・取得する画像 1 件の大きさ (バイト。画面で EPUB を読むときの 1 項目の大きさにも使う。画面では既定の値)', en: 'size of one given file or one fetched image (bytes; also the size of one EPUB entry when the browser app reads an EPUB, with the default value there)' },
@@ -267,7 +267,7 @@ export const LIMIT_DEFS = {
   systemFontFaces: { def: 16, kind: 'size', ceiling: 10_000, ja: '1 つの文書で使う OS のフォントの数 (systemFonts)', en: 'OS fonts used in one document (systemFonts)' },
   imageFetchTotalMs: { def: 0, kind: 'size', ja: '文書の画像の取得の全体の時限 (ミリ秒。既定は fetchTimeoutMs の 10 倍)', en: 'time limit for fetching all images of a document (ms; default: 10 times fetchTimeoutMs)' },
   fetchTotalMs: { def: 0, kind: 'size', ja: '1 回の呼び出しのネットワークからの取得 (CSS・フォント・画像・図の中の画像) の全体の時限 (ミリ秒。最初の取得から数える。既定は fetchTimeoutMs の 20 倍)', en: 'time limit for all network fetches of one call (stylesheets, fonts, images and images inside diagrams; ms, counted from the first fetch; default: 20 times fetchTimeoutMs)' },
-  fetchTotalBytes: { def: 512 * MB, kind: 'size', ceiling: BYTES_CEILING, ja: '1 回の呼び出しでネットワークから取って持つ資源 (画像・CSS・フォント) の大きさの合計 (バイト。gzip などを解いた後の大きさで数える)', en: 'total size of the resources (images, CSS, fonts) fetched from the network and kept in one call (bytes; counted after gzip and other content encodings are decoded)' },
+  fetchTotalBytes: { def: 512 * MB, kind: 'size', ceiling: BYTES_CEILING, ja: '1 回の呼び出しでネットワークから取得して持つリソース (画像・CSS・フォント) の大きさの合計 (バイト。gzip などを解いた後の大きさで数える)', en: 'total size of the resources (images, CSS, fonts) fetched from the network and kept in one call (bytes; counted after gzip and other content encodings are decoded)' },
   redirects: { def: 20, kind: 'depth', ja: '転送 (redirect) をたどる回数', en: 'redirects to follow' },
   styleRefs: { def: 500, kind: 'size', ja: '集める CSS・フォントの参照の数', en: 'CSS and font references to collect' },
   importDepth: { def: 8, kind: 'depth', ja: '取得する CSS の @import の段の数', en: 'levels of @import in fetched CSS' },
@@ -312,8 +312,8 @@ export const LIMIT_DEFS = {
   leaderRepeats: { def: 20_000, kind: 'size', ja: '1 つのリーダーに並べる文字の数', en: 'characters repeated in one leader' },
   mathGlyphs: { def: 20_000, kind: 'size', ja: '1 つの数式の文字の数', en: 'glyphs in one formula' },
   gridTracks: { def: 10_000, kind: 'size', ja: 'グリッドの列の並びを展開した数 (repeat())', en: 'grid tracks after expanding repeat()' },
-  forcedBlankPages: { def: 10_000, kind: 'size', ja: 'XSL-FO の force-page-count の数値 (アンテナハウスの拡張。互換の指定のとき) で足す白ページの数 (文書の全体)', en: 'blank pages added by a numeric XSL-FO force-page-count (an Antenna House extension, with the compatibility option) (whole document)' },
-  sceneSplits: { def: 4096, kind: 'size', ja: '3D の文脈 (transform-style: preserve-3d) の交わる面を切り分けた面の数 (面の数の 16 倍とこの値の小さい方。超えた文脈は、切り分けずに面の中央の奥行きの順に描く)', en: 'planes after splitting intersecting planes of a 3D rendering context (transform-style: preserve-3d); the smaller of 16 times the number of planes and this value (a context beyond it is drawn by the depth of plane centers without splitting)' },
+  forcedBlankPages: { def: 10_000, kind: 'size', ja: 'XSL-FO の force-page-count の数値 (アンテナハウスの拡張。互換の指定のとき) で追加する白ページの数 (文書の全体)', en: 'blank pages added by a numeric XSL-FO force-page-count (an Antenna House extension, with the compatibility option) (whole document)' },
+  sceneSplits: { def: 4096, kind: 'size', ja: '3D の文脈 (transform-style: preserve-3d) の交わる面を切り分けた面の数 (面の数の 16 倍とこの値の小さい方。超えた文脈は、切り分けずに面の中央の奥行きの順に描画する)', en: 'planes after splitting intersecting planes of a 3D rendering context (transform-style: preserve-3d); the smaller of 16 times the number of planes and this value (a context beyond it is drawn by the depth of plane centers without splitting)' },
   // SVG
   svgElements: { def: 500_000, kind: 'size', ja: 'SVG の use で広げた要素の数', en: 'SVG elements expanded by use' },
   svgPathSegments: { def: 5_000_000, kind: 'size', ja: 'SVG の広げたパスの区間の数の絶対の上限 (ファイルの大きさによる制約は変えない)', en: 'absolute limit on expanded SVG path segments (the limit by file size is unchanged)' },
@@ -326,7 +326,7 @@ export const LIMIT_DEFS = {
   pngImageCachePixels: { def: 0, kind: 'size', ceiling: PIXELS_CEILING, ja: 'PNG に書き出すときにキャッシュする画像のピクセルの合計 (既定は imagePixels と同じ)', en: 'total pixels of the images kept when writing PNG (default: same as imagePixels)' },
   pngPageImagePixels: { def: 400_000_000, kind: 'size', ja: 'PNG の 1 ページでラスタライズする画像の合計', en: 'total image pixels decoded for one PNG page' },
   pngRasterWork: { def: 128, kind: 'size', ja: 'PNG の 1 ページをラスタライズする計算量 (1 ピクセルあたり。基本の 6,400 万も同じ比で動かす)', en: 'work for rasterizing one PNG page (per pixel; the base 64 million scales by the same ratio)' },
-  perspectivePagePixels: { def: 64_000_000, kind: 'size', ceiling: 2 ** 30, ja: '透視の入る変換の箱 (perspective) を画像にするとき、1 ページで画素にするピクセルの数の合計 (超えた箱は、透視の無い 2D の変換で近似して描画する)', en: 'total pixels rasterized in one page for boxes with perspective transforms (boxes beyond it are drawn with an approximating 2D transform without perspective)' },
+  perspectivePagePixels: { def: 64_000_000, kind: 'size', ceiling: 2 ** 30, ja: '透視の入る変換のボックス (perspective) を画像にするとき、1 ページでラスタライズするピクセルの数の合計 (超えたボックスは、透視の無い 2D の変換で近似して描画する)', en: 'total pixels rasterized in one page for boxes with perspective transforms (boxes beyond it are drawn with an approximating 2D transform without perspective)' },
   pngLayerPixels: { def: 64_000_000, kind: 'size', ceiling: 2 ** 28, ja: 'PNG を描画する間に同時に持つオフスクリーンのバッファーのピクセルの数の絶対の上限 (広がるバッファーは、実際に広げた大きさで数える)', en: 'absolute limit on the pixels of layers held at once while drawing PNG (growing layers are counted by the size they grow to)' },
   canvasSvgPixels: { def: 16_000_000, kind: 'size', ceiling: 2 ** 28, ja: '画面 (renderPage) で SVG の画像をラスタライズするときのピクセルの数', en: 'pixels when rasterizing an SVG image for renderPage' },
   canvasSvgWork: { def: 8_000_000_000, kind: 'size', ja: '画面 (renderPage) で SVG の画像 1 つをラスタライズする計算量 (1 回の描画の合計は、その 4 倍)', en: 'work for rasterizing one SVG image for renderPage (four times this per drawing)' },

@@ -18,29 +18,29 @@ import { MESSAGE_LANGS, messageLang, msg, type MessageLang } from './messages';
 import { mapStyleRuleSelectors, quoteCss, renameTypeSelector, rewriteCssUrls, ruleDiff, scopeSelectorList, splitSelectorList, stripImports } from './snapshotCss';
 
 /**
- * snapshotDocument の選択肢。どれも省略できる。知らない名前・型の違う値は KumioriOptionError (TypeError) で拒む
+ * snapshotDocument のオプション。どれも省略できる。知らない名前・型の違う値は KumioriOptionError (TypeError) で拒否する
  *
  * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
  * @experimental
  */
 export interface SnapshotOptions {
   /**
-   * ページの側の「準備できた」の合図。Promise ならそれを待つ。関数なら、真の値を返すまで (Promise を返せば、その解決の値が真になるまで)、
+   * ページの側の「準備できた」のシグナル。Promise ならそれを待つ。関数なら、真の値を返すまで (Promise を返せば、その解決の値が真になるまで)、
    * 画面の描画の回 (requestAnimationFrame) ごとに呼ぶ
    */
   waitFor?: PromiseLike<unknown> | (() => unknown);
   /** 待つ時間の上限 (ミリ秒。既定 10000)。過ぎたら、その時の文書で文字にして、snapshot/wait-timeout の警告を出す */
   timeoutMs?: number;
-  /** 止める合図 (WHATWG DOM §3.2 の AbortSignal)。止めると、返す Promise は signal.reason で失敗する */
+  /** 止めるシグナル (WHATWG DOM §3.2 の AbortSignal)。止めると、返す Promise は signal.reason で失敗する */
   signal?: AbortSignal;
   /**
-   * 中身に入れる影の木の根 (閉じた根を含む。HTML の getHTML() の shadowRoots と同じ考え)。開いた根 (Element.shadowRoot で見えるもの) は、渡さなくても入れる
+   * 中身に入れるシャドウルート (閉じたシャドウルートを含む。HTML の getHTML() の shadowRoots と同じ考え)。開いたシャドウルート (Element.shadowRoot で見えるもの) は、渡さなくても入れる
    */
   shadowRoots?: ShadowRoot[];
   /**
-   * CSS の `@font-face` に繋がらない書体 (new FontFace で作って document.fonts に足したもの) の中身を返す関数。
-   * FontFace は書体のファイルの中身も URL も返さない (CSS Font Loading 3 §2) ので、ページの側で渡す。
-   * 書体のファイルの中身 (ArrayBuffer・Uint8Array) か、書体の URL (文字列) を返す。undefined なら取り込まない
+   * CSS の `@font-face` に繋がらないフォント (new FontFace で作って document.fonts に追加したもの) の中身を返す関数。
+   * FontFace はフォントのファイルの中身も URL も返さない (CSS Font Loading 3 §2) ので、ページの側で渡す。
+   * フォントのファイルの中身 (ArrayBuffer・Uint8Array) か、フォントの URL (文字列) を返す。undefined なら取り込まない
    */
   fontSources?: (face: FontFace) => KumioriFileData | undefined | PromiseLike<KumioriFileData | undefined>;
   /** canvas の扱い。'png' (既定): 絵を PNG にして img に置き換える。'skip': 置き換えない (canvas の代わりの中身を組む) */
@@ -60,11 +60,11 @@ export interface SnapshotOptions {
 export interface DocumentSnapshot {
   /** 文字にした文書 (<!doctype html> から) */
   html: string;
-  /** typeset の選択肢にそのまま渡すもの (kind・name・files)。files の data はどれも Uint8Array (postMessage で Worker に送れる) */
+  /** typeset のオプションにそのまま渡すもの (kind・name・files)。files の data はどれも Uint8Array (postMessage で Worker に送れる) */
   options: { kind: 'html'; name: string; files: KumioriFile[] };
   /** 文字にしたときの文書の基準の URL (document.baseURI)。html の中の URL は、もう絶対の URL にしてある */
   baseUrl: string;
-  /** 取れなかったもの・近似したもの (snapshot/… の診断) */
+  /** 取得できなかったもの・近似したもの (snapshot/… の診断) */
   diagnostics: Diagnostic[];
   /** diagnostics の文 */
   warnings: string[];
@@ -129,7 +129,7 @@ function isThenable(v: unknown): v is PromiseLike<unknown> {
 
 /**
  * JS が組み上げた後の文書を、typeset にそのまま渡せる形 (DocumentSnapshot) にする。
- * 文書の読み込み・書体の読み込み・ページの側の合図 (waitFor)・描画の落ち着きを、この順に待ってから文字にする。
+ * 文書の読み込み・フォントの読み込み・ページの側のシグナル (waitFor)・描画の落ち着きを、この順に待ってからシリアライズする。
  * 使い方: const snap = await snapshotDocument(document); const r = await typeset(snap.html, { ...snap.options, pageSize: 'A4' });
  *
  * 実験的: 1.0 の後も minor のバージョンで変わることがあります。

@@ -15,21 +15,21 @@
  */
 import type { DiagnosticArgs, DiagnosticSource, ErrorCode } from './diagnostics';
 
-/** 誤りの詳しいこと (省略できる) */
+/** エラーの詳しいこと (省略できる) */
 export interface KumioriErrorDetails {
   /** 文に埋めた値 */
   args?: DiagnosticArgs;
   /** 入力の場所 */
   source?: DiagnosticSource;
-  /** もとの誤り */
+  /** もとのエラー */
   cause?: unknown;
 }
 
-/** Kumiori の誤りの基 */
+/** Kumiori のエラーの基 */
 export class KumioriError extends Error {
   // name は文字で決め打つ (クラスの名前 (new.target.name) から取ると、配るビルドで縮めた名前になる)。下の型も同じ
   override name = 'KumioriError';
-  /** 誤りの名前 (版をまたいで変えない) */
+  /** エラーの名前 (バージョンをまたいで変えない) */
   readonly code: ErrorCode;
   readonly args?: DiagnosticArgs;
   readonly source?: DiagnosticSource;
@@ -49,19 +49,19 @@ export class KumioriInputError extends KumioriError {
 export class KumioriLimitError extends KumioriError {
   override name = 'KumioriLimitError';
 }
-/** 書体を読めない・1 つも無い */
+/** フォントを読めない・1 つも無い */
 export class KumioriFontError extends KumioriError {
   override name = 'KumioriFontError';
 }
-/** PDF/X・PDF/A・PDF/UA の決まりに合わない・合わせられない */
+/** PDF/X・PDF/A・PDF/UA の要件に合わない・合わせられない */
 export class KumioriPdfError extends KumioriError {
   override name = 'KumioriPdfError';
 }
 
-/** 選択肢の誤り (TypeError を継ぐ) */
+/** オプションのエラー (TypeError を継ぐ) */
 export class KumioriOptionError extends TypeError {
   readonly code = 'api/invalid-option' as const;
-  /** 誤った選択肢の名前 (分かるとき。pdfx.version・links.schemes のように、入れ子は . でつなぐ) */
+  /** 誤ったオプションの名前 (分かるとき。pdfx.version・links.schemes のように、入れ子は . でつなぐ) */
   readonly option?: string;
   constructor(message: string, option?: string) {
     super(message);
@@ -70,10 +70,10 @@ export class KumioriOptionError extends TypeError {
   }
 }
 
-/** 値の範囲の誤り (RangeError を継ぐ。無いページ・正でない解像度・PNG の画素の上限など) */
+/** 値の範囲のエラー (RangeError を継ぐ。無いページ・正でない解像度・PNG のピクセルの上限など) */
 export class KumioriRangeError extends RangeError {
   readonly code: 'api/invalid-option' | 'api/page-out-of-range' | 'limit/png-pixels';
-  /** 誤った選択肢の名前 (code が api/invalid-option のとき) */
+  /** 誤ったオプションの名前 (code が api/invalid-option のとき) */
   readonly option?: string;
   readonly args?: DiagnosticArgs;
   constructor(code: KumioriRangeError['code'], message: string, details: { option?: string; args?: DiagnosticArgs } = {}) {
@@ -85,7 +85,7 @@ export class KumioriRangeError extends RangeError {
   }
 }
 
-/** Kumiori の誤りか (KumioriError・KumioriOptionError・KumioriRangeError。どれも code を持つ) */
+/** Kumiori のエラーか (KumioriError・KumioriOptionError・KumioriRangeError。どれも code を持つ) */
 export function isKumioriError(e: unknown): e is KumioriError | KumioriOptionError | KumioriRangeError {
   return e instanceof KumioriError || e instanceof KumioriOptionError || e instanceof KumioriRangeError;
 }

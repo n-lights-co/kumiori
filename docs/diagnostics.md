@@ -13,7 +13,7 @@
   - 未対応・知らない CSS と XSL-FO の指定と、字形の無い文字は、`warnings` では 1 つの文にまとめますが、`diagnostics` では項目ごとに 1 件にします。
   - 同じ診断 (名前・文・場所が同じ) は 1 件にして、数を `count` に書きます。
   - 名前ごとに 200 件まで残します。超えた分は、残した診断の `count` には数えず、同じ名前の別の 1 件 (文は「同じ種類の警告がほかに n 件 (m 種) あります」) にまとめます。その 1 件は、`args` の `omitted` に省いた診断の数 (同じ診断の繰り返しも数える) を、`omittedKinds` に省いた種類の数 (名前・文・場所の違うもの) を持ち、`source`・`count` を持ちません。
-  - PDF/X・PDF/A・PDF/UA の通知を `pdfx.warnings`・`pdfa.warnings`・`pdfua.warnings` に分けて出すときも、`diagnostics` には入ります。
+  - PDF/X・PDF/A・PDF/UA の通知を `pdfx.warnings`・`pdfa.warnings`・`pdfua.warnings` に分けて出すときも、`diagnostics` には入ります (この 3 つの配列は 0.9 から非推奨で、渡すと `api/deprecated-option` の警告を出します。`diagnostics` の `pdfx/*`・`pdfa/*`・`pdfua/*` で見分けてください)。
 
 ## 診断の形
 
@@ -67,7 +67,7 @@ interface Diagnostic {
 | 名前 | 重大度 | 意味 | args |
 |---|---|---|---|
 | `api/setup-option-ignored` | warning | `createTypesetter` の設定 (フォントまわり・`reuse`) を、文書ごとの設定に渡した (使われない) | `option` |
-| `api/unknown-option` | warning | オプションに知らない名前があった (綴りの誤りなど。無視して組む)。組む設定 (入れ子の `links`・`drawio` も) と PDF の設定 (入れ子の `viewer` も) を見る | `option` |
+| `api/unknown-option` | warning | オプションに知らない名前があった (スペルミスなど。無視して組む)。組む設定 (入れ子の `links`・`drawio` も) と PDF の設定 (入れ子の `viewer` も) を見る | `option` |
 | `api/deprecated-option` | warning | 非推奨のオプションの書き方を使った (いまは前と同じに動く。次の主なバージョンで受けなくなる)。メッセージに新しい書き方を書く | `option` |
 | `api/deprecated-call` | warning | 非推奨の関数の呼び方 (引数の並びなど) を使った (いまは前と同じに動く。次の主なバージョンで受けなくなる)。メッセージに新しい呼び方を書く | — |
 | `api/unknown-diagnostic-code` | warning | `diagnostics.ignore`・`--ignore-warning` に、診断の名前に無い名前を書いた (その名前は止めずに続ける) | `code` |
@@ -214,7 +214,7 @@ interface Diagnostic {
 - `KumioriFontError`: フォントを読めない・1 つも無い
 - `KumioriPdfError`: PDF/X・PDF/A・PDF/UA の要件に合わない・合わせられない
 - `KumioriOptionError`: オプションのエラー。前からの `TypeError` を継ぎます (`KumioriError` の下ではありません)。誤ったオプションの名前を `option` に持ちます
-- `KumioriRangeError`: 値の範囲のエラー (無いページの番号・正でない解像度・PNG の画素の上限など)。前からの `RangeError` を継ぎます (`KumioriError` の下ではありません)。オプションの値の誤りなら、誤ったオプションの名前を `option` に持ちます
+- `KumioriRangeError`: 値の範囲のエラー (無いページの番号・正でない解像度・PNG のピクセルの上限など)。前からの `RangeError` を継ぎます (`KumioriError` の下ではありません)。オプションの値のエラーなら、そのオプションの名前を `option` に持ちます
 - `AreaTreeFormatError` (`parseAreaTree` のエラー) は `KumioriInputError` の下の型です
 - 止めるシグナル (`signal`) で止めたときは、Kumiori のエラーの型ではなく、`signal.reason` をそのまま投げます (理由を渡さずに `abort()` したときは `AbortError` の名前の `DOMException`。`e.name === 'AbortError'` で見分けます)。`code` は無く、`isKumioriError(e)` は偽です。`onProgress` が投げたエラーも、そのまま返します
 
@@ -236,7 +236,7 @@ interface Diagnostic {
 | `limit/transform-nesting` | `KumioriLimitError` | 回転・変換した領域の入れ子が深すぎる |
 | `limit/zip-size` | `KumioriLimitError` | zip を展開した大きさが上限を超える |
 | `limit/zip-entries` | `KumioriLimitError` | zip の項目・EPUB の章の並びが多すぎる |
-| `limit/png-pixels` | `KumioriRangeError` | `renderPageToPng` の画像の画素の数が上限 (`limits.pngPixels`) を超える (`width`・`height`・`limit`) |
+| `limit/png-pixels` | `KumioriRangeError` | `renderPageToPng` の画像のピクセルの数が上限 (`limits.pngPixels`) を超える (`width`・`height`・`limit`) |
 | `font/load-failed` | `KumioriFontError` | 既定のフォントを読めない・取得できない |
 | `font/none-registered` | `KumioriFontError` | フォントが 1 つも登録されていない |
 | `font/broken-file` | `KumioriFontError` | フォントのファイルが壊れている (呼ぶ側で警告にすることが多い) |

@@ -10,7 +10,7 @@
  */
 import { msg } from './messages';
 
-/** 外への飛び先のうち、PDF に動作を書いてよいもの */
+/** 外へのリンク先のうち、PDF に動作を書いてよいもの */
 export interface LinkPolicy {
   /**
    * 許す URL のスキーム (コロンは付けない。大文字と小文字は区別しない)。既定は http・https・mailto・tel。
@@ -25,7 +25,7 @@ export interface LinkPolicy {
   /**
    * スキームの無い相対参照 (file.pdf・dir/a.mp3 など) の書き方。既定は 'file'。
    *  - 'file': PDF の場所からの相対のファイルとして書く (PDF は GoToR、ほかのファイルは Launch。Launch は launch: true のときだけ)
-   *  - 'uri': 書かれた参照のまま、URI 動作 (ISO 32000-1 §12.6.4.7) に書く (%xx は解かない)。ブラウザの中の PDF ビューアは GoToR・Launch を
+   *  - 'uri': 書かれた参照のまま、URI 動作 (ISO 32000-1 §12.6.4.7) に書く (%xx は解かない)。ブラウザーの中の PDF ビューアーは GoToR・Launch を
    *    扱わないものが多く、相対の URI なら、PDF の URL からの相対として開ける。PDF でないファイルへの参照も、launch に関わらず書く
    *    (ファイルを開く動作ではなく、http の URL と同じく、URL を開く動作になるため)。絶対パス (/…・\…) と //host/… は、
    *    'file' のときと同じく launch: true のときだけ書く
