@@ -147,6 +147,26 @@ export function setGridReflow(container: LBlock, spec: GridBuildSpec, built: Gri
   reflowSpecs.set(container, { spec, colTimes: built.colTimes, extra: container.children.length - built.children.length, nodes: new Map() });
 }
 
+/**
+ * 折り返しの flex の容器 (flex-wrap。読み込みの flexNoRect) の、組み直しの値: 読み込みのときの容器の内容の幅の見積もり W で行に分けたので、
+ * 組むときの容器の幅が違えば、組版エンジンがその幅で組み立て直す (build。Flexbox 1 §9.3: 行は flex の容器の内容の幅で分ける)。
+ * extra は、容器の子のうち、行の前に置いた絶対配置の箱の数
+ */
+export interface FlexReflow {
+  W: number;
+  extra: number;
+  build: (W: number) => LBlock;
+  /** 幅ごとに組み立て直した容器 (組版エンジンが入れる) */
+  nodes: Map<number, LBlockLevel>;
+}
+const flexReflows = new WeakMap<object, FlexReflow>();
+export function flexReflowOf(container: object): FlexReflow | undefined {
+  return flexReflows.get(container);
+}
+export function setFlexReflow(container: LBlock, r: Omit<FlexReflow, 'nodes'>): void {
+  flexReflows.set(container, { ...r, nodes: new Map() });
+}
+
 /** 列 (行) の並びに repeat(auto-fill | auto-fit, …) があるか */
 export function hasAutoRepeat(v: string): boolean {
   return /repeat\(\s*auto-(fill|fit)\s*,/i.test(v ?? '');
@@ -205,7 +225,7 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
     for (let k = a; k < b; k++) w += est[k] ?? 0;
     return w;
   };
-  const gridTemplate: NonNullable<LTable['gridTemplate']> = { tracks, gap: spec.colGap, ...(spec.colGapPct !== undefined ? { gapPct: spec.colGapPct } : {}), ...(collapse ? { collapse } : {}), ...(spec.justify && !spec.rtl ? { justify: spec.justify } : {}) };
+  const gridTemplate: NonNullable<LTable['gridTemplate']> = { tracks, gap: spec.colGap, ...(spec.colGapPct !== undefined ? { gapPct: spec.colGapPct } : {}), ...(collapse ? { collapse } : {}), ...(spec.justify ? { justify: spec.justify, ...(spec.rtl ? { rtl: true } : {}) } : {}) };
   // 項目の寄与を測る列があれば (百分率の列も、中身の幅を測るときは auto: §7.2.1)、項目を組版エンジンに渡す
   const gridItems: GridItemFloor[] | undefined = !plan || gridNeedsItems(plan) || plan.fns.some((f) => f.pct) ? [] : undefined;
   if (gridItems) setGridItems(gridTemplate, gridItems);
@@ -382,7 +402,8 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
       spec.items[k0] = { ...first, sizes, cell: { ...first.cell, children: [merged] } };
       for (let j = same.length - 1; j >= 0; j--) its.splice(same[j], 1);
     }
-    // 重なりを分ける (一部だけ重なる項目: 表のセルは重ねられないので、後ろの項目は、その行の帯のすぐ後ろの帯にする)
+    // 重なりを分ける (一部だけ重なる項目: 表のセルは重ねられないので、重ならない項目の組ごとに、同じ帯の表を作って重ねる。
+    // CSS Grid 1 §9.1: 項目は重なってよく、後の項目が上に描かれる)
     const layers: number[][] = [];
     for (const k of its) {
       const b = P.items[k];
@@ -396,10 +417,17 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
       }
       if (!placed) layers.push([k]);
     }
-    layers.forEach((L, i) => {
-      if (i > 0) pending += spec.rowGap;
-      band(L, r, e);
-    });
+    if (layers.length === 1) band(layers[0], r, e);
+    else {
+      // 組ごとの表 (同じ帯・同じ行の数) を、同じ所から組んで重ねる箱 (LBlockContainer.layered・gridLayers) に入れる。行の高さは、
+      // 組んだ後に、どの表でも同じ行のいちばん高い値にそろえる (layoutEngine の layered)。前の空き (帯の前の margin) は箱に移す
+      const at = children.length;
+      for (const L of layers) band(L, r, e);
+      const ts = children.splice(at) as LTable[];
+      const top = (ts[0].margin as { top?: number } | undefined)?.top;
+      if (top !== undefined) delete ts[0].margin;
+      children.push({ type: 'block-container', layered: true, gridLayers: true, ...(top ? { margin: { top } } : {}), children: ts } as LBlockContainer);
+    }
     r = e;
   }
   // 最初の帯の前・最後の帯の後ろの、項目の無い行の空き

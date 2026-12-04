@@ -131,3 +131,10 @@ SAMPLES.push(
   { name: '絶対配置の svg (段落の中・字下げのある段落)', body: `<div style="position:relative;width:400px;height:120px;background:#c0c000"><p style="margin:0;text-indent:2em">x ${SV('#c00000', 40, 30, 'position:absolute;left:10px;top:20px')} y</p>${SV('#00c000', 30, 40, 'position:absolute;right:20px;bottom:10px;display:block')}</div>` },
   { name: '絶対配置の svg の viewBox と幅だけの指定', body: `<div style="position:relative;width:400px;height:120px;background:#c0c000"><svg viewBox="0 0 20 10" style="position:absolute;left:30px;top:10px;width:100px;background:#c00000"><rect width="20" height="10" fill="#888"/></svg></div>` },
 );
+// 幅の決まらない所の flex-wrap: 組むときの幅で行を分ける (Flexbox 1 §9.3)
+SAMPLES.push(
+  { name: 'flex-wrap: 幅が auto の表のセルの中 (表は容器の幅に収まる)', css: 'td { padding: 0 }', body: `<div style="width:200px"><table style="border-collapse:separate;border-spacing:0"><tr><td><div style="display:flex;flex-wrap:wrap">${FC.slice(0, 5).map((c) => fi(c, 60)).join('')}</div></td></tr></table></div>` },
+  { name: 'flex-wrap: 幅が auto の表のセルの中 (隣のセルと分ける)', css: 'td { padding: 0 }', body: `<div style="width:300px"><table style="border-collapse:separate;border-spacing:0;width:100%"><tr><td style="width:100px;background:#808080">x</td><td><div style="display:flex;flex-wrap:wrap">${FC.slice(0, 5).map((c) => fi(c, 60)).join('')}</div></td></tr></table></div>` },
+  { name: 'flex-wrap: 幅の決まらない inline-block の中 (max-width)', body: `<div style="width:300px"><span style="display:inline-block;max-width:150px"><div style="display:flex;flex-wrap:wrap">${FC.slice(0, 5).map((c) => fi(c, 60)).join('')}</div></span></div>` },
+  { name: 'flex-wrap: 絶対配置の箱 (幅の指定なし) の中', body: `<div style="position:relative;width:200px;height:100px"><div style="position:absolute;left:0;top:0;right:30px"><div style="display:flex;flex-wrap:wrap">${FC.slice(0, 5).map((c) => fi(c, 60)).join('')}</div></div></div>` },
+);

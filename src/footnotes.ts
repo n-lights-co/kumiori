@@ -400,9 +400,20 @@ export class FootnoteCtx {
     return prev ? (prev.after ?? this.spacing) : this.sepHeight;
   }
 
+  /** 脚注の領域の、最初の脚注の前と最後の脚注の後ろの高さ (区切りと、その前後の空き。領域の終わりの空き endSpace を含む) */
   get sepHeight(): number {
+    return this.headHeight + this.endSpace;
+  }
+
+  /** 最初の脚注の前の高さ (区切りと、その前後の空き) */
+  get headHeight(): number {
     if (this.sepContent) return this.sepContent.height;
     return this.separator ? this.separator.spaceBefore + this.separator.thickness + this.separator.spaceAfter : 0;
+  }
+
+  /** 脚注の領域の終わりの空き (FootnoteOptions.endSpace)。sepHeight に含めて数え、置くときは最後の脚注の後ろに空ける */
+  get endSpace(): number {
+    return this.opts.endSpace ?? 0;
   }
 
   /**
@@ -411,9 +422,11 @@ export class FootnoteCtx {
    */
   makeBackground(wm: LNode['wm'], inlineSize: number, bsize: number): LNode | null {
     const bg = this.opts.areaBackground;
-    if (!bg) return null;
+    const border = this.opts.areaBorder;
+    if (!bg && !border) return null;
     const s0 = this.separator && !this.sepContent ? this.separator.spaceBefore : 0;
-    return newNode('block', wm, { i: 0, b: s0, isize: inlineSize, bsize: Math.max(bsize - s0, 0), bg });
+    // 区切り以外の罫線 (@footnote の border-right・border-bottom・border-left など) も、この箱に描く
+    return newNode('block', wm, { i: 0, b: s0, isize: inlineSize, bsize: Math.max(bsize - s0, 0), ...(bg ? { bg } : {}), ...(border ? { border } : {}) });
   }
 
   makeSeparator(wm: LNode['wm'], inlineSize: number): LNode | null {

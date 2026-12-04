@@ -263,9 +263,21 @@ describe('page (名前付きのページ) を、切り替えられない箱に�
     const g = layout(`<p>A1</p><table><tbody style="page: wide"><tr><td>B1</td></tr></tbody><tbody><tr><td>C1</td></tr></tbody></table>`, css);
     expect(g.pages).toEqual(['A1', 'B1', 'C1']);
     expect(g.widths.map(Math.round)).toEqual([200, 300, 200]);
-    // 見出しの行の page は、前のとおり未対応として知らせる
-    const h = layout(`<table><thead><tr style="page: wide"><td>H1</td></tr></thead><tbody><tr><td>A1</td></tr></tbody></table>`, css);
-    expect(Object.keys(h.report.unsupported).some((k) => /^page/.test(k))).toBe(true);
+  });
+
+  it('見出しの最初の行の page は表の始めのページ、フッターの最後の行の page は表の終わりのページの値 (CSS Paged Media 3 §8.1)', () => {
+    // 見出しの最初の行の名前のページから、表を始める (本体の行の auto は、その名前として読む)
+    const h = layout(`<p>A1</p><table><thead><tr style="page: wide"><td>H1</td></tr></thead><tbody><tr><td>B1</td></tr><tr><td>B2</td></tr></tbody></table><p>C1</p>`, css);
+    expect(h.pages).toEqual(['A1', 'H1 B1 B2', 'C1']);
+    expect(h.widths.map(Math.round)).toEqual([200, 300, 200]);
+    expect(Object.keys(h.report.unsupported).some((k) => /^page/.test(k))).toBe(false);
+    // フッターの最後の行の名前が、後ろの箱の名前と違えば、間で改ページする (後ろの箱は、自分の名前のページへ)
+    const f = layout(`<table><tbody><tr><td>B1</td></tr></tbody><tfoot><tr style="page: wide"><td>F1</td></tr></tfoot></table><p>C1</p>`, css);
+    expect(f.pages).toEqual(['B1 F1', 'C1']);
+    expect(f.widths.map(Math.round)).toEqual([200, 200]);
+    // 見出しのほかの行の page は、読まないので知らせる
+    const o = layout(`<table><thead><tr><td>H1</td></tr><tr style="page: wide"><td>H2</td></tr></thead><tbody><tr><td>A1</td></tr></tbody></table>`, css);
+    expect(Object.keys(o.report.unsupported).some((k) => /^page/.test(k))).toBe(true);
   });
 
   it('flex・grid の項目・段組の中・セルの中の page は、黙って無視しない', () => {

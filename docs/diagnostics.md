@@ -81,6 +81,7 @@ interface Diagnostic {
 | `css/invalid-attr-value` | warning | `attr()` を置き換えた値が読めない宣言を無視した | — |
 | `css/unreferenced-stylesheet` | info | 文書から参照されていない CSS を当てなかった | — |
 | `css/media-page-size` | warning | 作成者の CSS の `@media` が用紙の大きさに依る条件 (`width`・`height`・`aspect-ratio`・`orientation` など) を使い、`@page` の `size` の用紙が、評価に使った用紙 (既定は A4 縦。`pageSize`・`--page-size` で変える) と違う。`@media` は、仕様のとおり `size` でなく評価に使った用紙で判定した (CSS Paged Media 3 §7.1)。`size` の用紙で判定するには、その大きさを `pageSize` に渡す (1 回の組版で 1 件) | `mediaPage`・`pageSize` |
+| `css/footnote-area-text` | warning | `@footnote` に字の書式 (`font-size`・`color`・`line-height` など、受け継がれる文字の性質) を書いた。脚注の文は元の場所 (`float: footnote` の要素の親) から書式を受け継ぐので、効かない (文書で 1 度) | `properties` |
 | `font/face-not-found` | warning | `@font-face` のフォントのファイルが見つからない (次のフォントで組む) | `font`・`url` |
 | `limit/nesting-depth` | warning | 要素の入れ子が深すぎるので、深い要素を浅い所に並べて組んだ | — |
 | `limit/css-import` | error | 読み込む CSS (`@import`) が多すぎるので、残りを読まなかった | `file` |
