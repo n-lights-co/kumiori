@@ -100,6 +100,7 @@ export type DiagnosticCode =
   | 'layout/max-pages-reached'
   | 'layout/beyond-max-pages'
   | 'layout/region-flow-missing'
+  | 'layout/region-flow-overflow'
   | 'limit/measure-nesting'
   | 'limit/table-row-span'
   | 'limit/table-columns'
@@ -244,6 +245,7 @@ const DIAGNOSTIC_TABLE: Record<DiagnosticCode, DiagnosticSeverity> = {
   'layout/max-pages-reached': 'info',
   'layout/beyond-max-pages': 'warning',
   'layout/region-flow-missing': 'error',
+  'layout/region-flow-overflow': 'error',
   'limit/measure-nesting': 'warning',
   'limit/table-row-span': 'warning',
   'limit/table-columns': 'warning',

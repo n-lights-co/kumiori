@@ -4749,6 +4749,165 @@
      [60, 0, 45, 7.5]
     ]
    }
+  },
+  {
+   "name": "float: 並びの頭の float は、後ろの子の上の margin が親の上の端を越えて相殺した後の位置に置く (CSS 2.1 §8.3.1・§9.5.1)",
+   "body": "<div><div style=\"background:#d622b5;width:114px;height:29px;float:right\"></div><div style=\"margin-top:20px;background:#00a000\">x</div></div><div style=\"margin-top:30px\"><div style=\"background:#0000c0;width:60px;height:20px;float:left\"></div><div style=\"margin-top:10px\"><div style=\"margin-top:-5px;background:#c00000\">x</div></div></div>",
+   "boxes": {
+    "#d622b5": [
+     [274.5, 15, 85.5, 21.75]
+    ],
+    "#00a000": [
+     [0, 15, 360, 15]
+    ],
+    "#0000c0": [
+     [0, 48.75, 45, 15]
+    ],
+    "#c00000": [
+     [0, 48.75, 360, 15]
+    ]
+   }
+  },
+  {
+   "name": "float: 親に上の罫線か先の内容があれば、float は後ろの子の margin を待たずに置く (CSS 2.1 §8.3.1・§9.5.1)",
+   "body": "<div style=\"border-top:1px solid #444\"><div style=\"background:#d622b5;width:114px;height:29px;float:left\"></div><div style=\"margin-top:20px;background:#00a000\">x</div></div><div><div style=\"height:10px;margin-bottom:10px;background:#0000c0\"></div><div style=\"background:#c00000;width:60px;height:20px;float:right\"></div><div style=\"margin-top:20px;background:#808000\">x</div></div>",
+   "boxes": {
+    "#d622b5": [
+     [0, 0.75, 85.5, 21.75]
+    ],
+    "#00a000": [
+     [0, 15.75, 360, 15]
+    ],
+    "#0000c0": [
+     [0, 30.75, 360, 7.5]
+    ],
+    "#c00000": [
+     [315, 45.75, 45, 15]
+    ],
+    "#808000": [
+     [0, 53.25, 360, 15]
+    ]
+   }
+  },
+  {
+   "name": "段組: 釣り合わせた段の高さは、収まる最小の高さ (中身の端) にし、次の箱の細い断片を段の終わりに残さない (CSS Multi-column 1 §7.1)",
+   "body": "<div style=\"column-count:2\"><div style=\"height:28px;background:#c00000\"></div>x<div style=\"background:#0000c0;height:32px\"></div></div><div style=\"column-count:2\"><div style=\"height:50px;break-inside:avoid;background:#00a000\"></div><div style=\"background:#808000;height:7px\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 174, 21]
+    ],
+    "#0000c0": [
+     [186, 0, 174, 24]
+    ],
+    "#00a000": [
+     [0, 36, 174, 37.5]
+    ],
+    "#808000": [
+     [186, 36, 174, 5.25]
+    ]
+   }
+  },
+  {
+   "name": "段組: 入れ子の段組の中の分けない指定のブロックを、外の段組の釣り合わせで分けない (CSS Fragmentation 3 §3.3・CSS Multi-column 1 §7.1)",
+   "body": "<div style=\"column-count:2\"><div style=\"column-count:2\"><div style=\"background:#00a000;height:20px;break-inside:avoid\"></div></div></div>",
+   "boxes": {
+    "#00a000": [
+     [0, 0, 81, 15]
+    ]
+   }
+  },
+  {
+   "name": "段組: 高さを書いた箱からはみ出した行も、釣り合わせた段に入れる (CSS Fragmentation 3 §4.4・CSS Multi-column 1 §7.1)",
+   "body": "<div style=\"background:#c00000;column-count:2\"><div style=\"height:15px\">x</div></div><table style=\"border-spacing:0\"><tbody><tr><td style=\"padding:0\"><div style=\"background:#0000c0;column-count:2\"><div style=\"height:25px\">x</div></div></td></tr></tbody></table>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 15]
+    ],
+    "#0000c0": [
+     [0, 15, 24, 15]
+    ]
+   }
+  },
+  {
+   "name": "段組: 段の中の縦書きの箱の行の長さは、試し組みの段の高さではなく、初期包含ブロックの大きさで決める (CSS Writing Modes 3 §7.3.1)",
+   "body": "<div style=\"column-count:3\"><div style=\"background:#408a12;writing-mode:vertical-lr\">xxxx xxx xx x</div></div><div style=\"background:#86a92d;column-count:2\"><div style=\"writing-mode:vertical-rl\">x xxxx xxx xxxx</div></div>",
+   "boxes": {
+    "#408a12": [
+     [0, 0, 15, 70.01]
+    ],
+    "#86a92d": [
+     [0, 70.01, 360, 82.01]
+    ]
+   }
+  },
+  {
+   "name": "段組: 右から左へ書く縦書きの段組は 1 段目を下に置き、右から左へ書く横書きの親の中では右に寄せる (CSS Writing Modes 3 §6.1・CSS 2.1 §10.3.3)",
+   "body": "<div style=\"direction:rtl\"><div style=\"writing-mode:vertical-lr;column-count:3;background:#00a000;margin-right:10px\"><div style=\"background:#8484c7\">x</div></div></div>",
+   "boxes": {
+    "#00a000": [
+     [337.5, 0, 15, 42]
+    ],
+    "#8484c7": [
+     [337.5, 36, 15, 6]
+    ]
+   }
+  },
+  {
+   "name": "flex: 縦書きの段組の項目の大きさは、中身 (罫線だけ) から測り、flex-basis と flex-grow で決めた幅にする (Flexbox 1 §9.2・§9.7)",
+   "body": "<div style=\"display:flex\"><div style=\"background:#c196e0;border:2px solid #444;writing-mode:vertical-rl;column-count:3\"></div></div><div style=\"display:flex\"><div style=\"background:#d0dd19;writing-mode:vertical-lr;width:391px;column-count:3;flex:2 1 40px\"></div></div>",
+   "boxes": {
+    "#c196e0": [
+     [0, 0, 3, 27]
+    ],
+    "#d0dd19": [
+     [0, 27, 360, 24]
+    ]
+   }
+  },
+  {
+   "name": "grid: 右から左へ書く grid の、縦書きの項目も区画いっぱいに伸ばす (CSS Grid 1 §10.4)",
+   "body": "<div style=\"direction:rtl;display:grid;grid-auto-rows:30px\"><div style=\"background:#c66cc8;writing-mode:vertical-rl\"></div><div style=\"background:#0000c0;writing-mode:vertical-rl;margin-left:10px;margin-right:20px\">x</div></div>",
+   "boxes": {
+    "#c66cc8": [
+     [0, 0, 360, 22.5]
+    ],
+    "#0000c0": [
+     [7.5, 22.5, 337.5, 22.5]
+    ]
+   }
+  },
+  {
+   "name": "表: 横書きの中の縦書きの border-collapse の表の箱は、外周の罫線の半分を含み、上下にはみ出さない (CSS 2.1 §17.6.2)",
+   "body": "<table style=\"background:#ed64f2;writing-mode:vertical-lr;border-collapse:collapse\"><tbody><tr><td style=\"border:4px solid #222\"></td></tr></tbody></table><table style=\"background:#0000c0;writing-mode:vertical-lr;border-collapse:collapse;border:6px solid #000\"><tbody><tr><td style=\"border:4px solid #222\">xx</td></tr><tr><td>x</td></tr></tbody></table>",
+   "boxes": {
+    "#ed64f2": [
+     [0, 0, 6, 6]
+    ],
+    "#0000c0": [
+     [0, 6, 42, 21]
+    ]
+   }
+  },
+  {
+   "name": "表: border-collapse の表の、セルの無い行の高さは 0 で、上のセルの罫線は半分だけを入れる (CSS 2.1 §17.5.3・§17.6.2)",
+   "body": "<table style=\"background:#d61fca;border-collapse:collapse\"><tbody><tr><td style=\"border:3px solid #222\"></td></tr><tr></tr></tbody></table><table style=\"background:#0000c0;border-collapse:collapse\"><tbody><tr><td style=\"border:3px solid #222\">x</td></tr><tr></tr><tr><td>y</td></tr></tbody></table>",
+   "boxes": {
+    "#d61fca": [
+     [0, 0, 4.5, 3.38]
+    ],
+    "#0000c0": [
+     [0, 3.38, 10.5, 33.38]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置: flex の項目の中の、位置の指定の無い箱の静的な位置は、項目の罫線・padding の後ろ (CSS 2.1 §10.3.7・§10.6.4)",
+   "body": "<div style=\"display:flex\"><div style=\"padding:10px;border-top:3px solid #444\"><div style=\"background:#2dccd8;position:absolute\">x</div></div></div>",
+   "boxes": {
+    "#2dccd8": [
+     [7.5, 9.75, 6, 15]
+    ]
+   }
   }
  ]
 }

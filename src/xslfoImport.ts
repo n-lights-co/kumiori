@@ -23,7 +23,7 @@ import { evalExpr, evalLength } from './foExpr';
 import { FO_NS, KUMIORI_NS, serializeSvg, utf8Base64, type XEl, type XNode } from './foDom';
 import { dropWarichuBoxes, parseWarichuBrackets } from './warichu';
 import { WS_INITIAL, type Ctx, type WhiteSpace } from './foContext';
-import { DEFAULT_PAGE_HEIGHT, DEFAULT_PAGE_WIDTH, readPageMaster, type MasterInfo } from './foPageMaster';
+import { DEFAULT_PAGE_HEIGHT, DEFAULT_PAGE_WIDTH, readPageMaster, readSpreadMaster, type MasterInfo, type RegionRect } from './foPageMaster';
 import { FoMathFallback } from './foMathFallback';
 // 最小 DOM の型は foDom.ts に移した (api.ts・main.ts・テストは従来どおりここから読める)
 export type { XNode } from './foDom';
@@ -2433,6 +2433,7 @@ class Importer {
     const lms = this.els(root).find((e) => this.name(e) === 'layout-master-set');
     const masters = new Map<string, MasterInfo>();
     const seqMasters = new Map<string, XEl>();
+    const spreads: XEl[] = [];
     for (const m of lms ? this.els(lms) : []) {
       const n = this.name(m);
       if (n === 'simple-page-master') {
@@ -2444,8 +2445,25 @@ class Importer {
       }
       // fo:flow-map (XSL 1.1 §6.4.22): 流れと領域の割り当て。page-sequence の flow-map-reference が引く (pageSequence の flowAssignments)
       else if (n === 'flow-map' && this.isFo(m)) this.flowMaps.set(this.attr(m, 'flow-map-name') ?? '', m);
+      // 見開きのページマスター (アンテナハウスの拡張 axf:spread-page-master): 左右のページのマスターを引くので、すべての fo:simple-page-master を読んだ後に読む
+      else if (n === 'spread-page-master' && !this.isFo(m)) spreads.push(m);
       // ほかの読まない子は、読み込みの報告に数える
       else this.missElement(m);
+    }
+    for (const m of spreads) {
+      const info = readSpreadMaster(this, m, masters);
+      if (info) {
+        masters.set(info.name, info);
+        for (const k of info.spread!.spreadRegions) this.spreadRegionNames.add(k);
+      }
+      else {
+        const text = msg(
+          `axf:spread-page-master "${this.attr(m, 'master-name') ?? ''}" の左右のページのマスター (axf:left-page-master-reference・axf:right-page-master-reference) が、fo:simple-page-master に見つからないので、使いません`,
+          `the left or right page master (axf:left-page-master-reference, axf:right-page-master-reference) of axf:spread-page-master "${this.attr(m, 'master-name') ?? ''}" was not found among the fo:simple-page-master elements; it is not used`,
+        );
+        this.note(text);
+        this.missElement(m);
+      }
     }
     this.readPunctuationSpacing(root);
     // fo:page-sequence-wrapper (§6.4.6) は、中の page-sequence を順に組む (入れ子もよい)
@@ -3177,7 +3195,10 @@ class Importer {
     const assignments = this.flowAssignments(ps, flowEls);
     const isBody = (name: string) => usedMasters.some((i) => i.bodyName === name || !!i.bodyRects?.some((r) => r.name === name));
     // 本文でない領域へ流せるのは、使うページマスターのすべてに、その名前の大きさのある領域があるとき
-    const isRegion = (name: string) => !isBody(name) && usedMasters.every((i) => { const r = i.regionRects.get(name); return !!r && r.w > 0 && r.h > 0; });
+    // 見開きのページマスターのまたがる領域 (axf:spread-region) は、見開きでないページマスターには無くてよい (そのページには置かない)
+    const isRegion = (name: string) =>
+      !isBody(name) &&
+      usedMasters.every((i) => { const r = i.regionRects.get(name); return (!!r && r.w > 0 && r.h > 0) || (!r && !i.spread && usedMasters.some((j) => j.spread?.spreadRegions.has(name))); });
     const bodyFlows: XEl[] = [];
     const regionAssigned: Array<{ region: string; flows: XEl[]; /** つなぐ本文でない領域の名前の並び (2 つ以上のとき) */ chain?: string[] }> = [];
     /** 本文の流れをつなぐ領域の名前の並び (fo:flow-target-list に、region-body を含む 2 つ以上の領域があるとき。PageMaster.bodyChain) */
@@ -3260,7 +3281,7 @@ class Importer {
     }
     // 使用するマスター (既定 + 条件付き) のどれにも無いリージョン名の static-content だけを「未対応」と数える
     const known = new Set<string>();
-    for (const info of [def, ...alts.map((a) => a.info)]) for (const k of info.regionRects.keys()) known.add(k);
+    for (const info of [def, ...alts.map((a) => a.info)]) for (const k of [...info.regionRects.keys(), ...(info.spread?.rightRegions.keys() ?? [])]) known.add(k);
     let sepEl: XEl | undefined;
     let bfSepEl: XEl | undefined;
     const regionOf = (sc: XEl) => this.staticRegions?.get(sc) ?? this.attr(sc, 'flow-name') ?? '';
@@ -3308,9 +3329,11 @@ class Importer {
       }));
       // 領域の背景も、罫線 (互換モードだけ) の内側までに塗る (§4.9.4)
       for (const c of out) this.clipBackground(c);
+      // 見開きのページマスターは、右のページの領域にも置く (ページ番号は右のページのもの。LBlockContainer.spreadRight)
+      for (const [rects, right] of [[info.regionRects, false], ...(info.spread ? [[info.spread.rightRegions, true]] : [])] as Array<[Map<string, RegionRect>, boolean]>)
       for (const sc of statics) {
         const fname = regionOf(sc);
-        const r = info.regionRects.get(fname);
+        const r = rects.get(fname);
         if (!r) continue;
         if (r.w <= 0 || r.h <= 0) continue;
         // リージョンは、自身の writing-mode と reference-orientation を持つ (page-sequence の from-page-master-region() = リージョンの指定に従う)。
@@ -3325,6 +3348,7 @@ class Importer {
         const c = staticChildren(sc, scs.ctx);
         const cont: LBlockContainer = { type: 'block-container', absolutePosition: true, left: r.x, top: r.y, width: lw, height: lh, ...scs.style, writingMode: rwm, children: c };
         if (ro) cont.rotation = ro;
+        if (right) cont.spreadRight = true;
         if (r.clip) cont.overflow = 'hidden';
         if (r.align === 'center') cont.blockAlign = 'center';
         else if (r.align === 'after') cont.blockAlign = 'end';
@@ -3347,6 +3371,7 @@ class Importer {
     const chained = (m: PageMaster, info: MasterInfo): PageMaster => {
       const rs = chainRectsOf(chain ?? [], info);
       if (!rs.length) return m;
+      // 見開きのページマスター: 左右のページの region-body を、左から順につなぐ (1 つだけなら、その矩形を本文にする)
       // 向き (writing-mode・reference-orientation) の違う領域をつないだとき: 最初の領域の向きで組み、知らせる
       if (rs.some((r) => r.orient !== rs[0].orient) && !this.chainOrientNoted) {
         this.chainOrientNoted = true;
@@ -3371,7 +3396,7 @@ class Importer {
       };
     };
     const withRegions = (m0: PageMaster, info: MasterInfo): PageMaster => {
-      const m = chain ? chained(m0, info) : m0;
+      const m = chain || info.spread ? chained(m0, info) : m0;
       if (!regionAssigned.length) return m;
       const regions: NonNullable<PageMaster['regions']> = {};
       for (const ra of regionAssigned) {
@@ -3400,7 +3425,9 @@ class Importer {
           };
           continue;
         }
-        const r = info.regionRects.get(ra.region)!;
+        const r = info.regionRects.get(ra.region);
+        // 見開きのまたがる領域の流れ: 見開きでないページマスターには、その領域が無い (組版の addRegionFlows が、そのページには置かない)
+        if (!r) continue;
         // 領域の reference-orientation (§7.21.3): 流れを、回した領域の中に組む (組版の addRegionFlows が、仮の page-sequence の bodyRotation にする)
         regions[ra.region] = { x: r.x / PT_PER_MM, y: r.y / PT_PER_MM, width: r.w / PT_PER_MM, height: r.h / PT_PER_MM, ...(r.ro ? { rotation: r.ro as 90 | 180 | 270 } : {}) };
       }
@@ -3578,13 +3605,15 @@ class Importer {
     } else if (!regionAssigned.length) this.note(msg('fo:flow がありません', 'there is no fo:flow'));
     // 本文でない領域へ割り当てた流れ: 領域の大きさ・書字方向で組む (組版の側が、本文と別にページを送る。LPageSequence.regionFlows)
     for (const ra of regionAssigned) {
-      const r = def.regionRects.get(ra.region)!;
+      // (見開きのまたがる領域は、見開きのページマスターにだけある)
+      const mi = usedMasters.find((i) => i.regionRects.has(ra.region))!;
+      const r = mi.regionRects.get(ra.region)!;
       const rwm = r.wm ?? seqWm ?? 'horizontal-tb';
       // reference-orientation (§7.21.3) の 90・270 度の領域は、回した後の幅と高さで組む (組版の addRegionFlows が、領域の箱を回す)
       const sw = r.ro === 90 || r.ro === 270;
       const [rw, rh] = sw ? [r.h, r.w] : [r.w, r.h];
       const iw = rwm === 'horizontal-tb' ? rw : rh;
-      const rctx: Ctx = { ...ctx, wm: rwm, refOrigin: { x: r.x, y: r.y }, refSize: { w: rw, h: rh }, width: iw, cbW: iw, cbH: rh };
+      const rctx: Ctx = { ...ctx, wm: rwm, refOrigin: { x: r.x, y: r.y }, refSize: { w: rw, h: rh }, width: iw, cbW: iw, cbH: rh, ...(mi !== def ? { pageSize: { w: mi.pageW, h: mi.pageH } } : {}) };
       const fst = this.textStyle(ra.flows[0], rctx);
       const children = ra.flows.flatMap((f, k) => {
         const c = k === 0 ? fst : this.textStyle(f, rctx);
@@ -3648,8 +3677,16 @@ class Importer {
         out.push({ flows: flows.filter((f) => this.name(f) !== 'static-content'), targets });
       } else out.push({ flows, targets });
     }
+    // 見開きのまたがる領域 (axf:spread-region) の名前の fo:flow は、fo:flow-map に書いていなくても、その領域へ流す (アンテナハウスの拡張の動き。
+    // 見本 axf-spread-page-1 の 3 つ目の page-sequence: flow-map は本文の流れだけを割り当て、flow-name="spread" の画像は、またがる領域に置かれる)
+    for (const e of flowEls) {
+      const n = e.getAttribute?.('flow-name') ?? '';
+      if (!used.has(e) && this.spreadRegionNames.has(n)) out.push({ flows: [e], targets: [n] });
+    }
     return out;
   }
+  /** 見開きのページマスター (axf:spread-page-master) のまたがる領域の名前 (すべてのマスターのもの) */
+  private spreadRegionNames = new Set<string>();
 
   // ───────────────────────── スタイル ─────────────────────────
 
@@ -6679,6 +6716,10 @@ class Importer {
       if (fillH && ref?.h !== undefined && t !== undefined && b !== undefined) c.height = Math.max(ref.h - t - b - edge('top') - edge('bottom'), 0);
       if (fillW && ref?.w !== undefined && l !== undefined && r !== undefined) c.width = Math.max(ref.w - l - r - edge('left') - edge('right'), 0);
       if (c.top === undefined && c.bottom === undefined) c.top = refOrigin.y;
+      // アンテナハウス互換: right だけで left も幅も無ければ、左の端を基準の領域の左端に置く (前は紙の左端に置き、幅が紙の左端から
+      // right までになっていた。見本 axf-spread-page-1 の 3 つ目の page-sequence: top・bottom・right="-5mm" の背景の画像の箱は、
+      // またがる領域の左端から、領域の右端の 5mm 外まで)
+      if (!this.spec && r !== undefined && l === undefined && c.width === undefined && !inLocal) c.left = refOrigin.x - edge('left');
       if (c.left === undefined && c.right === undefined) {
         // アンテナハウス互換: left も right も無ければ、内容の端を基準の領域の左端に置き (枠はその外)、幅の指定が無ければ
         // 基準の領域の右端まで (ページの端までは伸ばさない)
@@ -8051,6 +8092,22 @@ class Importer {
 function chainRectsOf(names: string[], info: MasterInfo): Array<{ x: number; y: number; w: number; h: number; columns: number; gap?: number; orient: string }> {
   const norm = (o: string) => (o.startsWith('|') ? `horizontal-tb${o}` : o);
   const out: Array<{ x: number; y: number; w: number; h: number; columns: number; gap?: number; orient: string }> = [];
+  // 見開きのページマスター (axf:spread-page-master): 左のページの領域の並び、右のページの領域の並びの順につなぐ。つなぎの指定 (fo:flow-map) が
+  // 無ければ、左右のページの本文の region-body (本文の名前のもの。無ければそのページのすべての region-body)
+  if (info.spread) {
+    for (const side of [0, 1] as const) {
+      const bodies = (info.bodyRects ?? []).filter((b) => b.side === side);
+      const regs = side === 0 ? info.regionRects : info.spread.rightRegions;
+      const want = names.length ? names : bodies.some((b) => b.name === info.bodyName) ? [info.bodyName] : [...new Set(bodies.map((b) => b.name))];
+      for (const nm of want) {
+        const bs = bodies.filter((b) => b.name === nm);
+        for (const b of bs) out.push({ ...b, orient: norm(b.orient) });
+        const r = bs.length || info.spread.spreadRegions.has(nm) ? undefined : regs.get(nm);
+        if (r && r.w > 0 && r.h > 0) out.push({ x: r.x, y: r.y, w: r.w, h: r.h, columns: 1, orient: `${r.wm ?? 'horizontal-tb'}|${r.ro ?? 0}` });
+      }
+    }
+    return out;
+  }
   for (const nm of names) {
     const b = info.bodyRects?.find((r) => r.name === nm);
     if (b) {

@@ -146,6 +146,7 @@ Diagnostics with the same code and text but different locations are separate dia
 | `layout/max-pages-reached` | info | layout stopped after the first `maxPages` pages (`--max-pages`) | `maxPages` |
 | `layout/beyond-max-pages` | warning | layout stopped after the first `maxPages` pages, so page number references, the total page count, the index or bookmarks pointing beyond them could not be resolved (one per kind; references are set as `"?"`) | `maxPages`, `kind`, `count`, `ids` |
 | `layout/region-flow-missing` | error | the region of a flow into a non-body region is missing in one of the page masters of the page-sequence, so the flow was not laid out | `region` |
+| `layout/region-flow-overflow` | error | content of a flow into a spread region (`axf:spread-region`) that did not fit in the spreads could not be placed on pages that are not spreads and was dropped | `region` |
 | `limit/measure-nesting` | warning | boxes sized by content and multi-column containers are nested too deeply; they were laid out without measuring | — |
 | `limit/table-row-span` | warning | row spans of table cells beyond the limit were not applied | — |
 | `limit/table-columns` | warning | an HTML table has more columns (the sum of `col` and `colgroup` `span`s) than the limit (1,000), so the excess columns were dropped (one per table) | `limit` |

@@ -146,6 +146,7 @@ interface Diagnostic {
 | `layout/max-pages-reached` | info | 先頭から `maxPages` ページまで組んで止めた (`--max-pages`) | `maxPages` |
 | `layout/beyond-max-pages` | warning | 先頭から `maxPages` ページで止めたので、それより後ろを指すページ番号の参照・総ページ数・索引・しおりが決まらなかった (種類ごとに 1 件。参照は `"?"` で組む) | `maxPages`・`kind`・`count`・`ids` |
 | `layout/region-flow-missing` | error | 本文でない領域へ流す流れの領域が、page-sequence の使うページマスターのどれかに無いので、その流れを組まなかった | `region` |
+| `layout/region-flow-overflow` | error | 見開きのまたがる領域 (`axf:spread-region`) へ流す流れの、見開きに収まらない中身を、見開きでないページに置けないので捨てた | `region` |
 | `limit/measure-nesting` | warning | 幅を中身で決めるボックス・段組の入れ子が深すぎるので、測らずに組んだ | — |
 | `limit/table-row-span` | warning | 表の行をまたぐセルの広がりが上限を超えた分を、またがせなかった | — |
 | `limit/table-columns` | warning | HTML の表の列 (`col`・`colgroup` の `span` の合計) が上限 (1,000 列) を超えたので、超えた分の列を捨てた (表ごとに 1 件) | `limit` |

@@ -1180,6 +1180,12 @@ export interface PageMaster {
       chain?: NonNullable<PageMaster['bodyChain']>;
     }
   >;
+  /**
+   * 見開きのページマスター (アンテナハウスの axf:spread-page-master)。このマスターは、左右のページを並べた幅 (width) の 1 枚の仮のページで、
+   * 組んだ後に、左右の 2 枚のシートに分ける (左のページの番号は n、右は n + 1)。left・right は左右のページのマスター (仕上がり・塗り足し・
+   * トンボ・用紙の背景は、それぞれのもの)。leftWidth は左のページの幅 (mm。右のページは、仮のページの x がこの値の所から)
+   */
+  spread?: { left: PageMaster; right: PageMaster; leftWidth: number };
   /** ページ全体の背景 (塗り足しまで届く)。ブロックの背景とは別 */
   backgroundColor?: string;
   /** ページ全体の背景画像 (塗り足しを含む範囲に、背景色の上・本文の下に描く。CSS の @page・根元の要素の背景) */
@@ -2590,6 +2596,10 @@ export interface LTateChuYoko extends BaseNode {
 }
 
 export interface LBlockContainer extends BaseNode, BoxStyle {
+  /**
+   * 見開きのページ (PageMaster.spread) の右のページの柱など: ページ番号 (と左右) を、右のページのもの (仮のページの番号 + 1) にして組む
+   */
+  spreadRight?: true;
   /**
    * 回り込みの食い込みに、コンテナーの端が重ならないだけ、コンテナーの端をずらす (XSL-FO の intrusion-displace の auto は、参照領域では block と同じ。
    * XSL 1.1 §7.19.3)。中の要素の intrusionDisplace は変えない
