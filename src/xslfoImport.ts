@@ -4980,74 +4980,79 @@ class Importer {
 
   /** 子ノードを変換し、FO の空白規則 (連続空白の畳み込み・ブロック境界の除去) を適用する */
   private children(el: XEl, ctx: Ctx, edgeTrim = true): Array<LBlockLevel | LInlineLevel> {
-    // 子を読む間に変わった lh の基準を、抜けるときに戻す (子の行の高さが、親の後の長さの基準にならないように)
-    const lh = this.lenLh;
+    // 子を読む間に変わった lh の基準を、抜けるときに戻す (子の行の高さが、親の後の長さの基準にならないように)。
+    // 入れ子の要素は 1 段ごとにこの関数を通るので、包みの関数を挟まずに、ここで戻す (深い入れ子を、小さいスタックで読む。test/smallStack.test.ts)
+    const lh0 = this.lenLh;
     try {
-      return this.children0(el, ctx, edgeTrim);
-    } finally {
-      this.lenLh = lh;
-    }
-  }
-
-  private children0(el: XEl, ctx: Ctx, edgeTrim = true): Array<LBlockLevel | LInlineLevel> {
-    type Item = { v: LBlockLevel | LInlineLevel; block: boolean };
-    const items: Item[] = [];
-    for (const n of Array.from(el.childNodes)) {
-      if (n.nodeType === 3 || n.nodeType === 4) {
-        // capitalize: 互換モードでは、語の残りの字を小文字にする
-        let t = applyTextTransform(this.refineText(n.textContent ?? '', ctx.ws), ctx.textTransform, { lowerRest: !this.spec });
-        // static-content の文字の中の「{pageNumber}」「{totalPages}」は、ページ番号の印ではなく文字 (組むときに置き換えない印にする)
-        if (ctx.inStatic) t = t.replace(/\{(pageNumber|totalPages)\}/g, '\u0000$1\u0000');
-        // 変更バー: この文字の所で効いているものが、親の要素の始まりと違えば (親の中で始まった・終わった)、その並びを付けた inline に包む
-        const cb = this.barsAt ? (this.barsAt.get(n) ?? NO_BARS) : undefined;
-        if (t && cb && cb !== (this.barsAt!.get(el) ?? NO_BARS) && !isXmlSpaceOnly(t)) {
-          const kids = this.smallCapsOf(this.textDecor(ctx.ws.treatment !== 'preserve' ? this.punctuationSpacing(t, ctx) : [t], ctx, el), ctx);
-          items.push({ v: { type: 'inline', changeBars: cb, children: kids } as LInline, block: false });
-        } else if (t) items.push({ v: t, block: false });
-      } else if (n.nodeType === 1) {
-        // 段をまたぐブロックは、本文の幅で組む。その中の要素は段組の外と同じ
-        const span = ctx.spanW !== undefined && this.attr(n as XEl, 'span') === 'all';
-        const { spanW, ...rest } = ctx;
-        const c = spanW === undefined ? ctx : span ? { ...rest, width: spanW, cbW: spanW } : rest;
-        // 子の lh の基準 (子の行の高さ) を、次の兄弟に持ち越さない
-        const lh = this.lenLh;
-        try {
-          for (const r of this.element(n, c as Ctx)) items.push(r);
-        } finally {
-          this.lenLh = lh;
+      type Item = { v: LBlockLevel | LInlineLevel; block: boolean };
+      const items: Item[] = [];
+      for (const n of Array.from(el.childNodes)) {
+        if (n.nodeType === 3 || n.nodeType === 4) {
+          // capitalize: 互換モードでは、語の残りの字を小文字にする
+          let t = applyTextTransform(this.refineText(n.textContent ?? '', ctx.ws), ctx.textTransform, { lowerRest: !this.spec });
+          // static-content の文字の中の「{pageNumber}」「{totalPages}」は、ページ番号の印ではなく文字 (組むときに置き換えない印にする)
+          if (ctx.inStatic) t = t.replace(/\{(pageNumber|totalPages)\}/g, '\u0000$1\u0000');
+          // 変更バー: この文字の所で効いているものが、親の要素の始まりと違えば (親の中で始まった・終わった)、その並びを付けた inline に包む
+          const cb = this.barsAt ? (this.barsAt.get(n) ?? NO_BARS) : undefined;
+          if (t && cb && cb !== (this.barsAt!.get(el) ?? NO_BARS) && !isXmlSpaceOnly(t)) {
+            const kids = this.smallCapsOf(this.textDecor(ctx.ws.treatment !== 'preserve' ? this.punctuationSpacing(t, ctx) : [t], ctx, el), ctx);
+            items.push({ v: { type: 'inline', changeBars: cb, children: kids } as LInline, block: false });
+          } else if (t) items.push({ v: t, block: false });
+        } else if (n.nodeType === 1) {
+          // 段をまたぐブロックは、本文の幅で組む。その中の要素は段組の外と同じ
+          const span = ctx.spanW !== undefined && this.attr(n as XEl, 'span') === 'all';
+          const { spanW, ...rest } = ctx;
+          const c = spanW === undefined ? ctx : span ? { ...rest, width: spanW, cbW: spanW } : rest;
+          // 子の lh の基準 (子の行の高さ) を、次の兄弟に持ち越さない
+          const lh = this.lenLh;
+          // element と同じ (入れ子の要素の段ごとに、element の呼び出しの枠を積まないように)
+          const prevEl = this.curEl;
+          this.curEl = n as XEl;
+          let out: Item[];
+          try {
+            out = this.element0(n as XEl, c as Ctx);
+            if (out.length) out = this.afterElement(n as XEl, c as Ctx, out);
+          } finally {
+            this.curEl = prevEl;
+            this.lenLh = lh;
+          }
+          this.markElementOut(n as XEl, out);
+          for (const r of out) items.push(r);
         }
       }
+      // 隣り合う文字列を連結
+      const merged: Item[] = [];
+      for (const it of items) {
+        const last = merged[merged.length - 1];
+        if (typeof it.v === 'string' && last && typeof last.v === 'string') last.v += it.v;
+        else merged.push({ ...it });
+      }
+      const hasBlock = merged.some((i) => i.block);
+      const out: Array<LBlockLevel | LInlineLevel> = [];
+      merged.forEach((it, k) => {
+        if (typeof it.v === 'string' && ctx.ws.treatment !== 'preserve') {
+          let t = it.v;
+          const prev = merged[k - 1];
+          const next = merged[k + 1];
+          if ((edgeTrim && k === 0) || (hasBlock && prev?.block)) t = t.replace(/^ /, '');
+          if ((edgeTrim && k === merged.length - 1) || (hasBlock && next?.block)) t = t.replace(/ $/, '');
+          // ブロックの隣の、空白だけの文字列は消す (XML の空白だけ。改行しない空白 U+00A0 などは中身として残す)。
+          // inline と inline の間の空白は、子にブロックがあっても語の間の空白として残す (§7.16.8・§7.16.12)
+          if (hasBlock && isXmlSpaceOnly(t) && (!prev || prev.block || !next || next.block)) t = '';
+          if (t) pushAll(out, this.smallCapsOf(this.textDecor(this.punctuationSpacing(t, ctx), ctx, el), ctx));
+        } else if (typeof it.v === 'string') pushAll(out, this.smallCapsOf(this.textDecor([it.v], ctx, el), ctx));
+        else out.push(it.v);
+      });
+      // 行の先頭・末尾の空白だけを消す (§7.16.8)。inline の中の空白は、inline の端でも残し、
+      // 段落の端に来る inline の中のものだけをここで消す
+      if (edgeTrim && ctx.ws.treatment !== 'preserve') {
+        this.trimInlineEdge(out, 'start');
+        this.trimInlineEdge(out, 'end');
+      }
+      return out;
+    } finally {
+      this.lenLh = lh0;
     }
-    // 隣り合う文字列を連結
-    const merged: Item[] = [];
-    for (const it of items) {
-      const last = merged[merged.length - 1];
-      if (typeof it.v === 'string' && last && typeof last.v === 'string') last.v += it.v;
-      else merged.push({ ...it });
-    }
-    const hasBlock = merged.some((i) => i.block);
-    const out: Array<LBlockLevel | LInlineLevel> = [];
-    merged.forEach((it, k) => {
-      if (typeof it.v === 'string' && ctx.ws.treatment !== 'preserve') {
-        let t = it.v;
-        const prev = merged[k - 1];
-        const next = merged[k + 1];
-        if ((edgeTrim && k === 0) || (hasBlock && prev?.block)) t = t.replace(/^ /, '');
-        if ((edgeTrim && k === merged.length - 1) || (hasBlock && next?.block)) t = t.replace(/ $/, '');
-        // ブロックの隣の、空白だけの文字列は消す (XML の空白だけ。改行しない空白 U+00A0 などは中身として残す)。
-        // inline と inline の間の空白は、子にブロックがあっても語の間の空白として残す (§7.16.8・§7.16.12)
-        if (hasBlock && isXmlSpaceOnly(t) && (!prev || prev.block || !next || next.block)) t = '';
-        if (t) pushAll(out, this.smallCapsOf(this.textDecor(this.punctuationSpacing(t, ctx), ctx, el), ctx));
-      } else if (typeof it.v === 'string') pushAll(out, this.smallCapsOf(this.textDecor([it.v], ctx, el), ctx));
-      else out.push(it.v);
-    });
-    // 行の先頭・末尾の空白だけを消す (§7.16.8)。inline の中の空白は、inline の端でも残し、
-    // 段落の端に来る inline の中のものだけをここで消す
-    if (edgeTrim && ctx.ws.treatment !== 'preserve') {
-      this.trimInlineEdge(out, 'start');
-      this.trimInlineEdge(out, 'end');
-    }
-    return out;
   }
 
   /** font-variant="small-caps" の中の字の並びを、small caps の印を付けた inline に包む (LInline.smallCaps。HTML の font-variant と同じ受け皿) */
@@ -5190,6 +5195,12 @@ class Importer {
     } finally {
       this.curEl = prevEl;
     }
+    this.markElementOut(n, out);
+    return out;
+  }
+
+  /** 要素から作った入力の節に、診断の場所とタグ付き PDF の構造の節の番号を付ける (element と、子の要素を読む children) */
+  private markElementOut(n: XEl, out: Array<{ v: LBlockLevel | LInlineLevel; block: boolean }>): void {
     // 診断の場所: 要素から作った入力の節に、要素の行・列を結び付ける (中の要素から作った節は、それぞれの要素の場所を先に持つ)
     if (out.length) {
       const src = this.locate(n);
@@ -5197,7 +5208,6 @@ class Importer {
     }
     // タグ付き PDF: 要素から作った入力の節に、要素の構造の節の番号を付ける (中の要素から作った節は、それぞれの要素の番号を先に持つ)
     if (this.sb && this.isFo(n)) for (const o of out) this.sb.tag(o.v, n);
-    return out;
   }
 
   /**

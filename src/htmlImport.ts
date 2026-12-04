@@ -2736,9 +2736,21 @@ class HtmlImporter {
     type Item = FlexGridItem;
     const items: Item[] = [];
     let pseudoSeen = false;
-    /** owner の中の項目の元 (srcs) を、項目にする。sub は、subgrid の中の項目のときの、その subgrid */
-    const collect = (owner: Element, srcs: ReturnType<HtmlImporter['flexItemSources']>, sub?: SubgridMark): void => {
-      for (const src of srcs) {
+    // 項目の元 (srcs) を、項目にする。subgrid の中の項目は、subgrid の後に続けて読む (sub は、その subgrid)。
+    // 関数の再帰でなく、読みかけの持ち主の並び (work) で読む (入れ子の flex の容器は 1 段ごとに flexNoRect を通るので、ここで呼び出しの枠を増やさない。
+    // 深い入れ子を、小さいスタックで組む。test/smallStack.test.ts)
+    type Work = { owner: Element; srcs: ReturnType<HtmlImporter['flexItemSources']>; i: number; sub?: SubgridMark; leave?: Element };
+    const work: Work[] = [{ owner: el, srcs, i: 0 }];
+    while (work.length) {
+      const w = work[work.length - 1];
+      if (w.i >= w.srcs.length) {
+        work.pop();
+        if (w.leave) this.leaveCounters(w.leave);
+        continue;
+      }
+      {
+        const src = w.srcs[w.i++];
+        const { owner, sub } = w;
         const k = src.el;
         if (src.text !== undefined) {
           // 無名の項目: 文字の並びを包むブロック。字の書式は持ち主から受け継ぐ (持ち主が容器なら、容器の箱が持つ)。
@@ -2782,8 +2794,8 @@ class HtmlImporter {
           this.enterCounters(this.cs(k), owner);
           const box = this.tagNode({ type: 'block', ...this.textStyle(k, owner), ...this.boxStyle(k), ...(rel ? { relativeOffset: rel } : {}), children: [] } as LBlock, k);
           items.push({ el: k, node: box, order: parseInt(kc('order'), 10) || 0, subgrid: mark, ...(sub ? { sub } : {}) });
-          collect(k, this.flexItemSources(k), mark);
-          this.leaveCounters(k);
+          // 中の項目を、続けて読む (読み終えたら、subgrid のカウンターの範囲を閉じる)
+          work.push({ owner: k, srcs: this.flexItemSources(k), i: 0, sub: mark, leave: k });
           continue;
         }
         // 項目の上下の margin は、セルの先頭・末尾でも捨てない (CSS の flex の項目。表紙の h1 の margin-top: 5cm など)
@@ -2819,8 +2831,7 @@ class HtmlImporter {
         const ortho = !isGrid && (node.type === 'block' || (node.type === 'block-container' && !(node as LBlockContainer).absolutePosition)) && !!node.writingMode && (node.writingMode === 'horizontal-tb') === vert;
         items.push({ el: k, node, order: parseInt(kc('order'), 10) || 0, ...(src.collapse && !isGrid ? { collapse: true } : {}), ...(ortho ? { ortho: true } : {}), ...(sub ? { sub } : {}) });
       }
-    };
-    collect(el, srcs);
+    }
     // ::before・::after のカウンターの範囲を閉じる (ふつうのブロックなら flowChildren が閉じる)
     if (pseudoSeen) this.leaveCounters(el);
     // order の順 (同じ order の間は文書の順。Flexbox 1 §5.4)。subgrid の中の項目は、その subgrid の後ろに、subgrid の中の order の順で並べる
