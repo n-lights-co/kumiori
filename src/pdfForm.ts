@@ -455,7 +455,7 @@ export class Widget {
 // ---- 欄 ----
 
 /** 欄の旗 (Ff。§12.7.4.1 の表 227・§12.7.5.2.1 の表 229・§12.7.5.3 の表 231・§12.7.5.4 の表 233) */
-const FF = { ReadOnly: 1 << 0, Required: 1 << 1, Multiline: 1 << 12, Password: 1 << 13, RichText: 1 << 25, Radio: 1 << 15, PushButton: 1 << 16, RadiosInUnison: 1 << 25, Combo: 1 << 17, Edit: 1 << 18, MultiSelect: 1 << 21, Sort: 1 << 19, Comb: 1 << 24, FileSelect: 1 << 20 } as const;
+const FF = { DoNotScroll: 1 << 23, ReadOnly: 1 << 0, Required: 1 << 1, Multiline: 1 << 12, Password: 1 << 13, RichText: 1 << 25, Radio: 1 << 15, PushButton: 1 << 16, RadiosInUnison: 1 << 25, Combo: 1 << 17, Edit: 1 << 18, MultiSelect: 1 << 21, Sort: 1 << 19, Comb: 1 << 24, FileSelect: 1 << 20 } as const;
 
 /** 欄の置き方 (pdf-lib の FieldAppearanceOptions のうち、Kumiori が渡すもの。項目があるか (in) で既定の値が変わる所も同じ) */
 export interface FieldPlacement {
@@ -710,6 +710,15 @@ export class TextField extends FormField {
   }
   enablePassword(): void {
     this.acroField.setFlagTo(FF.Password, true);
+  }
+  /** 欄に入りきらない文字を入れられないようにする (DoNotScroll。§12.7.5.3 の表 231) */
+  disableScrolling(): void {
+    this.acroField.setFlagTo(FF.DoNotScroll, true);
+  }
+  /** 文字の揃え (Q。§12.7.4.3 の表 228: 0 は左、1 は中央、2 は右) */
+  setAlignment(q: Alignment): void {
+    this.acroField.dict.set(N('Q'), num(q));
+    this.markAsDirty();
   }
   setFontSize(size: number): void {
     positive(size, 'fontSize');
@@ -1090,6 +1099,23 @@ export class Dropdown extends ChoiceField {
 }
 
 /** プッシュボタン (§12.7.5.2.2) */
+/**
+ * 署名の欄 (§12.7.5.5。FT が Sig)。値 (V の署名の辞書) を持たない、まだ署名していない欄だけを作る (見る人がビューアーで署名する所)。
+ * 欄の見た目は空 (背景・罫線は Kumiori がページに描く)。PDF/A などの、注釈に見た目のストリームを求める規格のため、空の見た目を書く
+ */
+export class SignatureField extends FormField {
+  addToPage(page: PDFPage, o: FieldPlacement = {}): void {
+    const widget = this.createWidget({ x: o.x ?? 0, y: o.y ?? 0, width: o.width ?? 100, height: o.height ?? 30, borderWidth: o.borderWidth ?? 0, page: page.ref });
+    const ref = this.registerWidget(widget);
+    widget.dict.set(N('AP'), this.context.obj({ N: this.appearanceStream(widget, []) }));
+    page.node.addAnnot(ref);
+  }
+  needsAppearancesUpdate(): boolean {
+    return false;
+  }
+  defaultUpdateAppearances(): void {}
+}
+
 export class Button extends FormField {
   setFontSize(size: number): void {
     positive(size, 'fontSize');
@@ -1262,6 +1288,9 @@ export class PdfForm {
   }
   createDropdown(name: string): Dropdown {
     return this.create(name, { FT: 'Ch', Ff: FF.Combo, Kids: [] }, (d, r) => new Dropdown(this, d, r));
+  }
+  createSignature(name: string): SignatureField {
+    return this.create(name, { FT: 'Sig', Kids: [] }, (d, r) => new SignatureField(this, d, r));
   }
   createButton(name: string): Button {
     return this.create(name, { FT: 'Btn', Ff: FF.PushButton, Kids: [] }, (d, r) => new Button(this, d, r));

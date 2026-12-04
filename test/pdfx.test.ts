@@ -517,6 +517,42 @@ describe('PDF/X-1a の透明を平らにする処理', () => {
     expect(warnings.some((w) => /画像にした所に文字が掛かっています \(1 ページ目\)/.test(w))).toBe(true);
   });
 
+  it('色つきの字形 (COLR) の半透明は、絵を図形にして画像にする (前は「色つきの字形の透明は、フラット化できません」の誤り)', async () => {
+    const { extraTestFont } = await import('./helpers');
+    const tw = fs.readFileSync(await extraTestFont('TwemojiMozilla-colr-0.7.0.ttf'));
+    const html = `${page}<div style="background: #00aaff; padding: 6pt"><span style="font-family: 'Twemoji Mozilla'; font-size: 24pt; opacity: 0.5">😀</span></div>`;
+    const warnings: string[] = [];
+    const bytes = await (await typesetHtml(html, { loadFont, fonts: [{ name: 'tw.ttf', data: tw }] })).toPdf({ pdfx: { version: 'X-1a', warnings } });
+    expect(await verifyPdfX1a(bytes, 'X-1a:2001')).toEqual([]);
+    expect(warnings).toContain('PDF/X-1a: 透明をフラット化するため、1 か所 (1 ページ目) を画像 (300ppi 以上) にしました');
+    // 画像の中の字の所は、黄色 (絵の顔の色) が背景の色と混ざった色になる (CMYK の Y が入る)
+    const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
+    const raster = pageImages(pdf).filter((im) => String(im.dict.get(PDFName.of('ColorSpace'))) === '/DeviceCMYK');
+    expect(raster.length).toBe(1);
+    let yellow = 0;
+    for (let i = 0; i < raster[0].data.length; i += 4) if (raster[0].data[i + 2] > 60) yellow++;
+    expect(yellow).toBeGreaterThan(100);
+  });
+
+  it('画像にした所の特色は、特色の版を持つ DeviceN の画像にする (代わりの CMYK にしない)', async () => {
+    const html = `${page}<div style="background: rgb-icc(255, 128, 0, #Separation, 'Ink A', 1); padding: 6pt; width: 100pt; height: 40pt"><div style="background: rgba(0, 0, 255, 0.5); width: 50pt; height: 20pt"></div></div>`;
+    const warnings: string[] = [];
+    const bytes = await (await typesetHtml(html, { loadFont, style: 'ah', spotColors: { 'Ink A': [0, 0.6, 0.9, 0] } })).toPdf({ pdfx: { version: 'X-1a', warnings } });
+    expect(await verifyPdfX1a(bytes, 'X-1a:2001')).toEqual([]);
+    expect(warnings.some((w) => /特色の代わりの CMYK/.test(w))).toBe(false);
+    const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
+    const raster = pageImages(pdf).filter((im) => im.width > 50);
+    expect(raster).toHaveLength(1);
+    const cs = pdf.context.lookup(raster[0].dict.get(PDFName.of('ColorSpace'))) as PDFArray;
+    expect(String(cs.get(0))).toBe('/DeviceN');
+    expect((pdf.context.lookup(cs.get(1)) as PDFArray).asArray().map(String)).toEqual(['/Cyan', '/Magenta', '/Yellow', '/Black', '/Ink#20A']);
+    // 画像は半透明の青の範囲: 画素は 5 つの版で、青 (C・M 100%) の半分と、下の特色 (100%) の半分
+    const px = raster[0].data;
+    expect(px.length).toBe(raster[0].width * raster[0].height * 5);
+    const mid = (Math.floor(raster[0].height / 2) * raster[0].width + Math.floor(raster[0].width / 2)) * 5;
+    [...px.slice(mid, mid + 5)].forEach((v, k) => expect(Math.abs(v - [128, 128, 0, 0, 127][k])).toBeLessThan(3));
+  });
+
   it('SVG: 半透明の図形の下が 1 色ならベクタのまま、重なる半透明の図形は SVG の範囲を画像にする', async () => {
     const { verifyPdfX1a } = await import('../src/pdfxVerify');
     const svg = (body: string) => `${page}<svg width="200" height="100" viewBox="0 0 200 100"><rect width="200" height="100" fill="#ffffee"/>${body}</svg>`;

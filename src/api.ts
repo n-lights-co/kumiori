@@ -32,7 +32,8 @@ import type { DrawioOptions } from './drawio/index';
 import { droppedLinkWarning, summarizeDroppedLinks, type DroppedLinks, type LinkPolicy } from './linkPolicy';
 import { SERIF } from './sampleData';
 import { importHtml, parsePageSize } from './htmlImport';
-import { importXslFo, type ImportOptions } from './xslfoImport';
+import { importXslFo, type FoImportReuseStats, type FoImportState, type ImportOptions } from './xslfoImport';
+import { firstImportDifference } from './foImportReuse';
 import { xmlParse } from './xmlParse';
 import { fetchReportedImages, mathOptionsFor, type MathOptions } from './documentResources';
 import { collectionFaces, faceShapeOf, normalizeFamily, sameUserFace, splitFontFile, userFontShape, type FaceTables, type UserFont } from './fontLoader';
@@ -455,7 +456,8 @@ export interface TypesetterCacheDetail {
   /** フォントのファイルの下ごしらえ (reuse。WOFF・WOFF2 を戻したものなど) */
   fontPrep: number;
   /**
-   * 前の文書の HTML のカスケードの結果 (reuse。要素の形と、スタイルの計算値。再組版で、直していない要素の計算値を再利用する)
+   * 前の文書の HTML のカスケードの結果 (reuse。要素の形と、スタイルの計算値。再組版で、直していない要素の計算値を再利用する) と、
+   * XSL-FO の読み込みの結果 (XML の木と page-sequence ごとの記録。再組版で、直していない page-sequence に再利用する)
    * @experimental
    */
   styles: number;
@@ -945,7 +947,7 @@ export interface PdfOptions {
    * 置き換えの文字列 (ISO 32000-1 §14.9.4 の ActualText) として書き添えるか。既定 true (書き添える)。PDF から字を取り出す側 (コピー・検索・
    * pdftotext など) は、字の間の広さから空白を推測するので、書き添えないと、空きに空白が入ることがある。書き添えた字の並びは、ビューアーによっては
    * 1 字ずつ選べない (まとめて選ばれる)。false にしても、字形と字の対応のために要る ActualText (字形を並べ替える用字・右から左の文字・縦中横・
-   * 分綴のハイフン) は書く。ページの見た目は変わらない
+   * ハイフネーションのハイフン) は書く。ページの見た目は変わらない
    *
    * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
    * @experimental
@@ -992,12 +994,12 @@ export interface PdfOptions {
  */
 export interface TypesetPdfOptions extends Omit<PdfOptions, 'signal' | 'onProgress'> {
   /**
-   * メモリ節約: 組み直しの回 (ページ番号の参照を決めるもの) で、前の回のページを再利用せず、組み終えた page-sequence の組版の途中の木を
+   * メモリ節約: 再組版の回 (ページ番号の参照を決めるもの) で、前の回のページを再利用せず、組み終えた page-sequence の組版の途中の木を
    * 手放す (既定 false)。使うメモリは、文書全体の組版の途中の木から、いちばん大きな page-sequence と書きかけの PDF の分ほどに減る
-   * (PostgreSQL の文書の FO (3,231 ページ) で、約 2.3GB → 約 0.9GB。いちばん多いのは FO の読み込みの所)。その代わり、組み直しの回ごとに文書全体を組み、決まった後に
+   * (PostgreSQL の文書の FO (3,231 ページ) で、約 2.3GB → 約 0.9GB。いちばん多いのは FO の読み込みの所)。その代わり、再組版の回ごとに文書全体を組み、決まった後に
    * もう 1 度組む (同じ文書で、時間は約 1.5 倍)。PDF は、再利用するときと同じ (再利用するときは、前の回のページのページ番号の参照の文字を、
-   * 組み直したときと同じ文字・同じ位置になると確認できたとき (字数・文字の種類・フォント・送りが同じで、前後の文字との詰め (カーニング) に加わらないとき) だけ
-   * 差し替え、確認できなければ、その page-sequence を組み直す)
+   * 再組版したときと同じ文字・同じ位置になると確認できたとき (字数・文字の種類・フォント・送りが同じで、前後の文字との詰め (カーニング) に加わらないとき) だけ
+   * 差し替え、確認できなければ、その page-sequence を再組版する)
    */
   lowMemory?: boolean;
 }
@@ -1108,7 +1110,7 @@ export type TypesetterOptions = Pick<TypesetOptions, 'fonts' | 'genericFonts' | 
   /**
    * 前の文書を組んだときの結果のうち、中身が同じなら同じ結果になるものを、次の文書を組むときに再利用する (既定 true)。再利用するのは、
    * フォントのファイルの下ごしらえ、段落の行分け、中身の変わらない page-sequence のページ (直した page-sequence も、直した所の前のページを使い、
-   * 直した所から組み直して、組みの状態が揃ったら残りのページを使う)。再利用しても、組んだ結果 (エリアツリー・PDF) は再利用しないときと同じ。
+   * 直した所から再組版して、組みの状態が揃ったら残りのページを使う)。再利用しても、組んだ結果 (エリアツリー・PDF) は再利用しないときと同じ。
    * 再利用するために、前の文書の段落の行分け (上限は約 400MB) と、ページを再利用するときは前の文書のページツリーとページの区切りの記録を、
    * 次の typeset まで持つ (ページツリーは文書 1 つ分を上限なしに持つ)。false にすると、文書ごとに初めから組み、前の文書の結果を持たない
    * (再利用を疑うときに比べる。使うメモリも少ない)。再利用しない場面と詳しい条件は、ライブラリのドキュメントの「入口の関数」の節
@@ -1405,7 +1407,10 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
   // 覚えは、文書ごとの書体の組の写し (fork) と分け合う。器の初めの書体 (上の既定の書体・fonts) は 1 度しか読まないので、覚えに入れない
   // 段落の行分けの結果も、段落の中身が同じなら次の文書でも使う (SharedLineMemo。書体の組の印が同じときだけ)
   const sharedLines = setup.reuse !== false ? new SharedLineMemo() : undefined;
-  if (sharedLines) cascadeMemos.set(sharedLines, {});
+  if (sharedLines) {
+    cascadeMemos.set(sharedLines, {});
+    foImportMemos.set(sharedLines, {});
+  }
   if (setup.reuse !== false) {
     base.prepCache = new FontPrepCache();
     base.sharePrep = true;
@@ -1481,7 +1486,7 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
         lines: sharedLines?.lineBytes() ?? 0,
         pages: sharedLines?.pageBytes() ?? 0,
         fontPrep: base.prepCache?.memoryBytes((b) => givenBuffers.has(b)) ?? 0,
-        styles: (sharedLines && cascadeMemos.get(sharedLines)?.bytes) ?? 0,
+        styles: ((sharedLines && cascadeMemos.get(sharedLines)?.bytes) ?? 0) + foImportBytes(sharedLines && foImportMemos.get(sharedLines)),
       };
       const caches = cacheDetail.images + cacheDetail.lines + cacheDetail.pages + cacheDetail.fontPrep + cacheDetail.styles;
       return { total: fonts + caches, fonts, caches, cacheDetail };
@@ -1496,7 +1501,10 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
       if (all || kinds.lines) sharedLines?.clearLines();
       if (all || kinds.pages) sharedLines?.clearPages();
       if (all || kinds.fontPrep) base.prepCache?.clear();
-      if ((all || kinds.styles) && sharedLines) cascadeMemos.set(sharedLines, {});
+      if ((all || kinds.styles) && sharedLines) {
+        cascadeMemos.set(sharedLines, {});
+        foImportMemos.set(sharedLines, {});
+      }
     },
   });
 }
@@ -1615,7 +1623,7 @@ type SystemFaceLoader = (m: SystemFontMatch) => Promise<{ font: LoadedFont; note
 
 /**
  * 文書を 1 つ組む (typesetDocumentBody)。止めるシグナルで止めたときは、タイプセッターのキャッシュの世代 (前の文書・その前の文書) を進めない:
- * 止めた文書を「前の文書」に数えると、その前に組み終えた文書のキャッシュが捨てられ、打つたびに前の組版を止めて組み直す使い方で当たらなくなる
+ * 止めた文書を「前の文書」に数えると、その前に組み終えた文書のキャッシュが捨てられ、打つたびに前の組版を止めて再組版する使い方で当たらなくなる
  */
 async function typesetDocument(
   text: string,
@@ -1669,7 +1677,33 @@ interface CascadeMemo {
   stats?: CascadeReuseStats;
 }
 const cascadeMemos = new WeakMap<SharedLineMemo, CascadeMemo>();
+/**
+ * 前の XSL-FO の文書の読み込みの結果 (タイプセッターの reuse。design/incremental-import.md の案 F)。次の文書の読み込みが、中身と読み始めの状態の
+ * 同じ page-sequence に再利用する。行分けのキャッシュ (SharedLineMemo) ごとに 1 つ
+ */
+interface FoImportMemo {
+  prev?: FoImportState;
+  /** 最後の文書の再利用の数 (確かめの道具が読む。公開しない) */
+  stats?: FoImportReuseStats;
+}
+const foImportMemos = new WeakMap<SharedLineMemo, FoImportMemo>();
+/** 前の読み込みの結果のメモリの見積もり (XML の木と記録。字数の 12 倍とみる。memoryUsage の cacheDetail.styles に入れる) */
+const foImportBytes = (m: FoImportMemo | undefined) => (m?.prev ? m.prev.size * 12 : 0);
+/** 確かめの道具が、page-sequence を再利用した XSL-FO の読み込みの結果を、初めから読み込んだものと比べる (環境変数 KUMIORI_IMPORT_REUSE_CHECK) */
+const importReuseCheck = () => devEnv('KUMIORI_IMPORT_REUSE_CHECK');
 
+/** 物の木を、列挙しない性質 (grid の items など) も含めて凍結する (KUMIORI_FREEZE_INPUT) */
+function deepFreeze(root: unknown) {
+  const todo: unknown[] = [root];
+  const seen = new Set<object>();
+  while (todo.length) {
+    const v = todo.pop();
+    if (!v || typeof v !== 'object' || seen.has(v) || ArrayBuffer.isView(v)) continue;
+    seen.add(v);
+    for (const k of Reflect.ownKeys(v)) todo.push((v as Record<PropertyKey, unknown>)[k]);
+    Object.freeze(v);
+  }
+}
 /** 開発用の環境変数 (組むたびに読む。ブラウザーでは無い) */
 const devEnv = (name: string) => !!(globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[name];
 /** 確かめの道具 (scripts/check-relayout.mjs など) が、再利用したカスケードの計算値を、計算し直したものと比べる (環境変数 KUMIORI_CASCADE_REUSE_CHECK) */
@@ -1909,7 +1943,7 @@ async function typesetDocumentBody(
   // XHTML は XML の構文で読み、名前空間に従って HTML に書き直してから組む
   const html = kind === 'xhtml' ? xhtmlToHtml(text) : text;
   reportProgress({ phase: 'import' });
-  let res = isFo ? rejoin(thisCall(), await importFo(text, options, compat, mapping, assets, mathOpts, files)) : rejoin(thisCall(), await importHtmlText(html, options, style, files, mapping, assets, measurer, mathOpts, kind === 'xhtml', { ...(options.name !== undefined ? { name: options.name } : {}), original: kind !== 'xhtml' }, sharedLines ? cascadeMemos.get(sharedLines) : undefined));
+  let res = isFo ? rejoin(thisCall(), await importFo(text, options, compat, mapping, assets, mathOpts, files, sharedLines ? foImportMemos.get(sharedLines) : undefined)) : rejoin(thisCall(), await importHtmlText(html, options, style, files, mapping, assets, measurer, mathOpts, kind === 'xhtml', { ...(options.name !== undefined ? { name: options.name } : {}), original: kind !== 'xhtml' }, sharedLines ? cascadeMemos.get(sharedLines) : undefined));
   // ブラウザの既定のスタイル (line-height: normal を既定の書体の値でも決める。compat.ts の BROWSER_HTML_IMPORT_OPTIONS): 等幅の書体 (Cousine) は、
   // 読み込みの中で等幅の指定が分かってから読むので、読み込みの時点では normal の値を引けない (和文の書体の値になる)。読んでから読み込み直す
   if (!isFo && htmlImportCompatOptions(style).normalLineHeightAllFonts && mapping.usesMono() && !fonts.has('Cousine')) {
@@ -2035,7 +2069,9 @@ async function typesetDocumentBody(
   // 既定の和文の書体で組む
   for (const [key, weights] of planRegionalFonts(fonts, res.document))
     for (const spec of regionalSpecsFor(key, weights)) rejoin(thisCall(), await loadSpec(fonts, spec).catch(fontLoadFailed(spec)));
-  applyRegionalFonts(fonts, res.document);
+  // XSL-FO は、読み込みの結果を変えずに残す (次の組版で、直していない page-sequence を再利用する。FoImportMemo)。書き換える所だけを写す
+  const regional = applyRegionalFonts(fonts, res.document, isFo);
+  if (regional !== res.document) res = { ...res, document: regional };
   // 斜体の字があれば、既定の欧文の書体 (と等幅の書体) の斜体を読み込む (使う太さだけ)。読めなければ、知らせずに、これまでどおり立体を
   // 傾けて描く (斜体の合成。CSS Fonts 4 §5.2 の後の font-synthesis-style)
   const italicWeights = usedItalicWeights(res.document);
@@ -2065,7 +2101,9 @@ async function typesetDocumentBody(
 
   // 組み始める前に、止める合図を確かめる (読み込みの間に来た合図と、数式などの書体の読み込みを待つのをやめた合図)
   checkAbort();
-  // 止める合図・進み具合を渡した呼び出しでは、ページを作るたびに知らせて確かめ、組み直しの回と page-sequence の境目で間をあける
+  // 開発用: 読み込んだ文書の木を凍結してから組む (組版が入力を書き換えないことの確かめ。環境変数 KUMIORI_FREEZE_INPUT。test/frozenInput.test.ts)
+  if (devEnv('KUMIORI_FREEZE_INPUT')) deepFreeze(res.document);
+  // 止める合図・進み具合を渡した呼び出しでは、ページを作るたびに知らせて確かめ、再組版の回と page-sequence の境目で間をあける
   // (渡さなければ、組版の見張りを置かず、前と同じく同期で組む)
   const layoutCall = currentCall();
   const paced = pacing(layoutCall);
@@ -2121,7 +2159,7 @@ async function typesetDocumentBody(
     // PDF だけを作る (typesetToPdf): ページを 1 枚ずつ領域の木にして書き、書いたページを手放す (文書全体の領域の木を 1 度に持たない)
     const { lowMemory, [PDF_OUTPUT]: port, ...pdfOpts } = pdfOnly as StreamPdfOptions;
     const output = port ? { output: port } : {};
-    // PDF に描くページ (決まった回のページ) の字の領域で、使った OS の書体を数える (組み直しの途中の回は数えない)
+    // PDF に描くページ (決まった回のページ) の字の領域で、使った OS の書体を数える (再組版の途中の回は数えない)
     const countSystem = (visit: (sheet: SheetArea) => void | Promise<void>) => (systemUse ? (sheet: SheetArea) => (systemUse.visit(sheet), visit(sheet)) : visit);
     // 書体の知らせ: ページを集めるたどり (layout の attachResources に当たる) の間は組版の警告に、ページを描く間は PDF を書く途中の知らせに入れる
     // (typeset の後に toPdf を呼んだときと同じ順にする)
@@ -2137,7 +2175,7 @@ async function typesetDocumentBody(
     let truncatedAt: number | undefined;
     let bytes: Uint8Array;
     if (lowMemory) {
-      // メモリ節約: 組み直しの回で前の回のページを使い回さず、組み終えた page-sequence の組版の途中の木を手放す (組版の手間は増える)
+      // メモリ節約: 再組版の回で前の回のページを使い回さず、組み終えた page-sequence の組版の途中の木を手放す (組版の手間は増える)
       const pages = engine.layoutLowMemory(res.document);
       bytes = rejoin(thisCall(), await renderPdfPages(
         { title: pages.title, info: pages.info, structure: pages.structure, scan: (v, r) => pages.scan(v, r), paint: (v) => pages.paint(countSystem(v)), finish: () => (info = pages.finish()), scanned, get count() { return pages.count; } },
@@ -2235,7 +2273,7 @@ async function typesetDocumentBody(
   // (外さないと、結果を持つ間、論理の木の全体と読み込みの報告を持ち続ける。Typesetter の再利用は、自分で前の文書を持つ)
   res = undefined as unknown as Imported;
   // 組版の処理 (LayoutEngine) も外す: PDF だけを作る枝のクロージャが engine を参照するので、engine はこの関数の閉じた変数の表に入り、外さないと
-  // 結果を持つ間、組み直しの回の記録 (1 回目と最後の回のページの論理の木) を持ち続ける (再利用のキャッシュを手放しても、その分が減らない)
+  // 結果を持つ間、再組版の回の記録 (1 回目と最後の回のページの論理の木) を持ち続ける (再利用のキャッシュを手放しても、その分が減らない)
   engine = undefined as unknown as LayoutEngine;
   // Web Worker の中の renderPage (同期) が描く SVG の画像の用意 (SVG の @font-face・読めない形の中の画像)。画面の中と Node では何もしない
   rejoin(thisCall(), await prepareSvgImagesForCanvas(assets, fonts));
@@ -2455,8 +2493,8 @@ type Imported = { document: LDocument; report: { images: string[]; unsupported?:
 type MathOpts = MathOptions;
 
 /** XSL-FO を論理ツリーにする (画面の XSL-FO の読み込みと同じ) */
-async function importFo(text: string, o: TypesetOptions, compat: FoCompat, mapping: Mapping, assets: AssetStore, extra: Partial<ImportOptions> = {}, files: FontFile[] = []): Promise<Imported> {
-  // 分綴 (hyphenate="true") を使う文書なら、文書に出てくる言語の分綴の規則を先に読み込む
+async function importFo(text: string, o: TypesetOptions, compat: FoCompat, mapping: Mapping, assets: AssetStore, extra: Partial<ImportOptions> = {}, files: FontFile[] = [], memo?: FoImportMemo): Promise<Imported> {
+  // ハイフネーション (hyphenate="true") を使う文書なら、文書に出てくる言語のハイフネーションの規則を先に読み込む
   rejoin(thisCall(), await loadFoHyphenators(text));
   // FO の中のフォントの宣言 (アンテナハウスの拡張 axf:font-face。fo:declarations の子): HTML の @font-face と同じく、渡したファイル (files) から
   // 読み込み、名前の表の face に登録する (font-family の名前で引ける。fontMapping の DOCUMENT_SOURCES)。読み込みの前に登録するので、
@@ -2468,7 +2506,7 @@ async function importFo(text: string, o: TypesetOptions, compat: FoCompat, mappi
     const faces = rejoin(thisCall(), await mapping.loadFontFaces(faceCss, fontFiles));
     for (const m of faces.missing) faceWarnings.push(diag('font/face-not-found', msg(`axf:font-face のフォントのファイルが見つかりません: ${m.family} (${m.src.slice(0, 200)})`, `font file of axf:font-face not found: ${m.family} (${m.src.slice(0, 200)})`), { font: m.family, url: m.src.slice(0, 200) }));
   }
-  const imported = importXslFo(text, (t) => xmlParse(t, o.name), {
+  const importOpts: ImportOptions = {
     ...(o.name !== undefined ? { sourceName: o.name } : {}),
     mapFont: mapping.mapFoFont,
     compat,
@@ -2479,7 +2517,28 @@ async function importFo(text: string, o: TypesetOptions, compat: FoCompat, mappi
     ...(o.spotColors ? { spotColors: o.spotColors } : {}),
     ...(o.tagged ? { tagged: true } : {}),
     ...extra,
-  });
+  };
+  const parse = (t: string) => xmlParse(t, o.name);
+  // 前の文書の読み込みの結果を、直していない page-sequence に再利用する (タイプセッターの reuse)。読み込みが途中で止まったら、
+  // 前の結果は捨てる (再利用で場所をずらした所などが、半端に残りうるので)
+  const stats: FoImportReuseStats | undefined = memo ? { reused: 0, read: 0 } : undefined;
+  let imported: ReturnType<typeof importXslFo>;
+  try {
+    imported = importXslFo(text, parse, { ...importOpts, ...(memo ? { reuse: { ...(memo.prev ? { prev: memo.prev } : {}), stats: stats! } } : {}) });
+  } catch (e) {
+    if (memo) memo.prev = undefined;
+    throw e;
+  }
+  if (memo) {
+    memo.prev = imported.reuseState;
+    memo.stats = stats;
+    if (devEnv('KUMIORI_IMPORT_REUSE_STATS')) console.error(`[import reuse] ${JSON.stringify(stats)}`);
+    if (importReuseCheck() && stats!.reused) {
+      const fresh = importXslFo(text, parse, importOpts);
+      const diff = firstImportDifference(imported, fresh);
+      if (diff) throw new Error(`[import reuse] 再利用した読み込みの結果が、初めから読み込んだものと違います: ${diff}`);
+    }
+  }
   return faceWarnings.length ? { ...imported, warnings: [...faceWarnings] } : imported;
 }
 
@@ -2577,7 +2636,7 @@ async function importHtmlText(
   const faceWarnings: Diagnostic[] = [];
   const faces = rejoin(thisCall(), await mapping.loadFontFaces(prepared.sheet, fontFiles, { ahFaceWeight: style === 'ah' }));
   for (const m of faces.missing) faceWarnings.push(diag('font/face-not-found', msg(`@font-face のフォントのファイルが見つかりません: ${m.family} (${m.src.slice(0, 200)})`, `font file of @font-face not found: ${m.family} (${m.src.slice(0, 200)})`), { font: m.family, url: m.src.slice(0, 200) }));
-  // 分綴を使う文書なら、文書に出てくる言語の分綴の規則を読み込む
+  // ハイフネーションを使う文書なら、文書に出てくる言語のハイフネーションの規則を読み込む
   rejoin(thisCall(), await loadDocumentHyphenators(prepared.doc, prepared.css));
   // 作成者スタイルシート と style 属性のうち、読まない宣言 (未対応・知らないプロパティ) を数える
   const cssRep = unsupportedCssReport(prepared.authorSheet, prepared.doc, style === 'ah' ? ALL_AH : undefined);

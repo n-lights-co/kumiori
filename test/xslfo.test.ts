@@ -157,7 +157,8 @@ describe('XSL-FO 変換: 内容', () => {
     expect(json).not.toContain('retrieve-marker');
     expect(json.match(/"type":"marker"/g)).toHaveLength(1);
     // static-content の retrieve-marker は、marker の中身 (文字だけ) を読み直して持つ
-    expect(JSON.stringify(r.document.sequences[0].staticContent)).toContain('"variants":{"0":["章"]}');
+    // marker の鍵は page-sequence ごとに閉じた番号 (page-sequence の番号 1 × 2^24 + 0)
+    expect(JSON.stringify(r.document.sequences[0].staticContent)).toContain('"variants":{"16777216":["章"]}');
     expect(E.engine.layout(r.document).sheets.length).toBe(1);
   });
 
@@ -2083,7 +2084,7 @@ describe('marker の中身は retrieve-marker の位置の文脈で読む (XSL 1
       ),
     );
     const json = JSON.stringify(s.staticContent);
-    expect(json).toContain('"variants":{"0":[{"type":"inline","fontSize":12,"children":["X"]}]}');
+    expect(json).toContain('"variants":{"16777216":[{"type":"inline","fontSize":12,"children":["X"]}]}');
   });
 });
 

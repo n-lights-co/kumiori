@@ -48,18 +48,22 @@ export class StructureBuilder<E extends object> {
   readonly nodes: StructNode[] = [];
   /** 構造の節ごとの、文書の中の順 (子の並べ替えに使う) */
   readonly order: number[] = [];
+  // 下の状態は、XSL-FO の読み込みの再利用 (page-sequence の単位。xslfoImport.ts) が、page-sequence ごとに記録し、再生する
   /** 要素 → その要素の中身の入る構造の節の番号 */
-  private of = new Map<E, number>();
+  readonly of = new Map<E, number>();
   /** LI の構造の節 → その Lbl・LBody の構造の節 */
-  private liParts = new Map<number, { lbl?: number; lbody?: number }>();
+  readonly liParts = new Map<number, { lbl?: number; lbody?: number }>();
   /** 飾り (Artifact) の構造の節 (種類ごとに 1 つ) */
-  private artifacts: Partial<Record<ArtifactKind, number>> = {};
+  artifacts: Partial<Record<ArtifactKind, number>> = {};
   /** 表のセルの要素の id → その構造の節の番号 (headers を引く) */
-  private cellById = new Map<string, number>();
+  readonly cellById = new Map<string, number>();
   /** 表のセルの構造の節 → headers の id の並び */
-  private cellHeaders = new Map<number, string[]>();
+  readonly cellHeaders = new Map<number, string[]>();
   /** group で子を新しい節に移した親 (子の並びに、移った節が残っている。finish で外す) */
-  private regrouped = new Set<number>();
+  readonly regrouped = new Set<number>();
+  /** 記録 (読み込みの再利用): 番号 logBase より前の節に、子の節を足したときの (親, 子) */
+  addLog?: Array<[number, number]>;
+  logBase = 0;
 
   constructor(
     private host: StructHost<E>,
@@ -76,7 +80,10 @@ export class StructureBuilder<E extends object> {
     const id = this.nodes.length;
     this.nodes.push({ ...n, kids: [] });
     this.order.push(order);
-    if (n.parent >= 0) this.nodes[n.parent].kids.push(id);
+    if (n.parent >= 0) {
+      this.nodes[n.parent].kids.push(id);
+      if (this.addLog && n.parent < this.logBase) this.addLog.push([n.parent, id]);
+    }
     return id;
   }
 

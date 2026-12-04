@@ -1484,3 +1484,36 @@ test('画面: ブラウザの既定のスタイルの最初の組みでも、等
   expect(first[0]).toBeCloseTo(13.59, 1);
   expect(errors).toEqual([]);
 });
+
+test('画面 (ブラウザー版): タイ語の行を、ブラウザーの Intl.Segmenter の語の境界で折り返す (UAX #14 の SA。CSS Text 3 §5.1)', async ({ page }) => {
+  const errors = await open(page);
+  const thai = 'ภาษาไทยเป็นภาษาที่เขียนโดยไม่เว้นวรรคระหว่างคำ การตัดบรรทัดจึงต้องใช้พจนานุกรมเพื่อหาขอบเขตของคำ';
+  await page.evaluate(async (t) => {
+    await (window as unknown as { __kumioriLoadHtml: (t: string, n: string) => Promise<void> }).__kumioriLoadHtml(t, 'thai.html');
+  }, `<!DOCTYPE html><html lang="th"><style>p { width: 30mm; font-size: 10pt }</style><body><p>${thai}</p></body></html>`);
+  const r = await page.evaluate((t) => {
+    type A = { type?: string; text?: string; children?: unknown[] };
+    const k = (window as unknown as { __kumiori: { tree: { sheets: Array<{ page: { regionBody: A } }> } } }).__kumiori;
+    const lines: string[] = [];
+    const text = (a: A): string => (a.type === 'glyph' ? (a.text ?? '') : '') + (a.children ?? []).map((c) => text(c as A)).join('');
+    const walk = (a: A) => {
+      if (a.type === 'line') lines.push(text(a));
+      else for (const c of a.children ?? []) walk(c as A);
+    };
+    for (const s of k.tree.sheets) walk(s.page.regionBody);
+    // ブラウザーの Intl.Segmenter の語の境界 (文字の位置)
+    const bounds = new Set<number>();
+    for (const s of new Intl.Segmenter('th', { granularity: 'word' }).segment(t)) bounds.add(s.index);
+    return { lines, bounds: [...bounds] };
+  }, thai);
+  expect(r.lines.length).toBeGreaterThan(2);
+  expect(r.lines.join('').replace(/\s/g, '')).toBe(thai.replace(/\s/g, ''));
+  // 行の終わりは、どれも語の境界 (空白の所は、空白の後ろが境界)
+  let at = 0;
+  for (const l of r.lines.slice(0, -1)) {
+    at += l.length;
+    while (thai[at] === ' ') at++;
+    expect(r.bounds, `${l} の後ろ`).toContain(at);
+  }
+  expect(errors).toEqual([]);
+});

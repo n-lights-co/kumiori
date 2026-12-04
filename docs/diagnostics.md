@@ -167,7 +167,7 @@ interface Diagnostic {
 | `canvas/svg-not-drawn` | error | Web Worker の中の `renderPage` で、SVG の画像をラスタライズする計算量が上限を超えたので、その画像をプレースホルダーで描画した | `src` |
 | `pdfx/transparency` | warning | 透明を使えない PDF/X (X-3) で、透明を使った | — |
 | `pdfx/rasterized` | warning | 透明をフラット化するため、範囲を画像にした | — |
-| `pdfx/spot-in-raster` | warning | 画像にした所に特色が掛かっている (代わりの CMYK になる) | — |
+| `pdfx/spot-in-raster` | warning | 画像にした所に、DeviceN の版にしきれない特色 (1 か所に 8 つを超えたもの) が掛かっている (代わりの CMYK になる) | — |
 | `pdfx/text-in-raster` | warning | 画像にした所に文字が掛かっている | — |
 | `pdfx/icc-fallback` | info | ICC プロファイルの表が読めないので、RGB を式で CMYK にした | — |
 | `pdfx/annotations-dropped` | info | PDF/X で、ページの中の注釈・リンク・フォームフィールドを書かなかった | — |

@@ -103,6 +103,8 @@ import { firstLetterOf, stripDoctype } from './linearText';
 import { KumioriInputError, KumioriLimitError } from './errors';
 import { diag, type Diagnostic, type DiagnosticSource } from './diagnostics';
 import { elementSource, tagNodeSource } from './sourceLocation';
+import { sameNode, sameSubtree } from './foImportReuse';
+import { shiftNodeSources, shiftSource } from './sourceRef';
 import { countryToRegion } from './languageTag';
 
 /** 表の列の番号・数の上限の既定 (呼び出しの上限 limits.tableColumns で動く) */
@@ -207,6 +209,26 @@ export interface ImportOptions {
   mathFallback?: (ch: string) => FkFont | undefined;
   /** 数式の字を SVG の文字 (text) として書くときの font-family (mathLayout.ts の MathLayoutOptions.family) */
   mathFamily?: (fk: FkFont, ch: string) => string | undefined;
+  /**
+   * 組み直しでの再利用 (page-sequence の単位。design/incremental-import.md の案 F)。prev は前の読み込みの結果 (ImportResult.reuseState)。
+   * 中身 (XML の部分木) と、読み始めの状態 (通しの番号・報告・索引の範囲など) が前と同じ page-sequence は、読み直さずに、前の結果
+   * (LPageSequence) を使い、読み込みの状態を、前の回に記録した差で進める。stats に、再利用した数と読んだ数を足す
+   */
+  reuse?: { prev?: FoImportState; stats?: FoImportReuseStats };
+}
+
+/** page-sequence の再利用の数 (ImportOptions.reuse.stats) */
+export interface FoImportReuseStats {
+  reused: number;
+  read: number;
+}
+
+/** 読み込みの結果のうち、次の読み込みが再利用するもの (中身は読み込みの中だけで使う) */
+export interface FoImportState {
+  /** 再利用の元にした読み込み (その XML の木と、状態) */
+  readonly importer: unknown;
+  /** XML の字数 (memoryUsage の見積もり) */
+  readonly size: number;
 }
 
 export interface ImportReport {
@@ -232,7 +254,84 @@ export interface ImportReport {
 export interface ImportResult {
   document: LDocument;
   report: ImportReport;
+  /** 次の読み込みに渡す、再利用の元 (ImportOptions.reuse を渡し、再利用できる文書のときだけ) */
+  reuseState?: FoImportState;
 }
+
+/** 前の読み込みの、page-sequence ごとの記録 (読み始めの状態と、読んだことで変わった状態の差) */
+interface SeqRecord {
+  el: XEl;
+  seq: LPageSequence | undefined;
+  /** 読み始めの状態 (Importer.entryKey) */
+  entry: string;
+  counts: Partial<ImportReport['counts']>;
+  unsupported: Record<string, number>;
+  unsupportedAt: Array<[string, DiagnosticSource]>;
+  notes: string[];
+  diagnostics: Diagnostic[];
+  images: string[];
+  files: string[];
+  dropped: Array<[string, number, string]>;
+  askedNames: string[];
+  /** page-sequence の外の要素 (Importer.outside の順) の、読み終えたときの状態 */
+  outside: OutsideState[];
+  seqMasters: number[];
+  flowMaps: string[];
+  outlines: Array<{ level: number; title: string; id: string; group?: string }>;
+  indexEls: Array<[XEl, LIndexEntry, { endId?: string; range?: boolean; point?: boolean }]>;
+  indexEnds: Array<[XEl, string]>;
+  rangeOps: Array<['open', string, LIndexEntry] | ['close', string]>;
+  indexListSeen: boolean;
+  retrieves: Array<{ r: LRetrieveMarker | LRetrieveTableMarker; ctx: Ctx }>;
+  markers: Array<{ el: XEl; mk: LMarker }>;
+  flags: [boolean, boolean, boolean, boolean];
+  fieldSeq: number;
+  /** 読み込みが呼んだ書体の対応 (mapFont) と、読んだ文字のファイル (readText)。再利用の前に、同じ答えになるかを確かめる */
+  fonts: Map<string, { args: Parameters<NonNullable<ImportOptions['mapFont']>>; result: string | undefined }>;
+  texts: Map<string, string | undefined>;
+  /** タグ付き PDF の構造の木 (StructureBuilder) の、この page-sequence で作った節と状態 */
+  struct?: SeqStruct;
+}
+/** page-sequence で作った構造の木の節と状態 (番号は、読んだときの番号。再生のときに、前の節の数の差でずらす) */
+interface SeqStruct {
+  /** 読み始めの構造の節の数・page-sequence の要素の文書の順 (foOrder) */
+  n0: number;
+  fo0: number;
+  /** 作った節 (写し) と、その文書の順 */
+  nodes: StructNode[];
+  order: number[];
+  /** 前からある節に足した子 (親, 子) */
+  kidsOut: Array<[number, number]>;
+  /** 部分木の要素 → 構造の節の番号 */
+  of: Array<[XEl, number]>;
+  liParts: Array<[number, { lbl?: number; lbody?: number }]>;
+  /** 読み始めと読み終えたときの、飾りの節と、page-sequence の外の要素の構造の節の番号 (前からある節の番号を、今の番号に引き直す) */
+  artifacts0: Partial<Record<ArtifactKind, number>>;
+  outsideOf0: Array<number | undefined>;
+  artifacts: Partial<Record<ArtifactKind, number>>;
+  outsideOf: Array<number | undefined>;
+  cellById: Array<[string, number]>;
+  cellHeaders: Array<[number, string[]]>;
+  regrouped: number[];
+}
+/** 次の読み込みに渡す、前の読み込みの記録 (FoImportState.importer) */
+interface PrevImport {
+  records: SeqRecord[];
+  outsideNodes: Array<[XNode, number]>;
+  optsKey: string;
+  asked: WeakMap<XNode, Set<string> | null>;
+  skipped: WeakSet<XNode>;
+  reported: WeakSet<XNode>;
+}
+type ArtifactKind = NonNullable<StructNode['artifact']>;
+/** page-sequence の外の要素の、尋ねた属性 (asked)・要素ごと捨てたか (skipped)・知らない要素として報告したか (reported) */
+type OutsideState = [string[] | null | undefined, boolean, boolean];
+/** 再利用で記録する、書体の対応と文字のファイルの呼び出し */
+interface ReuseCalls {
+  fonts: SeqRecord['fonts'];
+  texts: SeqRecord['texts'];
+}
+
 
 // ───────────────────────── ユーティリティ ─────────────────────────
 
@@ -347,6 +446,25 @@ function scriptTagBaseline(tag: string): 'alphabetic' | 'ideographic' | 'hanging
 class Importer {
   /** 本文の fo:page-number に付ける id の番号 */
   private pageNumberSeq = 0;
+  /** fo:marker の番号 (LMarker.key。scopedNum で page-sequence ごとに閉じる) */
+  private markerSeq = 0;
+  /**
+   * いま読んでいる fo:page-sequence の、文書の中の順の番号 (1 から。page-sequence の外は 0)。読み込みが作る id・鍵の通しの番号
+   * (ページ番号・しおり・索引・熟語ルビ・instream-foreign-object・fo:marker) は、page-sequence ごとに 0 から数え、この番号を前に付ける
+   * (scoped・scopedNum)。前の page-sequence の中身を変えても、後ろの page-sequence の出力が変わらないので、組み直しのときに、
+   * 直していない page-sequence の読み込みの結果を再利用できる (FoImportMemo)
+   */
+  private seqOrd = 0;
+  /** いま読んでいる fo:page-sequence の要素の、文書の順 (foOrder。タグ付き PDF の注の ID を、page-sequence ごとに閉じた番号にする) */
+  private seqFoBase = 0;
+  /** page-sequence ごとに閉じた番号の文字列 (id に使う) */
+  private scoped(n: number): string {
+    return this.seqOrd ? `${this.seqOrd}-${n}` : `${n}`;
+  }
+  /** page-sequence ごとに閉じた番号の数 (LMarker.key・熟語ルビの組の番号。page-sequence の番号 × 2^24 + n) */
+  private scopedNum(n: number): number {
+    return this.seqOrd * 0x1000000 + n;
+  }
   report: ImportReport = { unsupported: Object.create(null), notes: [], images: [], counts: { sequences: 0, blocks: 0, tables: 0, footnotes: 0, floats: 0, rubies: 0 } };
 
   constructor(readonly opts: ImportOptions) {}
@@ -772,6 +890,7 @@ class Importer {
   private asked = new WeakMap<XNode, Set<string> | null>();
   private markAsked(n: XNode, k: string) {
     this.askedNames.add(k);
+    this.askedLog?.add(k);
     const written = !!n.hasAttribute?.(k);
     const s = this.asked.get(n);
     if (s) {
@@ -2007,7 +2126,7 @@ class Importer {
   /** fo:marker を読む (読んだ要素は markerEls に控える) */
   private marker(n: XEl, ctx: Ctx): LMarker {
     const { ctx: c2 } = this.textStyle(n, ctx);
-    const mk: LMarker = { type: 'marker', className: this.attr(n, 'marker-class-name') ?? '', children: this.markerChildren(n, c2), key: this.markerEls.length };
+    const mk: LMarker = { type: 'marker', className: this.attr(n, 'marker-class-name') ?? '', children: this.markerChildren(n, c2), key: this.scopedNum(this.markerSeq++) };
     this.markerEls.push({ el: n, mk });
     return mk;
   }
@@ -2128,7 +2247,7 @@ class Importer {
     let e = this.indexEls.get(n);
     if (!e) {
       const cls = this.attr(n, 'index-class');
-      e = { key, ...(cls ? { indexClass: cls } : {}), id: id || `kumiori-index-${++this.indexSeq}` };
+      e = { key, ...(cls ? { indexClass: cls } : {}), id: id || `kumiori-index-${this.scoped(++this.indexSeq)}` };
       this.indexEls.set(n, e);
     }
     return e;
@@ -2310,6 +2429,8 @@ class Importer {
     };
     const sequencesOf = (el: XEl): XEl[] => this.els(el).flatMap((c) => (this.name(c) === 'page-sequence-wrapper' ? sequencesOf(c) : [c]));
     this.indexFolios(sequencesOf(root).filter((c) => this.name(c) === 'page-sequence'));
+    this.startReuse(root);
+    let seqOrd = 0;
     for (const c of sequencesOf(root)) {
       const n = this.name(c);
       if (n === 'page-sequence') {
@@ -2321,7 +2442,7 @@ class Importer {
           if (d) ((doc.info ??= {}).viewer ??= {}).duplex = d;
           else this.miss(`axf:printer-duplex="${dup.slice(0, 20)}"`);
         }
-        const seq = this.pageSequence(c, masters, seqMasters, root);
+        const seq = this.pageSequence(c, ++seqOrd, masters, seqMasters, root);
         if (seq) {
           doc.sequences.push(seq);
           this.seqNodes.set(c, seq);
@@ -2348,6 +2469,8 @@ class Importer {
         doc.bookmarks = [...(doc.bookmarks ?? []), ...this.bookmarks(c)];
       } else if (this.isFo(c)) this.missElement(c, `fo:${n}`);
     }
+    // 前の読み込みは、page-sequence を読み終えたら要らない (読み込みを鎖のようにつなげて持ち続けない)
+    this.reusePrev = undefined;
     // axf:outline-level のついたブロックから作るしおり (outline-group ごとに別の木)
     if (this.outlines.length) doc.bookmarks = [...(doc.bookmarks ?? []), ...this.outlineTree()];
     this.resolveMarkerVariants();
@@ -2440,7 +2563,386 @@ class Importer {
   /** 回した領域のつなぎを知らせたか */
   private chainRotNoted = false;
 
-  private pageSequence(ps: XEl, masters: Map<string, MasterInfo>, seqMasters: Map<string, XEl>, root: XEl): LPageSequence | undefined {
+  /**
+   * fo:page-sequence を読む。通しの番号は、page-sequence ごとに 0 から数える (seqOrd)。
+   * 組み直しでの再利用 (ImportOptions.reuse) では、前の読み込みの同じ順の page-sequence が、同じ中身と同じ読み始めの状態なら、
+   * 読まずに前の結果を使う (reuseSeq)。読んだときは、次の読み込みのために、読み始めの状態と、読んで変わった状態の差を記録する
+   */
+  private pageSequence(ps: XEl, ord: number, masters: Map<string, MasterInfo>, seqMasters: Map<string, XEl>, root: XEl): LPageSequence | undefined {
+    const recording = this.reuseOn;
+    let entry = '';
+    let before: ReturnType<Importer['seqBefore']> | undefined;
+    if (recording) {
+      entry = this.entryKey();
+      const hit = this.reuseSeq(ps, ord, entry);
+      if (hit) return hit.seq;
+      before = this.seqBefore();
+      this.reuseCalls.cur = { fonts: new Map(), texts: new Map() };
+      this.rangeLog = [];
+      this.askedLog = new Set();
+      if (this.sb) {
+        this.sb.addLog = [];
+        this.sb.logBase = this.sb.nodes.length;
+      }
+    }
+    this.seqOrd = ord;
+    this.seqFoBase = this.foOrder.get(ps) ?? 0;
+    this.pageNumberSeq = this.outlineSeq = this.indexSeq = this.rubyJukugoSeq = this.instream = this.markerSeq = 0;
+    let seq: LPageSequence | undefined;
+    try {
+      seq = this.pageSequence0(ps, masters, seqMasters, root);
+    } finally {
+      this.seqOrd = 0;
+    }
+    if (recording) {
+      this.records[ord - 1] = this.seqRecord(ps, seq, entry, before!, this.reuseCalls.cur!);
+      this.reuseCalls.cur = undefined;
+      this.rangeLog = undefined;
+      this.askedLog = undefined;
+      if (this.sb) this.sb.addLog = undefined;
+      if (this.opts.reuse?.stats) this.opts.reuse.stats.read++;
+    }
+    return seq;
+  }
+
+  // ── 組み直しでの再利用 (page-sequence の単位。design/incremental-import.md の案 F) ──
+  /** 再利用の記録と再利用をするか (ImportOptions.reuse を渡し、再利用できない文書 (startReuse) でないとき) */
+  private reuseOn = false;
+  /** 前の読み込み (page-sequence の外の要素と読み込みのオプションが、今と同じときだけ) */
+  private reusePrev?: PrevImport;
+  /** この読み込みの、page-sequence ごとの記録 (順の番号 − 1 で引く) */
+  records: SeqRecord[] = [];
+  /** page-sequence の外の要素 (文書の順。fo:root・fo:page-sequence-wrapper・layout-master-set の中など) */
+  private outside: XEl[] = [];
+  /** 読み込みのオプションのうち、結果を変えるものの値 (前の読み込みと比べる) */
+  optsKey = '';
+  /** 記録している page-sequence の、書体の対応と文字のファイルの呼び出し (importXslFo が包む mapFont・readText が書く) */
+  reuseCalls: { cur?: ReuseCalls } = {};
+  /** XML の字数 (FoImportState.size) */
+  xmlSize = 0;
+  /** 次の読み込みに渡す再利用の元 (記録したときだけ) */
+  get reuseState(): FoImportState | undefined {
+    if (!this.reuseOn) return undefined;
+    // 読み込みの全体 (オプションの関数が指す書体など) は持たずに、再利用に使うものだけを渡す
+    const prev: PrevImport = { records: this.records, outsideNodes: this.outsideNodes ?? [], optsKey: this.optsKey, asked: this.asked, skipped: this.skipped, reported: this.reported };
+    return { importer: prev, size: this.xmlSize };
+  }
+  /** 記録している page-sequence の、索引の範囲の始まりと終わり (index-range-begin・index-range-end が書く) */
+  private rangeLog?: SeqRecord['rangeOps'];
+  /** 記録している page-sequence で尋ねた属性の名前 (askedNames に足したかどうかによらず、尋ねたもの全部) */
+  private askedLog?: Set<string>;
+
+  /**
+   * 再利用を始める (convert の、page-sequence を読む前)。再利用できない文書では記録しない: 変更バー (範囲が page-sequence をまたぐ)・色のプロファイル (使ったものを 1 度だけ報告する)・fo:folio-prefix と
+   * fo:folio-suffix (ページ番号の参照が、引いた所の page-sequence の前後の字を読む)
+   */
+  private startReuse(root: XEl) {
+    if (!this.opts.reuse || this.hasChangeBars || this.colorProfiles.size || this.idSeqs) return;
+    this.reuseOn = true;
+    // page-sequence の外の節 (深さと一緒に)。page-sequence の中は見ない
+    const nodes: Array<[XNode, number]> = [];
+    const todo: Array<[XNode, number]> = [[root, 0]];
+    while (todo.length) {
+      const [n, d] = todo.pop()!;
+      if (n.nodeType === 1 && this.name(n) === 'page-sequence' && this.isFo(n)) continue;
+      nodes.push([n, d]);
+      if (n.nodeType === 1) this.outside.push(n);
+      const kids = n.childNodes;
+      for (let i = kids.length - 1; i >= 0; i--) todo.push([kids[i], d + 1]);
+    }
+    const prev = this.opts.reuse.prev?.importer as PrevImport | undefined;
+    if (!prev || prev.optsKey !== this.optsKey || !prev.outsideNodes || prev.outsideNodes.length !== nodes.length) {
+      this.outsideNodes = nodes;
+      return;
+    }
+    for (let i = 0; i < nodes.length; i++) if (nodes[i][1] !== prev.outsideNodes[i][1] || !sameNode(nodes[i][0], prev.outsideNodes[i][0])) {
+      this.outsideNodes = nodes;
+      return;
+    }
+    this.outsideNodes = nodes;
+    this.reusePrev = prev;
+  }
+  /** page-sequence の外の節と深さ (startReuse。次の読み込みが比べる) */
+  private outsideNodes?: Array<[XNode, number]>;
+
+  /** page-sequence を読み始めるときの状態のうち、読んだ結果か、読んで変わる状態を変えうるもの (前の回と同じときだけ再利用する) */
+  private entryKey(): string {
+    const r = this.report;
+    return JSON.stringify([
+      this.fieldSeq,
+      this.boundedNoted,
+      this.chainOrientNoted,
+      this.chainFootNoted,
+      this.chainRotNoted,
+      r.notes,
+      r.images,
+      Object.keys(r.unsupportedAt ?? {}),
+      r.files ?? [],
+      Object.keys(r.droppedLinks ?? {}),
+      [...this.indexRanges].map(([id, e]) => [id, e.endId !== undefined]),
+      [...this.usedSeqMasters].map((m) => this.allSeqMasters.indexOf(m)).sort((a, b) => a - b),
+      [...this.usedFlowMaps].map((m) => this.attr(m, 'flow-map-name') ?? '').sort(),
+      this.outsideStates(),
+      // タグ付き PDF: 飾りの節・page-sequence の外の要素の構造の節の番号・表のセルの id (同じ id の 2 つ目は引かない)
+      this.sb ? [Object.keys(this.sb.artifacts).sort(), this.outside.map((el) => this.sb!.of.has(el)), [...this.sb.cellById.keys()]] : 0,
+    ]);
+  }
+  private outsideStates(): OutsideState[] {
+    return this.outside.map((el) => {
+      const a = this.asked.get(el);
+      return [a ? [...a].sort() : a, this.skipped.has(el), this.reported.has(el)];
+    });
+  }
+  /** 読む前の状態のうち、読んで変わった差を取るもの */
+  private seqBefore() {
+    const r = this.report;
+    return {
+      counts: { ...r.counts },
+      unsupported: { ...r.unsupported },
+      unsupportedAt: Object.keys(r.unsupportedAt ?? {}).length,
+      notes: r.notes.length,
+      diagnostics: r.diagnostics?.length ?? 0,
+      images: r.images.length,
+      files: r.files?.length ?? 0,
+      dropped: Object.fromEntries(Object.entries(r.droppedLinks ?? {}).map(([k, v]) => [k, v.count])) as Record<string, number>,
+      seqMasters: new Set(this.usedSeqMasters),
+      flowMaps: new Set(this.usedFlowMaps),
+      outlines: this.outlines.length,
+      indexEls: this.indexEls.size,
+      indexEnds: this.indexEnds.size,
+      retrieves: this.retrieves.length,
+      markers: this.markerEls.length,
+      struct: this.sb ? { n0: this.sb.nodes.length, artifacts0: { ...this.sb.artifacts }, outsideOf0: this.outside.map((el) => this.sb!.of.get(el)), of: this.sb.of.size, liParts: this.sb.liParts.size, cellById: this.sb.cellById.size, cellHeaders: this.sb.cellHeaders.size, regrouped: this.sb.regrouped.size } : undefined,
+    };
+  }
+  /** この page-sequence で作った構造の木の節と状態 (seqRecord) */
+  private seqStruct(ps: XEl, b: NonNullable<ReturnType<Importer['seqBefore']>['struct']>): SeqStruct {
+    const sb = this.sb!;
+    const outside = new Set(this.outside);
+    return {
+      n0: b.n0,
+      fo0: this.foOrder.get(ps) ?? 0,
+      nodes: structuredClone(sb.nodes.slice(b.n0)),
+      order: sb.order.slice(b.n0),
+      kidsOut: sb.addLog ?? [],
+      of: [...sb.of].slice(b.of).filter(([el]) => !outside.has(el)),
+      liParts: [...sb.liParts].slice(b.liParts).map(([k, v]) => [k, { ...v }]),
+      artifacts0: b.artifacts0,
+      outsideOf0: b.outsideOf0,
+      artifacts: { ...sb.artifacts },
+      outsideOf: this.outside.map((el) => sb.of.get(el)),
+      cellById: [...sb.cellById].slice(b.cellById),
+      cellHeaders: [...sb.cellHeaders].slice(b.cellHeaders),
+      regrouped: [...sb.regrouped].slice(b.regrouped),
+    };
+  }
+  /** 読んだ page-sequence の記録 (読む前の状態 b からの差) */
+  private seqRecord(ps: XEl, seq: LPageSequence | undefined, entry: string, b: ReturnType<Importer['seqBefore']>, calls: ReuseCalls): SeqRecord {
+    const r = this.report;
+    const counts: SeqRecord['counts'] = {};
+    for (const k of Object.keys(r.counts) as Array<keyof ImportReport['counts']>) if (r.counts[k] !== b.counts[k]) counts[k] = r.counts[k] - b.counts[k];
+    const unsupported: Record<string, number> = {};
+    for (const [k, v] of Object.entries(r.unsupported)) if (v !== (b.unsupported[k] ?? 0)) unsupported[k] = v - (b.unsupported[k] ?? 0);
+    const dropped: SeqRecord['dropped'] = [];
+    for (const [k, v] of Object.entries(r.droppedLinks ?? {})) if (v.count !== (b.dropped[k] ?? 0)) dropped.push([k, v.count - (b.dropped[k] ?? 0), v.sample]);
+    return {
+      el: ps,
+      seq,
+      entry,
+      counts,
+      unsupported,
+      unsupportedAt: Object.entries(r.unsupportedAt ?? {}).slice(b.unsupportedAt),
+      notes: r.notes.slice(b.notes),
+      diagnostics: (r.diagnostics ?? []).slice(b.diagnostics),
+      images: r.images.slice(b.images),
+      files: (r.files ?? []).slice(b.files),
+      dropped,
+      askedNames: [...this.askedLog!],
+      outside: this.outsideStates(),
+      seqMasters: [...this.usedSeqMasters].filter((m) => !b.seqMasters.has(m)).map((m) => this.allSeqMasters.indexOf(m)),
+      flowMaps: [...this.usedFlowMaps].filter((m) => !b.flowMaps.has(m)).map((m) => this.attr(m, 'flow-map-name') ?? ''),
+      outlines: this.outlines.slice(b.outlines),
+      indexEls: [...this.indexEls].slice(b.indexEls).map(([el, e]) => [el, e, { ...(e.endId !== undefined ? { endId: e.endId } : {}), ...(e.range ? { range: true } : {}), ...(e.point ? { point: true } : {}) }]),
+      indexEnds: [...this.indexEnds].slice(b.indexEnds),
+      rangeOps: this.rangeLog ?? [],
+      indexListSeen: this.indexListSeen,
+      retrieves: this.retrieves.slice(b.retrieves),
+      markers: this.markerEls.slice(b.markers),
+      flags: [this.boundedNoted, this.chainOrientNoted, this.chainFootNoted, this.chainRotNoted],
+      fieldSeq: this.fieldSeq,
+      fonts: calls.fonts,
+      texts: calls.texts,
+      ...(b.struct ? { struct: this.seqStruct(ps, b.struct) } : {}),
+    };
+  }
+
+  /**
+   * 構造の木の節と状態を再生する (reuseSeq)。構造の節の番号は、前の page-sequence の節の数の差だけずらし、文書の順は、page-sequence の要素の
+   * 文書の順の差だけずらす。ずらしたときは、再利用した入力の節の番号 (tag) もずらす。次の読み込みのための記録 (今の番号) を返す
+   */
+  /** 構造の節の番号をずらした物 (replayStruct) */
+  private tagShifted?: Set<object>;
+  private replayStruct(rec: SeqRecord, ps: XEl, elMap: Map<XNode, XNode>): SeqStruct {
+    const sb = this.sb!;
+    const st = rec.struct!;
+    const n0 = sb.nodes.length;
+    const d = n0 - st.n0;
+    const fo0 = this.foOrder.get(ps) ?? 0;
+    const dOrder = fo0 - st.fo0;
+    // 前からある節 (飾りの節・page-sequence の外の要素の節) の、前の番号 → 今の番号
+    const pre = new Map<number, number>();
+    for (const [k, v] of Object.entries(st.artifacts0) as Array<[ArtifactKind, number]>) pre.set(v, sb.artifacts[k]!);
+    const outsideOf0 = this.outside.map((el) => sb.of.get(el));
+    st.outsideOf0.forEach((v, i) => {
+      if (v !== undefined) pre.set(v, outsideOf0[i]!);
+    });
+    const artifacts0 = { ...sb.artifacts };
+    const id = (k: number) => (k >= st.n0 ? k + d : (pre.get(k) ?? k));
+    const ids = (ks: number[]) => ks.map(id);
+    const same = !d && [...pre].every(([a, b]) => a === b);
+    const nodes = st.nodes.map((n) => {
+      const c: StructNode = { ...n, parent: id(n.parent), kids: ids(n.kids) };
+      if (n.anchor !== undefined) c.anchor = id(n.anchor);
+      if (n.headers) c.headers = ids(n.headers);
+      return c;
+    });
+    const order = dOrder ? st.order.map((o) => (o >= 0 && Number.isFinite(o) ? o + dOrder : o)) : st.order;
+    // 構造の木 (finish が並べ替え・書き換えるので、写しを入れる)
+    for (let k = 0; k < nodes.length; k++) {
+      sb.nodes.push(structuredClone(nodes[k]));
+      sb.order.push(order[k]);
+    }
+    for (const [p, c] of st.kidsOut) sb.nodes[id(p)].kids.push(id(c));
+    const of: SeqStruct['of'] = st.of.map(([el, k]) => [elMap.get(el)!, id(k)]);
+    for (const [el, k] of of) sb.of.set(el, k);
+    st.outsideOf.forEach((k, i) => {
+      if (k !== undefined) sb.of.set(this.outside[i], id(k));
+    });
+    const liParts: SeqStruct['liParts'] = st.liParts.map(([k, v]) => [id(k), { ...(v.lbl !== undefined ? { lbl: id(v.lbl) } : {}), ...(v.lbody !== undefined ? { lbody: id(v.lbody) } : {}) }]);
+    for (const [k, v] of liParts) sb.liParts.set(k, { ...v });
+    const artifacts: SeqStruct['artifacts'] = {};
+    for (const [k, v] of Object.entries(st.artifacts) as Array<[ArtifactKind, number]>) artifacts[k] = id(v);
+    sb.artifacts = { ...artifacts };
+    const cellById: SeqStruct['cellById'] = st.cellById.map(([k, v]) => [k, id(v)]);
+    for (const [k, v] of cellById) sb.cellById.set(k, v);
+    const cellHeaders: SeqStruct['cellHeaders'] = st.cellHeaders.map(([k, v]) => [id(k), v]);
+    for (const [k, v] of cellHeaders) sb.cellHeaders.set(k, v);
+    const regrouped = st.regrouped.map(id);
+    for (const k of regrouped) sb.regrouped.add(k);
+    // 再利用した入力の節の番号 (tag)。柱・marker の中などの、仕上げ (finish) が付け直す番号もずらすが、仕上げが上書きする
+    if (!same && rec.seq) {
+      // page-sequence の間で分け合う物 (ページマスターの領域の背景など。番号は前からある飾りの節) は、1 度だけずらす
+      const seen = (this.tagShifted ??= new Set<object>());
+      const todo: unknown[] = [rec.seq];
+      while (todo.length) {
+        const v = todo.pop();
+        if (!v || typeof v !== 'object' || seen.has(v)) continue;
+        seen.add(v);
+        if (Array.isArray(v)) {
+          for (const x of v) todo.push(x);
+          continue;
+        }
+        const o = v as { tag?: unknown };
+        if (typeof o.tag === 'number') o.tag = id(o.tag);
+        for (const k in v) todo.push((v as Record<string, unknown>)[k]);
+      }
+    }
+    return { n0, fo0, nodes, order, kidsOut: st.kidsOut.map(([p, c]) => [id(p), id(c)]), of, liParts, artifacts0, outsideOf0, artifacts, outsideOf: st.outsideOf.map((k) => (k === undefined ? k : id(k))), cellById, cellHeaders, regrouped };
+  }
+
+  /**
+   * 前の読み込みの、同じ順 (ord) の page-sequence の結果を使えるなら、読み込みの状態を、記録した差で進めて、その結果を返す。
+   * 使える条件: 読み始めの状態 (entry) が同じ・XML の部分木が同じ (行がずれただけはよい。場所を付け直す)・書体の対応と文字のファイルの答えが同じ
+   */
+  private reuseSeq(ps: XEl, ord: number, entry: string): { seq: LPageSequence | undefined } | undefined {
+    const prev = this.reusePrev;
+    const rec = prev?.records[ord - 1];
+    if (!prev || !rec || rec.entry !== entry) return undefined;
+    const pairs: Array<[XNode, XNode]> = [];
+    const dLine = sameSubtree(rec.el, ps, pairs);
+    if (dLine === undefined) return undefined;
+    const mapFont = this.opts.mapFont;
+    for (const { args, result } of rec.fonts.values()) if (mapFont?.(...args) !== result) return undefined;
+    for (const [src, t] of rec.texts) if (this.opts.readText?.(src) !== t) return undefined;
+    // 読み込みの報告
+    const r = this.report;
+    for (const [k, v] of Object.entries(rec.counts) as Array<[keyof ImportReport['counts'], number]>) r.counts[k] += v;
+    for (const [k, v] of Object.entries(rec.unsupported)) r.unsupported[k] = (r.unsupported[k] ?? 0) + v;
+    if (rec.unsupportedAt.length) {
+      const at = (r.unsupportedAt ??= Object.create(null) as Record<string, DiagnosticSource>);
+      for (const [k, src] of rec.unsupportedAt) at[k] = shiftSource(src, dLine);
+    }
+    r.notes.push(...rec.notes);
+    if (rec.diagnostics.length) (r.diagnostics ??= []).push(...rec.diagnostics.map((d) => (d.source && dLine ? { ...d, source: shiftSource(d.source, dLine) } : d)));
+    r.images.push(...rec.images);
+    if (rec.files.length) (r.files ??= []).push(...rec.files);
+    for (const [k, n, sample] of rec.dropped) ((r.droppedLinks ??= {})[k] ??= { count: 0, sample }).count += n;
+    for (const k of rec.askedNames) this.askedNames.add(k);
+    // page-sequence の外の要素の状態 (読み始めは前と同じなので、読み終えたときの状態にする)
+    rec.outside.forEach(([a, skipped, reported], i) => {
+      const el = this.outside[i];
+      if (a === undefined) this.asked.delete(el);
+      else this.asked.set(el, a && new Set(a));
+      if (skipped) this.skipped.add(el);
+      if (reported) this.reported.add(el);
+    });
+    for (const i of rec.seqMasters) this.usedSeqMasters.add(this.allSeqMasters[i]);
+    for (const name of rec.flowMaps) {
+      const m = this.flowMaps.get(name);
+      if (m) this.usedFlowMaps.add(m);
+    }
+    this.outlines.push(...rec.outlines);
+    // 部分木の中の要素の状態は、前の要素から今の要素へ移す
+    const map = new Map<XNode, XNode>(pairs);
+    for (const [o, n] of pairs) {
+      if (o.nodeType !== 1) continue;
+      const a = prev.asked.get(o);
+      if (a !== undefined) this.asked.set(n, a && new Set(a));
+      if (prev.skipped.has(o)) this.skipped.add(n);
+      if (prev.reported.has(o)) this.reported.add(n);
+    }
+    const indexEls: SeqRecord['indexEls'] = rec.indexEls.map(([o, e, st]) => {
+      // 範囲の終わり (endId) は、後ろの page-sequence が付ける。前の回に後ろで付けたものを、読み終えたときの状態に戻す
+      if (st.endId === undefined) delete e.endId;
+      else e.endId = st.endId;
+      const n = map.get(o)!;
+      this.indexEls.set(n, e);
+      return [n, e, st];
+    });
+    const indexEnds: SeqRecord['indexEnds'] = rec.indexEnds.map(([o, id]) => {
+      const n = map.get(o)!;
+      this.indexEnds.set(n, id);
+      return [n, id];
+    });
+    for (const op of rec.rangeOps) {
+      if (op[0] === 'open') this.indexRanges.set(op[1], op[2]);
+      else {
+        const b = this.indexRanges.get(op[1]);
+        if (b) b.endId = `${b.id}-kumiori-index-end`;
+      }
+    }
+    if (rec.indexListSeen) this.indexListSeen = true;
+    this.retrieves.push(...rec.retrieves);
+    const markers = rec.markers.map(({ el, mk }) => ({ el: map.get(el)!, mk }));
+    this.markerEls.push(...markers);
+    [this.boundedNoted, this.chainOrientNoted, this.chainFootNoted, this.chainRotNoted] = rec.flags;
+    this.fieldSeq = rec.fieldSeq;
+    if (rec.seq && dLine) shiftNodeSources(rec.seq, dLine);
+    const struct = rec.struct && this.sb ? this.replayStruct(rec, ps, map) : undefined;
+    this.records[ord - 1] = {
+      ...rec,
+      el: ps,
+      unsupportedAt: rec.unsupportedAt.map(([k, src]) => [k, shiftSource(src, dLine)]),
+      diagnostics: dLine ? rec.diagnostics.map((d) => (d.source ? { ...d, source: shiftSource(d.source, dLine) } : d)) : rec.diagnostics,
+      indexEls,
+      indexEnds,
+      markers,
+      ...(struct ? { struct } : {}),
+    };
+    if (this.opts.reuse?.stats) this.opts.reuse.stats.reused++;
+    return { seq: rec.seq };
+  }
+  private pageSequence0(ps: XEl, masters: Map<string, MasterInfo>, seqMasters: Map<string, XEl>, root: XEl): LPageSequence | undefined {
     const ref = this.attr(ps, 'master-reference') ?? '';
     // 参照先 (simple-page-master か page-sequence-master) から、既定マスターと条件付き候補を決める
     let def = masters.get(ref);
@@ -4641,7 +5143,7 @@ class Importer {
     // どのページを指すかは、XSL-FO の仕様にもアンテナハウスの公開の説明にも見当たらない
     if (Number.isFinite(ol) && ol > 0 && ctx.inStatic) this.miss(msg('axf:outline-level (fo:static-content の中)', 'axf:outline-level (in fo:static-content)'));
     else if (Number.isFinite(ol) && ol > 0) {
-      blk.id ??= `kumiori-outline-${++this.outlineSeq}`;
+      blk.id ??= `kumiori-outline-${this.scoped(++this.outlineSeq)}`;
       const title = this.attr(n, 'axf:outline-title') ?? (n.textContent ?? '').replace(/\s+/g, ' ').trim();
       this.outlines.push({ level: ol, title, id: blk.id, group: this.attr(n, 'axf:outline-group') });
     }
@@ -4857,7 +5359,10 @@ class Importer {
         const e = this.indexEntryOf(n, this.attr(n, 'index-key') ?? '', id);
         e.range = true;
         e.point = true;
-        if (!this.indexRanges.has(id)) this.indexRanges.set(id, e);
+        if (!this.indexRanges.has(id)) {
+          this.indexRanges.set(id, e);
+          this.rangeLog?.push(['open', id, e]);
+        }
         return one({ type: 'inline', id: e.id, children: [] } as LInline, false);
       }
       case 'index-range-end': {
@@ -4871,6 +5376,7 @@ class Importer {
             return [];
           }
           endId = b.endId = `${b.id}-kumiori-index-end`;
+          this.rangeLog?.push(['close', this.attr(n, 'ref-id') ?? '']);
           this.indexEnds.set(n, endId);
         }
         return one({ type: 'inline', id: endId, children: [] } as LInline, false);
@@ -4891,7 +5397,7 @@ class Importer {
           const parts = this.withFolio('{pageNumber}', ctx.seqEl, c2);
           return one(Object.keys(style).length || parts ? ({ type: 'inline', ...style, children: parts ?? ['{pageNumber}'] } as LInline) : '{pageNumber}', false);
         }
-        const pid = `kumiori-page-number-${++this.pageNumberSeq}`;
+        const pid = `kumiori-page-number-${this.scoped(++this.pageNumberSeq)}`;
         const cit: LPageNumberCitation = { type: 'page-number-citation', refId: pid };
         return one({ type: 'inline', id: pid, ...style, children: this.withFolio(cit, ctx.seqEl, c2) ?? [cit] } as LInlineLevel, false);
       }
@@ -5070,7 +5576,7 @@ class Importer {
     const a = (k: string) => this.attr(n, `axf:field-${k}`) ?? this.attr(n, `field-${k}`);
     const bool = (k: string) => a(k) === 'true';
     const type = a('type') ?? 'text';
-    const kinds: Record<string, FormField['kind']> = { text: 'text', checkbox: 'checkbox', radio: 'radio', listbox: 'listbox', combobox: 'combobox', button: 'button' };
+    const kinds: Record<string, FormField['kind']> = { text: 'text', checkbox: 'checkbox', radio: 'radio', listbox: 'listbox', combobox: 'combobox', button: 'button', signature: 'signature' };
     const kind = kinds[type] ?? 'text';
     if (!kinds[type]) this.miss(`axf:field-type="${type}"`);
     const field: FormField = { kind, name: a('name') ?? `${kind}-${++this.fieldSeq}` };
@@ -5083,6 +5589,12 @@ class Importer {
     if (bool('checked')) field.checked = true;
     if (bool('password')) field.password = true;
     if (bool('multiline')) field.multiline = true;
+    // 欄の文字の揃え (axf:field-text-align: left・center・right) と、入りきらない文字を送るか (axf:field-scroll。既定 true)
+    const ta = a('text-align');
+    if (ta === 'left' || ta === 'center' || ta === 'right') field.textAlign = ta;
+    else if (ta === 'start' || ta === 'end') field.textAlign = (ta === 'end') !== !!c2.rtl ? 'right' : 'left';
+    else if (ta !== undefined) this.miss(`axf:field-text-align="${ta.slice(0, 20)}"`);
+    if (a('scroll') === 'false') field.noScroll = true;
     if (bool('required')) field.required = true;
     if (bool('readonly')) field.readOnly = true;
     if (bool('multiple')) field.multiple = true;
@@ -5112,6 +5624,19 @@ class Importer {
     for (const e of this.els(n)) if (this.name(e) === 'form-field-event' && !this.isFo(e)) this.missElement(e, 'axf:form-field-event');
     if (kind === 'button') {
       field.caption = a('button-face') ?? '';
+      // アイコン (axf:field-button-icon・-down。<uri-specification>) と並べ方 (axf:field-button-layout)。ロールオーバーの見た目は書かない
+      for (const [k, key] of [['button-icon', 'icon'], ['button-icon-down', 'iconDown']] as const) {
+        const v = a(k);
+        const src = v ? normalizeSrc(v) : undefined;
+        if (src) {
+          this.addImage(src);
+          field[key] = src;
+        }
+      }
+      const lay = a('button-layout');
+      const layouts = ['caption', 'icon', 'caption-below-icon', 'caption-above-icon', 'icon-caption', 'caption-icon', 'caption-over-icon'] as const;
+      if (lay && (layouts as readonly string[]).includes(lay)) field.buttonLayout = lay as FormField['buttonLayout'];
+      else if (lay) this.miss(`axf:field-button-layout="${lay.slice(0, 20)}"`);
       const act = this.attr(n, 'axf:action-type') ?? this.attr(n, 'action-type');
       if (act === 'submit' || act === 'reset') field.action = act;
       // ほかの動作 (javascript・uri・goto・gotor・launch など) は未対応: 欄に動作を付けずに報告する (飛び先の属性は、重ねて報告しない)
@@ -5382,7 +5907,7 @@ class Importer {
     const rubyColor = colRaw ? this.color(colRaw) : undefined;
     if (colRaw && !rubyColor) this.miss(`axf:ruby-color="${colRaw.slice(0, 20)}"`);
     const out: LRuby[] = [];
-    const jukugo = bases.length > 1 ? ++this.rubyJukugoSeq : undefined;
+    const jukugo = bases.length > 1 ? this.scopedNum(++this.rubyJukugoSeq) : undefined;
     bases.forEach((b, k) => {
       const t = texts[k];
       let baseText = collapse(b.textContent ?? '');
@@ -5757,7 +6282,7 @@ class Importer {
         src = `data:application/postscript;base64,${btoa(ps.replace(/[^\x00-\xff]/g, '?'))}`;
         this.addImage(src);
       } else {
-        src = `instream-foreign-object:${++this.instream}`;
+        src = `instream-foreign-object:${this.scoped(++this.instream)}`;
         this.miss(msg(`fo:instream-foreign-object (${this.els(n).map((e) => this.name(e)).join(', ') || '空'})`, `fo:instream-foreign-object (${this.els(n).map((e) => this.name(e)).join(', ') || 'empty'})`));
       }
     }
@@ -6590,7 +7115,7 @@ class Importer {
     // 注 (Note) は ID を持つ (ISO 14289-1 §7.9)。要素 (か fo:footnote) の id、無ければ作る
     if (node.role === 'Note') {
       const fn = this.parents.get(e);
-      node.sid = e.getAttribute?.('id') || (fn && this.name(fn) === 'footnote' ? fn.getAttribute?.('id') : undefined) || `note-${this.foOrder.get(e) ?? 0}`;
+      node.sid = e.getAttribute?.('id') || (fn && this.name(fn) === 'footnote' ? fn.getAttribute?.('id') : undefined) || `note-${this.seqOrd ? `${this.seqOrd}-${(this.foOrder.get(e) ?? 0) - this.seqFoBase}` : (this.foOrder.get(e) ?? 0)}`;
     }
     return { node };
   }
@@ -7457,8 +7982,35 @@ function chainRectsOf(names: string[], info: MasterInfo): Array<{ x: number; y: 
 }
 
 export function importXslFo(xml: string, parse: (xml: string) => XNode, opts: ImportOptions = {}): ImportResult {
+  // 組み直しでの再利用: 書体の対応 (mapFont) と文字のファイル (readText) の呼び出しを、page-sequence ごとに記録する (再利用の前に、
+  // 同じ答えになるかを確かめる)。結果を変えるオプションの値は、前の読み込みと比べる (関数を持つリンクの設定は比べられないので、再利用しない)
+  const calls: { cur?: ReuseCalls } = {};
+  let optsKey = '';
+  if (opts.reuse) {
+    const { mapFont, readText } = opts;
+    opts = {
+      ...opts,
+      ...(mapFont ? { mapFont: (...a: Parameters<typeof mapFont>) => {
+        const result = mapFont(...a);
+        calls.cur?.fonts.set(JSON.stringify(a), { args: a, result });
+        return result;
+      } } : {}),
+      ...(readText ? { readText: (src: string) => {
+        const t = readText(src);
+        calls.cur?.texts.set(src, t);
+        return t;
+      } } : {}),
+    };
+    const fn = (_k: string, v: unknown) => (typeof v === 'function' ? NaN : v);
+    const { sourceName, tagged, links, spotColors, bleedMm, trimMarks, compat, defaultFontSize, defaultLineHeight, mathFont } = opts;
+    optsKey = JSON.stringify([sourceName, tagged, links, spotColors, bleedMm, trimMarks, compat, defaultFontSize, defaultLineHeight, !!mathFont], fn);
+    if (links && Object.values(links).some((v) => typeof v === 'function')) opts = { ...opts, reuse: undefined };
+  }
   const importer = new Importer(opts);
   importer.parseXml = parse;
+  importer.optsKey = optsKey;
+  importer.reuseCalls = calls;
+  importer.xmlSize = xml.length;
   // 先頭の BOM・空白は XML 宣言の前に置けない (サンプルにも存在する) ので取り除く
   const dom = parse(xml.replace(/^[\uFEFF\s]+/, ''));
   const root = dom.nodeType === 9 ? (Array.from(dom.childNodes).find((c) => c.nodeType === 1) as XEl) : dom;
@@ -7473,7 +8025,7 @@ export function importXslFo(xml: string, parse: (xml: string) => XNode, opts: Im
     if (isStackExhausted(e)) throw stackExhaustedError(e);
     throw e;
   }
-  return { document, report: importer.report };
+  return { document, report: importer.report, ...(importer.reuseState ? { reuseState: importer.reuseState } : {}) };
 }
 
 

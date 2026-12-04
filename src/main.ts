@@ -116,12 +116,12 @@ const thumbsEl = $('thumbs');
 const dropzoneEl = $('dropzone');
 
 /**
- * 状態の欄に出した、文書を開くときの誤りの文を守る印 (gen は守る間の読み込みの世代)。文書を開く途中に見送った組み直しを、
- * 開くのが誤りで終わった後に行う (endPendingDoc) 間は、その組み直しと、前から走っていた読み込みの進みの文で上書きしない
+ * 状態の欄に出した、文書を開くときの誤りの文を守る印 (gen は守る間の読み込みの世代)。文書を開く途中に見送った再組版を、
+ * 開くのが誤りで終わった後に行う (endPendingDoc) 間は、その再組版と、前から走っていた読み込みの進みの文で上書きしない
  * (上書きすると、誤りの文が見えずに消える)。利用者が次の読み込みを始めると (世代が変わると)、守るのをやめる
  */
 let statusHold: { gen: number } | null = null;
-/** 文書を開くときの誤りの文 (seq は openFiles の選んだ順の番号)。endPendingDoc が、組み直しの間に守る */
+/** 文書を開くときの誤りの文 (seq は openFiles の選んだ順の番号)。endPendingDoc が、再組版の間に守る */
 let openError: { seq: number } | null = null;
 const setStatus = (s: string) => {
   if (statusHold && statusHold.gen === loadGen) return;
@@ -180,7 +180,7 @@ async function addImage(name: string, blob: Blob) {
 }
 
 /**
- * draw.io の図の設定が変わった: 形式を差し替え、読み込み済みの画像を読み直して、画面の文書を組み直す。
+ * draw.io の図の設定が変わった: 形式を差し替え、読み込み済みの画像を読み直して、画面の文書を再組版する。
  * fragment の付いた参照の図 (図.drawio#page=2) は、元のファイルを登録し直すときに assets が捨て、文書を読み直すときに作り直す (AssetStore.addFragment)
  */
 async function drawioChanged() {
@@ -224,7 +224,7 @@ function addStencils(files: UserStencilFile[]): number {
  * 取らなかった画像、書体の知らせ (取得できなかった書体・可変フォントの軸など)。文書を読み始めるときに空にする
  */
 let loadWarnings: WarnEntry[] = [];
-/** PDF を書き出したときの警告 (動作を書かなかったリンク)。文書を組み直したら空にする */
+/** PDF を書き出したときの警告 (動作を書かなかったリンク)。文書を再組版したら空にする */
 let pdfWarnings: WarnEntry[] = [];
 const noteError = (e: unknown) => {
   loadWarnings.push({ text: String(e instanceof Error ? e.message : e), diags: [] });
@@ -403,7 +403,7 @@ function render() {
   });
 }
 
-/** 論理ツリーを組版して画面に出す。compat を渡すと、文書の種類と互換モードを覚える (省くと前のまま。組み直しのとき) */
+/** 論理ツリーを組版して画面に出す。compat を渡すと、文書の種類と互換モードを覚える (省くと前のまま。再組版のとき) */
 function showDocument(doc: LDocument, name: string, compat?: { kind: DocKind; ah: boolean } | null) {
   if (!measurerRef) return;
   if (compat !== undefined) currentCompat = compat;
@@ -520,11 +520,11 @@ function defaultPageOf(): { width: number; height: number; margin: number } | un
 }
 
 let lastFo: { text: string; name: string } | null = null;
-/** 画面に出している文書の元 (読み込んだ XSL-FO・HTML。サンプルなら null)。設定を変えたら、これを組み直す */
+/** 画面に出している文書の元 (読み込んだ XSL-FO・HTML。サンプルなら null)。設定を変えたら、これを再組版する */
 let lastSource: 'fo' | 'html' | null = null;
 
 /**
- * 読み込みの世代。読み込み (loadFo・loadHtmlFile) は、書体・分綴の規則・画像を待つ間に、次の読み込み (設定の変更での組み直し・別のファイル) が
+ * 読み込みの世代。読み込み (loadFo・loadHtmlFile) は、書体・ハイフネーションの規則・画像を待つ間に、次の読み込み (設定の変更での再組版・別のファイル) が
  * 始まりうる。待った後に世代が変わっていたら、古い読み込みの結果を画面に出さない (後から終わった古い結果が、新しい結果を上書きしないように)
  */
 let loadGen = 0;
@@ -536,24 +536,24 @@ class StaleLoad extends Error {}
 let openSeq = 0;
 let latestDocSeq = 0;
 let pendingDocSeq = 0;
-/** 文書を開く途中 (pendingDocSeq のある間) に、組み直しを見送った (設定の変更・画像だけの追加)。その文書を読み込まずに終わったら、そこで組み直す */
+/** 文書を開く途中 (pendingDocSeq のある間) に、再組版を見送った (設定の変更・画像だけの追加)。その文書を読み込まずに終わったら、そこで再組版する */
 let refreshDeferred = false;
-/** 走っている読み込み (loadFo・loadHtmlFile) の数。文書を選んで世代を上げると、走っている読み込み (設定の変更での組み直しなど) を捨てるので、見送りとして覚える */
+/** 走っている読み込み (loadFo・loadHtmlFile) の数。文書を選んで世代を上げると、走っている読み込み (設定の変更での再組版など) を捨てるので、見送りとして覚える */
 let runningLoads = 0;
-/** 文書を開く途中なら、組み直しを見送る (開いている文書は、読み込みを始める時点の設定・画像で組む)。見送ったら true */
+/** 文書を開く途中なら、再組版を見送る (開いている文書は、読み込みを始める時点の設定・画像で組む)。見送ったら true */
 function deferWhileOpening(): boolean {
   if (!pendingDocSeq) return false;
   refreshDeferred = true;
   return true;
 }
-/** openFiles が、選んだ文書 seq の読み込みを始める・始めずに終わる: 開く途中の印を消す。始めずに終わり、見送った組み直しがあれば、いまの文書を組み直す */
+/** openFiles が、選んだ文書 seq の読み込みを始める・始めずに終わる: 開く途中の印を消す。始めずに終わり、見送った再組版があれば、いまの文書を再組版する */
 function endPendingDoc(seq: number, started: boolean) {
   if (pendingDocSeq !== seq) return;
   pendingDocSeq = 0;
   const deferred = refreshDeferred;
   refreshDeferred = false;
   if (started || !deferred) return;
-  // 開くのが誤りで終わったなら、組み直しの間は誤りの文を守る (組み直しは、読み込みを始めた所で世代を上げるので、その世代を守る)
+  // 開くのが誤りで終わったなら、再組版の間は誤りの文を守る (再組版は、読み込みを始めた所で世代を上げるので、その世代を守る)
   const failed = openError?.seq === seq;
   if (lastSource) {
     const p = reloadCurrent();
@@ -595,7 +595,7 @@ async function loadFoBody(text: string, name: string) {
   lastSource = 'fo';
   loadWarnings = [];
   try {
-    // 分綴 (hyphenate="true") を使う文書なら、文書に出てくる言語の分綴の規則を先に読み込む (組版は同期で行うため)
+    // ハイフネーション (hyphenate="true") を使う文書なら、文書に出てくる言語のハイフネーションの規則を先に読み込む (組版は同期で行うため)
     await loadFoHyphenators(text);
     current();
     // MathML のある文書なら、数式の書体を読み込む (読めなければ、本文の書体で組む。API と同じ手順: documentResources)
@@ -663,7 +663,7 @@ async function loadHtmlBody(text: string, name: string, files: File[], warnings:
       // 検証用: 読み込んだ文書 (iframe を消す前) を渡す (scripts/compare-css.mjs がブラウザの計算値と自前のカスケードを比べる)
       await (window as unknown as { __kumioriOnHtmlLoaded?: (l: typeof loaded) => unknown }).__kumioriOnHtmlLoaded?.(loaded);
       await loadFontFaces(loaded.css, files, { ahFaceWeight: v === 'ah' });
-      // 分綴を使う文書なら、文書に出てくる言語の分綴の規則を読み込む
+      // ハイフネーションを使う文書なら、文書に出てくる言語のハイフネーションの規則を読み込む
       await loadDocumentHyphenators(loaded.doc, loaded.css);
       // MathML のある文書なら、数式の書体を読み込む (読めなければ、math 要素の中の字を並べる。API と同じ手順: documentResources)
       const mathOpts = await mathOptionsFor(text, fonts, loadMathFont);
@@ -771,9 +771,9 @@ async function openFiles(files: File[]) {
   const claimDocument = () => {
     if (seq > latestDocSeq) {
       latestDocSeq = seq;
-      // 見送った組み直しの印は消さない (前に選んだ文書の開く途中に見送ったものは、この文書が読み込みを始めずに終わったら行う)
+      // 見送った再組版の印は消さない (前に選んだ文書の開く途中に見送ったものは、この文書が読み込みを始めずに終わったら行う)
       pendingDocSeq = seq;
-      // 走っている読み込みは、世代を上げると捨てる。この文書が読み込みを始めずに終わったら、いまの文書を組み直す (捨てた組み直しを戻す)
+      // 走っている読み込みは、世代を上げると捨てる。この文書が読み込みを始めずに終わったら、いまの文書を再組版する (捨てた再組版を戻す)
       if (runningLoads) refreshDeferred = true;
       gen = ++loadGen;
     } else gen = Number.NaN; // 後から選んだ文書が先に分かった: この文書は出さない
@@ -787,14 +787,14 @@ async function openFiles(files: File[]) {
   try {
     await openClaimed(files, seq, () => claimed && stale(), claim, stale);
   } finally {
-    // どの終わり方でも、開く途中の印を消す (壊れた EPUB・stale で終わった後も、画像だけの追加・設定の変更で組み直す)
+    // どの終わり方でも、開く途中の印を消す (壊れた EPUB・stale で終わった後も、画像だけの追加・設定の変更で再組版する)
     endPendingDoc(seq, false);
   }
 }
 
 /**
  * openFiles の本体。stale: 文書を選んだ呼び出しで、世代が変わった (その文書を出さない)。
- * genChanged: 世代が変わった (文書を選んでいない、画像・MathML だけの追加でも。登録の間に組み直しが走ったら、足した画像で組み直す)
+ * genChanged: 世代が変わった (文書を選んでいない、画像・MathML だけの追加でも。登録の間に再組版が走ったら、足した画像で再組版する)
  */
 async function openClaimed(files: File[], seq: number, stale: () => boolean, claimDocument: () => void, genChanged: () => boolean) {
   // EPS の時間の予算 (eps.ts の EPS_DOCUMENT_MILLIS) は、画像の入れ物に結び付いている。入れ物は開き直しても使い続けるので、予算は文書を開くたびに戻す
@@ -859,22 +859,22 @@ async function openClaimed(files: File[], seq: number, stale: () => boolean, cla
     await loadFo(foText!, fo.name);
     return;
   }
-  // 画像・MathML だけの追加: 先に選んだ文書をまだ開く途中なら、組み直さない (その文書が、足した画像・MathML で組む。組み直すと、
-  // 前の文書の読み込みが世代を上げて、先に選んだ文書を捨てていた)。その文書を読み込まずに終わったら、そこで組み直す (endPendingDoc)
+  // 画像・MathML だけの追加: 先に選んだ文書をまだ開く途中なら、再組版しない (その文書が、足した画像・MathML で組む。再組版すると、
+  // 前の文書の読み込みが世代を上げて、先に選んだ文書を捨てていた)。その文書を読み込まずに終わったら、そこで再組版する (endPendingDoc)
   if (deferWhileOpening()) return;
   if (genChanged()) {
-    // 画像を登録する間に、組み直し (設定の変更・書体の追加など) が始まった・終わった: その組み直しが足した画像を見ていないことがあるので、
-    // いまの文書を組み直す (前は、戻ってしまい、画像を登録したのに「画像: 0 / 40 個」のままだった)
+    // 画像を登録する間に、再組版 (設定の変更・書体の追加など) が始まった・終わった: その再組版が足した画像を見ていないことがあるので、
+    // いまの文書を再組版する (前は、戻ってしまい、画像を登録したのに「画像: 0 / 40 個」のままだった)
     if (lastSource) reloadCurrent();
     else if (currentDoc) showDocument(currentDoc, currentName);
     return;
   }
   if (lastSource === 'fo' && lastFo && files.some((f) => assets.getText(f.name) !== undefined)) {
     // MathML のファイルが追加された: 変換からやり直す (数式は変換時に行内の要素へ組み替えるため)。いま出している文書が XSL-FO のときだけ
-    // (HTML を開いた後に、前に開いた XSL-FO を組み直さない)
+    // (HTML を開いた後に、前に開いた XSL-FO を再組版しない)
     await loadFo(lastFo.text, lastFo.name);
   } else if (currentDoc) {
-    // 画像だけ追加された: 現在の文書を組み直す
+    // 画像だけ追加された: 現在の文書を再組版する
     showReport(currentName, currentReport);
     showDocument(currentDoc, currentName);
   }
@@ -978,7 +978,7 @@ fontFile.addEventListener('change', async () => {
   if (!added.length) return;
   clearFontsBtn.hidden = false;
   setStatus(`フォントを読み込みました: ${added.join(', ')}`);
-  // いま出している文書 (XSL-FO・HTML。見本なら見本) を組み直す (HTML を出しているときに、前に開いた XSL-FO に戻さない)
+  // いま出している文書 (XSL-FO・HTML。見本なら見本) を再組版する (HTML を出しているときに、前に開いた XSL-FO に戻さない)
   if (deferWhileOpening()) return;
   if (lastSource) reloadCurrent();
   else if (currentDoc) showDocument(currentDoc, currentName);
@@ -1025,10 +1025,10 @@ clearFontsBtn.addEventListener('click', async () => {
   await clearUserFonts();
   location.reload();
 });
-/** 設定を変えたら、画面に出している文書 (読み込んだ XSL-FO・HTML) をすぐ組み直す */
+/** 設定を変えたら、画面に出している文書 (読み込んだ XSL-FO・HTML) をすぐ再組版する */
 /** いまの文書を読み込み直す。読み込みを始めたら、その Promise を返す (失敗は読み込みの中で状態の欄に出すので、拒まない) */
 function reloadCurrent(): Promise<void> | undefined {
-  // 文書を開く途中なら、前の文書を組み直さない (組み直すと世代が上がり、開いている文書を捨てる。開いている文書は、読み込みを始める時点の設定で組む)
+  // 文書を開く途中なら、前の文書を再組版しない (再組版すると世代が上がり、開いている文書を捨てる。開いている文書は、読み込みを始める時点の設定で組む)
   if (deferWhileOpening()) return undefined;
   if (lastSource === 'fo' && lastFo) return loadFo(lastFo.text, lastFo.name);
   if (lastSource === 'html' && lastHtml) return loadHtmlFile(lastHtml.text, lastHtml.name, lastHtml.files, lastHtml.warnings);
@@ -1051,7 +1051,7 @@ resetBtn.addEventListener('click', () => {
   pendingDocSeq = 0;
   refreshDeferred = false;
   lastSource = null;
-  // 前に開いた文書も忘れる (戻した後に MathML・画像のファイルだけを開いたとき、前の文書を組み直さないように)
+  // 前に開いた文書も忘れる (戻した後に MathML・画像のファイルだけを開いたとき、前の文書を再組版しないように)
   lastFo = null;
   lastHtml = null;
   loadWarnings = [];
@@ -1070,12 +1070,12 @@ saveJsonBtn.addEventListener('click', () => {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 });
-// HTML の既定のスタイル・CSS の解釈を切り替えたら、読み込んだ HTML をすぐ組み直す
+// HTML の既定のスタイル・CSS の解釈を切り替えたら、読み込んだ HTML をすぐ再組版する
 for (const sel of [htmlStyle, cssEngine])
   sel.addEventListener('change', () => {
     if (lastSource === 'html') reloadCurrent();
   });
-// 既定の用紙を切り替えたら、読み込んだ HTML をすぐ組み直す。自由入力は、読める値になったときだけ組み直す
+// 既定の用紙を切り替えたら、読み込んだ HTML をすぐ再組版する。自由入力は、読める値になったときだけ再組版する
 const pageSizeChanged = () => {
   const custom = pageSizeEl.value === 'custom';
   pageSizeCustom.hidden = !custom;

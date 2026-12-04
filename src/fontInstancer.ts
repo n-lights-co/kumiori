@@ -21,6 +21,7 @@
  * (呼び出し側が、既定の形のまま使う)。
  */
 import { instantiateCff2 } from './cff2Instancer';
+import { parseSimple, writeSimple } from './glyfOverlaps';
 import { msg } from './messages';
 
 /** 可変フォントの軸 ('fvar' の VariationAxisRecord) */
@@ -153,14 +154,16 @@ const otRound = (v: number) => Math.floor(v + 0.5);
 /**
  * 軸の値 (利用者の尺度) を、正規化した値 (F2Dot14 の整数。-16384〜16384) にする。
  * Overview の「Coordinate scales and normalization」: 範囲に収め、既定の値の両側を別々に -1〜0・0〜1 に写し、
- * 'avar' の区分の写像 (version 1 の SegmentMaps) を当て、16.16 から 2.14 へ「2 を足して右へ 2 ずらす」で丸める
+ * 'avar' の区分の写像 (SegmentMaps) を当て、16.16 から 2.14 へ「2 を足して右へ 2 ずらす」で丸める。avar version 2 なら、さらに
+ * ItemVariationStore の差分を足す
  */
 export function normalizeCoords(buffer: ArrayBuffer, axes: readonly VariationAxis[], user: readonly number[]): number[] {
   const dv = new DataView(buffer);
   const avar = tableDirectory(dv)?.get('avar');
   const toFixed = (v: number) => otRound(v * 65536);
   const out: number[] = [];
-  let seg = avar && avar.length >= 8 && dv.getUint16(avar.offset) === 1 && dv.getUint16(avar.offset + 6) === axes.length ? avar.offset + 8 : -1;
+  const major = avar && avar.length >= 8 ? dv.getUint16(avar.offset) : 0;
+  let seg = avar && (major === 1 || major === 2) && dv.getUint16(avar.offset + 6) === axes.length ? avar.offset + 8 : -1;
   axes.forEach((ax, i) => {
     const v = toFixed(Math.min(ax.max, Math.max(ax.min, user[i])));
     const d = toFixed(ax.default);
@@ -194,6 +197,23 @@ export function normalizeCoords(buffer: ArrayBuffer, axes: readonly VariationAxi
     }
     out.push((n + 2) >> 2);
   });
+  // avar version 2 (OpenType 1.9.1 の「avar — Axis Variations Table」): 区分の写像の後ろに、DeltaSetIndexMap と ItemVariationStore の位置
+  // (表の先頭から。0 なら無い)。区分の写像を当てた座標の組 (どの軸も同じ組) で差分を求め、軸ごとに足して -1〜1 に収める。
+  // 地図が無ければ、軸 i の差分は (外 0, 内 i)。読めない位置は、差分を当てない
+  if (major === 2 && seg >= 0 && seg + 8 <= avar!.offset + avar!.length) {
+    const end = avar!.offset + avar!.length;
+    const mapOff = dv.getUint32(seg);
+    const storeOff = dv.getUint32(seg + 4);
+    const map = mapOff ? avar!.offset + mapOff : 0;
+    if (storeOff && avar!.offset + storeOff < end && (!map || map + 4 <= end)) {
+      const store = new ItemVariationStore(dv, avar!.offset + storeOff, end, out);
+      const mapped = out.slice();
+      for (let i = 0; i < out.length; i++) {
+        const [outer, inner] = deltaSetIndex(dv, map, i);
+        out[i] = Math.min(16384, Math.max(-16384, mapped[i] + otRound(store.delta(outer, inner))));
+      }
+    }
+  }
   return out;
 }
 
@@ -454,119 +474,6 @@ function inferDelta(o: number, o1: number, o2: number, d1: number, d2: number): 
   return d1 + ((o - o1) * (d2 - d1)) / (o2 - o1);
 }
 
-/** 単純な字形 (輪郭を点で持つ) を読んだもの */
-interface SimpleGlyph {
-  endPts: number[];
-  instructions: Uint8Array;
-  flags: Uint8Array;
-  xs: Float64Array;
-  ys: Float64Array;
-}
-
-function parseSimple(u8: Uint8Array, dv: DataView, at: number, contours: number): SimpleGlyph {
-  let o = at + 10;
-  const endPts: number[] = [];
-  for (let i = 0; i < contours; i++) {
-    endPts.push(dv.getUint16(o));
-    o += 2;
-  }
-  const n = contours ? endPts[contours - 1] + 1 : 0;
-  const ilen = dv.getUint16(o);
-  o += 2;
-  const instructions = u8.subarray(o, o + ilen);
-  o += ilen;
-  const flags = new Uint8Array(n);
-  for (let i = 0; i < n; ) {
-    const f = u8[o++];
-    flags[i++] = f;
-    if (f & 0x08) {
-      let r = u8[o++];
-      while (r-- > 0 && i < n) flags[i++] = f;
-    }
-  }
-  const xs = new Float64Array(n);
-  const ys = new Float64Array(n);
-  let v = 0;
-  for (let i = 0; i < n; i++) {
-    const f = flags[i];
-    if (f & 0x02) v += f & 0x10 ? u8[o++] : -u8[o++];
-    else if (!(f & 0x10)) {
-      v += dv.getInt16(o);
-      o += 2;
-    }
-    xs[i] = v;
-  }
-  v = 0;
-  for (let i = 0; i < n; i++) {
-    const f = flags[i];
-    if (f & 0x04) v += f & 0x20 ? u8[o++] : -u8[o++];
-    else if (!(f & 0x20)) {
-      v += dv.getInt16(o);
-      o += 2;
-    }
-    ys[i] = v;
-  }
-  return { endPts, instructions, flags, xs, ys };
-}
-
-/** 単純な字形を書き出す (座標は整数)。点が重なりうるので、最初の点に OVERLAP_SIMPLE を立てる ('glyf' の Simple glyph flags) */
-function writeSimple(g: SimpleGlyph, xs: Int32Array, ys: Int32Array, bbox: [number, number, number, number]): Uint8Array {
-  const n = xs.length;
-  const flags = new Uint8Array(n);
-  const xb: number[] = [];
-  const yb: number[] = [];
-  let px = 0;
-  let py = 0;
-  for (let i = 0; i < n; i++) {
-    let f = (g.flags[i] & 0x01) | (i === 0 ? 0x40 : 0);
-    const dx = xs[i] - px;
-    const dy = ys[i] - py;
-    if (dx === 0) f |= 0x10;
-    else if (dx >= -255 && dx <= 255) {
-      f |= 0x02 | (dx > 0 ? 0x10 : 0);
-      xb.push(Math.abs(dx));
-    } else xb.push((dx >> 8) & 0xff, dx & 0xff);
-    if (dy === 0) f |= 0x20;
-    else if (dy >= -255 && dy <= 255) {
-      f |= 0x04 | (dy > 0 ? 0x20 : 0);
-      yb.push(Math.abs(dy));
-    } else yb.push((dy >> 8) & 0xff, dy & 0xff);
-    flags[i] = f;
-    px = xs[i];
-    py = ys[i];
-  }
-  const fb: number[] = [];
-  for (let i = 0; i < n; ) {
-    let r = 1;
-    while (i + r < n && flags[i + r] === flags[i] && r < 256) r++;
-    if (r > 1) fb.push(flags[i] | 0x08, r - 1);
-    else fb.push(flags[i]);
-    i += r;
-  }
-  const size = 10 + g.endPts.length * 2 + 2 + g.instructions.length + fb.length + xb.length + yb.length;
-  const out = new Uint8Array(size);
-  const dv = new DataView(out.buffer);
-  dv.setInt16(0, g.endPts.length);
-  dv.setInt16(2, bbox[0]);
-  dv.setInt16(4, bbox[1]);
-  dv.setInt16(6, bbox[2]);
-  dv.setInt16(8, bbox[3]);
-  let o = 10;
-  for (const e of g.endPts) {
-    dv.setUint16(o, e);
-    o += 2;
-  }
-  dv.setUint16(o, g.instructions.length);
-  o += 2;
-  out.set(g.instructions, o);
-  o += g.instructions.length;
-  out.set(fb, o);
-  o += fb.length;
-  out.set(xb, o);
-  o += xb.length;
-  out.set(yb, o);
-  return out;
-}
 
 /** 複合の字形の部品 ('glyf' の Composite glyph description) */
 interface Component {

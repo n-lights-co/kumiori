@@ -483,28 +483,41 @@ function cull(shapes: readonly SvgShape[], b: Box): SvgShape[] {
 }
 
 /**
- * 図形の並び (ページの座標) の、矩形 box の範囲を、解像度 ppi の CMYK の画像にする。色は colorOf (CSS の色 → CMYK)、
- * 画像の画素は pixelOf (RGB → CMYK) で CMYK にする。何も描かれない所はページの白 (CMYK 0)
+ * 図形の並び (ページの座標) の、矩形 box の範囲を、解像度 ppi の CMYK (と特色の版) の画像にする。色は colorOf (CSS の色 → 版ごとの濃度。
+ * C・M・Y・K と、続けて特色の版。長さ channels)、画像の画素は pixelOf (RGB → CMYK。特色の版は 0) で版の濃度にする。何も描かれない所はページの白 (どの版も 0)。
+ * 版は 3 つずつ (C・M・Y、K と特色 2 つ、…) を、補数を RGB の 3 つの値にして描く (描画モードの関数は、減法の版では補数に当てる。ISO 32000-2 §11.3.5)。
+ * 特色の版も、ほかの版と同じく、濃度の補数を合成する (特色の濃度も減法の成分。§8.6.6.4)
  */
-export function rasterCmyk(shapes: SvgShape[], box: Box, ppi: number, colorOf: (css: string) => [number, number, number, number], pixelOf: (r: number, g: number, b: number) => [number, number, number, number]): CmykRaster {
+export function rasterCmyk(
+  shapes: SvgShape[],
+  box: Box,
+  ppi: number,
+  colorOf: (css: string) => number[],
+  pixelOf: (r: number, g: number, b: number) => [number, number, number, number],
+  channels = 4,
+): CmykRaster {
   const s = ppi / 72;
   const W = Math.max(1, Math.ceil((box.x1 - box.x0) * s - 1e-6));
   const H = Math.max(1, Math.ceil((box.y1 - box.y0) * s - 1e-6));
-  const data = new Uint8Array(W * H * 4);
-  // 色を CMYK の補数にしたもの (版ごと): 0 は C・M・Y、1 は K
-  const cmykMemo = new Map<string, [number, number, number, number]>();
-  const cmykOfCss = (css: string) => {
-    let v = cmykMemo.get(css);
-    if (!v) cmykMemo.set(css, (v = colorOf(css)));
+  const N = Math.max(4, channels);
+  const data = new Uint8Array(W * H * N);
+  // 色の版ごとの濃度 (覚えて使い回す)
+  const memo = new Map<string, number[]>();
+  const chOfCss = (css: string) => {
+    let v = memo.get(css);
+    if (!v) memo.set(css, (v = colorOf(css)));
     return v;
   };
-  const hooks = [0, 1].map((pass) => {
+  // 描く回: 回 p は、版 3p・3p + 1・3p + 2 (無い版は 3p の版の値をくり返す。使わない)。前の作り (C・M・Y と K の 2 回) と同じ版の並び
+  const groups: number[][] = [[0, 1, 2]];
+  for (let c = 3; c < N; c += 3) groups.push([c, Math.min(c + 1, N - 1), Math.min(c + 2, N - 1)]);
+  const hooks = groups.map((grp) => {
     const imgs = new Map<object, { w: number; h: number; rgba: Uint8Array } | undefined>();
     const pxMemo = new Map<number, [number, number, number, number]>();
     return {
       color: (css: string) => {
-        const v = cmykOfCss(css);
-        return pass === 0 ? [1 - v[0], 1 - v[1], 1 - v[2]] : [1 - v[3], 1 - v[3], 1 - v[3]];
+        const v = chOfCss(css);
+        return grp.map((c) => 1 - (v[c] ?? 0));
       },
       decode: (img: NonNullable<SvgShape['image']>) => {
         if (imgs.has(img)) return imgs.get(img);
@@ -519,11 +532,7 @@ export function rasterCmyk(shapes: SvgShape[], box: Box, ppi: number, colorOf: (
               v = pixelOf(px.rgba[i] / 255, px.rgba[i + 1] / 255, px.rgba[i + 2] / 255);
               if (pxMemo.size < 1 << 16) pxMemo.set(key, v);
             }
-            if (pass === 0) {
-              rgba[i] = Math.round((1 - v[0]) * 255);
-              rgba[i + 1] = Math.round((1 - v[1]) * 255);
-              rgba[i + 2] = Math.round((1 - v[2]) * 255);
-            } else rgba[i] = rgba[i + 1] = rgba[i + 2] = Math.round((1 - v[3]) * 255);
+            for (let k = 0; k < 3; k++) rgba[i + k] = Math.round((1 - (v[grp[k]] ?? 0)) * 255);
             rgba[i + 3] = px.rgba[i + 3];
           }
           out = { w: px.w, h: px.h, rgba };
@@ -542,24 +551,36 @@ export function rasterCmyk(shapes: SvgShape[], box: Box, ppi: number, colorOf: (
       const sel = cull(shapes, tb);
       if (!sel.length) continue;
       const m: Matrix = [s, 0, 0, s, -box.x0 * s - tx, -box.y0 * s - ty];
-      // 2 つの版で、覆う割合は同じなので覚えて使い回す
+      // どの回も、覆う割合は同じなので覚えて使い回す
       const cache = new Map<object, Float32Array>();
-      const p0 = paintShapesToPixels(sel, m, tw, th, { ...hooks[0], cache });
-      const p1 = paintShapesToPixels(sel, m, tw, th, { ...hooks[1], cache });
-      for (let y = 0; y < th; y++)
-        for (let x = 0; x < tw; x++) {
-          const i = (y * tw + x) * 4;
-          const o = ((ty + y) * W + tx + x) * 4;
-          // 乗算済みの補数の値 r を、白 (補数 1) の上に重ねて (r + (1 − a))、補数を戻す: C = a − r
-          const a0 = p0[i + 3];
-          const a1 = p1[i + 3];
-          data[o] = Math.round(clamp01(a0 - p0[i]) * 255);
-          data[o + 1] = Math.round(clamp01(a0 - p0[i + 1]) * 255);
-          data[o + 2] = Math.round(clamp01(a0 - p0[i + 2]) * 255);
-          data[o + 3] = Math.round(clamp01(a1 - p1[i]) * 255);
-        }
+      groups.forEach((grp, gi) => {
+        const p = paintShapesToPixels(sel, m, tw, th, { ...hooks[gi], cache });
+        for (let y = 0; y < th; y++)
+          for (let x = 0; x < tw; x++) {
+            const i = (y * tw + x) * 4;
+            const o = ((ty + y) * W + tx + x) * N;
+            // 乗算済みの補数の値 r を、白 (補数 1) の上に重ねて (r + (1 − a))、補数を戻す: C = a − r
+            const a = p[i + 3];
+            for (let k = 0; k < 3; k++) if (k === 0 || grp[k] !== grp[k - 1]) data[o + grp[k]] = Math.round(clamp01(a - p[i + k]) * 255);
+          }
+      });
     }
   return { width: W, height: H, data, box: { x0: box.x0, y0: box.y0, x1: box.x0 + W / s, y1: box.y0 + H / s } };
+}
+
+/** 図形の並び (グループ・模様・マスクの中も) で使う CSS の色 (塗り・線・グラデーションの止まり点) */
+export function shapeColors(shapes: readonly SvgShape[], out = new Set<string>(), depth = 0): Set<string> {
+  if (depth > 64) return out;
+  for (const sh of shapes) {
+    if (sh.fill !== undefined && !sh.fillPaint && !sh.fillPattern) out.add(sh.fill);
+    if (sh.stroke !== undefined && !sh.strokePaint) out.add(sh.stroke);
+    for (const st of sh.fillPaint?.stops ?? []) out.add(st.color);
+    for (const st of sh.strokePaint?.stops ?? []) out.add(st.color);
+    if (sh.group) shapeColors(sh.group.shapes, out, depth + 1);
+    if (sh.fillPattern) shapeColors(sh.fillPattern.shapes, out, depth + 1);
+    for (const mk of sh.masks ?? []) shapeColors(mk.shapes, out, depth + 1);
+  }
+  return out;
 }
 
 /** 画素にする解像度の既定 (ppi) と、字が掛かるときの解像度 (小さい字ほど細かく)、上限 */

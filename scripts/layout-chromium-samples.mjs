@@ -738,4 +738,24 @@ SAMPLES.push(
     name: 'flex: 縦並びの flex の表の項目は交差軸に伸び、center で寄る。折り返す flex の容器の項目も flex-grow で伸びる。折り返す縦並びの列の start の項目の fit-content は列の幅で (Flexbox 1 §9.4・§9.7)',
     body: '<div style="display:flex;flex-direction:column"><table style="background:#c00000;border-spacing:0"><tr><td style="padding:0">x</td></tr></table></div><div style="display:flex;flex-direction:column;align-items:center"><table style="background:#00c000;border-spacing:0"><tr><td style="padding:0">x</td></tr></table></div><div style="display:flex"><div style="background:#0000c0;width:277px;display:flex;flex-wrap:wrap;flex:2 1 40px"><div style="height:14px;width:5px"></div></div></div><div style="width:73px;display:flex;flex-direction:column;flex-wrap:wrap;align-items:flex-start"><div style="width:104px"></div><div style="background:#c0c000">x xx xxx xxxx xxxx</div></div>',
   },
+  {
+    name: '絶対配置: 字の後ろの、元の display がブロックの箱の static position は次の行の頭 (行内の箱は行の中)。left が auto の箱の使える幅は包含ブロックの padding の箱の右の端まで (CSS 2.1 §10.3.7・§10.6.4)',
+    body: '<div style="width:108px;padding:10px;position:relative">ab<div style="background:#c00000;position:absolute">xx</div></div><div style="width:108px;padding:10px;position:relative">ab<span style="background:#00c000;position:absolute">xx</span></div><div style="display:grid;grid-template-columns:108px"><div style="padding:10px;position:relative"><div style="background:#0000c0;position:absolute">xxxx xxx xxx</div></div></div>',
+  },
+  {
+    name: 'flex: flex-end ではみ出す行は左へ出る。項目の min-height は flex-basis より強い。伸ばした項目の中の、bottom で置く絶対配置の箱は伸ばした下端から (Flexbox 1 §8.2・CSS 2.1 §10.7・§10.6.4)',
+    body: '<div style="width:104px;display:flex;justify-content:flex-end"><div><div style="background:#c00000;width:118px;height:54px"></div></div></div><div style="display:flex;flex-direction:column-reverse"><div style="background:#00c000;min-height:50px;flex:2 1 40px"></div></div><div style="display:flex;margin-top:60px"><div style="position:relative"><div style="background:#0000c0;width:106px;height:58px;position:absolute;bottom:40px"></div></div><div style="height:49px"></div></div>',
+  },
+  {
+    name: '表: 高さを書いた表の余りは、高さを書いていない行に配り、セルの中身を中央に揃え直す。縦書きの表も (CSS 2.1 §17.5.3)',
+    body: '<table style="height:100px;background:#0000c0;border-spacing:0"><tr><td style="background:#c00000;padding:0">x</td></tr><tr><td style="background:#00c000;height:30px;padding:0">y</td></tr></table><table style="writing-mode:vertical-rl;width:63px;background:#c0c000;border-spacing:0"><tbody><tr><td style="padding:0"><div style="background:#00c0c0;border:1px solid #888"></div></td></tr></tbody></table>',
+  },
+  {
+    name: 'flex: 縦並びの flex の、縦書きの (直交する) 項目も align-items で寄せる (Flexbox 1 §8.3)',
+    body: '<div style="display:flex;flex-direction:column;align-items:flex-end"><div style="writing-mode:vertical-rl"><div style="background:#c00000;width:60px;height:27px"></div></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="writing-mode:vertical-lr"><div style="background:#00c000;width:60px;height:27px"></div></div></div>',
+  },
+  {
+    name: 'inline-block の min-width・max-width (縦書きは min-height) は幅の下限・上限。縦並びの flex の縦書きの項目の flex-basis は項目の行の向きの大きさ (CSS 2.1 §10.4・Flexbox 1 §9.2)',
+    body: '<div style="background:#c00000;min-width:80px;height:10px;display:inline-block"></div><div style="background:#00c000;max-width:30px;display:inline-block">xxx xxx xxx</div><div style="writing-mode:vertical-lr"><div style="background:#0000c0;width:94px;min-height:71px;display:inline-block"></div></div><div style="background:#c0c000;display:flex;flex-direction:column-reverse"><div style="writing-mode:vertical-lr;flex:2 1 40px"></div></div>',
+  },
 );

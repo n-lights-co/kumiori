@@ -193,7 +193,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `pdfx` | 入稿用の PDF/X の印 (下) |
 | `pdfa` | 長期保存用の PDF/A の印 (下) |
 | `imageMaxDpi` | ラスター画像の解像度の上限 (dpi)。置かれる大きさに対してこれより細かい画像を縮めて符号化し直す (PDF が小さくなるときだけ)。JPEG は JPEG に、ほかのラスター画像 (PNG・GIF・TIFF・WebP・BMP など) は可逆の圧縮のまま縮める |
-| `spacingActualText` | (実験的) 広げた字の間の空き (letter-spacing・両端揃え・ルビの均等割り・和欧の間の空き・フォントや行内の箱の変わる所の空き) に、元の字の並びを置き換えの文字列 (ActualText) として書き添えるか。既定 `true`。PDF から字を取り出す側 (コピー・検索・pdftotext など) は、字の間の広さから空白を推測するので、`false` にすると、空きに空白が入ることがある。書き添えた字の並びは、ビューアーによっては 1 字ずつ選べない (まとめて選ばれる)。`false` でも、字形と字の対応のために要る ActualText (字形を並べ替える用字・右から左の文字・縦中横・分綴のハイフン) は書く。ページの見た目は変わらない。コマンドでは `--no-spacing-actual-text` |
+| `spacingActualText` | (実験的) 広げた字の間の空き (letter-spacing・両端揃え・ルビの均等割り・和欧の間の空き・フォントや行内の箱の変わる所の空き) に、元の字の並びを置き換えの文字列 (ActualText) として書き添えるか。既定 `true`。PDF から字を取り出す側 (コピー・検索・pdftotext など) は、字の間の広さから空白を推測するので、`false` にすると、空きに空白が入ることがある。書き添えた字の並びは、ビューアーによっては 1 字ずつ選べない (まとめて選ばれる)。`false` でも、字形と字の対応のために要る ActualText (字形を並べ替える用字・右から左の文字・縦中横・ハイフネーションのハイフン) は書く。ページの見た目は変わらない。コマンドでは `--no-spacing-actual-text` |
 | `date` | PDF の作成日・更新日 (Info と XMP) と、添付ファイルの更新日に書く日時 (`Date`。秒より下は切り捨てる)。無ければ PDF を書き出す時刻。同じバージョンの Kumiori で、同じ入力・同じフォント・同じ設定と同じ `date` で組めば、同じ環境 (Node のバージョン・ブラウザー) では同じバイトの PDF になる。`deflate` を渡さないとき、画像のストリームは環境の zlib (Node の zlib・ブラウザーの `CompressionStream`) で圧縮するので、環境をまたぐと、画像のある PDF のバイトが違いうる (見た目は同じ)。どこでも同じバイトにしたいときは、`deflate` に決まった関数 (pako の `deflate` など) を渡す。正しくない `Date` と 0〜9999 年の外は `KumioriOptionError` (`option` は `'date'`)。コマンドでは環境変数 `SOURCE_DATE_EPOCH` |
 | `encrypt` | PDF を暗号化する (AES-256。パスワードと権限。[下](#pdf-を暗号化する-encrypt))。PDF/X・PDF/A とは一緒に使えない |
 | `viewer` | (実験的) PDF を開いたときの表示と印刷の設定 (`PdfViewerSettings`): `pageLayout` (ページの並べ方。`SinglePage`・`OneColumn`・`TwoColumnLeft`・`TwoColumnRight`・`TwoPageLeft`・`TwoPageRight`)・`pageMode` (パネル。`UseNone`・`UseOutlines`・`UseThumbs`・`FullScreen`・`UseOC`・`UseAttachments`)・`openAction` (開いたときのページ `{ page }` か、決まった名前の動作 `{ named: 'FirstPage' \| 'LastPage' \| 'NextPage' \| 'PrevPage' }`)・`hideToolbar`・`hideMenubar`・`hideWindowUI`・`fitWindow`・`centerWindow`・`displayDocTitle`・`duplex` (印刷の両面の既定。`Simplex`・`DuplexFlipLongEdge`・`DuplexFlipShortEdge`)。文書に書いた設定 (XSL-FO の `axf:document-info` の `pagelayout` など) に欄ごとに重ねる。PDF/X では `openAction` を書かない。範囲の外のページは書かずに警告 `pdf/open-action-page`。コマンドでは `--page-layout`・`--page-mode`・`--duplex`・`--open-page` |
@@ -322,7 +322,7 @@ if (used() > budget) typesetter.releaseCaches();
   | `lines` | 段落の行分け (`reuse`) |
   | `pages` | 前の文書のページ (`reuse`。ページツリーとページの区切りの記録) |
   | `fontPrep` | フォントのファイルの下ごしらえ (`reuse`。WOFF・WOFF2 を戻したものなど) |
-  | `styles` | (実験的) 前の文書の HTML のカスケードの結果 (`reuse`。要素の形とスタイルの計算値。再組版で、直していない要素の計算値を再利用する) |
+  | `styles` | (実験的) 前の文書の HTML のカスケードの結果 (`reuse`。要素の形とスタイルの計算値。再組版で、直していない要素の計算値を再利用する) と、XSL-FO の読み込みの結果 (XML の木と page-sequence ごとの記録。再組版で、直していない page-sequence に再利用する) |
 
 - `typesetter.releaseCaches(kinds?)` は、キャッシュを手放します (読み込んだフォントは手放しません)。`kinds` に、手放す種類を `true` にしたオブジェクトを渡すと、その種類だけを手放します
   (名前は `cacheDetail` の欄と同じ。例: `releaseCaches({ images: true })` は描画のための画像だけ、`releaseCaches({ lines: true, pages: true })` は行分けと前の文書のページだけ)。
@@ -330,7 +330,7 @@ if (used() > budget) typesetter.releaseCaches();
   組んだ結果は変わりません。組んでいる途中にも、描画している途中 (`renderPage` を `await` している間) にも呼んで構いません。描画している途中のページの画像は、そのページを描き終えるまで捨てません。
   行分け・前の文書のページ・フォントの下ごしらえのキャッシュは組版だけが使い、描画 (組んだ結果のエリアツリーを読む) には関わりません。
 - **描画のための画像のキャッシュ** (0.8.0 から): `renderPage` がデコードした画像は、Typesetter 全体で 1 つのキャッシュに持ちます。鍵は画像の中身なので、同じ画像を使う結果どうし
-  (同じ文書を組み直した結果・共通の画像を使う章など) は、1 つのデコードした画像を分け合います。
+  (同じ文書を再組版した結果・共通の画像を使う章など) は、1 つのデコードした画像を分け合います。
   - 上限は `createTypesetter({ imageCache: { maxBytes } })` で決めます (バイト。デコードした画像の幅 × 高さ × 4 の合計。既定 256MB)。
   - 上限を超えたら、使っている結果 (`dispose()` していない結果) の無くなった画像を先に、残りは使った順の古いものから (LRU) 捨て、`close()` します。
     描画している途中の画像は捨てません。1 ページの画像の合計が上限を超えるときは、描画の間だけ上限を超えて持ち、描画を終えたら上限まで捨てます。
@@ -565,7 +565,7 @@ lines.lines.map((l) => l.text); // 行ごとの文字
 ## 組版を止める・進捗 (signal・onProgress)
 
 `signal` (`AbortSignal`) を渡すと、組版を途中で止められます。`onProgress` を渡すと、進捗を受け取れます。
-エディタのプレビューで、打つたびに前の組版を止めて組み直すときや、サーバーで 1 つの文書にかける時間を区切るときに使います。
+エディタのプレビューで、打つたびに前の組版を止めて再組版するときや、サーバーで 1 つの文書にかける時間を区切るときに使います。
 どちらも省けば、前と同じに動き、速さも変わりません。
 
 ```ts
@@ -588,7 +588,7 @@ async function preview(html: string) {
   `resolveResource`・`loadFont` には、2 つ目の引数で `{ signal }` (その呼び出しのシグナルと `fetchTimeoutMs` の時限を合わせたもの) を渡すので、自分で読む取得にも渡せます。
   ただし、タイプセッター (`createTypesetter`) が文書によって初めて読むフォント (数式・等幅・記号・絵文字) は、同じタイプセッターで同時に組むほかの呼び出しも待つので、`loadFont` には時限だけのシグナルを渡し、
   止めた呼び出しは、その読み込みを待つのをやめるだけです (読み込みは続き、ほかの呼び出しは、そのフォントで組みます)。
-- 組版は同期の処理が長いので、`signal` か `onProgress` を渡したときは、段階の境界 (リソースの読み込み・組み直しの回・page-sequence・PDF のページ) で
+- 組版は同期の処理が長いので、`signal` か `onProgress` を渡したときは、段階の境界 (リソースの読み込み・再組版の回・page-sequence・PDF のページ) で
   イベントループに制御を返し、ほかの処理 (画面の再描画・`abort()` の呼び出し) が走れるようにします。
   ただし、1 つの page-sequence (HTML は、名前付きページで分けなければ文書全体) を組む間はイベントループに制御を返さないので、外からの `abort()` は、その組み終わりで効きます
   (151 ページの HTML で数秒)。すぐ止めたいときは、`onProgress` の中で `abort()` を呼ぶか (コールバックはページごとに同期で呼ぶので、その場で止まる)、
@@ -612,7 +612,7 @@ async function preview(html: string) {
 | `fonts` | フォントを 1 つ読むたび (タイプセッターを作るときと、`typeset`・`typesetToPdf` の初め) | `loaded` (読んだ数)・`total` |
 | `resources` | 文書のリソース (`resolveResource` の答え・XSL-FO のフォント・画像のファイルなど) を 1 つ読むたび | `loaded` |
 | `import` | 文書の読み込み・カスケードの初めに 1 回 | |
-| `layout` | ページを 1 枚作るたび | `pass` (組み直しの回。1 から)・`pages` (その回で作ったページの数。条件付きのページのマスターや段組の釣り合わせで組み直すと減ることがある。最後の回の最後の値がページ数) |
+| `layout` | ページを 1 枚作るたび | `pass` (再組版の回。1 から)・`pages` (その回で作ったページの数。条件付きのページのマスターや段組の釣り合わせで再組版すると減ることがある。最後の回の最後の値がページ数) |
 | `pdf` | PDF のページを 1 枚書くたび | `pages` (書いたページの数)・`total` (総ページ数) |
 
 段階はこの表の順に来ます (使わない段階は飛ばします)。
@@ -642,7 +642,7 @@ r.truncated; // 途中で止めたら true
   - 本文に N ページより後ろを指す参照があると、その文字が `"?"` になるうえ、本当の数との幅の違いで、その行の分け方が変わり、後ろの行と改ページがずれることがあります
     (リーダーの後ろに番号を置く目次は、幅の違いをリーダーが吸うので、まず変わりません。本文の中の「…ページを見よ」や、リーダーの無い目次は変わることがあります)。
 - 速くなるのは、組版と PDF の書き出しの分です。文書の読み込みとカスケード (HTML・XSL-FO を組版の木にする所) は、文書の全体で行います。
-  ページ番号の参照を決める組み直しの回は、どの回も N ページで止めます。
+  ページ番号の参照を決める再組版の回は、どの回も N ページで止めます。
 - タイプセッター (`createTypesetter`) で組むと、止めた文書でも、段落の行分けなどのキャッシュは残しますが、キャッシュの世代 (前の文書で使ったものを残す数え方) は進めません。
   プレビューを何度組んでも、前に全体を組んだ文書のキャッシュを捨てません。
 - `maxPages` は上限 (`limits`) ではありません。超えてもエラーにせず、そこまでの結果を返します。決まったページ数を超える文書を拒否したいときは、`truncated` を見て拒否します。
@@ -1033,34 +1033,37 @@ async function showPreview(bodyHtml: string, container: HTMLElement) {
 
 - 何度も組むときは、`await createTypesetter(setup)` でフォントを 1 度だけ読み込んだタイプセッターを作り、`typesetter.typeset(html, options)` で組むと速くなります (`loadFont` などのフォントまわりのオプションは、`setup` に渡します)。
   - タイプセッターは、前の文書を組んだときの結果のうち、中身が同じなら同じになるもの (`@font-face` のフォントのファイルの下ごしらえ (WOFF2 の展開など) と、中身・書式・幅の同じ段落の行分け) をキャッシュし、次の文書で再利用します。
-    少しずつ直した文書を組み直すとき、2 回目からの組み直しが速くなります (151 ページの文書で約 13 秒が約 9 秒)。再利用しても、組んだ結果 (エリアツリー・PDF) は変わりません。
+    少しずつ直した文書を再組版するとき、2 回目からの再組版が速くなります (151 ページの文書で約 13 秒が約 9 秒)。再利用しても、組んだ結果 (エリアツリー・PDF) は変わりません。
     `typeset` では、中身・始まりの条件 (開始ページ・左右・脚注の続き番号) の変わらない page-sequence のページも、前の文書から再利用します。
     直した page-sequence も、直した所の前のページは前の文書のページを使って、その区切りから組み、
     直した所の後ろで、ページの区切りの所の組みの状態が前の文書と揃ったら、残りのページを前の文書から使います
     (直した所でページの数が変わり、後ろのページの番号がずれたときは、残りを組みます。段組・最後のページのマスターのある page-sequence は、直したら全部を組みます)。
     ページ番号の参照のある page-sequence・ページは、参照の値が前の文書と同じになるときだけ使います。索引・ページごとの脚注番号のある文書・page-sequence では再利用しません。
-    目次などの前向きのページ番号の参照は、組み直しの 1 回目に仮の値で組み、2 回目で値を決めるので、Typesetter は前の文書の 1 回目のページを持ち、次の文書の 1 回目と比べます
+    目次などの前向きのページ番号の参照は、再組版の 1 回目に仮の値で組み、2 回目で値を決めるので、Typesetter は前の文書の 1 回目のページを持ち、次の文書の 1 回目と比べます
     (目次のある page-sequence でも、直した所の前のページを使えます)。2 回目からの回で参照の値の桁が変わって、文字だけを差し替えられない page-sequence も、
     値の変わった参照を初めて引いたページの前の区切りから組み、後ろで前の回と組みの状態が揃ったら、残りのページを前の回のものから使います (前の文書が無いときも。Typesetter で組むときだけ)。
     文字や属性を直したときのほか、ブロック (段落・見出し・表など) を追加する・消す直しでも、前の文書のページを使います (前の文書と文書の形を照合し、直した所の外の節を対応させます)。
     page-sequence の本文 (flow) の外の節 (柱・領域の背景・脚注の区切りなど。どのページにも効くもの) を追加する・消す・直したときは、その page-sequence は全部を組みます。
-    柱の `fo:retrieve-marker` の中身 (マーカーの文字) は、再利用したページでも、いまの文書で組み直すので、マーカーを直しても、ほかの page-sequence のページは使います。
+    柱の `fo:retrieve-marker` の中身 (マーカーの文字) は、再利用したページでも、いまの文書で再組版するので、マーカーを直しても、ほかの page-sequence のページは使います。
     先頭から N ページのプレビュー (`maxPages`) を挟んでも、前に全体を組んだ文書のページは捨てません (プレビューでは使いもキャッシュもしません)。
     page-sequence の外の、組版が読まない文書の全体のフィールドは、直してもページの再利用を妨げません: しおりのタイトル (HTML の `h1`〜`h6` は既定でしおりになるので、見出しの文字を直したときのしおりのタイトルも。XSL-FO の `fo:bookmark-title`)、
     文書のタイトルと情報 (HTML の `<title>`・`meta`、XSL-FO の `axf:document-info`)、タグ付きの PDF (`tagged`) を作るときの構造ツリー (構造の型・代替テキスト・略語の展開・言語と、前に追加した構造の節による番号のずれ)。
     これらは、再利用したページでも、いまの文書から作り直します。
     組む計算量の内部の上限の近くの文書、組む間に上限 (`limits`) に当たったかフォントの情報 (フォントの整形の表のエラーなど) の出た page-sequence、警告の言語の違う文書でも、再利用せずに組みます。
     `typesetToPdf`・`typesetToPdfStream` (ページごとに書いて手放す組版) はページをキャッシュしません (前に `typeset` でキャッシュしたページは使います)。
-    HTML と CSS 編の対応仕様説明書 (147 ページ・page-sequence 1) で 1 段落を直して組み直すと、`typeset` が約 9.5〜9.9 秒から約 6.0〜6.3 秒 (組版の分は約 5.6〜6.1 秒から約 2.0〜2.1 秒) になります (`scripts/profile-relayout.mjs --edit` の 3・4 回目)。
+    HTML と CSS 編の対応仕様説明書 (147 ページ・page-sequence 1) で 1 段落を直して再組版すると、`typeset` が約 9.5〜9.9 秒から約 6.0〜6.3 秒 (組版の分は約 5.6〜6.1 秒から約 2.0〜2.1 秒) になります (`scripts/profile-relayout.mjs --edit` の 3・4 回目)。
     HTML の文書では、読み込みのスタイルの計算 (カスケード) も、前の文書の要素と対応させ、直していない要素は前の文書の計算値を再利用します
     (直した所 (属性・子の要素の並び・文字) から、スタイルが変わりうる要素だけを計算し直します。CSS やオプションを変えたとき・互換モード・`:has()` のある CSS では、全部を計算します)。
     前の文書のカスケードの結果の分のメモリ (対応仕様説明書の HTML で約 33MB。`memoryUsage()` の `cacheDetail.styles`) を使います。
+    XSL-FO の文書では、中身 (XML の部分木) と読み始めの状態 (前の page-sequence から受け継ぐ報告・索引の範囲・構造の木など) が前の文書と同じ page-sequence は、読み込み直さずに前の文書の結果を使います
+    (レイアウトマスター・`fo:declarations`・`fo:root` の属性やオプションを変えたとき、変更バー・`fo:color-profile`・`fo:folio-prefix`・`fo:folio-suffix` のある文書では、全部を読み込みます)。
+    前の文書の読み込みの結果の分のメモリ (XML の字数の約 12 倍。`cacheDetail.styles` に入れます) を使います。
     キャッシュする分のメモリ (前の文書 1 つ分の段落の行分けで、140 ページほどの本で約 200MB、上限は約 400MB。ページを再利用するときは、前の文書のページツリーとページの区切りの記録もその分持ちます。
-    組み直しの 2 回目からの回で組み直した page-sequence は、1 回目のページも持ちます) を使うので、要らなければ `createTypesetter({ reuse: false })` で切れます。
+    再組版の 2 回目からの回で再組版した page-sequence は、1 回目のページも持ちます) を使うので、要らなければ `createTypesetter({ reuse: false })` で切れます。
     前の文書のページツリーは、節の数がおよそ 200 万 (Node で約 400MB) を超える所からの page-sequence をキャッシュしません (キャッシュしなかった page-sequence は、次の文書で全部を組みます)。
   - 前に組んだ結果をいくつか持っておくときは、`typesetter.memoryUsage()` と、結果ごとの `result.memoryUsage()` の和で上限を決め、古い結果を `result.dispose()` で、再利用のキャッシュを `typesetter.releaseCaches()` で手放せます ([メモリの見積もりと手放す](#メモリの見積もりと手放す-memoryusagedisposereleasecaches))。
 - 動くサンプル: `npm run dev` の後、http://localhost:5173/examples/preview/ を開きます (`examples/preview/`)。
-  左の編集欄、その下の「HTML」フィールド (見出し・ルビ・表などを直接書ける。編集欄と互いに同期する)、印刷の CSS を書き換えると、手が止まったところで右に組み直します。
+  左の編集欄、その下の「HTML」フィールド (見出し・ルビ・表などを直接書ける。編集欄と互いに同期する)、印刷の CSS を書き換えると、手が止まったところで右に再組版します。
   Kumiori の公開 API だけを使い、ほかの依存はありません。
   ほかのエディタとつなぐときは、エディタの中身が変わったときの通知で、サンプルの `schedule(エディタの HTML)` に当たる処理を呼びます。
 
@@ -1144,7 +1147,7 @@ worker.postMessage({ type: 'typeset', html: snap.html, options: snap.options }, 
 
 組めないもの:
 
-- 画面の幅で測って JS が決めた位置・大きさ (`getBoundingClientRect` で測って `style` に書いたもの) は、画面の幅のまま残り、紙の本文の幅で組み直しになりません。シリアライズする前に、画面の幅を紙の本文の幅に合わせると和らぎます。
+- 画面の幅で測って JS が決めた位置・大きさ (`getBoundingClientRect` で測って `style` に書いたもの) は、画面の幅のまま残り、紙の本文の幅で再組版になりません。シリアライズする前に、画面の幅を紙の本文の幅に合わせると和らぎます。
 - ページに分けた後で動く JS (ページ番号・柱を JS で書くもの) の代わりは無いので、CSS の `counter(page)`・`target-counter()`・`string-set` で書いてください。
 
 ## Web Worker の中で組む
@@ -1174,7 +1177,7 @@ self.onmessage = async ({ data }) => {
 ```
 
 組んでいる途中の組版を止めるには、親から送ったメッセージで `AbortController` の `abort()` を呼びます ([組版を止める・進捗](#組版を止める進捗-signalonprogress))。
-Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版がイベントループに制御を返した所 (段階の境界) なので、すぐ止めたいときは、`worker.terminate()` で Worker ごと止め、新しい Worker で組み直します。
+Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版がイベントループに制御を返した所 (段階の境界) なので、すぐ止めたいときは、`worker.terminate()` で Worker ごと止め、新しい Worker で再組版します。
 進捗 (`onProgress`) を `postMessage` で親に送れば、組んでいる間も、親の画面に出せます (親の側は止まっていないので、すぐ届く)。
 
 ### 描画の仕方
@@ -1215,7 +1218,7 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 - Area の `x`・`y` は、親の Area の content-box の左上から、この Area の border-box の左上までの位置です。`width`・`height` は border-box の大きさで、`margin` (border-box の外の余白) は含みません。
 - ボックスの回転 (`orientation`) があるときは、`width`・`height` は回転前の大きさ、`x`・`y` は回転後の外接矩形の左上で、子の座標は回転前の局所座標です。
 
-組んだ結果の文字 (`GlyphArea`) には、分綴で行末に追加した文字 (入力の文字ではない) の印 `hyphen` と、行末で捨てた空白の文字 `breakSpace` が付きます。`breakSpace` は、空白の所で分けた行の最後の文字 (読む順) に付き、段落の終わりの行と、強制改行で終わる行には付きません。
+組んだ結果の文字 (`GlyphArea`) には、ハイフネーションで行末に追加した文字 (入力の文字ではない) の印 `hyphen` と、行末で捨てた空白の文字 `breakSpace` が付きます。`breakSpace` は、空白の所で分けた行の最後の文字 (読む順) に付き、段落の終わりの行と、強制改行で終わる行には付きません。
 文字を取り出すときは、`hyphen` の文字を除き、`breakSpace` を追加すると、入力の文字の並び (空白をまとめた後のもの) に戻ります。
 
 組版の中の仕組み (組む前の論理ツリーなど。公開の API ではありません) は [`docs/architecture.md`](architecture.md) にあります。
@@ -1267,7 +1270,7 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 | `Typesetter.measureText`・`Typesetter.breakLines`・`TextStyle`・`MeasuredText`・`MeasuredLine` | 文書を作らずに文字列を測る ([文書を作らずに文字列を測る](#文書を作らずに文字列を測る-measuretextbreaklines)) |
 | `SystemFontSource`・`SystemFontRequest`・`SystemFontMatch`・`SystemFontKind` | OS のフォントを探す受け口を自分で作るとき (`createSystemFonts()` を渡す使い方は安定) |
 | `RenderPageSvgOptions.pageHref` | ページの SVG の、別のページへのリンクの書き先 (リンクの書き方も) |
-| `TypesetterCacheDetail.styles` | Typesetter のメモリの内訳の、前の文書の HTML のカスケードの結果 (`releaseCaches({ styles: true })` で手放す種類の名前も) |
+| `TypesetterCacheDetail.styles` | Typesetter のメモリの内訳の、前の文書の HTML のカスケードの結果と XSL-FO の読み込みの結果 (`releaseCaches({ styles: true })` で手放す種類の名前も) |
 | `TypesetOptions.perspectiveDpi` | 透視の入る変換のボックス (perspective) を画像にする解像度 (既定 300 dpi。PNG の書き出しでは PNG の解像度と大きい方) |
 | `PdfOptions.spacingActualText` | 広げた字の間の空きに、元の字の並び (ActualText) を書き添えるか ([PDF にする](#pdf-にする-topdf)) |
 | `KumioriLimits.svgFilterWorkTotal` | SVG の filter をピクセルで計算する計算量の、文書の全体の上限 ([入力の上限](#入力の上限-limits)) |

@@ -126,6 +126,37 @@ describe('可変フォントの軸と正規化 (fvar・avar)', () => {
   });
 });
 
+describe('avar version 2 (OpenType 1.9.1 の avar。区分の写像の後に、ItemVariationStore の差分を足す)', () => {
+  // 軸 wdth (50〜150、既定 100)・wght (100〜900、既定 100)。wght の区分の写像は 0.5 → 0.25。ItemVariationStore の領域は
+  // wdth の 0〜1 (頂点 1) の 1 つで、wght の項目の差分が 1200 (F2Dot14)。fontTools で作った書体 (グリフは .notdef だけ)
+  const buf = (() => {
+    const b = Buffer.from([
+  'AAEAAAAMAIAAAwBAT1MvMkD2QTgAAAFIAAAAYGF2YXJgGVUFAAACxAAAAFhjbWFwAAwARgAAAawAAAAsZnZhcvRW3v8AAAMcAAAAOGdseWYzyZWbAAAB3AAA',
+  'ABRoZWFkLeUA9gAAAMwAAAA2aGhlYQBlA4YAAAEEAAAAJGhtdHgB9AAAAAABqAAAAARsb2NhAAAACgAAAdgAAAAEbWF4cAADAAUAAAEoAAAAIG5hbWVGmIGt',
+  'AAAB8AAAAK5wb3N0AAMAAAAAAqAAAAAkAAEAAAABAABdeK9BXw889QADA+gAAAAA5zVf2QAAAADnNV/ZAAAAAABkAGQAAAADAAIAAAAAAAAAAQAAAAAAAAAA',
+  'AfQAAAGQAGQAAQAAAAAAAAAAAAAAAAAAAAEAAQAAAAEAAwABAAAAAAACAAAAAAAAAAAAAAAAAAAAAAADAfQBkAAFAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/Pz8/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAH0AAAAAAACAAAAAwAAABQAAwABAAAAFAAE',
+  'ABgAAAACAAIAAAAA//8AAP//AAEAAAAAAAoAAQAAAAAAZABkAAIAADE1M2RkAAAAAAgAZgABAAAAAAABAAYAAAABAAAAAAACAAcABgABAAAAAAEAAAUADQAB',
+  'AAAAAAEBAAYAEgADAAEECQABAAwAGAADAAEECQACAA4AJAADAAEECQEAAAoAMgADAAEECQEBAAwAPEF2VGVzdFJlZ3VsYXJXaWR0aFdlaWdodABBAHYAVABl',
+  'AHMAdABSAGUAZwB1AGwAYQByAFcAaQBkAHQAaABXAGUAaQBnAGgAdAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAIAAAAAAAIAA8AA',
+  'wAAAAAAAQABAAAAEwADAAAAAAAAgABAAQABAAAAAAAAAAAAwAAEAAAAMAAEAAAAcAAIAAQAAQABAAAAAAAAAAAACAAEAAQAAAAAEsAABAAAAEAACAAIAFAAA',
+  'AAx3ZHRoADIAAABkAAAAlgAAAAABAHdnaHQAZAAAAGQAAAOEAAAAAAEB',
+].join(''), 'base64');
+    return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+  })();
+  it('正規化した値は HarfBuzz 15 (hb_font_get_var_coords_normalized) と同じ', () => {
+    const v = readVariationInfo(buf)!;
+    const n = (wdth: number, wght: number) => normalizeCoords(buf, v.axes, [wdth, wght]);
+    expect(n(100, 100)).toEqual([0, 0]);
+    expect(n(150, 100)).toEqual([16384, 1200]);
+    expect(n(150, 500)).toEqual([16384, 5296]);
+    expect(n(125, 300)).toEqual([8192, 2648]);
+    expect(n(75, 500)).toEqual([-8192, 4096]);
+    // -1〜1 に収める
+    expect(n(150, 900)).toEqual([16384, 16384]);
+  });
+});
+
 describe('実体化: 静的な書体 (配信元が同じ可変フォントから取り出したもの) と同じになる', () => {
   const cases: Array<[string, Record<string, number>]> = [
     ['150,900', { wdth: 150, wght: 900 }],

@@ -9,6 +9,11 @@ import { describe, expect, it } from 'vitest';
 import { DOMParser } from '@xmldom/xmldom';
 import { importXslFo } from '../src/xslfoImport';
 import type { FormField } from '../src/types';
+import fs from 'node:fs';
+import path from 'node:path';
+import { PDFDocument, PDFName, PDFNumber, type PDFDict } from 'pdf-lib';
+import { DEFAULT_FONTS, typesetFo, type FontSpec } from '../src/index';
+import { ensureFonts, fontDir } from './helpers';
 
 const parse = (s: string) => new DOMParser().parseFromString(s, 'text/xml') as never;
 const NS = 'xmlns:fo="http://www.w3.org/1999/XSL/Format" xmlns:axf="http://www.antennahouse.com/names/XSL/Extensions"';
@@ -121,8 +126,62 @@ describe('axf:form-field の接頭辞の無い属性 (FO-25 (1))', () => {
     }
   });
 
-  it('対応していない種類 (signature)・効かない指定 (field-scroll など) は、報告に出る', () => {
+  it('署名の欄 (signature) を読み、効かない指定 (field-button-layout など) は報告に出る', () => {
     const r = imp('<fo:block><axf:form-field field-type="signature" field-name="sig1"/><axf:form-field field-type="text" field-name="t" field-scroll="true" field-button-layout="caption"/></fo:block>', 'antenna');
-    expect(r.unsupported).toEqual({ 'axf:field-type="signature"': 1, 'field-scroll': 1, 'field-button-layout': 1 });
+    expect(r.unsupported).toEqual({ 'field-button-layout': 1 });
+    expect(r.fields[0]).toMatchObject({ kind: 'signature', name: 'sig1' });
   });
 });
+
+describe('axf:form-field の文字の揃えと送り (FO-51)', () => {
+  it('axf:field-text-align (left・center・right) と field-scroll="false" を読む', () => {
+    for (const c of BOTH) {
+      const r = imp('<fo:block><axf:form-field field-type="text" field-name="a" axf:field-text-align="center"/><axf:form-field field-type="text" field-name="b" axf:field-text-align="right" field-scroll="false"/><axf:form-field field-type="text" field-name="c" field-scroll="true"/></fo:block>', c);
+      expect(r.fields.map((f) => [f.textAlign, f.noScroll])).toEqual([['center', undefined], ['right', true], [undefined, undefined]]);
+      expect(r.unsupported).toEqual({});
+    }
+  });
+  it('PDF の欄の Q と、DoNotScroll の旗 (ISO 32000-2 §12.7.4.3・§12.7.5.3)、署名の欄 (FT が Sig。§12.7.5.5) に書く', async () => {
+    await ensureFonts([...DEFAULT_FONTS.base]);
+    const loadFont = async (spec: FontSpec) => {
+      const f = path.join(fontDir, path.basename(spec.urls.find((u) => !/^https:/.test(u)) ?? spec.urls[0]));
+      if (!fs.existsSync(f)) return undefined;
+      const b = fs.readFileSync(f);
+      return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+    };
+    const fo = `<?xml version="1.0"?><fo:root ${NS} font-size="10pt">${PM}<fo:page-sequence master-reference="m"><fo:flow flow-name="xsl-region-body"><fo:block><axf:form-field field-type="text" field-name="a" axf:field-text-align="right" field-scroll="false" field-default-text="x"/><axf:form-field field-type="signature" field-name="sig1" width="80pt" height="30pt"/></fo:block></fo:flow></fo:page-sequence></fo:root>`;
+    const pdf = await PDFDocument.load(await (await typesetFo(fo, { loadFont })).toPdf());
+    const fields = (pdf.catalog.lookup(PDFName.of('AcroForm')) as PDFDict).lookup(PDFName.of('Fields')) as unknown as { asArray(): unknown[] };
+    const dicts = fields.asArray().map((r) => pdf.context.lookup(r as never) as PDFDict);
+    const text = dicts.find((d) => String(d.get(PDFName.of('FT'))) === '/Tx')!;
+    expect((text.lookup(PDFName.of('Q')) as PDFNumber).asNumber()).toBe(2);
+    expect(((text.lookup(PDFName.of('Ff')) as PDFNumber).asNumber() >> 23) & 1).toBe(1);
+    const sig = dicts.find((d) => String(d.get(PDFName.of('FT'))) === '/Sig');
+    expect(sig).toBeDefined();
+    expect(String(sig!.get(PDFName.of('V')))).toBe('undefined');
+  }, 120_000);
+});
+
+describe('ボタンのアイコン (axf:field-button-icon・axf:field-button-layout。FO-51)', () => {
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAD0lEQVR4nGNgaPiPQMRxAF7CF/FUdRSEAAAAAElFTkSuQmCC';
+  it('アイコンと並べ方を読み、欄の注釈の MK に I (アイコンの Form XObject) と TP を書く (ISO 32000-2 §12.5.6.19)', async () => {
+    const r = imp(`<fo:block><axf:form-field field-type="button" field-name="b" field-button-face="Go" field-button-icon="url('${PNG}')" field-button-layout="caption-below-icon" width="80pt" height="40pt"/></fo:block>`, 'antenna');
+    expect(r.fields[0]).toMatchObject({ kind: 'button', icon: PNG, buttonLayout: 'caption-below-icon' });
+    expect(r.unsupported).toEqual({});
+    await ensureFonts([...DEFAULT_FONTS.base]);
+    const loadFont = async (spec: FontSpec) => {
+      const f = path.join(fontDir, path.basename(spec.urls.find((u) => !/^https:/.test(u)) ?? spec.urls[0]));
+      if (!fs.existsSync(f)) return undefined;
+      const b = fs.readFileSync(f);
+      return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+    };
+    const fo = `<?xml version="1.0"?><fo:root ${NS} font-size="10pt">${PM}<fo:page-sequence master-reference="m"><fo:flow flow-name="xsl-region-body"><fo:block><axf:form-field field-type="button" field-name="b" field-button-face="Go" field-button-icon="url('${PNG}')" field-button-layout="caption-below-icon" width="80pt" height="40pt"/></fo:block></fo:flow></fo:page-sequence></fo:root>`;
+    const pdf = await PDFDocument.load(await (await typesetFo(fo, { loadFont })).toPdf());
+    const field = pdf.getForm().getFields()[0].acroField;
+    const w = field.getWidgets()[0];
+    const mk = w.dict.lookup(PDFName.of('MK')) as PDFDict;
+    expect((mk.lookup(PDFName.of('TP')) as PDFNumber).asNumber()).toBe(2);
+    expect(mk.get(PDFName.of('I'))).toBeDefined();
+  }, 120_000);
+});
+

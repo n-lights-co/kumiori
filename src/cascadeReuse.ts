@@ -92,6 +92,24 @@ export interface DomShape {
   empty: Uint8Array;
   /** 中の文字で決まる書字の向き (dir="auto" か dir の無い bdi の要素だけ。0: そうでない要素・1: ltr・2: rtl) */
   autoDir: Uint8Array;
+  /**
+   * 要素の文字の指紋 (要素の直下の文字の節・CDATA の中身の FNV-1a。子の要素の中は入らない)。カスケードは使わない (文字の直しで計算値が
+   * 変わりうるのは :empty と書字の向きで、上の 2 つで見る)。読み込みの木作りの再利用 (design/incremental-import.md の案 Y1) が、
+   * 部分木の文字が前と同じかを見るのに使う (textChanged)
+   */
+  text: Uint32Array;
+}
+
+/** 要素の直下の文字の節・CDATA の中身の指紋 (FNV-1a 32 ビット。節の境目も入れる) */
+function ownTextPrint(el: Element): number {
+  let h = 0x811c9dc5;
+  for (let c = el.firstChild; c; c = c.nextSibling) {
+    if (c.nodeType !== 3 && c.nodeType !== 4) continue;
+    const t = c.nodeValue ?? '';
+    for (let k = 0; k < t.length; k++) h = Math.imul(h ^ t.charCodeAt(k), 0x01000193);
+    h = Math.imul(h ^ 0xffff, 0x01000193);
+  }
+  return h >>> 0;
 }
 
 const attrsOf = (el: Element): string => {
@@ -120,7 +138,7 @@ export function domShape(root: Element): { shape: DomShape; els: Element[] } {
     for (let k = kids.length - 1; k >= 0; k--) stack.push([kids[k], i]);
   }
   const n = els.length;
-  const shape: DomShape = { n, names: new Array(n), attrs: new Array(n), parent: Int32Array.from(parents), end: new Int32Array(n), empty: new Uint8Array(n), autoDir: new Uint8Array(n) };
+  const shape: DomShape = { n, names: new Array(n), attrs: new Array(n), parent: Int32Array.from(parents), end: new Int32Array(n), empty: new Uint8Array(n), autoDir: new Uint8Array(n), text: new Uint32Array(n) };
   for (let i = 0; i < n; i++) {
     const el = els[i];
     shape.names[i] = `${el.namespaceURI ?? ''}|${el.localName ?? el.nodeName}`;
@@ -129,6 +147,7 @@ export function domShape(root: Element): { shape: DomShape; els: Element[] } {
     for (let c = el.firstChild; c && empty; c = c.nextSibling) if (c.nodeType === 1 || (c.nodeType === 3 && (c.nodeValue ?? '') !== '')) empty = 0;
     shape.empty[i] = empty;
     if (isAutoDirection(el)) shape.autoDir[i] = autoDirection(el) === 'rtl' ? 2 : 1;
+    shape.text[i] = ownTextPrint(el);
     shape.end[i] = i + 1;
   }
   for (let i = n - 1; i > 0; i--) {
@@ -136,6 +155,20 @@ export function domShape(root: Element): { shape: DomShape; els: Element[] } {
     if (shape.end[i] > shape.end[p]) shape.end[p] = shape.end[i];
   }
   return { shape, els };
+}
+
+/**
+ * 部分木の文字が前の文書と違う要素の印 (design/incremental-import.md の案 Y1 の下ごしらえ): この文書の要素 i の部分木 [i, end[i]) のどこかに、
+ * 前の文書に対応の無い要素か、直下の文字の指紋 (DomShape.text) の違う要素があれば 1。corr は diffDomShapes の要素の対応
+ */
+export function textChanged(a: DomShape, b: DomShape, corr: Int32Array): Uint8Array {
+  const out = new Uint8Array(b.n);
+  for (let i = b.n - 1; i >= 0; i--) {
+    const o = corr[i];
+    if (o < 0 || a.text[o] !== b.text[i]) out[i] = 1;
+    if (out[i] && i > 0) out[b.parent[i]] = 1;
+  }
+  return out;
 }
 
 /** 子の要素の番号の並び */

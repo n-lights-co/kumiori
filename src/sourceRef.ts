@@ -67,6 +67,33 @@ const NODE_SOURCES = new WeakMap<object, DiagnosticSource>();
 export function tagNodeSource(node: unknown, src: DiagnosticSource): void {
   if (node && typeof node === 'object' && !NODE_SOURCES.has(node)) NODE_SOURCES.set(node, src);
 }
+/**
+ * 部分木の節の入力の場所の行を dLine だけずらす (組み直しで再利用した部分木の前で、文書の行の数が変わったとき。xslfoImport.ts の
+ * page-sequence の再利用)。場所は、ずらした写しに置き換える (同じ場所の物を分け合う節は、同じ写しを分け合う)
+ */
+export function shiftNodeSources(root: unknown, dLine: number): void {
+  if (!dLine) return;
+  const shifted = new Map<DiagnosticSource, DiagnosticSource>();
+  const seen = new Set<object>();
+  const todo: unknown[] = [root];
+  while (todo.length) {
+    const v = todo.pop();
+    if (!v || typeof v !== 'object' || seen.has(v)) continue;
+    seen.add(v);
+    const s = NODE_SOURCES.get(v);
+    if (s) {
+      let t = shifted.get(s);
+      if (!t) shifted.set(s, (t = shiftSource(s, dLine)));
+      NODE_SOURCES.set(v, t);
+    }
+    if (Array.isArray(v)) for (const x of v) todo.push(x);
+    else for (const k in v) todo.push((v as Record<string, unknown>)[k]);
+  }
+}
+/** 場所の行を dLine だけずらした写し (行の無い場所はそのまま) */
+export function shiftSource(s: DiagnosticSource, dLine: number): DiagnosticSource {
+  return dLine && typeof s.line === 'number' ? { ...s, line: s.line + dLine } : s;
+}
 /** 組版の節の入力の場所 */
 export function nodeSource(node: unknown): DiagnosticSource | undefined {
   return node && typeof node === 'object' ? NODE_SOURCES.get(node) : undefined;

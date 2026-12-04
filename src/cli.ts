@@ -36,7 +36,7 @@
  *    --no-outside-files と一緒には使えない (OS の書体のフォルダは、入力のディレクトリの外)
  *  - --explain-breaks (実験的): 改ページの説明 (TypesetOptions.explainBreaks) を、出力の名前の拡張子を替えた .breaks.json に書く
  *  - --inspect (実験的): 組版の検品の報告 (TypesetOptions.inspect) を、出力の名前の拡張子を替えた .inspect.json に書く
- *  - --low-memory: メモリを節約して組む (ページ番号の参照を決める組み直しで、前の回のページを使い回さない。数千ページの文書で、
+ *  - --low-memory: メモリを節約して組む (ページ番号の参照を決める再組版で、前の回のページを使い回さない。数千ページの文書で、
  *    使うメモリが 4 割ほどになり、時間は 1.5 倍ほどになる。PDF は同じ)
  *  - --link-schemes http,https,…: PDF に動作を書くリンクの URL のスキーム (既定 http,https,mailto,tel。* はすべて)
  *  - --link-launch: ファイルを開く動作のリンク (PDF でない相対のファイル・絶対パスなど) も PDF に書く (既定は書かない)
@@ -54,7 +54,7 @@
  *  - 文書・CSS が file: の URL で参照するファイル (file:///…/style.css など) は、そのファイルを読む
  *  - '-' は標準入力から読む (CSS・画像・書体は --base のディレクトリ (既定は今のディレクトリ) から。FO かどうかは中身で見分ける)。
  *    -o - は PDF を標準出力へ書く (報告は標準エラーへ)
- *  - --watch: 入力のディレクトリの変更を見張り、変わるたびに組み直す (Ctrl+C で終わる)
+ *  - --watch: 入力のディレクトリの変更を見張り、変わるたびに再組版する (Ctrl+C で終わる)
  *  - --perspective-dpi <dpi> (実験的): 透視の入る変換のボックス (perspective) を画像にする解像度 (既定 300。PNG では --dpi と大きい方)
  *  - --image-max-dpi <dpi>: 置かれる大きさに対してこれより細かい JPEG の写真を、この解像度に縮めて符号化し直す (PDF を小さくする。既定は元のまま)
  *  - --pdfx x1a|x1a:2003|x3|x4: 入稿用の PDF/X-1a:2001・PDF/X-1a:2003・PDF/X-3:2003・PDF/X-4 の印を付ける (RGB の色・画像は CMYK にする。
@@ -216,7 +216,7 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     outsideFiles: boolean;
     /** どの書体にも字形の無い字を、OS の書体で組む (--system-fonts) */
     systemFonts: boolean;
-    /** メモリ節約 (--low-memory): 組み直しで前の回のページを使い回さず、組み終えたページの組版の途中の結果を手放す (時間は増える) */
+    /** メモリ節約 (--low-memory): 再組版で前の回のページを使い回さず、組み終えたページの組版の途中の結果を手放す (時間は増える) */
     lowMemory: boolean;
     /** 改ページの説明を JSON に書く (--explain-breaks。実験的) */
     explainBreaks: boolean;
@@ -757,8 +757,8 @@ function readSpotColors(file: string): Record<string, [number, number, number, n
 }
 
 /**
- * 特色の値 (JSON の中身) を CMYK (0〜1) にする。配列は 0〜1 の 4 つの数 (百分率は cmyk(…%) の書き方で)。
- * 1 を超える要素は誤りにする (「1 を超えたら百分率」と見なすと、[100, 50, 1, 0] の 1 が 100% になってしまう)
+ * 特色の値 (JSON の中身) を CMYK (0〜1) にする。配列は 0〜1 の 4 つの数 (パーセント値は cmyk(…%) の書き方で)。
+ * 1 を超える要素は誤りにする (「1 を超えたらパーセント値」と見なすと、[100, 50, 1, 0] の 1 が 100% になってしまう)
  */
 export function parseSpotColors(raw: unknown, file = ''): Record<string, [number, number, number, number]> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new UsageError(msg(`--spot-colors のファイルは、名前と CMYK の組のオブジェクトにしてください: ${file}`, `the --spot-colors file must be an object of name → CMYK: ${file}`));
@@ -922,7 +922,7 @@ export function jsonLine(v: unknown): string {
     .replace(INVISIBLE_FORMAT, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }
 
-/** draw.io の図の選択肢 (1 回の実行で 1 度だけ作る: --watch で組み直すときも、取った図形ライブラリを使い回す) */
+/** draw.io の図の選択肢 (1 回の実行で 1 度だけ作る: --watch で再組版するときも、取った図形ライブラリを使い回す) */
 let drawioMade: DrawioOptions | false | undefined;
 function drawioOptions(args: Args): DrawioOptions | false {
   if (drawioMade !== undefined) return drawioMade;
@@ -936,7 +936,7 @@ function drawioOptions(args: Args): DrawioOptions | false {
   });
 }
 
-/** 読み込んだプラグイン (--plugin。1 回の実行で 1 度だけ読む: --watch で組み直すときも同じものを使う) */
+/** 読み込んだプラグイン (--plugin。1 回の実行で 1 度だけ読む: --watch で再組版するときも同じものを使う) */
 let pluginsLoaded: Promise<KumioriPlugin[]> | undefined;
 /**
  * --plugin のモジュールを読み込む。道の形 (./・../ で始まるもの、絶対の道、file: の URL) は、そのファイル。
@@ -1032,7 +1032,7 @@ async function convert(input: string, output: string, args: Args, text: string) 
     ...(cssNames ? {} : { unreferencedCss: 'ignore' as const }),
     fonts: args.fontFiles.map((f) => lazy(f, path.basename(f))),
     genericFonts: args.genericFonts,
-    // OS の書体を探す部品は、コマンドの間 1 つ (索引を作るのは 1 度だけ。--watch で組み直すときも、入力が複数のときも)
+    // OS の書体を探す部品は、コマンドの間 1 つ (索引を作るのは 1 度だけ。--watch で再組版するときも、入力が複数のときも)
     ...(args.systemFonts ? { systemFonts: (systemFontSource ??= createSystemFonts()) } : {}),
     ...(Object.keys(args.limits).length ? { limits: args.limits } : {}),
     style: args.style,
@@ -1470,7 +1470,7 @@ export const writtenFiles = new Map<string, string>();
  * 書く先 files が、上書きしてはいけないファイルでないかを確かめる (どれかがそうなら、1 つも書かずに誤り)。上書きしてはいけないのは、
  * この変換で読んだファイル read (入力・文書が参照した画像・CSS・書体・引数のファイル。<img src="fig.svg"> の文書を --format svg で組むと、
  * 出力の fig.svg が画像を消していた)、この実行の入力 (-o one.html で入力を PDF にしていた)、この実行で別の入力から書いた出力
- * (a.html の a-2.svg を、後の入力の出力で消していた)。--watch で同じ入力を組み直して、前の出力を書き直すのはよい
+ * (a.html の a-2.svg を、後の入力の出力で消していた)。--watch で同じ入力を再組版して、前の出力を書き直すのはよい
  */
 export function checkOutputFiles(files: readonly string[], input: string, read: ReadonlySet<string>): void {
   for (const f of files) {
@@ -1890,7 +1890,7 @@ export const USAGE_JA = [
   '  --no-fetch-images         文書が http(s) で参照する画像を取得しない',
   '  --no-fetch-styles         文書が http(s) で参照する CSS を取得しない',
   '  --no-outside-files        文書が file: の URL や ../ で指した、入力のディレクトリの外のファイルを読まない (他人の書いた文書を組むとき)',
-  '  --low-memory              メモリを節約して組む (組み直しで前の回のページを再利用しない。数千ページの文書でメモリが 4 割ほど、時間は 1.5 倍ほど)',
+  '  --low-memory              メモリを節約して組む (再組版で前の回のページを再利用しない。数千ページの文書でメモリが 4 割ほど、時間は 1.5 倍ほど)',
   '  --explain-breaks          改ページの説明: 区切りごとの規則 (強制の区切り・keep・widows/orphans・脚注・浮動・入りきらない箱) を、出力の名前の .breaks.json に書く [実験的]',
   '  --inspect                 組版の検品の報告: 組版の傷 (段落の最後の行の 1 文字・ページの末の見出し・約物の続き・語間の川・ハイフネーションの続きなど) を、出力の名前の .inspect.json に書く [実験的]',
   '  --link-schemes <a,b>      PDF に動作を書くリンクの URL のスキーム (既定 http,https,mailto,tel。* はすべて。ほかのスキームのリンクは文字だけを組む)',
@@ -1903,7 +1903,7 @@ export const USAGE_JA = [
   '  --plugin <モジュール>     プラグインを読み込む (./・../・絶対のパス・file: の URL はファイル。ほかはパッケージの名前で探し、読めなければ今のディレクトリのファイル。何度でも。信頼できるものだけ) [実験的]',
   '  --plugin-option <名前=値> その前の --plugin に渡すオプション (何度でも) [実験的]',
   '  --base <dir>              標準入力の文書の CSS・画像・フォントを探すディレクトリ (既定は今のディレクトリ)',
-  '  --watch                   入力のディレクトリの変更を監視して組み直す (Ctrl+C で終わる)',
+  '  --watch                   入力のディレクトリの変更を監視して再組版する (Ctrl+C で終わる)',
   '  --limit <名前>=<値>       入力の上限を変える (何度でも。…Bytes は 64MB のように K・M・G を付けられる。入れ子の深さの上限は下げるだけ。上げると時間とメモリを多く使いうる)',
   '  --list-limits             上限の名前・既定の値・上げられるかを書いて終わる',
   '  --verbose                 情報 (重大度 info の診断。オプションで止めた取得など) も書く',
@@ -2217,8 +2217,8 @@ async function main() {
     else if (failOnHit) process.exitCode = 2;
     return;
   }
-  // --watch: 入力のディレクトリの変更を見張り、少し待ってから、そのディレクトリの入力を組み直す (書き出した PDF の変更は見ない)。
-  // 同じディレクトリの入力は 1 つの見張りにまとめ、組み直しは全体で 1 本に直列化する (同時に走らない)
+  // --watch: 入力のディレクトリの変更を見張り、少し待ってから、そのディレクトリの入力を再組版する (書き出した PDF の変更は見ない)。
+  // 同じディレクトリの入力は 1 つの見張りにまとめ、再組版は全体で 1 本に直列化する (同時に走らない)
   const outputs = new Set(jobs.map((j) => j.output));
   // プラグインの画像の形式の拡張子のファイルも見張る (draw.io の .drawio・.dio は WATCHED にある)
   // プラグインを読めない (見つからない・読み込みで誤りが出た) のは使い方の誤り: 文は組んだとき (run) に出してあるので、ここでは

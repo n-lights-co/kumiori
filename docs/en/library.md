@@ -322,7 +322,7 @@ if (used() > budget) typesetter.releaseCaches();
   | `lines` | Line breaking of paragraphs (`reuse`) |
   | `pages` | The pages of the previous document (`reuse`; the page trees and the records of page breaks) |
   | `fontPrep` | Prepared font files (`reuse`; WOFF and WOFF2 decoded to plain font files and so on) |
-  | `styles` | (experimental) The HTML cascade result of the previous document (`reuse`; the shape of the elements and their computed styles, reused for the elements that were not edited when laying out again) |
+  | `styles` | (experimental) The HTML cascade result of the previous document (`reuse`; the shape of the elements and their computed styles, reused for the elements that were not edited when laying out again) and the XSL-FO import result (the XML tree and a record per page sequence, reused for the page sequences that were not edited) |
 
 - `typesetter.releaseCaches(kinds?)` releases caches (not the loaded fonts). Pass `kinds`, an object with the kinds to release set to `true`, to release only those
   (the names are the `cacheDetail` fields; for example, `releaseCaches({ images: true })` releases only the images for drawing, and `releaseCaches({ lines: true, pages: true })` only line breaking and the previous document's pages).
@@ -1055,6 +1055,9 @@ async function showPreview(bodyHtml: string, container: HTMLElement) {
     For HTML documents, the style computation (cascade) of the import also matches the elements with the previous document and reuses the previous computed values for the elements that were not edited
     (only the elements whose style can change from the edits (attributes, the list of child elements, text) are computed again; everything is computed when the CSS or the options change, in quirks mode, and with CSS that has `:has()`).
     It uses memory for the cascade result of the previous document (about 33 MB for the HTML conformance document; `cacheDetail.styles` of `memoryUsage()`).
+    For XSL-FO documents, a page sequence whose content (the XML subtree) and starting state (the report, index ranges, structure tree and so on inherited from the page sequences before it) are the same as in the previous document is not imported again; the previous result is used
+    (everything is imported again when the layout masters, `fo:declarations`, the attributes of `fo:root` or the options change, and in documents with change bars, `fo:color-profile`, `fo:folio-prefix` or `fo:folio-suffix`).
+    It uses memory for the import result of the previous document (about 12 times the number of characters of the XML; counted in `cacheDetail.styles`).
     It uses memory for what it remembers (the line breaking of one previous document: about 200 MB for a book of about 140 pages, at most about 400 MB; when pages are reused, the page trees and page-break records of the previous document are kept as well, and for page sequences laid out again in the second or a later pass, the pages of the first pass too); turn it off with `createTypesetter({ reuse: false })` if not needed.
     Of the page trees of the previous document, page sequences from the point where the number of nodes exceeds about 2 million (about 400 MB in Node) are not remembered (those page sequences are laid out in full in the next document).
   - When you keep several earlier results, decide the budget from `typesetter.memoryUsage()` plus each `result.memoryUsage()`, and release old results with `result.dispose()` and the reuse caches with `typesetter.releaseCaches()` ([Memory estimate and releasing](#memory-estimate-and-releasing-memoryusage-dispose-releasecaches)).
@@ -1265,7 +1268,7 @@ These may change incompatibly in a minor version even after 1.0. Such a change i
 | `Typesetter.measureText`, `Typesetter.breakLines`, `TextStyle`, `MeasuredText`, `MeasuredLine` | measuring text without a document ([Measuring text without a document](#measuring-text-without-a-document-measuretext-breaklines)) |
 | `SystemFontSource`, `SystemFontRequest`, `SystemFontMatch`, `SystemFontKind` | implementing your own finder for OS fonts (passing `createSystemFonts()` is stable) |
 | `RenderPageSvgOptions.pageHref` | where links to other pages go in page SVG (and how the links are written) |
-| `TypesetterCacheDetail.styles` | the HTML cascade result of the previous document in the memory breakdown of a typesetter (and the kind name for `releaseCaches({ styles: true })`) |
+| `TypesetterCacheDetail.styles` | the HTML cascade result and the XSL-FO import result of the previous document in the memory breakdown of a typesetter (and the kind name for `releaseCaches({ styles: true })`) |
 | `TypesetOptions.perspectiveDpi` | the resolution at which boxes with perspective transforms are drawn as images (300 dpi by default; when writing PNG, the larger of this and the PNG resolution) |
 | `PdfOptions.spacingActualText` | whether to add the original text (ActualText) at widened gaps between characters ([PDF](#pdf-topdf)) |
 | `KumioriLimits.svgFilterWorkTotal` | the whole-document limit on the work for computing SVG filters in pixels ([Input limits](#input-limits-limits)) |
