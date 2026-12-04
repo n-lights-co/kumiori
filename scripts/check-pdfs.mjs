@@ -26,14 +26,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { heavyFirst, listDocs } from './doc-sources.mjs';
+import { heavyFirst, listDocs, memoryLimitBytes } from './doc-sources.mjs';
 import { baselineKey, checkStructure, compareRules, GROUP_MODES, MODES, pdfFileName, readBaseline, ruleOrder, toolsAvailable } from './pdf-checks-lib.mjs';
 import { fetchJars, runVerapdf, verapdfReady, VERSION as VERAPDF_VERSION } from './verapdf-lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SAMPLE_GROUPS = ['ah', 'css-print', 'weasyprint'];
 const GROUPS = ['conformance', 'examples', 'samples', 'generated', ...SAMPLE_GROUPS];
-const memJobs = Math.max(1, Math.min(os.availableParallelism?.() ?? os.cpus().length, Math.floor(os.totalmem() / 5 / 2 ** 30)));
+const memJobs = Math.max(1, Math.min(os.availableParallelism?.() ?? os.cpus().length, Math.floor(memoryLimitBytes() / 5 / 2 ** 30)));
 const args = {
   only: ['conformance', 'examples', 'samples'],
   skip: [],

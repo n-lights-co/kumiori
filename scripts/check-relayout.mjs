@@ -42,7 +42,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
-import { docMemoryGB, heavyFirst, listDocs } from './doc-sources.mjs';
+import { docMemoryGB, heavyFirst, listDocs, memoryLimitBytes } from './doc-sources.mjs';
 import { checkRelayout, describeEdit, editSequence, seedOf } from './relayout-check-lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -114,9 +114,10 @@ if (args.jobs > 1 && !args.shard) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'check-relayout-'));
   const pass = process.argv.slice(2).filter((a, i, all) => a !== '--json' && all[i - 1] !== '--json' && a !== '--jobs' && all[i - 1] !== '--jobs');
   const queue = heavyFirst(docs);
-  // 同時に組む文書のメモリの見積もり (docMemoryGB) の合計を、機械のメモリの 8 割までに抑える (重い文書が重なって、メモリが足りずに止められないように)。
-  // 入る文書が残っていなければ、子は、ほかの子が文書を組み終えるまで待つ (ほかに組んでいる子が無ければ、入らなくても渡す)
-  const budget = (os.totalmem() / 2 ** 30) * 0.8;
+  // 同時に組む文書のメモリの見積もり (docMemoryGB) の合計を、使えるメモリ (機械のメモリと cgroup の上限の小さい方。memoryLimitBytes) の 8 割までに抑える
+  // (重い文書が重なって、メモリが足りずに止められないように)。入る文書が残っていなければ、子は、ほかの子が文書を組み終えるまで待つ
+  // (ほかに組んでいる子が無ければ、入らなくても渡す)
+  const budget = (memoryLimitBytes() / 2 ** 30) * 0.8;
   // 子のプロセスのヒープの上限 (MB)。上限が無いと、V8 は片付けを遅らせてヒープを大きく取り、一時的な物の多い組版 (fontkit 3 の字の並べ方) で、
   // 生きている量 (3GB ほど) よりずっと大きな山 (対応仕様説明書の HTML と CSS 編・『CSSページ組版入門』で 5.7〜6.0GB) になって、重い文書が重なると、メモリが足りずに止められた。
   // 4GB の上限で、どちらも山は 3.8〜3.9GB で組める (見積もり docMemoryGB の内)。環境の NODE_OPTIONS に大きな上限があっても (クラウドの作業の環境は 8192)、
@@ -124,16 +125,30 @@ if (args.jobs > 1 && !args.shard) {
   const childHeap = ['--max-old-space-size=4096'];
   /** 子 → 組んでいる文書のメモリの見積もり */
   const running = new Map();
+  /**
+   * 子 → これまでに組んだ文書の見積もりの最大。子は、組み終えた文書のヒープを、V8 が返すまで持ったまま次の文書を受けるので、
+   * 生きている子のメモリは、これまでの山として数える (待っている子の分も)。前は組んでいる文書の分だけを数え、重い文書を組んだ子が軽い文書を
+   * 受ける間に、別の子に重い文書を渡して、cgroup の上限で止められた
+   */
+  const peak = new Map();
+  /** 子 → 組んでいる文書の名前 (子が止まったときに知らせる) */
+  const current = new Map();
   /** 次の文書を待っている子 */
   const waiting = [];
-  const used = () => [...running.values()].reduce((n, g) => n + g, 0);
+  const used = () => [...peak.values()].reduce((n, g) => n + g, 0);
   const dispatch = () => {
     while (waiting.length) {
-      const at = queue.findIndex((i) => !running.size || used() + docMemoryGB(docs[i].id) <= budget);
+      const p0 = waiting[0];
+      const has = peak.get(p0) ?? 0;
+      const at = queue.findIndex((i) => !running.size || used() - has + Math.max(has, docMemoryGB(docs[i].id)) <= budget);
       if (at < 0 && queue.length) return;
       const p = waiting.shift();
       const i = at < 0 ? null : queue.splice(at, 1)[0];
-      if (i !== null) running.set(p, docMemoryGB(docs[i].id));
+      if (i !== null) {
+        running.set(p, docMemoryGB(docs[i].id));
+        peak.set(p, Math.max(has, docMemoryGB(docs[i].id)));
+        current.set(p, docs[i].id);
+      }
       p.send(i);
     }
   };
@@ -141,7 +156,14 @@ if (args.jobs > 1 && !args.shard) {
     Array.from({ length: Math.min(args.jobs, Math.max(1, docs.length)) }, (_, k) => {
       const out = path.join(tmp, `${k}.json`);
       return new Promise((resolve, reject) => {
-        const p = spawn(process.execPath, [...childHeap, fileURLToPath(import.meta.url), ...pass, '--no-build', '--shard', 'queue', '--json', out], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+        const p = spawn(process.execPath, [...childHeap, fileURLToPath(import.meta.url), ...pass, '--no-build', '--shard', 'queue', '--json', out], { stdio: ['ignore', 'inherit', 'pipe', 'ipc'] });
+        // 標準エラー出力は、そのまま流し、終わりの 40 行を控える (子が結果を書かずに終わったときに知らせる)
+        const tail = [];
+        p.stderr.on('data', (b) => {
+          process.stderr.write(b);
+          tail.push(...String(b).split('\n').filter(Boolean));
+          if (tail.length > 40) tail.splice(0, tail.length - 40);
+        });
         p.on('message', (m) => {
           if (m !== 'next') return;
           // 前に渡した文書は組み終えた
@@ -150,12 +172,18 @@ if (args.jobs > 1 && !args.shard) {
           dispatch();
         });
         p.on('error', reject);
-        p.on('exit', () => {
+        p.on('exit', (code, signal) => {
+          const doc = running.has(p) ? current.get(p) : undefined;
           running.delete(p);
+          peak.delete(p);
           const w = waiting.indexOf(p);
           if (w >= 0) waiting.splice(w, 1);
           dispatch();
-          resolve(fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : { docs: [], error: `${k} 番目のプロセスが結果を書かずに終わった` });
+          if (fs.existsSync(out)) return resolve(JSON.parse(fs.readFileSync(out, 'utf8')));
+          // 結果を書かずに終わった: 終了の番号・シグナル・組んでいた文書・標準エラー出力の終わりを知らせる。SIGKILL は、メモリの上限
+          // (cgroup) でカーネルに止められたことが多い (dmesg の oom-kill の行で確かめられる)
+          const why = [`終了の番号 ${code ?? '-'}`, `シグナル ${signal ?? '-'}`, ...(doc ? [`組んでいた文書 ${doc}`] : []), ...(signal === 'SIGKILL' ? ['メモリの上限で止められたかもしれない (dmesg の oom-kill を見る)'] : [])].join('・');
+          resolve({ docs: [], error: `${k} 番目のプロセスが結果を書かずに終わった (${why})${tail.length ? `\n  標準エラー出力の終わり:\n    ${tail.slice(-20).join('\n    ')}` : ''}` });
         });
       });
     }),

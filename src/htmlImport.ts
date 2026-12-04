@@ -5619,15 +5619,19 @@ class HtmlImporter {
       if ((lss === 'font-height' || lss === 'max-height' || lss === 'line-height') && lss !== plss) s.lineStackingStrategy = lss;
       // -ah-append-non-starter-characters など (アンテナハウスの拡張。どのスタイルでも読む。継承する): 利用者が足す・外す禁則の文字。
       // 書いた名前だけを、祖先の値と違えば渡す (組版が名前ごとに継承する。lnode.ts)
+      // これらの名前はカスケードが知らず、自前で読んだ指定 (pagedInherited。祖先ごとに覚える) にだけあるので、ブラウザの確定値は見ない
+      // (要素ごとに 14 回の確定値の読み出しが、組版の時間の 1 割ほどになった)
       const kin = kinsokuOf((k) => {
-        const v = this.inh(el, k, true);
-        return v && v !== (parent ? this.inh(parent, k, true) : '') ? v : undefined;
+        const v = this.pagedInherited(el, k);
+        return v && v !== (parent ? this.pagedInherited(parent, k) : '') ? v : undefined;
       }, '');
       if (kin) s.kinsoku = kin;
       // 縁取り (-webkit-text-stroke・-ah-text-stroke。どのスタイルでも読む。継承する): 祖先と同じ指定なら渡さない (組版が継承する)
-      const strokeKey = (e: Element) => ['text-stroke', 'text-stroke-width', 'text-stroke-color'].map((k) => this.inh(e, k, true)).join('\u0000');
-      if (strokeKey(el) !== (parent ? strokeKey(parent) : '\u0000\u0000')) {
-        const ts = textStrokeOf(this.inh(el, 'text-stroke', true), this.inh(el, 'text-stroke-width', true), this.inh(el, 'text-stroke-color', true), c('color'), cssLen(c('font-size')) ?? 12);
+      const tsS = this.pagedInherited(el, 'text-stroke');
+      const tsW = this.pagedInherited(el, 'text-stroke-width');
+      const tsC = this.pagedInherited(el, 'text-stroke-color');
+      if ((tsS || tsW || tsC) && (!parent || tsS !== this.pagedInherited(parent, 'text-stroke') || tsW !== this.pagedInherited(parent, 'text-stroke-width') || tsC !== this.pagedInherited(parent, 'text-stroke-color'))) {
+        const ts = textStrokeOf(tsS, tsW, tsC, c('color'), cssLen(c('font-size')) ?? 12);
         if (ts !== undefined) s.textStroke = ts;
       }
       // -ah-text-justify-trim (アンテナハウスの拡張。どのスタイルでも読む。継承する): 追込みで詰めてよいアキ (textJustifyTrim.ts)

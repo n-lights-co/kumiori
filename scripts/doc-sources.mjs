@@ -11,6 +11,7 @@
  * 文書は { id, load } で、load() は { text, setup? (createTypesetter に渡す設定), options (TypesetOptions か、それを返す関数) } を返す。読むのは組むときだけ
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expand } from './conformance-lib.mjs';
@@ -159,6 +160,29 @@ export const docWeight = (id) => (/^(conformance\/kumiori-html-css|css-print\/)/
  * 測った山 (VmHWM。--subjects reuse,splice-verify): 対応仕様説明書の HTML と CSS 編 (英語版) 5.0GB・XSL-FO 編 (英語版) 3.9GB・generated/nest 2.3GB
  */
 export const docMemoryGB = (id) => [1, 1, 2.5, 4, 5][docWeight(id)];
+
+/**
+ * この機械で使えるメモリ (バイト)。機械のメモリ (os.totalmem) と、プロセスのメモリの cgroup の上限 (v2 の memory.max・v1 の memory.limit_in_bytes) の小さい方。
+ * クラウドの作業の環境は、機械のメモリより小さい cgroup の上限で止める (上限を超えると、カーネルが子のプロセスを SIGKILL で止め、何も書かずに終わる)
+ */
+export function memoryLimitBytes() {
+  let limit = os.totalmem();
+  try {
+    for (const line of fs.readFileSync('/proc/self/cgroup', 'utf8').split('\n')) {
+      const [, ctl, p] = line.split(':');
+      if (p === undefined) continue;
+      const files = ctl === '' ? [`/sys/fs/cgroup${p}/memory.max`] : ctl.split(',').includes('memory') ? [`/sys/fs/cgroup/memory${p}/memory.limit_in_bytes`] : [];
+      for (const f of files) {
+        if (!fs.existsSync(f)) continue;
+        const v = Number(fs.readFileSync(f, 'utf8').trim());
+        if (Number.isFinite(v) && v > 0) limit = Math.min(limit, v);
+      }
+    }
+  } catch {
+    /* Linux でない・読めない: 機械のメモリ */
+  }
+  return limit;
+}
 
 /** 文書の並びの番号を、重い順に並べる (同じ重さは一覧の順) */
 export const heavyFirst = (docs) =>
