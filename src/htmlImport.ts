@@ -1386,7 +1386,7 @@ const REPLACED_ITEM = /^(img|svg|object|embed|video|canvas|iframe|picture|input|
  */
 /** subgrid の値 (subgrid [線の名前]…) を、親の grid に置かない所で none にする */
 const noSubgrid = (v: string) => (/^subgrid\b/i.test(v.trim()) ? 'none' : v);
-type SubgridMark = { el: Element; cols: boolean; rows: boolean; colNames: string[][]; rowNames: string[][]; parent?: SubgridMark };
+type SubgridMark = { el: Element; cols: boolean; rows: boolean; colNames: string[][]; rowNames: string[][]; parent?: SubgridMark; rel?: { x: number; y: number } };
 type FlexGridItem = { el: Element; ps?: '::before' | '::after'; anon?: boolean; node: LBlockLevel; text?: string; order: number; collapse?: boolean; fit?: boolean; ortho?: boolean; subgrid?: SubgridMark; sub?: SubgridMark };
 /** 流し込みの途中の項目 (block は、ブロックの箱として並ぶもの) */
 type FlowItem = { v: LBlockLevel | LInlineLevel; block: boolean };
@@ -2463,9 +2463,13 @@ class HtmlImporter {
         // 領域の中の線に直す)、subgrid の箱は、中身の無い項目として、その下に描く
         const sg = isGrid ? this.subgridOf(k) : undefined;
         if (sg) {
-          const mark: SubgridMark = { ...sg, el: k, parent: sub };
+          // position: relative の subgrid (CSS Position 3 §3.4・CSS Grid 2 §9): ずらしは、subgrid の箱と、中の項目 (親の grid の項目として置くもの) の
+          // 両方に掛ける (中の項目は subgrid の子孫なので、いっしょに動く)。入れ子の subgrid は、外の subgrid のずらしを足したもの
+          const own = this.relativeOffsetOf(k);
+          const rel = own || sub?.rel ? { x: (own?.x ?? 0) + (sub?.rel?.x ?? 0), y: (own?.y ?? 0) + (sub?.rel?.y ?? 0) } : undefined;
+          const mark: SubgridMark = { ...sg, el: k, parent: sub, ...(rel ? { rel } : {}) };
           this.enterCounters(this.cs(k), owner);
-          const box = this.tagNode({ type: 'block', ...this.textStyle(k, owner), ...this.boxStyle(k), children: [] } as LBlock, k);
+          const box = this.tagNode({ type: 'block', ...this.textStyle(k, owner), ...this.boxStyle(k), ...(rel ? { relativeOffset: rel } : {}), children: [] } as LBlock, k);
           items.push({ el: k, node: box, order: parseInt(kc('order'), 10) || 0, subgrid: mark, ...(sub ? { sub } : {}) });
           collect(k, this.flexItemSources(k), mark);
           this.leaveCounters(k);
@@ -3048,6 +3052,12 @@ class HtmlImporter {
       const n = cell.children.find((x) => typeof x !== 'string');
       const keepTogether = !!n && typeof n !== 'string' && (n.type === 'block' || n.type === 'table') && !!n.keepTogether;
       const g = (p: string) => (it.anon ? 'auto' : kc(p) || 'auto');
+      // relative の subgrid の中の項目: subgrid のずらしを、項目のずらしに足す
+      const sr = it.sub?.rel;
+      if (sr && n && typeof n !== 'string') {
+        const own = (n as LBlock).relativeOffset;
+        (n as LBlock).relativeOffset = { x: sr.x + (own?.x ?? 0), y: sr.y + (own?.y ?? 0) };
+      }
       return {
         cell,
         place: { rs: g('grid-row-start'), re: g('grid-row-end'), cs: g('grid-column-start'), ce: g('grid-column-end') },
@@ -3088,11 +3098,34 @@ class HtmlImporter {
     this.report.counts.tables += built.tables.length;
     // 絶対配置の子の領域 (CSS Grid 2 §9.1): 配置の性質の線で囲む領域を包含ブロックにする。位置は、その領域の端からの距離なので、
     // 基準の箱の padding を引いた値 (placeInCb) に戻す (組版が、領域の矩形を、容器の内容の箱の中で求める)
+    let subgridAbs = false;
     if (built.placement) {
+      // subgrid の要素 → 項目の番号 (subgrid を基準にする絶対配置の箱の領域を引く: GridBuilt.placement.subAbs)
+      const subOf = new Map<Element, { k: number; mark: SubgridMark }>();
+      items.forEach((it, k) => it.subgrid && subOf.set(it.subgrid.el, { k, mark: it.subgrid }));
       for (const x of extra) {
         const cont = x as LBlockContainer;
         const k = cont.type === 'block-container' && cont.absolutePosition && cont.positionInContainer ? this.positionedEl.get(cont) : undefined;
-        if (!k || this.localCb(k.parentElement) !== el) continue;
+        const cb = k ? this.localCb(k.parentElement) : undefined;
+        const sgCb = cb ? subOf.get(cb) : undefined;
+        const resolve = sgCb ? built.placement.subAbs?.get(sgCb.k) : undefined;
+        if (k && sgCb && resolve) {
+          // 位置を指定した subgrid が基準の箱 (CSS Grid 2 §9.1・CSS 2.1 §10.1): 箱の配置の性質を subgrid の線で解いた領域の、subgrid の
+          // padding の箱 (auto の線の側は、subgrid の margin・border だけ内)。subgrid の relative のずらしも、基準の箱をいっしょに動かす
+          const kc = this.cs(k);
+          const a = resolve({ rs: kc('grid-row-start') || 'auto', re: kc('grid-row-end') || 'auto', cs: kc('grid-column-start') || 'auto', ce: kc('grid-column-end') || 'auto' });
+          const rel = sgCb.mark.rel ?? { x: 0, y: 0 };
+          cont.gridArea = { r0: a.r0, r1: a.r1, c0: a.c0, c1: a.c1, inset: { top: a.inset.top + rel.y, bottom: a.inset.bottom - rel.y, left: a.inset.left + rel.x, right: a.inset.right - rel.x } };
+          const sc = this.cs(sgCb.mark.el);
+          const pad = (sd: string) => cssLen(sc(`padding-${sd}`)) ?? 0;
+          if (cont.left !== undefined) cont.left += pad('left');
+          if (cont.right !== undefined) cont.right += pad('right');
+          if (cont.top !== undefined) cont.top += pad('top');
+          if (cont.bottom !== undefined) cont.bottom += pad('bottom');
+          subgridAbs = true;
+          continue;
+        }
+        if (!k || cb !== el) continue;
         const kc = this.cs(k);
         const area = resolveAbsGridArea(built.placement.input, built.placement.result, { rs: kc(L('grid-row-start')) || 'auto', re: kc(L('grid-row-end')) || 'auto', cs: kc(L('grid-column-start')) || 'auto', ce: kc(L('grid-column-end')) || 'auto' });
         if (area.r0 === undefined && area.r1 === undefined && area.c0 === undefined && area.c1 === undefined) continue;
@@ -3112,6 +3145,9 @@ class HtmlImporter {
     const out = { type: fixed ? 'block-container' : 'block', ...this.textStyle(el, parent), ...this.paragraphStyle(el, parent), ...this.boxStyle(el), ...(blockAlign ? { blockAlign } : {}), ...this.flexCbOf(el), children: [...extra, ...built.children] } as LBlock;
     // grid の容器は、新しい整形文脈を作る (CSS Grid 1 §5.1・CSS Display 3 §2.6): 外の float に重ならず、その横の幅に縮む (CSS 2.1 §9.5)
     if (!fixed) out.bfc = true;
+    // 位置を指定した subgrid を基準にする絶対配置の箱は、grid の容器の流れの中で見つかるので、容器が基準の箱でなくても、その箱だけを受ける
+    // (LBlock.subgridAbsCb。ほかの絶対配置の箱は外の基準の箱へ通す)
+    if (subgridAbs && !fixed && !(out as LBlock).containingBlock) (out as LBlock).subgridAbsCb = true;
     this.flexContainerBreaks(out, built.tables);
     setGridReflow(out, spec, built);
     return out;
@@ -3228,11 +3264,22 @@ class HtmlImporter {
     const v = (n: string) => cssLen(kc(n)) ?? 0;
     const side = (sd: string) => v(`margin-${sd}`) + v(`padding-${sd}`) + (/^(none|hidden)$/.test(kc(`border-${sd}-style`)) ? 0 : v(`border-${sd}-width`));
     const flow = kc('grid-auto-flow').toLowerCase();
+    const mb = (sd: string) => v(`margin-${sd}`) + (/^(none|hidden)$/.test(kc(`border-${sd}-style`)) ? 0 : v(`border-${sd}-width`));
     // subgrid の間隔 (normal は親の間隔のまま: CSS Grid 2 §9.2。百分率は、親の間隔のまま)
     const gap = (n: string) => (kc(n) === 'normal' || /%/.test(kc(n)) ? undefined : cssLen(kc(n)));
     const cg = gap('column-gap');
     const rg = gap('row-gap');
-    return { cols: m.cols, rows: m.rows, colNames: m.colNames, rowNames: m.rowNames, column: /\bcolumn\b/.test(flow), dense: /\bdense\b/.test(flow), edges: { top: side('top'), right: side('right'), bottom: side('bottom'), left: side('left') }, ...this.gridAxesOf(kc), ...(cg !== undefined ? { colGap: cg } : {}), ...(rg !== undefined ? { rowGap: rg } : {}) };
+    return { cols: m.cols, rows: m.rows, colNames: m.colNames, rowNames: m.rowNames, column: /\bcolumn\b/.test(flow), dense: /\bdense\b/.test(flow), ...(!m.cols && m.rows ? { ownCols: { tracks: kc('grid-template-columns') === 'none' ? '' : kc('grid-template-columns'), auto: kc('grid-auto-columns') || 'auto', gap: cg ?? 0, ...this.ownJustify(kc) } } : {}), edges: { top: side('top'), right: side('right'), bottom: side('bottom'), left: side('left') }, outer: { top: mb('top'), right: mb('right'), bottom: mb('bottom'), left: mb('left') }, ...this.gridAxesOf(kc), ...(cg !== undefined ? { colGap: cg } : {}), ...(rg !== undefined ? { rowGap: rg } : {}) };
+  }
+
+  /** 自分の列を持つ subgrid の justify-content (SubgridOwnGroup.justify): normal・stretch は伸ばす (無し)。space-* は start と同じに扱う */
+  private ownJustify(c: (p: string) => string): { justify?: 'start' | 'center' | 'end' } {
+    const j = alignKeyword(c('justify-content'));
+    if (!j || j === 'normal' || j === 'stretch') return {};
+    const rtl = c('direction') === 'rtl';
+    if (j === 'center') return { justify: 'center' };
+    if (/^(end|flex-end)$/.test(j) || (j === 'right' && !rtl) || (j === 'left' && rtl)) return { justify: 'end' };
+    return { justify: 'start' };
   }
 
   /** grid の容器の軸の向き (GridBuildSpec・GridSubgrid の vertical・rtl): 縦書きか、行の中が物理の逆の向きか (rtl。sideways-lr は下から上) */
@@ -3254,9 +3301,10 @@ class HtmlImporter {
     const single = (v: string) => v === 'none' || expandTrackList(v, 1, 2).sizes.length <= 1;
     const ok =
       !!p &&
-      (!kc('position') || kc('position') === 'static') &&
+      /^(|static|relative|sticky)$/.test(kc('position') || '') &&
       (kc('grid-template-areas') || 'none') === 'none' &&
-      (cols || single(kc('grid-template-columns'))) &&
+      // 行だけの subgrid は、自分の列 (2 つ以上も) を持てる (GridSubgrid.ownCols。design/subgrid-own-tracks.md)
+      (cols || rows || single(kc('grid-template-columns'))) &&
       (rows || single(kc('grid-template-rows')));
     if (!ok) {
       this.miss(msg('grid-template-columns・grid-template-rows: subgrid (position の付いたもの、subgrid でない軸に 2 つ以上の列・行のあるもの)', 'grid-template-columns, grid-template-rows: subgrid (positioned, or with two or more tracks in the axis that is not subgridded)'));
@@ -5056,7 +5104,9 @@ class HtmlImporter {
           const box = /^(content-box|fill-box)$/.test(c('transform-box')) ? 'content-box' : undefined;
           // 親の perspective (CSS Transforms 2 §6.1): 包含ブロックの透視を、この要素の変換の前に掛ける (::before・::after の親は要素そのもの)
           const host = pseudo ? el : el.parentElement;
-          const pr = host && host !== el.ownerDocument?.documentElement ? this.paintEffectOf(host)?.perspectiveRoot : undefined;
+          // 親の 3D の文脈の中の要素 (親が preserve-3d) には、親の perspective を直に掛けない (文脈の根の perspective を、文脈の全体に掛ける)
+          const hostFx = host && host !== el.ownerDocument?.documentElement ? this.paintEffectOf(host) : undefined;
+          const pr = hostFx?.preserve3d ? undefined : hostFx?.perspectiveRoot;
           fx.transform = { functions: fns, ...(origin ? { origin } : {}), ...(box ? { box } : {}), ...(pr ? { parentPerspective: pr } : {}) };
         }
       }
@@ -5083,7 +5133,28 @@ class HtmlImporter {
         fx.clip = { ...(top !== undefined ? { top } : {}), ...(right !== undefined ? { right } : {}), ...(bottom !== undefined ? { bottom } : {}), ...(left !== undefined ? { left } : {}) };
       }
     }
-    const out = fx.transform || fx.opacity !== undefined || fx.outline || fx.clip || fx.perspectiveRoot ? fx : undefined;
+    // transform-style: preserve-3d (CSS Transforms 2 §8): 重ね合わせをまとめる性質 (opacity < 1・filter・overflow が visible・clip でない・
+    // clip-path・mask・mix-blend-mode・isolation: isolate) のある要素では flat。行内の箱は変換が効かないので付けない
+    if (!boxless && !pseudo && c('transform-style') === 'preserve-3d' && !/^(inline|table-column|table-column-group)$/.test(d)) {
+      const grouping =
+        fx.opacity !== undefined ||
+        (c('filter') && c('filter') !== 'none') ||
+        !/^(visible|clip)$/.test(c('overflow-x') || 'visible') ||
+        !/^(visible|clip)$/.test(c('overflow-y') || 'visible') ||
+        (c('clip-path') && c('clip-path') !== 'none') ||
+        (c('mask-image') && c('mask-image') !== 'none') ||
+        (c('mix-blend-mode') && c('mix-blend-mode') !== 'normal') ||
+        c('isolation') === 'isolate';
+      if (!grouping) fx.preserve3d = true;
+    }
+    if (!boxless && pseudo !== '::first-letter' && c('backface-visibility') === 'hidden') fx.backfaceHidden = true;
+    {
+      const host = pseudo ? el : el.parentElement;
+      const hostFx = host && host !== el.ownerDocument?.documentElement ? this.paintEffectOf(host) : undefined;
+      if (hostFx?.preserve3d) fx.in3d = true;
+      else if (fx.preserve3d && hostFx?.perspectiveRoot) fx.contextPerspective = hostFx.perspectiveRoot;
+    }
+    const out = fx.transform || fx.opacity !== undefined || fx.outline || fx.clip || fx.perspectiveRoot || fx.preserve3d || (fx.backfaceHidden && (fx.transform || fx.in3d)) ? fx : undefined;
     slot[pseudo ?? ''] = { fx: out };
     return out;
   }

@@ -615,7 +615,58 @@ function projectedMarks(a: Area, X: number, Y: number, h: readonly number[], p: 
   }
 }
 
+/** 3D の文脈の根 (paintScene) が描く箱 (中の箱を、根の木をたどる描画では描かない) */
+const sceneSkip = new Set<Area>();
+
+/** 射影 h が 2D の変換 (アフィン) なら、その行列 */
+function affineOfH(h: readonly number[]): Matrix | undefined {
+  const w = h[8];
+  if (!(Math.abs(w) > 1e-12) || Math.abs(h[6]) > 1e-9 * Math.abs(w) || Math.abs(h[7]) > 1e-9 * Math.abs(w)) return undefined;
+  return [h[0] / w, h[3] / w, h[1] / w, h[4] / w, h[2] / w, h[5] / w];
+}
+
+/**
+ * 3D の文脈の根の箱 a (Area.sceneRoot。CSS Transforms 2 §6.2): 中の平らな面の箱 (Area.scene3d。根も) を、奥行き (z) の遠い順に、
+ * 箱ごとに、その箱の射影で描く (画家の順。交わる面は切り分けない)。それぞれの箱の絵には、中のほかの面の箱を描かない。
+ * 裏向きの backface-visibility: hidden の箱は描かない (CSS Transforms 2 §9)。同じ奥行きは文書の順
+ */
+function paintScene(a: Area, ox: number, oy: number, p: Painter, up: TagCtx | undefined) {
+  const list: Array<{ n: Area; X: number; Y: number; up: TagCtx | undefined; k: number }> = [];
+  const walk = (n: Area, X: number, Y: number, u: TagCtx | undefined, d: number) => {
+    if (n.scene3d) list.push({ n, X, Y, up: u, k: list.length });
+    if (d > 256 || n.type === 'glyph' || n.type === 'image' || n.type === 'ruby' || n.type === 'tate-chu-yoko' || n.type === 'page') return;
+    if (n !== a && n.sceneRoot) return;
+    const tu = p.tag ? tagCtxOf(n, u) : u;
+    const cx = X + (n.border.left?.width ?? 0) + n.padding.left;
+    const cy = Y + (n.border.top?.width ?? 0) + n.padding.top;
+    for (const k of (n as { children?: Area[] }).children ?? []) walk(k, cx + k.x, cy + k.y, tu, d + 1);
+  };
+  walk(a, ox + a.x, oy + a.y, up, 0);
+  list.sort((s, t) => s.n.scene3d!.z - t.n.scene3d!.z || s.k - t.k);
+  for (const e of list) sceneSkip.add(e.n);
+  try {
+    for (const e of list) {
+      const s = e.n.scene3d!;
+      if (s.hidden) continue;
+      const { scene3d: _s, sceneRoot: _r, projective: _p, transform: _t, ...rest } = e.n;
+      const aff = affineOfH(s.h);
+      const copy = { ...rest, x: e.X, y: e.Y, ...(aff ? (Math.abs(aff[0] - 1) + Math.abs(aff[1]) + Math.abs(aff[2]) + Math.abs(aff[3] - 1) + Math.abs(aff[4]) + Math.abs(aff[5]) > 1e-12 ? { transform: aff } : {}) : { projective: s.h }) } as Area;
+      // 根の箱は、親のタグの文脈で描く (中の箱は、その箱の親の文脈)
+      paintArea(copy, 0, 0, p, 'all', e.n === a ? up : e.up);
+    }
+  } finally {
+    for (const e of list) sceneSkip.delete(e.n);
+  }
+}
+
 function openArea1(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase, up?: TagCtx, siblings?: readonly Area[]): OpenBox | undefined {
+  // 3D の文脈の中の面の箱: 文脈の根が、奥行きの順に描く
+  if (a.scene3d && sceneSkip.has(a)) return undefined;
+  if (a.sceneRoot) {
+    if (phase === 'bg') return undefined;
+    paintScene(a, ox, oy, p, up);
+    return undefined;
+  }
   const tc = p.tag ? tagCtxOf(a, up) : undefined;
   if (a.projective) {
     // 透視の入る変換の箱: 重ね合わせの文脈を作る (Transforms 2 §6.1)。中身の段でまるごと描く
