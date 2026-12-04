@@ -4,7 +4,9 @@
 
 Version numbers follow [Semantic Versioning](https://semver.org/). During 0.x, incompatible changes may also be released in a minor version (such as 0.2.0).
 
-## Unreleased
+## 0.9.1 (2026-12-04)
+
+A fix release for 0.9.0. It fixes line breaking in Japanese and Chinese, text and images in SVG, the size of CFF font subsets, `display: block` images with a percentage width or limit, and the memory used by TTC fonts, and adds a Kumiori CSS extension that selects the line adjustment method (`-kumiori-line-adjust`). Entries that can change the typeset result say so.
 
 - **line-break: normal and loose allow a break before small kana and the prolonged sound mark in Japanese and Chinese**: as in CSS Text 3 §5.2, text in Japanese or Chinese (`lang` is `ja` or `zh`) with `line-break: normal` or `loose` can now break before small kana (such as 「っ」 and 「ゃ」) and the prolonged sound mark 「ー」 (previously only `loose` did).
   The default `auto` and `strict` are unchanged and do not place them at the start of a line. **Documents that specify `line-break: normal` may typeset differently** (documents that do not specify it are unchanged).
