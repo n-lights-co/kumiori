@@ -32,6 +32,7 @@ import { STANDARD_STRUCT_TYPES, type StructNode } from './structure';
 import { StructureBuilder, type StructDesc } from './structureBuilder';
 import { urlFunctionBody } from './resources';
 import type {
+  BreakKind,
   Annotation,
   BoxShadow,
   FormField,
@@ -3145,6 +3146,16 @@ class Importer {
     const ba = brk(this.attr(el, 'break-after'));
     if (bb) o.breakBefore = bb;
     if (ba) o.breakAfter = ba;
+    // axf:break-distance (アンテナハウスの拡張。<length> | <percentage>): 区切りは、ページ (段) の残りの高さがこの値より小さいときだけ効かせる
+    // (製品の説明と見本 axf-break-distance-1。百分率は本文の高さに対する割合。拡張の名前空間の名前なので、どのモードでも読む)
+    const bd = this.attr(el, 'axf:break-distance')?.trim();
+    if (bd !== undefined && (bb || ba)) {
+      const pm = /^(\d+(?:\.\d+)?|\.\d+)%$/.exec(bd);
+      const len = pm ? undefined : this.len(bd, ctx.fontSize, undefined);
+      if (pm) o.breakDistance = { pct: parseFloat(pm[1]) / 100 };
+      else if (len !== undefined && len >= 0) o.breakDistance = { len };
+      else this.miss(`axf:break-distance="${bd.slice(0, 20)}"`);
+    }
     // keep-* の成分 (§7.20.3〜§7.20.5): within-page・within-column は別々の成分なので、どちらか (または成分を書かない形) が
     // 保つ指定なら保つ (先に見た成分が auto でも、ほかの成分を見る)
     const keepVals = (k: string) => [this.attr(el, `${k}.within-page`), this.attr(el, `${k}.within-column`), this.attr(el, k)];
@@ -3352,6 +3363,27 @@ class Importer {
     // within-page だけの指定 (within-column の成分も、成分を書かない形も保たない): 段組のページでは、同じページの段に分けてよい
     // (§7.20.3: within-page は同じページの領域に置く。§4.8: 段の区切りは within-page の keep を破らない。ブロックの keepPageOnly と同じ)
     if (this.keepOf(el, 'keep-together', ['page']) && !this.keepOf(el, 'keep-together', ['column', ''])) row.keepPageOnly = true;
+  }
+
+  /**
+   * 表の行・リストの項目の keep-with-next・keep-with-previous の整数の強さ (仕様どおりのモード。§7.20.4・§7.20.5: always はどの整数より強い。
+   * 成分ごとの値のうち、いちばん強いもの)。行のつながりが 1 ページに入らないとき、弱いつながりから切るのに使う (§4.8。Flow.layoutTableRows)。
+   * 互換モードは強さを比べない (always と同じに保つ。従来どおり)
+   */
+  private rowKeepStrength(el: XEl, row: LTableRow) {
+    if (!this.spec) return;
+    const strength = (k: string) => {
+      const vals = ['page', 'column', ''].map((w) => this.attr(el, w ? `${k}.within-${w}` : k));
+      if (vals.some((v) => v === 'always')) return undefined;
+      const ints = vals.filter((v) => v !== undefined && /^\d+$/.test(v) && parseInt(v, 10) > 0).map((v) => parseInt(v!, 10));
+      return ints.length ? Math.max(...ints) : undefined;
+    };
+    const ks: NonNullable<LTableRow['keepStrength']> = {};
+    const nx = row.keepWithNext ? strength('keep-with-next') : undefined;
+    const pv = row.keepWithPrevious ? strength('keep-with-previous') : undefined;
+    if (nx !== undefined) ks.next = nx;
+    if (pv !== undefined) ks.previous = pv;
+    if (nx !== undefined || pv !== undefined) row.keepStrength = ks;
   }
 
   private keepOf(el: XEl, k: string, which: Array<'page' | 'column' | 'line' | ''> = ['page', 'column', '']): boolean {
@@ -4528,10 +4560,20 @@ class Importer {
     let kids: Array<LBlockLevel | LInlineLevel>;
     // 段組のコンテナの中の要素の幅 (百分率の基準) は、1 段の幅 (段は参照領域)
     // 段の数・段の間隔は、fo:region-body の column-count・column-gap と同じ規則で読む (1 以上の最も近い整数に丸める。負の間隔は 0pt。XSL 1.1 §7.27.2・§7.27.3)
-    const ccIn = this.posInt(this.attr(n, 'axf:column-count') ?? this.attr(n, 'column-count'));
+    // 接頭辞の無い column-count・column-gap は、fo:region-body のプロパティ (XSL 1.1 §7.27.2・§7.27.3 の Applies to)。fo:block-container に
+    // 書いたものはアンテナハウスの拡張の書き方 (標準の名前の意味を変える) なので、互換モードだけで読む (CLAUDE.md の決まり)。仕様どおりのモードでは
+    // 読まずに (1 段のまま) 知らせる。axf: の付いた名前は、どのモードでも読む
+    const unprefixed = (k: 'column-count' | 'column-gap') => {
+      const v = this.attr(n, k);
+      if (v === undefined || !this.spec) return v;
+      if (this.attr(n, `axf:${k}`) === undefined) this.miss(msg(`${k} (fo:block-container。--compat antenna のときだけ解釈する。axf:${k} はどのモードでも解釈する)`, `${k} (fo:block-container; read only with --compat antenna; axf:${k} is read in every mode)`));
+      return undefined;
+    };
+    const ccIn = this.posInt(this.attr(n, 'axf:column-count') ?? unprefixed('column-count'));
     const fullW = box.width ?? ctx.width;
+    // 段の間隔は、段組のときだけ読む (段組でない箱の column-gap は、読まないものとして知らせる。前と同じ)
     const gapOf = () => {
-      const g = this.len(this.attr(n, 'axf:column-gap') ?? this.attr(n, 'column-gap'), c2.fontSize, ctx.width);
+      const g = this.len(this.attr(n, 'axf:column-gap') ?? unprefixed('column-gap'), c2.fontSize, ctx.width);
       return g === undefined ? undefined : Math.max(g, 0);
     };
     const gapIn = ccIn > 1 ? (gapOf() ?? 12) : 0;
@@ -4577,7 +4619,7 @@ class Importer {
     if (wf?.pairs) c.children = pairText(c.children) as typeof c.children;
     // 親と書字方向が直交するコンテナは、block 方向の寸法の指定が無ければ、親の幅いっぱいに広げる
     if ((c2.wm === 'horizontal-tb') !== (ctx.wm === 'horizontal-tb')) c.fillOrthogonal = true;
-    // コンテナの中の段組 (axf:column-count / column-count)
+    // コンテナの中の段組 (axf:column-count。互換モードでは column-count も)
     const cc = ccIn;
     if (cc > 1) {
       const gap = gapOf();
@@ -4631,6 +4673,10 @@ class Importer {
       const padB = !inLocal && pg && ref?.h !== undefined ? pg.h - refOrigin.y - ref.h : 0;
       if (r !== undefined && l === undefined) c.right = r + padR - edge('right');
       if (b !== undefined && t === undefined) c.bottom = b + padB - edge('bottom');
+      // 仕様どおりのモードの、top だけで高さも bottom も無い箱 (高さは中身で決まる。CSS 2.1 §10.6.4 と同じ): 中の段組の段が取れる高さは、
+      // 基準の参照領域 (本文領域) の下端まで (§7.6.1: absolute の基準は、最も近い祖先の参照領域)。前は紙の下端までの高さを段に取り、
+      // 本文領域からはみ出す段に、分けない指定のブロックを分けずに入れていた
+      if (b === undefined && t !== undefined && c.height === undefined && padB > 0) c.roomBottom = padB;
       // 幅の指定が無く left だけのときは、基準の領域の終端まで (ページの端までは伸ばさない)
       if (l !== undefined && r === undefined && c.width === undefined && !inLocal && padR > 0) c.right = padR;
       // 上下 (左右) の両方を指定し、高さ (幅) の指定が無いときは、基準の領域から寸法を決める
@@ -5183,6 +5229,8 @@ class Importer {
       }
     }
     const tbl: LTable = { type: 'table', ...this.idOf(n), ...style, ...(box as object), columns, body: { type: 'table-body', rows: [] } };
+    // 表の前後のつながりを、行のつながりと強さで比べる (仕様どおりのモード。互換モードは、表を 1 つの箱として扱う。前のとおり)
+    if (this.spec) tbl.keepRowsSpec = true;
     // 幅も列の幅も指定の無い自動レイアウトの表 (table-layout の初期値 auto) は、列の幅を中身に合わせる
     if (box.width === undefined && this.attr(n, 'table-layout') !== 'fixed' && columns.every((c) => c.width === undefined)) {
       tbl.fitContent = true;
@@ -5297,7 +5345,34 @@ class Importer {
     if (this.attr(n, 'table-omit-header-at-break') === 'true') tbl.omitHeaderAtBreak = true;
     if (this.attr(n, 'table-omit-footer-at-break') === 'true') tbl.omitFooterAtBreak = true;
     this.columnsFromCellWidths(tbl);
+    this.liftRowEdgeBreaks(tbl);
     return tbl;
+  }
+
+  /**
+   * 表 (とリスト) の本体の最初の行の break-before・最後の行の break-after を、表の前・後ろの区切りにする (XSL 1.1 §7.20.2・§7.20.1: その行の
+   * 最初の領域をページ (段) の最初に置く、最後の領域を最後に置く。最初の行の前で区切るには、表の始まりの前で区切る (表の見出しも一緒に次のページへ)。
+   * 組むときは、本体の最初の行の前では区切らない (見出しだけのページを作らない) ので、ここで移す。HTML の読み込みと同じ)。
+   * 表にも区切りがあれば、強いほう (偶数・奇数のページ、ページ、段の順) を使う。前は、最初の行の前・最後の行の後ろの区切りを使わなかった
+   */
+  private liftRowEdgeBreaks(tbl: LTable) {
+    const rows = tbl.body.rows;
+    if (!rows.length) return;
+    // 行の区切りの true は、ページの区切り (LTableRow.breakBefore)
+    const kind = (b: boolean | BreakKind | undefined): BreakKind | undefined => (b === true ? 'page' : b || undefined);
+    const rank = (b: BreakKind | undefined) => (b === 'odd-page' || b === 'even-page' ? 3 : b === 'page' ? 2 : b === 'column' ? 1 : 0);
+    const first = rows[0];
+    const fb = kind(first.breakBefore);
+    if (fb) {
+      if (rank(fb) > rank(tbl.breakBefore)) tbl.breakBefore = fb;
+      delete first.breakBefore;
+    }
+    const last = rows[rows.length - 1];
+    const la = kind(last.breakAfter);
+    if (la) {
+      if (rank(la) > rank(tbl.breakAfter)) tbl.breakAfter = la;
+      delete last.breakAfter;
+    }
   }
 
   /** fo:table-row を読む: セル・行の背景 (セルに背景が無ければ引き継ぐ)・行の罫線・行の高さ */
@@ -5354,6 +5429,7 @@ class Importer {
     this.rowBreaks(r, row);
     if (this.keepOf(r, 'keep-with-next')) row.keepWithNext = true;
     if (this.keepOf(r, 'keep-with-previous')) row.keepWithPrevious = true;
+    this.rowKeepStrength(r, row);
     return row;
   }
 
@@ -5583,12 +5659,13 @@ class Importer {
       }
       if (this.keepOf(it, 'keep-with-next')) row.keepWithNext = true;
       if (this.keepOf(it, 'keep-with-previous')) row.keepWithPrevious = true;
+      this.rowKeepStrength(it, row);
       this.rowKeepTogether(it, row);
       this.rowBreaks(it, row);
       rows.push(row);
     }
     this.report.counts.tables++;
-    return {
+    const list: LTable = {
       type: 'table',
       ...this.idOf(n),
       ...style,
@@ -5598,7 +5675,12 @@ class Importer {
         { type: 'table-column', width: '1*' },
       ],
       body: { type: 'table-body', rows },
+      // リストの前後のつながりも、項目のつながりと強さで比べる (表と同じ。仕様どおりのモードだけ)
+      ...(this.spec ? { keepRowsSpec: true } : {}),
     };
+    // 最初の項目の break-before・最後の項目の break-after は、リストの前・後ろの区切り (表の行と同じ)
+    this.liftRowEdgeBreaks(list);
+    return list;
   }
 }
 

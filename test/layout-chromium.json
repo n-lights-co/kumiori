@@ -995,6 +995,279 @@
      [187.5, 135, 172.5, 15]
     ]
    }
+  },
+  {
+   "name": "段組の中の break-after: avoid の見出しと、break-inside: avoid-page の表の行",
+   "body": "<div style=\"columns:2;column-gap:20px\"><div style=\"background:#68bc20\">200</div><div style=\"background:#8d4555\">201</div><div style=\"background:#b28c8a\">202</div><div style=\"background:#d7d3bf\">203</div><div style=\"background:#5c5c2c\">204</div><div style=\"background:#81a361\">205</div><div style=\"background:#a6ea96\">206</div><div style=\"break-after:avoid;background:#204060\">head</div><table style=\"border-collapse:collapse;width:100%\"><tr style=\"break-inside:avoid-page\"><td><div style=\"background:#9a8aa2\">210</div><div style=\"background:#bfd1d7\">211</div><div style=\"background:#445a44\">212</div><div style=\"background:#69a179\">213</div><div style=\"background:#8ee8ae\">214</div><div style=\"background:#b371e3\">215</div><div style=\"background:#d8b850\">216</div><div style=\"background:#5d4185\">217</div><div style=\"background:#8288ba\">218</div><div style=\"background:#a7cf27\">219</div></td></tr></table><div style=\"background:#cc585c\">220</div><div style=\"background:#519f91\">221</div><div style=\"background:#76e6c6\">222</div><div style=\"background:#9b6f33\">223</div></div>",
+   "css": "td { padding: 0 }",
+   "boxes": {
+    "#68bc20": [
+     [0, 0, 172.5, 15]
+    ],
+    "#8d4555": [
+     [0, 15, 172.5, 15]
+    ],
+    "#b28c8a": [
+     [0, 30, 172.5, 15]
+    ],
+    "#d7d3bf": [
+     [0, 45, 172.5, 15]
+    ],
+    "#5c5c2c": [
+     [0, 60, 172.5, 15]
+    ],
+    "#81a361": [
+     [0, 75, 172.5, 15]
+    ],
+    "#a6ea96": [
+     [0, 90, 172.5, 15]
+    ],
+    "#204060": [
+     [0, 105, 172.5, 15]
+    ],
+    "#9a8aa2": [
+     [0, 120, 172.5, 15]
+    ],
+    "#bfd1d7": [
+     [0, 135, 172.5, 15]
+    ],
+    "#445a44": [
+     [0, 150, 172.5, 15]
+    ],
+    "#69a179": [
+     [187.5, 0, 172.5, 15]
+    ],
+    "#8ee8ae": [
+     [187.5, 15, 172.5, 15]
+    ],
+    "#b371e3": [
+     [187.5, 30, 172.5, 15]
+    ],
+    "#d8b850": [
+     [187.5, 45, 172.5, 15]
+    ],
+    "#5d4185": [
+     [187.5, 60, 172.5, 15]
+    ],
+    "#8288ba": [
+     [187.5, 75, 172.5, 15]
+    ],
+    "#a7cf27": [
+     [187.5, 90, 172.5, 15]
+    ],
+    "#cc585c": [
+     [187.5, 105, 172.5, 15]
+    ],
+    "#519f91": [
+     [187.5, 120, 172.5, 15]
+    ],
+    "#76e6c6": [
+     [187.5, 135, 172.5, 15]
+    ],
+    "#9b6f33": [
+     [187.5, 150, 172.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "段の下端近くまで中身があるときの、表の最初の行 (前はブロック)",
+   "body": "<div style=\"columns:3;column-gap:20px;height:240px;column-fill:auto\"><div style=\"background:#7c4484\">300</div><div style=\"background:#a18bb9\">301</div><div style=\"background:#c6d226\">302</div><div style=\"background:#4b5b5b\">303</div><div style=\"background:#70a290\">304</div><div style=\"background:#95e9c5\">305</div><div style=\"background:#ba7232\">306</div><div style=\"background:#dfb967\">307</div><div style=\"background:#64429c\">308</div><div style=\"background:#8989d1\">309</div><div style=\"background:#aed03e\">310</div><table style=\"border-collapse:collapse;width:100%\"><tr><td><div style=\"background:#d35973\">311</div><div style=\"background:#58a0a8\">312</div><div style=\"background:#7de7dd\">313</div><div style=\"background:#a2704a\">314</div><div style=\"background:#c7b77f\">315</div><div style=\"background:#4c40b4\">316</div><div style=\"background:#718721\">317</div><div style=\"background:#96ce56\">318</div><div style=\"background:#bb578b\">319</div><div style=\"background:#409ec0\">320</div><div style=\"background:#65e52d\">321</div><div style=\"background:#8a6e62\">322</div><div style=\"background:#afb597\">323</div><div style=\"background:#d43ecc\">324</div><div style=\"background:#598539\">325</div><div style=\"background:#7ecc6e\">326</div><div style=\"background:#a355a3\">327</div><div style=\"background:#c89cd8\">328</div><div style=\"background:#4de345\">329</div><div style=\"background:#726c7a\">330</div></td></tr></table></div>",
+   "css": "td { padding: 3px 0 }",
+   "boxes": {
+    "#7c4484": [
+     [0, 0, 109.99, 15]
+    ],
+    "#a18bb9": [
+     [0, 15, 109.99, 15]
+    ],
+    "#c6d226": [
+     [0, 30, 109.99, 15]
+    ],
+    "#4b5b5b": [
+     [0, 45, 109.99, 15]
+    ],
+    "#70a290": [
+     [0, 60, 109.99, 15]
+    ],
+    "#95e9c5": [
+     [0, 75, 109.99, 15]
+    ],
+    "#ba7232": [
+     [0, 90, 109.99, 15]
+    ],
+    "#dfb967": [
+     [0, 105, 109.99, 15]
+    ],
+    "#64429c": [
+     [0, 120, 109.99, 15]
+    ],
+    "#8989d1": [
+     [0, 135, 109.99, 15]
+    ],
+    "#aed03e": [
+     [0, 150, 109.99, 15]
+    ],
+    "#d35973": [
+     [125, 2.25, 109.99, 15]
+    ],
+    "#58a0a8": [
+     [125, 17.25, 109.99, 15]
+    ],
+    "#7de7dd": [
+     [125, 32.25, 109.99, 15]
+    ],
+    "#a2704a": [
+     [125, 47.25, 109.99, 15]
+    ],
+    "#c7b77f": [
+     [125, 62.25, 109.99, 15]
+    ],
+    "#4c40b4": [
+     [125, 77.25, 109.99, 15]
+    ],
+    "#718721": [
+     [125, 92.25, 109.99, 15]
+    ],
+    "#96ce56": [
+     [125, 107.25, 109.99, 15]
+    ],
+    "#bb578b": [
+     [125, 122.25, 109.99, 15]
+    ],
+    "#409ec0": [
+     [125, 137.25, 109.99, 15]
+    ],
+    "#65e52d": [
+     [125, 152.25, 109.99, 15]
+    ],
+    "#8a6e62": [
+     [250, 0, 109.99, 15]
+    ],
+    "#afb597": [
+     [250, 15, 109.99, 15]
+    ],
+    "#d43ecc": [
+     [250, 30, 109.99, 15]
+    ],
+    "#598539": [
+     [250, 45, 109.99, 15]
+    ],
+    "#7ecc6e": [
+     [250, 60, 109.99, 15]
+    ],
+    "#a355a3": [
+     [250, 75, 109.99, 15]
+    ],
+    "#c89cd8": [
+     [250, 90, 109.99, 15]
+    ],
+    "#4de345": [
+     [250, 105, 109.99, 15]
+    ],
+    "#726c7a": [
+     [250, 120, 109.99, 15]
+    ]
+   }
+  },
+  {
+   "name": "段の下端近くまで中身があるときの、表の最初の行 (前はリスト)",
+   "body": "<div style=\"columns:3;column-gap:20px;height:240px;column-fill:auto\"><ul><li><div style=\"background:#a43a34\">340</div><div style=\"background:#c98169\">341</div><div style=\"background:#4ec89e\">342</div><div style=\"background:#7351d3\">343</div><div style=\"background:#989840\">344</div><div style=\"background:#bddf75\">345</div><div style=\"background:#4268aa\">346</div><div style=\"background:#67afdf\">347</div><div style=\"background:#8c384c\">348</div><div style=\"background:#b17f81\">349</div><div style=\"background:#d6c6b6\">350</div></li></ul><table style=\"border-collapse:collapse;width:100%\"><tr><td><div style=\"background:#5b4f23\">351</div><div style=\"background:#809658\">352</div><div style=\"background:#a5dd8d\">353</div><div style=\"background:#ca66c2\">354</div><div style=\"background:#4fad2f\">355</div><div style=\"background:#743664\">356</div><div style=\"background:#997d99\">357</div><div style=\"background:#bec4ce\">358</div><div style=\"background:#434d3b\">359</div><div style=\"background:#689470\">360</div><div style=\"background:#8ddba5\">361</div><div style=\"background:#b264da\">362</div><div style=\"background:#d7ab47\">363</div><div style=\"background:#5c347c\">364</div><div style=\"background:#817bb1\">365</div><div style=\"background:#a6c2e6\">366</div><div style=\"background:#cb4b53\">367</div><div style=\"background:#509288\">368</div><div style=\"background:#75d9bd\">369</div><div style=\"background:#9a622a\">370</div></td></tr></table></div>",
+   "css": "td { padding: 3px 0 } ul { margin: 0; padding-left: 20px }",
+   "boxes": {
+    "#a43a34": [
+     [15, 0, 94.99, 15]
+    ],
+    "#c98169": [
+     [15, 15, 94.99, 15]
+    ],
+    "#4ec89e": [
+     [15, 30, 94.99, 15]
+    ],
+    "#7351d3": [
+     [15, 45, 94.99, 15]
+    ],
+    "#989840": [
+     [15, 60, 94.99, 15]
+    ],
+    "#bddf75": [
+     [15, 75, 94.99, 15]
+    ],
+    "#4268aa": [
+     [15, 90, 94.99, 15]
+    ],
+    "#67afdf": [
+     [15, 105, 94.99, 15]
+    ],
+    "#8c384c": [
+     [15, 120, 94.99, 15]
+    ],
+    "#b17f81": [
+     [15, 135, 94.99, 15]
+    ],
+    "#d6c6b6": [
+     [15, 150, 94.99, 15]
+    ],
+    "#5b4f23": [
+     [125, 2.25, 109.99, 15]
+    ],
+    "#809658": [
+     [125, 17.25, 109.99, 15]
+    ],
+    "#a5dd8d": [
+     [125, 32.25, 109.99, 15]
+    ],
+    "#ca66c2": [
+     [125, 47.25, 109.99, 15]
+    ],
+    "#4fad2f": [
+     [125, 62.25, 109.99, 15]
+    ],
+    "#743664": [
+     [125, 77.25, 109.99, 15]
+    ],
+    "#997d99": [
+     [125, 92.25, 109.99, 15]
+    ],
+    "#bec4ce": [
+     [125, 107.25, 109.99, 15]
+    ],
+    "#434d3b": [
+     [125, 122.25, 109.99, 15]
+    ],
+    "#689470": [
+     [125, 137.25, 109.99, 15]
+    ],
+    "#8ddba5": [
+     [125, 152.25, 109.99, 15]
+    ],
+    "#b264da": [
+     [250, 0, 109.99, 15]
+    ],
+    "#d7ab47": [
+     [250, 15, 109.99, 15]
+    ],
+    "#5c347c": [
+     [250, 30, 109.99, 15]
+    ],
+    "#817bb1": [
+     [250, 45, 109.99, 15]
+    ],
+    "#a6c2e6": [
+     [250, 60, 109.99, 15]
+    ],
+    "#cb4b53": [
+     [250, 75, 109.99, 15]
+    ],
+    "#509288": [
+     [250, 90, 109.99, 15]
+    ],
+    "#75d9bd": [
+     [250, 105, 109.99, 15]
+    ],
+    "#9a622a": [
+     [250, 120, 109.99, 15]
+    ]
+   }
   }
  ]
 }

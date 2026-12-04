@@ -924,8 +924,21 @@ function cutEnd(n: LNode, keepBorder = false, keepPadding = false) {
 type ResumeStep = ChildrenStep | BlockStep | TableStep | InlineStep | ForceStep;
 
 /** 表 (layoutBlockLevel → layoutTable)。fo:retrieve-table-marker の無い表の、行の塊を置く所の改ページから続けられる */
+/**
+ * 表 (リスト) の前後のつながり (XSL-FO の仕様どおりのモードの表。LTable.keepRowsSpec)。lead: 前のブロックとのつながりの強さ
+ * (前の keep-with-next と表の keep-with-previous の強いほう。always は Infinity、つながらなければ -Infinity)。trail: 後ろのブロックとのつながりの強さ、
+ * trailH: 後ろのブロックの最初の行までの高さ (表の最後の行と同じページに置くのに要る高さ)。Flow.blockChild が決め、layoutTableRows が使う
+ */
+interface TableEdge {
+  lead: number;
+  trail: number;
+  trailH: number;
+}
+
 interface TableStep {
   k: 'table';
+  /** 表の前後のつながり (続きから組むときも同じものを使う) */
+  edge?: TableEdge;
   orig: LBlockLevel;
   /** layoutTable が受けた表と、組んでいる表 (罫線をつぶし、百分率を解いた後) */
   table: LTable;
@@ -944,14 +957,19 @@ type TableBreakLines = { header: boolean; compat: boolean } & NonNullable<LTable
 /** 表の行の塊を置く所 (layoutTableRows)。site は、どこで置いているか ('' は、続きから組めない所) */
 interface TableRows {
   /**
-   * final: 終わりの並び。linked: 塊を足す前の並び。lead-flush・lead: 行の前の強制の区切りの前の並びと、その塊。frags: 分けた行の k 番目の断片
+   * final: 終わりの並び。linked: 塊を足す前の並び。lead-flush・lead: 行の前の強制の区切りの前の並びと、その塊。frags: 分けた行の k 番目の断片。
+   * partial: 1 ページに入らない行のつながりを、いちばん弱いつながりで切った前の部分 (pending。残りは rest)
    */
-  site: '' | 'final' | 'linked' | 'lead-flush' | 'lead' | 'frags';
+  site: '' | 'final' | 'linked' | 'lead-flush' | 'lead' | 'frags' | 'partial';
   rows: LTableRow[];
   i: number;
   end: number;
   pending: LNode[];
   pendingLinked: boolean;
+  /** pending の中の行のつながりの切れ目 (at 番目の行の前) と、その強さ (layoutTableRows の cuts) */
+  cuts: Array<{ at: number; s: number }>;
+  /** partial: 切った後ろの部分 (続きの pending) */
+  rest: LNode[];
   grp: LNode[];
   held: Diagnostic[];
   splitTried: boolean;
@@ -1183,6 +1201,8 @@ interface CbItem {
 }
 
 interface FlowHost {
+  /** 90°・270° 回した箱の中を組んでいる (局所の縦と横が、ページの横と縦。buildContainer が組む間だけ立てる。columnRoomBound) */
+  axesSwapped?: boolean;
   /** 行グリッドの root の書式 (いま組んでいる並びの、流れの根元の書式) */
   gridRootStyle?: ResolvedStyle;
   assets?: AssetStore;
@@ -2027,7 +2047,7 @@ function copySteps(steps: readonly ResumeStep[], block: (st: BlockStep) => Block
   const out: ResumeStep[] = [];
   for (const st of steps) {
     if (st.k === 'children') out.push({ ...st, run: st.run.slice() });
-    else if (st.k === 'table') out.push({ ...st, ...(st.ctx ? { ctx: table(st.ctx) } : {}), ...(st.rs ? { rs: { ...st.rs, pending: st.rs.pending.slice(), held: st.rs.held.slice() } } : {}) });
+    else if (st.k === 'table') out.push({ ...st, ...(st.ctx ? { ctx: table(st.ctx) } : {}), ...(st.rs ? { rs: { ...st.rs, pending: st.rs.pending.slice(), cuts: st.rs.cuts.slice(), rest: st.rs.rest.slice(), held: st.rs.held.slice() } } : {}) });
     else if (st.k === 'inline') {
       const prev = out[out.length - 1];
       out.push({ ...st, ...(prev?.k === 'children' && prev.phase === 'run' ? { src: prev.run } : {}) });
@@ -2161,6 +2181,10 @@ class Flow {
   private ownFoot = true;
   private keepTrial = false;
   private onPlaced?: () => void;
+  /** keepWithNextBreak の relaxedEnd の覚え (子の並びごとに、並びの先頭と条件の鍵 → 切れ目) */
+  private relaxMemo?: WeakMap<object, Map<string, { e: number; loose: boolean; read: number }>>;
+  /** 次に組む表の前後のつながり (blockChild が入れ、layoutTable が取る) */
+  private tableEdgeNext?: TableEdge;
   /** 行・表の行グループ・葉の箱をページに置いた (ページに内容がある。試し組みの打ち切りの合図もここで) */
   private notePlaced() {
     this.pageHasContent = true;
@@ -3709,6 +3733,18 @@ class Flow {
    * 箱の後ろの強制の区切りを、次の中身を置く前に効かせるものとして覚える。CSS では、まだ効かせていない値 (入れ子の最後の子の break-after) と
    * 合わせる (同じ区切りの所の値。CSS Fragmentation 3 §4.3: 左右のページの指定は、流れの中で後ろ = 外の箱の値が勝つ)
    */
+  /**
+   * アンテナハウスの拡張の axf:break-distance (LBlock.breakDistance): 強制の区切り (break-before・break-after) は、いまのページ (段) の残りの
+   * 高さがその値より小さいときだけ効かせる (アンテナハウスの説明と見本 axf-break-distance-1: 残りに余裕があれば区切らず、無駄な改ページ・改段を
+   * 減らす)。百分率は、ページ (段) の本文の高さに対する割合。拡張の名前空間の名前なので、どのモードでも読む
+   */
+  private breakDistanceAllows(node: object): boolean {
+    const d = (node as { breakDistance?: LBlock['breakDistance'] }).breakDistance;
+    if (!d || !this.paginating) return true;
+    const dist = d.len ?? (d.pct ?? 0) * Math.max(this.limit, 0);
+    return this.room - this.cursor < dist - EPS;
+  }
+
   private setBreakNext(kind: BreakKind, ref?: number) {
     this.breakNext = !this.host.xslSpace && this.breakNext ? (combineBreaks(this.breakNext, kind) as BreakKind) : kind;
     // 合わせた値は、後ろ (外) の箱の値が勝つ (上の §4.3) ので、規則を持つ箱も後ろの箱にする
@@ -4185,6 +4221,19 @@ class Flow {
             if (own) this.chainedStrength = this.chainedToPrev ? Math.max(this.chainedStrength, ownStrength) : ownStrength;
           } else this.chainedStrength = own ? ownStrength : Infinity;
           this.chainedToPrev = ci === 0 ? this.chainedToPrev || own : own;
+          // 仕様どおりのモードの表 (リスト): 前後のつながりを、表の行のつながりと比べる (layoutTableRows)。前とのつながりは、上と同じ
+          // (最初の子は、親の前とのつながりを継ぐ)。後ろとのつながりは、表の keep-with-next と、次のブロックの keep-with-previous の強いほう
+          this.tableEdgeNext = undefined;
+          if (c.type === 'table' && c.keepRowsSpec && this.paginating) {
+            const lead = this.chainedToPrev ? (ci === 0 ? this.chainedStrength : ownStrength) : -Infinity;
+            const nx = children[ci + 1];
+            this.noteRead(nx);
+            const nb = typeof nx !== 'string' && nx && (nx.type === 'block' || nx.type === 'table' || (nx.type === 'block-container' && !nx.absolutePosition)) && !(nx as { breakBefore?: unknown }).breakBefore ? (nx as LBlock) : undefined;
+            const ts = c.keepWithNext ? ((c as { keepStrength?: LBlock['keepStrength'] }).keepStrength?.next ?? Infinity) : -Infinity;
+            const ns = nb?.keepWithPrevious ? (nb.keepStrength?.previous ?? Infinity) : -Infinity;
+            const trail = nb ? Math.max(ts, ns) : -Infinity;
+            if (lead > -Infinity || trail > -Infinity) this.tableEdgeNext = { lead, trail, trailH: trail > -Infinity ? this.firstLineNeed(nb as LBlockLevel, style) : 0 };
+          }
         }
         // 置く所の前の印 (ブロックを組むのは、呼ぶ側の placeChild の所)
         const hold = from !== 'child' && c.type === 'block' && c.keepOverflow && c.keepTogether ? this.holdKeepTogether(children, ci, topAt, topPage, style) : undefined;
@@ -4316,6 +4365,43 @@ class Flow {
    * keep-with-next / keep-with-previous: children[i] からの「つなげる」並び (keepWithNext が続く限り) と、
    * その次のブロックの先頭が同じページに入るか、試し組みで調べる。入らず、改ページすれば入るなら true (先に改ページする)。
    */
+  /**
+   * ブロック b を、いまの位置 (保留中の余白は引き継がない) から組んだときの、最初の行の下端までの高さ (表の最後の行と同じページに、後ろのブロックの
+   * 最初の行を置くのに要る高さ。layoutTableRows の TableEdge.trailH)。行の無いブロックは、全体の高さ
+   */
+  private firstLineNeed(b: LBlockLevel, ps: ResolvedStyle): number {
+    return this.memoMeasure('first-line', b, ps, [this.contentI(), this.wm], this.foot, () => {
+      const page = () => newNode('region-body', this.wm, { isize: this.contentI() });
+      const root = page();
+      const trial = new Flow({ ...this.host, warn: () => {} }, {
+        wm: this.wm,
+        rootI: this.contentI(),
+        root,
+        limit: 1e9,
+        pages: { addMarkers: () => {}, noteId: () => {}, nextPage: () => ({ root: page(), limit: 1e9, rootI: this.contentI() }) },
+        abs: () => [],
+        pageSize: this.pageSize,
+        keepTrial: true,
+        footnotes: this.foot,
+        holdFootnotes: true,
+      });
+      const lines = (n: LNode): number => (n.kind === 'line' ? 1 : n.children.reduce((a, c) => a + lines(c), 0));
+      let h: number | undefined;
+      trial.onPlaced = () => {
+        if (lines(root) > 0) {
+          h = trial.cursor;
+          throw KEEP_TRIAL_STOP;
+        }
+      };
+      try {
+        trial.layoutBlockLevel(b, ps);
+      } catch (e) {
+        if (e !== KEEP_TRIAL_STOP) throw e;
+      }
+      return h ?? trial.cursor;
+    });
+  }
+
   private keepWithNextBreak(children: Array<LBlockLevel | LInlineLevel>, i: number, ps: ResolvedStyle): boolean {
     // ページの先頭 (セルなどの中の流れでは、外側のページにも何も無いとき) なら、改ページしても入る場所は増えない
     if (!this.paginating || (!this.pageHasContent && (this.pages?.atPageStart?.() ?? true)) || this.keepTrial) return false;
@@ -4373,10 +4459,16 @@ class Flow {
     const boxCount = (n: LNode): number =>
       n.kind === 'line' || n.kind === 'image' ? 1 : n.children.length ? n.children.reduce((a, c) => a + boxCount(c), 0) : n.kind !== 'region-body' && n.bsize > EPS ? 1 : 0;
     /** 最初のページに limit0 だけ使えるとして、並びの末尾と次のブロックの先頭が同じページに載るか */
+    /** 試し組みの最初の段の後ろに、同じページに残る段の数 (いまの段から試すときは、いまの数。新しい段から試すときは、その 1 つ少ない数) */
+    const colsLeftAt = (seed: boolean) => Math.max((this.pages?.columnsLeft?.() ?? 0) - (seed ? 0 : 1), 0);
     const kept = (limit0: number, seed: boolean, h: number, end: number, looseTogether: boolean): boolean => {
       const next = nextOf(end)!;
       if (limit0 <= 0) return false;
       const roots: LNode[] = [newNode('region-body', this.wm, { isize: this.contentI() })];
+      // 並びの先頭の載ったページ (startPage) が決まった後に、その次のページを開いたら、次のブロックの最初の行は先頭と同じページに載らない:
+      // そこで試し組みを打ち切る (長い並び (表を含むもの) の後ろを組まない)
+      let stopAt = Infinity;
+      let spilled = false;
       const trial = new Flow(host, {
         wm: this.wm,
         rootI: this.contentI(),
@@ -4386,10 +4478,20 @@ class Flow {
           addMarkers: () => {},
           noteId: () => {},
           nextPage: () => {
+            if (roots.length >= stopAt) {
+              spilled = true;
+              throw KEEP_TRIAL_STOP;
+            }
             const r = newNode('region-body', this.wm, { isize: this.contentI() });
             roots.push(r);
             return { root: r, limit: Math.max(pageLimit - reserve, 1), rootI: this.contentI() };
           },
+          // 同じページに残る段の数 (段組のページ・段組のコンテナーの中): 試し組みの段も、本番と同じに数える。within-page だけの keep
+          // (表の行・ブロックの keep-together) が、試し組みの中でも同じページの段の区切りを許す (本番では分けて置くのに、試し組みで次の段へ送ると、
+          // 並びの前で区切ってつながりを破らずに済む所でも、見出しを次の段へ送っていた)
+          columnsLeft: () => Math.max(colsLeftAt(seed) - (roots.length - 1), 0),
+          // 同じページに段が残るときは、次の段の高さも本番と同じに知らせる (残りの段に収まるかを、次の段の高さで数える。段の無い流れは前のとおり)
+          ...(colsLeftAt(seed) > 0 ? { nextLimit: () => Math.max(pageLimit - reserve, 1) } : {}),
         },
         abs: () => [],
         pageSize: this.pageSize,
@@ -4430,7 +4532,18 @@ class Flow {
         count = boxCount;
         startPage = firstGrown(beforeBoxes);
       }
-      for (let k = h + 1; k < end; k++) trial.layoutBlockLevel(children[k] as LBlockLevel, ps);
+      // ここからは、先頭の載ったページの次のページを開いたら打ち切る (つながりは守れない)
+      if (startPage >= 0) {
+        if (roots.length - 1 > startPage) return false;
+        stopAt = startPage + 1;
+      }
+      try {
+        for (let k = h + 1; k < end; k++) trial.layoutBlockLevel(children[k] as LBlockLevel, ps);
+      } catch (e) {
+        if (e !== KEEP_TRIAL_STOP) throw e;
+        return false;
+      }
+      if (roots.length - 1 > startPage) return false;
       before = roots.map(count);
       // 次のブロックが keep-together なら、分けずに置くので、全体が同じページに入るかで決める (試し組みでは分けて置く)。
       // looseTogether: その keep-together を緩めた (並びと一緒には満たせず、つながりより弱い。§4.8。relaxedEnd・keepTogetherCheck)
@@ -4458,6 +4571,8 @@ class Flow {
         if (e !== KEEP_TRIAL_STOP) throw e;
       }
       if (result !== undefined) return result;
+      // 次のブロックの最初の行 (keep-together なら全体) を置く前に、先頭の載ったページの次のページを開いた
+      if (spilled) return false;
       const after = roots.map(lineCount);
       if (together && startPage >= 0 && after.some((n, idx) => idx !== startPage && n > (before[idx] ?? 0))) return false;
       // 並びの先頭と、次のブロックの先頭が同じページ (段) に載ること
@@ -4470,7 +4585,7 @@ class Flow {
     const g0 = this.currentGrid();
     const seedState = (): Array<string | number> => [g0 ? this.cursor : 0, this.pendPos, this.pendNeg, this.pendAny ?? 'n', this.pendPrec, this.pendForce ?? 'n', this.pendMin, this.pendAdjust, this.pendSpill];
     const keptM = (limit0: number, seed: boolean, h: number, e: number, loose = false) =>
-      this.memoMeasure('keep', children, ps, [h, e, limit0, seed, loose, pageLimit, reserve, this.contentI(), this.wm, JSON.stringify(g0 ?? null), ...(seed ? seedState() : [])], this.foot, () => kept(limit0, seed, h, e, loose));
+      this.memoMeasure('keep', children, ps, [h, e, limit0, seed, loose, colsLeftAt(seed), pageLimit, reserve, this.contentI(), this.wm, JSON.stringify(g0 ?? null), ...(seed ? seedState() : [])], this.foot, () => kept(limit0, seed, h, e, loose));
     const fresh = Math.max(pageLimit - reserve, 1);
     /**
      * h 番目から始まる並びのうち、守るつながりの切れる所。並びの全体が新しいページ (段) に入らなければ、いちばん弱い整数の強さのつながり
@@ -4478,6 +4593,40 @@ class Flow {
      * 新しいページの高さだけで決まるので、どの位置で調べても同じ (並びの途中の子でも、同じ切れ目を求め直せる)。always だけの並びは、そのまま
      */
     const relaxedEnd = (h: number): { e: number; loose: boolean } => {
+      // 同じ並びの同じ先頭は、同じ条件 (新しいページの高さ・幅・同じページに残る段・行グリッド) なら同じ切れ目になるので、覚えて使い回す
+      // (長い並びの途中の子は、並びの先頭から切れ目をたどり直す。覚えないと、子の数 × たどる切れ目の数だけ、状態を作り直す)
+      // 試し組みをしない並び (整数の強さの無い並び。relaxedEndIn の初めで返す) は覚えない (覚える手間とメモリのほうが大きい)
+      const rk = `${h}|${pageLimit}|${reserve}|${this.contentI()}|${this.wm}|${colFree}|${colsLeftAt(false)}|${JSON.stringify(g0 ?? null)}`;
+      // 覚えを使うときは、求めたときに読んだ先 (先の子の keep・試し組みで組んだ子。design/resumable-flow.md の 5.1) も、読んだとする
+      // (続きから組むときに比べる、読んだ先の記録を、覚えを使わないときと同じにする)
+      const rd = this.host.read;
+      const known = this.relaxMemo?.get(children)?.get(rk);
+      if (known) {
+        if (rd && known.read > rd.to) rd.to = known.read;
+        return known;
+      }
+      const before = rd?.to ?? 0;
+      if (rd) rd.to = -Infinity;
+      let r: { e: number; loose: boolean; cheap?: true };
+      try {
+        r = relaxedEndIn(h);
+      } finally {
+        if (rd) {
+          const mine = rd.to;
+          rd.to = Math.max(before, mine);
+          memoRead = mine;
+        }
+      }
+      if (r.cheap) return r;
+      const memo = (this.relaxMemo ??= new WeakMap());
+      let byKids = memo.get(children);
+      if (!byKids) memo.set(children, (byKids = new Map()));
+      const v = { e: r.e, loose: r.loose, read: memoRead };
+      byKids.set(rk, v);
+      return v;
+    };
+    let memoRead = -Infinity;
+    const relaxedEndIn = (h: number): { e: number; loose: boolean; cheap?: true } => {
       const e0 = rawEnd(h);
       // つながりの強さ (h 番目から並びの終わりまで)
       const ls: number[] = [];
@@ -4485,7 +4634,7 @@ class Flow {
       const togetherStrength = (e: number, loose: boolean) => ((nextOf(e) as { keepTogether?: boolean } | undefined)?.keepTogether && !loose ? strengthOf(nextOf(e), 'together') : Infinity);
       // 緩めてよいもの: 並びのつながりと、次のブロックの keep-together。整数の強さのものが無ければ、試し組みをせずに、そのまま
       // (always だけの並びは、前と同じ手間)
-      if (togetherStrength(e0, false) === Infinity && ls.every((x) => x === Infinity)) return { e: e0, loose: false };
+      if (togetherStrength(e0, false) === Infinity && ls.every((x) => x === Infinity)) return { e: e0, loose: false, cheap: true };
       // 緩める順の状態 (弱いものから。次のブロックの keep-together は、どのつながりより弱いときだけ先に。同じならつながりを先に)。後の状態ほど
       // 守るものが少ない (並びが短いか、次のブロックの keep-together を緩めた) ので、新しいページに入るかは、状態の順について単調。入る最初の状態を
       // 二分で探す (試し組みの回数は、状態の数の対数)
@@ -4891,7 +5040,7 @@ class Flow {
       this.layoutOrthogonal(node, st, ps);
       return undefined;
     }
-    if (node.breakBefore && (!resuming || step!.phase === 'pre')) {
+    if (node.breakBefore && (resuming ? step!.phase === 'pre' : this.breakDistanceAllows(node))) {
       if (step) step.phase = 'pre';
       try {
         this.forceBreak(node.breakBefore, refOf(node));
@@ -5154,7 +5303,7 @@ class Flow {
           n.b += this.wm === 'vertical-rl' ? -node.relativeOffset.x : node.relativeOffset.x;
         }
       }
-    if (node.breakAfter) this.setBreakNext(node.breakAfter, refOf(node));
+    if (node.breakAfter && this.breakDistanceAllows(node)) this.setBreakNext(node.breakAfter, refOf(node));
   }
 
   /**
@@ -7396,7 +7545,7 @@ class Flow {
       breakBefore = combinePageBreaks(breakBefore, columnEdgeBreak(node.children, 'before'));
       breakAfter = combinePageBreaks(columnEdgeBreak(node.children, 'after'), breakAfter);
     }
-    if (breakBefore) this.forceBreak(breakBefore, refOf(node));
+    if (breakBefore && this.breakDistanceAllows(node)) this.forceBreak(breakBefore, refOf(node));
     // 段組のコンテナ (高さの指定・枠・回転の無いもの) は、ページに収まらなければ、ページをまたいで段を続ける (CSS の段組と同じ)
     if (
       this.paginating &&
@@ -7409,7 +7558,7 @@ class Flow {
       st.wm === this.wm &&
       this.layoutColumnsPaged(node, st, desc, ps)
     ) {
-      if (breakAfter) this.setBreakNext(breakAfter, refOf(node));
+      if (breakAfter && this.breakDistanceAllows(node)) this.setBreakNext(breakAfter, refOf(node));
       return;
     }
     this.columnRaised = false;
@@ -7487,7 +7636,7 @@ class Flow {
       if (free > EPS) mis += node.autoMargins === 'center' ? free / 2 : node.autoMargins === 'start' ? free : 0;
     }
     this.placeBox(n, outer.m.bs, outer.m.be, mis, this.extentAlongBlock(n), outer.precBs, outer.precBe, outer.retainBe);
-    if (breakAfter) this.setBreakNext(breakAfter, refOf(node));
+    if (breakAfter && this.breakDistanceAllows(node)) this.setBreakNext(breakAfter, refOf(node));
   }
 
   /**
@@ -7857,6 +8006,19 @@ class Flow {
   /** ブロックコンテナ自身を固定ボックスとしてレイアウト (内部は独立した無改ページ Flow) */
   /** trailing: dropTrailing のとき、捨てた末尾の余白 (内容の最後の space-after) の長さを after に入れて返す */
   buildContainer(node: LBlockContainer, st: ResolvedStyle, pageW: number | undefined, pageH: number | undefined, dropTrailing = false, trailing?: { after: number }): LNode {
+    // 90°・270° 回した箱の中は、局所の縦と横がページの横と縦になる (段組の段が取れる高さの上限 columnRoomBound が、版面のどちらの
+    // 大きさを使うかを決める。箱の中で作る流れ (段・float・セルの中も) は、組む間の印 (host.axesSwapped) を見る)
+    const rot = node.rotation ?? 0;
+    if (rot !== 90 && rot !== 270) return this.buildContainerIn(node, st, pageW, pageH, dropTrailing, trailing);
+    this.host.axesSwapped = !this.host.axesSwapped;
+    try {
+      return this.buildContainerIn(node, st, pageW, pageH, dropTrailing, trailing);
+    } finally {
+      this.host.axesSwapped = !this.host.axesSwapped;
+    }
+  }
+
+  private buildContainerIn(node: LBlockContainer, st: ResolvedStyle, pageW: number | undefined, pageH: number | undefined, dropTrailing = false, trailing?: { after: number }): LNode {
     const innerRoom = this.innerBlockRoom;
     this.innerBlockRoom = undefined;
     const wmC = st.wm;
@@ -7928,7 +8090,7 @@ class Flow {
     // 残りより高い段は、包含ブロックからはみ出す)
     const roomB =
       contentB ??
-      (rotOdd ? undefined : horizontal ? (pageH != null ? Math.max(pageH - (node.top ?? 0) - (node.bottom ?? 0) - bpPhysH, 0) : undefined) : pageW != null ? Math.max(pageW - (node.left ?? 0) - (node.right ?? 0) - bpPhysW, 0) : undefined) ??
+      (rotOdd ? undefined : horizontal ? (pageH != null ? Math.max(pageH - (node.top ?? 0) - (node.bottom ?? node.roomBottom ?? 0) - bpPhysH, 0) : undefined) : pageW != null ? Math.max(pageW - (node.left ?? 0) - (node.right ?? 0) - bpPhysW, 0) : undefined) ??
       (pageW == null && pageH == null ? innerRoom : undefined);
     let used: number;
     let kids: LNode[];
@@ -8656,7 +8818,11 @@ class Flow {
   private columnRoomBound(wm: WritingMode): number | undefined {
     if (this.paginating) return Math.max(this.limit, 0);
     const body = this.pageSize().body;
-    return body ? (wm === 'horizontal-tb' ? body.height : body.width) : undefined;
+    // 段の block の向きが、ページの縦 (横書きの段組) か横 (縦書きの段組) か。90°・270° 回した箱の中では入れ替わる (host.axesSwapped)。
+    // 前は回した箱の中でも回す前の向きで選んだので、回した箱の中の横書きの段組の段が、ページの高さ (回した箱の局所の横の大きさ) で切られ、
+    // 段に入る分けない指定のブロックを分けていた
+    const vertical = (wm === 'horizontal-tb') !== !!this.host.axesSwapped;
+    return body ? (vertical ? body.height : body.width) : undefined;
   }
 
   /**
@@ -9314,15 +9480,37 @@ class Flow {
    * step は続きの位置の記録の段 (表の段。fo:retrieve-table-marker の無い表だけ)。行の塊を置く所ごとに、どこで置いているか (TableRows.site) と、
    * 置いた後に続ける値を書く。resuming なら、記録の所の改ページの後から組む (置いていた塊の残りを置き、その所の後から続ける)
    */
-  private layoutTableRows(node: LTable, st: ResolvedStyle, sizes: number[], headerRows: LNode[], reserve: number, placeHeader: (repeated: boolean) => void, placeFooterAtBreak: (() => void) | undefined, tm?: TableMarkerHooks, step?: TableStep, resuming = false) {
+  private layoutTableRows(
+    node: LTable,
+    st: ResolvedStyle,
+    sizes: number[],
+    headerRows: LNode[],
+    reserve: number,
+    placeHeader: (repeated: boolean) => void,
+    placeFooterAtBreak: (() => void) | undefined,
+    tm?: TableMarkerHooks,
+    step?: TableStep,
+    resuming = false,
+    /** 表の前後のつながり (仕様どおりのモードの表。blockChild が決めたもの) */
+    edge?: TableEdge,
+  ) {
     // rowSpan で結びついた行は 1 つの塊 (グループ) として配置する
     let rows = node.body.rows;
     const bst = resolveStyle(st, node.body);
     const rec = tm ? undefined : step;
     const placeOpts = (forceNewPage: boolean | BreakKind) => ({ reserve, beforeBreak: placeFooterAtBreak, forceNewPage });
-    const place = tm ? tm.place : (grp: LNode[], forceNewPage: boolean | BreakKind = false) => this.placeRows(grp, false, () => placeHeader(true), placeOpts(forceNewPage), rec);
+    // 本体の行を置いたか (続きから組むときは、もう置いている)。置いた最後のページ (表の後ろとのつながりで、最後の行を送るかを決めるのに使う)
+    let placedAny = resuming;
+    let placedSerial = resuming ? this.pageSerial : -1;
+    // pushNext: 行を次のページ (段) へ送ってから置く (前のページの最後の行の罫線は、ふだんの改ページと同じに閉じる)
+    const place = (grp: LNode[], forceNewPage: boolean | BreakKind = false, pushNext = false) => {
+      placedAny = true;
+      if (tm) tm.place(grp, forceNewPage);
+      else this.placeRows(grp, false, () => placeHeader(true), { ...placeOpts(forceNewPage), ...(pushNext ? { pushNext: true } : {}) }, rec);
+      placedSerial = this.pageSerial;
+    };
     /** 行の塊を置く所の記録 (続きから組むとき、その所の後から続ける)。site が '' の所の改ページからは、続きから組めない */
-    const rs: TableRows | undefined = rec ? (rec.rs ??= { site: '', rows, i: 0, end: 0, pending: [], pendingLinked: false, grp: [], held: [], splitTried: false, frags: [], k: 0, lead: undefined }) : undefined;
+    const rs: TableRows | undefined = rec ? (rec.rs ??= { site: '', rows, i: 0, end: 0, pending: [], pendingLinked: false, cuts: [], rest: [], grp: [], held: [], splitTried: false, frags: [], k: 0, lead: undefined }) : undefined;
     // 続きのページで繰り返す見出しの高さ (fo:retrieve-table-marker のある表では、grp で始まる断片の見出しの高さ)
     const repeatedHeaderH = (grp: LNode[]) => (tm ? tm.nextHeaderH(grp) : height(headerRows.length && !node.omitHeaderAtBreak ? headerRows : []));
     const height = (ns: LNode[]) => ns.reduce((a, r) => a + r.bsize, 0);
@@ -9330,17 +9518,66 @@ class Flow {
     const maxKeep = Number.isFinite(this.limit) ? this.limit * 0.9 : Infinity;
     let pending: LNode[] = [];
     let pendingLinked = false;
-    const flushPending = (site: TableRows['site'] = '') => {
+    // pending の中の行のつながりの切れ目: at 番目の行 (pending の中の番号) の前のつながりと、その強さ s (linkStrength)
+    let cuts: Array<{ at: number; s: number; row?: number }> = [];
+    // 行のつながりに整数の強さのある表 (XSL-FO の仕様どおりのモード): 1 ページに入らない並びを、弱いつながりから切る (joinRows)
+    const strengthRows = node.body.rows.some((r) => r.keepStrength);
+    /**
+     * 行 i - 1 と行 i のつながりの強さ (keep-with-next・keep-with-previous の強いほう。XSL 1.1 §7.20.4・§7.20.5)。整数の強さの無い指定
+     * (always・HTML の break-before/after: avoid・互換モード) は Infinity、つながらなければ -Infinity
+     */
+    const linkStrength = (i: number) => {
+      const a = rows[i - 1];
+      const b = rows[i];
+      const n = a?.keepWithNext ? (a.keepStrength?.next ?? Infinity) : -Infinity;
+      const p = b?.keepWithPrevious ? (b.keepStrength?.previous ?? Infinity) : -Infinity;
+      return Math.max(n, p);
+    };
+    // pending の最初の行の番号 (表の後ろとのつながりで、並びの前で区切れるかを見る)
+    let pendingRow = 0;
+    // 行の塊 ns を、いまの位置に置けるか (改ページせずに。placeRows と同じ数え方)
+    const fitsNow = (ns: LNode[], extra = 0) => this.rowsNeed(ns, height(ns) + extra, tm ? tm.reserveNow(ns) : reserve) <= this.room + EPS;
+    /**
+     * 表の前のブロックとのつながり (edge.lead) のある表の、まだ行を置いていない最初の並びが、いまのページ (段) の残りに入らないとき:
+     * 並びの前で区切る (前とのつながりを破る) か、並びの中のつながりで区切って前の部分をいまのページに置くかを、強さで選ぶ (XSL 1.1 §4.8:
+     * 弱いものから破る。同じ強さなら後ろのもの = 並びの中)。並びの中で区切るなら、その切れ目 (前の部分がいまのページに入るもの) を返す。
+     * joint は、並びと、つなげようとしている塊の間のつながり (joinRows)
+     */
+    const leadCut = (joint?: { at: number; s: number }): { at: number; s: number; row?: number } | undefined => {
+      if (!edge || !(edge.lead > -Infinity) || placedAny || !this.paginating || !this.pageHasContent || !pending.length) return undefined;
+      let best: { at: number; s: number; row?: number } | undefined;
+      for (const c of joint ? [...cuts, joint] : cuts) {
+        if (!fitsNow(pending.slice(0, c.at))) break;
+        if (!best || c.s <= best.s) best = c;
+      }
+      return best && best.s <= edge.lead ? best : undefined;
+    };
+    /** pending の前の at 行を、いまの位置に置き (入ることを確かめてある)、残りを pending にする */
+    const placeHead = (c: { at: number; row?: number }) => {
+      const prefix = pending.slice(0, c.at);
+      if (rs) rs.site = '';
+      place(prefix);
+      pending = pending.slice(c.at);
+      cuts = cuts.filter((x) => x.at > c.at).map((x) => ({ ...x, at: x.at - c.at }));
+      if (c.row !== undefined) pendingRow = c.row;
+    };
+    const flushPending = (site: TableRows['site'] = '', pushNext = false) => {
+      if (pending.length && !pushNext && !fitsNow(pending)) {
+        const c = leadCut();
+        if (c) placeHead(c);
+      }
       if (pending.length) {
         if (rs) {
           rs.site = site;
           rs.pending = pending;
           rs.pendingLinked = pendingLinked;
+          rs.cuts = cuts;
         }
-        place(pending);
+        place(pending, false, pushNext);
       }
       if (rs) rs.site = '';
       pending = [];
+      cuts = [];
     };
     /** 行の塊を置く所を書く (置く前に呼ぶ。置いた後は site を '' に戻す) */
     const mark = (site: TableRows['site'], i: number, end: number, grp: LNode[], held: Diagnostic[], splitTried: boolean, frags: LNode[] = [], k = 0, lead?: true | BreakKind) => {
@@ -9351,6 +9588,8 @@ class Flow {
       rs.end = end;
       rs.pending = pending;
       rs.pendingLinked = pendingLinked;
+      rs.cuts = cuts;
+      rs.rest = [];
       rs.grp = grp;
       rs.held = held;
       rs.splitTried = splitTried;
@@ -9360,10 +9599,10 @@ class Flow {
     };
     const closeBorder = () => this.stack.reduce((a, f) => a + (f.node.kind === 'table' ? f.desc.bw.be : 0), 0);
     /** 分けた行の断片を、k 番目から置く (前の断片の後ろでは改ページする) */
-    const placeFrags = (frags: LNode[], from: number, i: number, end: number) => {
+    const placeFrags = (frags: LNode[], from: number, i: number, end: number, freshFirst = false) => {
       for (let k = from; k < frags.length; k++) {
         mark('frags', i, end, [], [], false, frags, k);
-        place([frags[k]], k > 0);
+        place([frags[k]], k > 0 || freshFirst);
         if (rs) rs.site = '';
       }
     };
@@ -9371,7 +9610,7 @@ class Flow {
      * 行 i〜end の塊 grp の、前の塊を置いた後 (flushPending の後) の続き: ページに入らない 1 行を分けて置くか、塊を並びに足す。
      * 次に組む行の番号を返す
      */
-    const afterFlush = (i: number, end: number, grp: LNode[], splitTried: boolean, useGrp: () => void): number => {
+    const afterFlush = (i: number, end: number, grp: LNode[], splitTried: boolean, useGrp: () => void, dropGrp?: () => void): number => {
       // ページに入らない 1 行 (rowSpan 無し・keep-together 無し) は、セルの中身を行単位で分けてページをまたぐ (§7.20.3 の既定 auto)。
       // keep-together の行でも、緩めてよい強さ (keepTogetherYields) で、新しいページ (段) にも入らない高さなら、送らずにいまの位置から分ける
       const nextFull = () => this.nextLimit - repeatedHeaderH(grp) - closeBorder() - (tm ? tm.nextReserve(grp) : reserve);
@@ -9391,16 +9630,101 @@ class Flow {
           if (frags) {
             for (const m of splitHeld) this.host.warn(m);
             if (splitMk) tm?.noteSplit(frags, rows[i], splitMk);
+            dropGrp?.();
             placeFrags(frags, 0, i, end);
             pendingLinked = false;
             return end + 1;
           }
+          // いまのページ (段) の残りに最初の行も入らず (分けられない)、次のページの頭からでも入らない高さの行は、次のページの頭から分ける
+          // (CSS Fragmentation 3 §4.4・XSL 1.1 §7.20.3 の既定 auto: 行の中で区切ってよい)。前は、行を丸ごと次のページへ送り、そこで分けずに
+          // ページからはみ出した (前の中身がページの下端近くまであると、表の最初の行で起きた)
+          if (this.pageHasContent && grp[0].bsize > nextAvail + EPS) {
+            const freshMk: SplitMarkers | undefined = tm ? [] : undefined;
+            const freshHeld: Diagnostic[] = [];
+            const fresh = this.splitRow(rows[i], sizes, bst, nextAvail, nextAvail, freshMk, { kinds: [], atPageStart: true }, freshHeld);
+            if (fresh) {
+              for (const m of freshHeld) this.host.warn(m);
+              if (freshMk) tm?.noteSplit(fresh, rows[i], freshMk);
+              dropGrp?.();
+              placeFrags(fresh, 0, i, end, true);
+              pendingLinked = false;
+              return end + 1;
+            }
+          }
         }
       }
       useGrp();
+      if (pending.length) cuts.push({ at: pending.length, s: linkStrength(i), row: i });
+      else pendingRow = i;
       pending.push(...grp);
       pendingLinked = !!rows[end].keepWithNext;
       return end + 1;
+    };
+    /**
+     * 行 i〜end の塊 grp を、前の行の並び (pending) につなげるか、並びを置いてから続けるかを決め、afterFlush へ進む。次に組む行の番号を返す。
+     * 整数の強さのつながりを含む並び (XSL-FO の仕様どおりのモード) が、新しいページ (段) にも入らないなら、いちばん弱いつながりで切り、
+     * 前の部分を置く (XSL 1.1 §4.8: 全部の keep を守れないときは、弱いものから破る。同じ強さなら、前の部分がページに入る範囲で最後のつながり)。
+     * 整数の強さの行の無い表 (強さの無いつながり (always) だけ。HTML・互換モードも) は、前のとおり、並びがページの 9 割 (maxKeep) を超えたら、
+     * 塊の前で切る
+     */
+    const joinRows = (i: number, end: number, grp: LNode[], held: Diagnostic[], splitTried: boolean, useGrp: () => void, dropGrp?: () => void): number => {
+      const linkedToPrev = pendingLinked || !!rows[i].keepWithPrevious;
+      let joined = false;
+      let cutHere = false;
+      if (linkedToPrev && pending.length && this.paginating) {
+        const s = linkStrength(i);
+        if (strengthRows) {
+          const cap = this.nextLimit - repeatedHeaderH(pending) - closeBorder() - (tm ? tm.nextReserve(pending) : reserve);
+          while (pending.length && height(pending) + height(grp) > cap + EPS) {
+            // まだ行を置いていない最初の並びで、前のブロックとつながる表: 並びの前で区切るか、いまのページで区切るかを先に決める
+            const lc = leadCut({ at: pending.length, s });
+            if (lc) {
+              if (lc.at === pending.length) {
+                cutHere = true;
+                break;
+              }
+              placeHead(lc);
+              continue;
+            }
+            let best: { at: number; s: number } | undefined;
+            let pre = 0;
+            let from = 0;
+            for (const c of [...cuts, { at: pending.length, s }]) {
+              pre += height(pending.slice(from, c.at));
+              from = c.at;
+              if (pre > cap + EPS) break;
+              if (!best || c.s <= best.s) best = c;
+            }
+            if (!best) break;
+            if (best.at === pending.length) {
+              cutHere = true;
+              break;
+            }
+            const at = best.at;
+            const prefix = pending.slice(0, at);
+            const rest = pending.slice(at);
+            const restCuts = cuts.filter((c) => c.at > at).map((c) => ({ ...c, at: c.at - at }));
+            if ((best as { row?: number }).row !== undefined) pendingRow = (best as { row?: number }).row!;
+            mark('partial', i, end, grp, held, splitTried);
+            if (rs) {
+              rs.pending = prefix;
+              rs.rest = rest;
+              rs.cuts = restCuts;
+              rs.pendingLinked = true;
+            }
+            place(prefix);
+            if (rs) rs.site = '';
+            pending = rest;
+            cuts = restCuts;
+          }
+          joined = !cutHere && pending.length > 0 && height(pending) + height(grp) <= cap + EPS;
+        }
+      }
+      if (!joined && (cutHere || !(linkedToPrev && pending.length && height(pending) + height(grp) <= maxKeep))) {
+        mark('linked', i, end, grp, held, splitTried);
+        flushPending('linked');
+      }
+      return afterFlush(i, end, grp, splitTried, useGrp, dropGrp);
     };
     let i = 0;
     // 続きから組む: 記録の所で置いていた塊の、改ページの後を置き、その所の後から続ける
@@ -9410,6 +9734,7 @@ class Flow {
       const end = rs.end;
       pending = rs.pending;
       pendingLinked = rs.pendingLinked;
+      cuts = rs.cuts.slice();
       const { grp, held, splitTried, frags, k, lead } = rs;
       const site = rs.site;
       const group = site === 'frags' ? [frags[k]] : site === 'lead' ? grp : pending;
@@ -9425,7 +9750,14 @@ class Flow {
       }
       if (site === 'linked') {
         pending = [];
+        cuts = [];
         i = afterFlush(i, end, grp, splitTried, useGrp);
+      } else if (site === 'partial') {
+        // 切った前の部分を置いた: 残りを並びにして、塊をつなげるかを決め直す
+        pending = rs.rest.slice();
+        cuts = rs.cuts.slice();
+        pendingLinked = true;
+        i = joinRows(i, end, grp, held, splitTried, useGrp);
       } else if (site === 'lead-flush') {
         pending = [];
         useGrp();
@@ -9477,7 +9809,32 @@ class Flow {
           splitTried = true;
         }
       }
-      const grp = end === i && !tm && this.inCell ? this.rowHeightRecord(rows[i], sizes, bst, holdCondenseWarnings(this.host, held)) : this.layoutRowGroup(rows.slice(i, end + 1), sizes, bst, holdCondenseWarnings(this.host, held));
+      // 行の塊を組む組みが置いた絶対配置の箱 (ページの置き場へ置くもの)。行を分けた断片を置くときは、断片の組みが置き直すので、除く (dropGrp)。
+      // 置き場は、箱を置くときだけ引く (置き場を引くこと自体を、セルのキャッシュは「表の外に跡を残した」とみる: cellMemoOpen)
+      let absList: LNode[] | undefined;
+      let absAt = 0;
+      const origAbs = this.abs;
+      this.abs = () => {
+        const l = origAbs();
+        if (!absList) {
+          absList = l;
+          absAt = l.length;
+        }
+        return l;
+      };
+      let grp: LNode[];
+      try {
+        grp = end === i && !tm && this.inCell ? this.rowHeightRecord(rows[i], sizes, bst, holdCondenseWarnings(this.host, held)) : this.layoutRowGroup(rows.slice(i, end + 1), sizes, bst, holdCondenseWarnings(this.host, held));
+      } finally {
+        this.abs = origAbs;
+      }
+      const grpAbs = absList ? absList.slice(absAt) : [];
+      const dropGrp = () => {
+        for (const a of grpAbs) {
+          const k = absList!.indexOf(a);
+          if (k >= 0) absList!.splice(k, 1);
+        }
+      };
       const useGrp = () => {
         for (const m of held) this.host.warn(m);
         held.length = 0;
@@ -9492,7 +9849,7 @@ class Flow {
       // セルの中身は、並んだ流れとして別々に区切る (CSS Fragmentation 3 §2.1・§4.3)。リストの項目 (記号のセルと本文のセル) の中のブロックも同じ
       if (this.paginating && end === i && hasInnerForcedBreak(rows[i])) {
         flushPending('');
-        if (this.placeRowWithInnerBreaks(rows[i], grp, sizes, bst, lead, place, repeatedHeaderH(grp) + (tm ? tm.nextReserve(grp) : reserve), tm ? tm.reserveNow(grp) : reserve, tm, useGrp)) {
+        if (this.placeRowWithInnerBreaks(rows[i], grp, sizes, bst, lead, place, repeatedHeaderH(grp) + (tm ? tm.nextReserve(grp) : reserve), tm ? tm.reserveNow(grp) : reserve, tm, useGrp, dropGrp)) {
           pendingLinked = false;
           i = end + 1;
           continue;
@@ -9509,7 +9866,6 @@ class Flow {
         i = end + 1;
         continue;
       }
-      const linkedToPrev = pendingLinked || !!rows[i].keepWithPrevious;
       // 行をまたぐセルを含む塊が 1 ページに入らないときは、またぐセルを行ごとのセルに分け (中身は最初の行、間の罫線は消す)、
       // 行の境目で改ページできるようにする
       if (this.paginating && end > i) {
@@ -9519,14 +9875,27 @@ class Flow {
           continue;
         }
       }
-      if (!(linkedToPrev && pending.length && height(pending) + height(grp) <= maxKeep)) {
-        mark('linked', i, end, grp, held, splitTried);
-        flushPending('linked');
+      i = joinRows(i, end, grp, held, splitTried, useGrp, dropGrp);
+    }
+    // 表の後ろのブロックとのつながり (edge.trail): 終わりの並びの後ろに、後ろのブロックの最初の行が入らないなら、並びの後ろの部分 (並びの前で
+    // 区切れるなら並びの全体) を次のページへ送って、後ろのブロックと同じページに置くか、後ろとのつながりを破るかを、強さで選ぶ (§4.8。同じ強さなら
+    // 後ろのつながりを破る)。送る部分と後ろのブロックの最初の行は、新しいページに入ること。fo:retrieve-table-marker の無い表だけ
+    let pushTail = false;
+    if (!tm && edge && edge.trail > -Infinity && this.paginating && pending.length && fitsNow(pending) && !fitsNow(pending, edge.trailH)) {
+      const cap = this.nextLimit - repeatedHeaderH(pending) - closeBorder() - reserve;
+      const cands: Array<{ at: number; s: number }> = [];
+      // 並びの前: 並びが前の行とつながっていなければ、区切っても keep を破らない。この表の行を、いまのページにもう置いていること
+      if (placedSerial === this.pageSerial) cands.push({ at: 0, s: pendingRow > 0 ? linkStrength(pendingRow) : Infinity });
+      cands.push(...cuts);
+      let best: { at: number; s: number } | undefined;
+      for (const c of cands) if (height(pending.slice(c.at)) + edge.trailH <= cap + EPS && (!best || c.s < best.s || (c.s === best.s && c.at > best.at))) best = c;
+      if (best && best.s < edge.trail) {
+        if (best.at > 0) placeHead(best);
+        pushTail = true;
       }
-      i = afterFlush(i, end, grp, splitTried, useGrp);
     }
     mark('final', i, i, [], [], false);
-    flushPending('final');
+    flushPending('final', pushTail);
   }
 
   /**
@@ -9547,6 +9916,8 @@ class Flow {
     reserveNow: number,
     tm?: TableMarkerHooks,
     useGrp?: () => void,
+    /** 分けた断片を置くときに呼ぶ (grp を組んだときに置いた絶対配置の箱を、置き場から除く。layoutTableRows) */
+    dropGrp?: () => void,
   ): boolean {
     const closeBorder = this.stack.reduce((a, f) => a + (f.node.kind === 'table' ? f.desc.bw.be : 0), 0);
     const nextAvail = this.nextLimit - fixed - closeBorder;
@@ -9577,6 +9948,7 @@ class Flow {
     const { frags, kinds, splitMk } = r;
     for (const m of r.held) this.host.warn(m);
     if (splitMk) tm?.noteSplit(frags, row, splitMk);
+    dropGrp?.();
     frags.forEach((f, k) => place([f], k === 0 ? (first ?? false) : (kinds[k] ?? true)));
     return true;
   }
@@ -9705,6 +10077,11 @@ class Flow {
    * (前の段階は、次の段階に渡す値を返して終わる)。行を組む間、前半と中ほどのスタックフレームを積まないため (layoutBlock と同じ)
    */
   layoutTable(table: LTable, ps: ResolvedStyle, step?: TableStep, resuming = false) {
+    // 表の前後のつながり (blockChild が入れたもの)。続きから組むときは、初めに組んだときのもの (段に書いてある)
+    const edgeIn = this.tableEdgeNext;
+    this.tableEdgeNext = undefined;
+    const edge = resuming ? step!.edge : edgeIn;
+    if (step && !resuming) step.edge = edgeIn;
     if (resuming && (step!.phase === 'break' || step!.phase === 'fblank' || step!.phase === 'fpage')) return this.tableResume(step!);
     const openResume = resuming && step!.phase === 'open';
     const o = openResume ? step!.open! : this.tableHead(table, ps, step, resuming);
@@ -9714,7 +10091,7 @@ class Flow {
     const ctx = r.ctx;
     if (r.rows) {
       const hooks = this.tableHooks(ctx);
-      this.layoutTableRows(ctx.node, ctx.st, ctx.sizes, ctx.headerRows, ctx.reserve, hooks.placeHeader, hooks.placeFooterAtBreak, undefined, step);
+      this.layoutTableRows(ctx.node, ctx.st, ctx.sizes, ctx.headerRows, ctx.reserve, hooks.placeHeader, hooks.placeFooterAtBreak, undefined, step, false, edge);
       this.tableFooter(ctx, hooks.placeHeader);
     }
     this.tableTail(ctx);
@@ -9737,7 +10114,7 @@ class Flow {
     else node = collapsedTable(table, st.wm);
     if (step) step.node = node;
     const resumeKtc = resuming && step!.phase === 'ktc';
-    if (node.breakBefore && (!resuming || step!.phase === 'pre')) {
+    if (node.breakBefore && (resuming ? step!.phase === 'pre' : this.breakDistanceAllows(node))) {
       if (step) step.phase = 'pre';
       try {
         this.forceBreak(node.breakBefore, refOf(node));
@@ -10044,7 +10421,7 @@ class Flow {
   private tableResume(step: TableStep) {
     const c = step.ctx!;
     const hooks = this.tableHooks(c);
-    this.layoutTableRows(c.node, c.st, c.sizes, c.headerRows, c.reserve, hooks.placeHeader, hooks.placeFooterAtBreak, undefined, step, true);
+    this.layoutTableRows(c.node, c.st, c.sizes, c.headerRows, c.reserve, hooks.placeHeader, hooks.placeFooterAtBreak, undefined, step, true, step.edge);
     this.tableFooter(c, hooks.placeHeader);
     this.tableTail(c);
   }
@@ -10089,7 +10466,7 @@ class Flow {
       // 見出しの左右の位置は、表を開く前に取った capIs・capTableI (外枠の罫線の外へ出る分を引く前の余白) で決める (上の見出しと同じ)
       this.placeTableCaptions(caps, 'bottom', { bs: 0, be: bottomMargin }, st, capIs, capTableI);
     }
-    if (node.breakAfter) this.setBreakNext(node.breakAfter, refOf(node));
+    if (node.breakAfter && this.breakDistanceAllows(node)) this.setBreakNext(node.breakAfter, refOf(node));
   }
 
   /**
@@ -10246,6 +10623,8 @@ class Flow {
       forceNewPage?: boolean | BreakKind;
       /** 改ページした直後に呼ぶ (見出しの行でも) */
       onBreak?: () => void;
+      /** 入っても、次の段・ページへ送ってから置く (表の後ろのブロックとのつながりで、最後の行を送る。前のページの最後の行の罫線は閉じる) */
+      pushNext?: boolean;
     } = {},
     rec?: TableStep,
   ) {
@@ -10263,13 +10642,9 @@ class Flow {
     const extent = group.reduce((a, r) => a + r.bsize, 0);
     if (this.paginating) {
       // 断片の終端で表の外枠を閉じる分と、各ページ末尾の表フッターの分も確保する
-      const closeBorder = this.stack.reduce((a, f) => a + (f.node.kind === 'table' ? f.desc.bw.be : 0), 0);
-      // 行グリッドの中では、最後の行の後ろの半行間は空けない (アンテナハウスの baseline-grid)。セルの中の最後の行の分を、入るかの判定に数えない
-      const last = group[group.length - 1];
-      const gridTrail = this.inGrid() && last?.children.length ? minOf(last.children.map((c) => c.trailLead ?? 0)) : 0;
-      const need = this.cursor + this.pendingValue() + extent - gridTrail + closeBorder + (opts.reserve ?? 0) + this.heldFootCost(group);
-      if (need > this.room + EPS || (opts.forceNewPage && this.pageHasContent)) {
-        if (this.pageHasContent && (!this.headerOnly || opts.forceNewPage)) {
+      const need = this.rowsNeed(group, extent, opts.reserve ?? 0);
+      if (need > this.room + EPS || ((opts.forceNewPage || opts.pushNext) && this.pageHasContent)) {
+        if (this.pageHasContent && (!this.headerOnly || opts.forceNewPage || opts.pushNext)) {
           // 行の境目で改ページするとき、このページの最後の行の後ろ側の罫線を引く (表フッターを置かない場合。セルの中の切れ目は除く)
           if (!isHeader && !opts.beforeBreak && !opts.forceNewPage) this.closeRowAtBreak(group[0]);
           opts.beforeBreak?.();
@@ -10303,8 +10678,9 @@ class Flow {
           if (!isHeader) {
             afterBreak();
             this.reborderAfterHeader(group[0]);
+            // 改ページの後 (繰り返す見出しを置いた後) にも入らない行は、そのまま置いてはみ出す
+            this.warnRowsOverflow(group, extent, opts.reserve ?? 0);
           }
-          // ヘッダ複製後に再判定 (ヘッダ + 行が入らない場合は強制配置)
         } else {
           this.host.warn(withSource(diag('layout/table-row-overflow', msg('表の行がページ高さを超えているため溢れます', 'a table row exceeds the page height and overflows')), group[0]));
         }
@@ -10336,8 +10712,27 @@ class Flow {
     if (!isHeader) {
       afterBreak();
       this.reborderAfterHeader(group[0]);
+      this.warnRowsOverflow(group, group.reduce((a, r) => a + r.bsize, 0), opts.reserve ?? 0);
     }
     this.placeRowsPut(group, isHeader);
+  }
+
+  /** 行の塊 group (高さ extent) を、いまの位置に置くのに要る block 方向の位置 (ページの下端 room と比べる。placeRows) */
+  private rowsNeed(group: LNode[], extent: number, reserve: number): number {
+    // 断片の終端で表の外枠を閉じる分と、各ページ末尾の表フッターの分 (reserve) も確保する
+    const closeBorder = this.stack.reduce((a, f) => a + (f.node.kind === 'table' ? f.desc.bw.be : 0), 0);
+    // 行グリッドの中では、最後の行の後ろの半行間は空けない (アンテナハウスの baseline-grid)。セルの中の最後の行の分を、入るかの判定に数えない
+    const last = group[group.length - 1];
+    const gridTrail = this.inGrid() && last?.children.length ? minOf(last.children.map((c) => c.trailLead ?? 0)) : 0;
+    return this.cursor + this.pendingValue() + extent - gridTrail + closeBorder + reserve + this.heldFootCost(group);
+  }
+
+  /**
+   * 改ページした後 (繰り返す見出しの後) にも入らない行の塊は、そのまま置いてはみ出すので、知らせる (ページの頭で入らない行と同じ警告)。
+   * 前は、前のページに中身があって送った行は、送った先で入らなくても知らせなかった
+   */
+  private warnRowsOverflow(group: LNode[], extent: number, reserve: number) {
+    if (this.rowsNeed(group, extent, reserve) > this.room + EPS) this.host.warn(withSource(diag('layout/table-row-overflow', msg('表の行がページ高さを超えているため溢れます', 'a table row exceeds the page height and overflows')), group[0]));
   }
 
   /** placeRows の後半: 行をいまの位置に置く */
@@ -10488,7 +10883,27 @@ class Flow {
    * ページに入らない 1 行を、セルごとにページを持つ Flow で組み直して、ページごとの断片 (行) に分ける。
    * 最初の断片は avail、以降は nextAvail の高さに収める。最初の断片に何も入らなければ null (行ごと次ページへ送る)
    */
-  private splitRow(
+  /**
+   * 行をページで分ける (splitRowIn)。分けた断片の中の絶対配置の箱 (ページの置き場へ置くもの) は、分けた断片を返すときだけ置き場に移す
+   * (分けられず null を返すとき・試すだけのときに置くと、行を分けずに組み直す組みも同じ箱を置くので、同じ箱が 2 回描かれていた。
+   * XSL 1.1 §7.6.1: 絶対配置の FO が作る領域は 1 つ。CSS 2.1 §9.6 も同じ)
+   */
+  private splitRow(...args: Parameters<Flow['splitRowIn']>): LNode[] | null {
+    const sink: LNode[] = [];
+    const saved = this.rowAbsSink;
+    this.rowAbsSink = sink;
+    try {
+      const r = this.splitRowIn(...args);
+      if (r && sink.length) pushAll(this.abs(), sink);
+      return r;
+    } finally {
+      this.rowAbsSink = saved;
+    }
+  }
+  /** splitRow が組んでいる間の、絶対配置の箱の取り置き先 */
+  private rowAbsSink?: LNode[];
+
+  private splitRowIn(
     row: LTableRow,
     sizes: number[],
     st: ResolvedStyle,
@@ -10568,7 +10983,8 @@ class Flow {
             return { root: r, limit: Math.max(nextAvail - bp - sb, 1), rootI: contentI };
           },
         },
-        abs: this.abs,
+        // 絶対配置の箱は取り置き、分けた断片を返すときに置き場へ移す (splitRow)
+        abs: () => this.rowAbsSink ?? this.abs(),
         pageSize: this.pageSize,
         // セルの中の脚注は、行に持たせて、行を置くページの脚注領域に積む (placeRows の placeHeldFootnotes)。分ける位置は、持たせた脚注の高さも
         // ページの残りから引いて決める (heldFootnoteCost。数えないと、脚注の入らない所で分けて、行ごと次のページへ送り直していた)

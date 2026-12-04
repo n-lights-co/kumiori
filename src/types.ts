@@ -1249,6 +1249,11 @@ export interface LBlock extends BaseNode, BoxStyle {
    * 全部を満たせないときは、弱い keep から破る (§4.8)
    */
   keepStrength?: { together?: number; next?: number; previous?: number };
+  /**
+   * 強制の区切り (breakBefore・breakAfter) を効かせる、ページ (段) の残りの高さの上限 (アンテナハウスの拡張の axf:break-distance。
+   * len は pt、pct は本文の高さに対する割合)。残りがこれより小さいときだけ区切る
+   */
+  breakDistance?: { len?: number; pct?: number };
   /** 回り込み (float) の下へ回り込ませず、指定側の float が終わるまで下げる */
   clear?: 'start' | 'end' | 'both';
   /**
@@ -2106,6 +2111,11 @@ export interface LBlockContainer extends BaseNode, BoxStyle {
   /** true: 通常フローから切り離し、PageArea 原点 (仕上がり左上) 基準で配置 */
   absolutePosition?: boolean;
   /**
+   * 絶対配置の箱 (top だけで、高さも bottom も無いもの) の、中の段組の段が取れる高さの下端 (ページの下端からの距離)。XSL-FO の仕様どおりの
+   * モードの、基準の参照領域 (本文領域) の下端 (XSL 1.1 §7.6.1)。箱の位置と大きさには使わない
+   */
+  roomBottom?: number;
+  /**
    * absolutePosition の箱の top を、本文の中の「いまの参照領域」(段をまたぐブロックの切り替わりで分かれた領域。LPageSequence.spanAreas と
    * 段組の本文) の先頭から測る (XSL 1.1 §7.6.1: 基準は、最も近い祖先の参照領域)。top の値は本文の領域の先頭を基準にした値のままにし、
    * 組むときに、領域の先頭までの距離を足す。'fill' は、高さを領域の下端までの長さから決めた箱 (領域が短いぶん、高さも縮める)。
@@ -2407,6 +2417,11 @@ export interface LTableRow extends BaseNode {
   keepWithNext?: boolean;
   /** 前の行と同じページに置く */
   keepWithPrevious?: boolean;
+  /**
+   * keepWithNext・keepWithPrevious の強さ (XSL-FO の仕様どおりのモードの整数の値。XSL 1.1 §7.20.4・§7.20.5)。無い成分は always
+   * (どの整数より強い)。行のつながりが 1 ページに入らないとき、弱いつながりから切る (§4.8)
+   */
+  keepStrength?: { next?: number; previous?: number };
   /** 行の罫線 (罫線を重ねる表 (collapse) でだけ使う。XSL §6.7.9) */
   border?: BorderInput;
   /** 行グループ (table-header・table-body・table-footer) の罫線と、この行がグループの最初・最後か (collapse でだけ使う) */
@@ -2533,6 +2548,12 @@ export interface LTable extends BaseNode, BoxStyle {
   keepTogether?: boolean;
   keepWithNext?: boolean;
   keepWithPrevious?: boolean;
+  /**
+   * XSL-FO の仕様どおりのモードの表・リスト (fo:list-block): 表の前後のつながり (前のブロックの keep-with-next・表の keep-with-previous、
+   * 表の keep-with-next・後ろのブロックの keep-with-previous) を、表を 1 つの箱として扱わずに、行のつながりと強さで比べる
+   * (XSL 1.1 §4.8・§7.20.4・§7.20.5。Flow.layoutTableRows の TableEdge)
+   */
+  keepRowsSpec?: boolean;
   /** 改ページ時に各ページ先頭で繰り返す */
   header?: LTableBody;
   /** 表の末尾の行。改ページ時には各ページの末尾でも繰り返す (omitFooterAtBreak で表の末尾だけ) */

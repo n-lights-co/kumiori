@@ -494,7 +494,7 @@ interface PageSink {
 - 続きから組める改ページ: break-before (pre)・分けない指定の試し (ktc。表と、見出しと最初の行の組の 2 つ)・箱を開く所の前の箱の break-after (open)、
   行の塊を置く所 (`placeRows`) の、ふつうの改ページ (break) と、行の前の強制の区切りの白ページ・ページの改ページ (fblank・fpage)。
   行の塊を置く所 (`TableRows.site`) は、終わりの並び (final)・塊を足す前の並び (linked)・行の前の強制の区切りの前の並びと、その塊 (lead-flush・lead)・
-  分けた行の断片 (frags)。続きから組むときは、置いていた塊の、改ページの後 (`placeRowsAfterBreak`: 見出しを繰り返し、行を置く) から入り、
+  分けた行の断片 (frags)・整数の強さのつながりで切った並びの前の部分 (partial。0.9.0。design/table-row-keeps.md)。続きから組むときは、置いていた塊の、改ページの後 (`placeRowsAfterBreak`: 見出しを繰り返し、行を置く) から入り、
   その所の後から続ける。
 - 続きから組めない所 (表): fo:retrieve-table-marker のある表、セルの中の強制の区切りで分ける行 (`placeRowWithInnerBreaks`)、見出し・フッターを置く所の
   改ページ、上の見出しの強制の区切り、行を置く前の保留の区切り、絶対配置の基準になる表 (断片を集める)。

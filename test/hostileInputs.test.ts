@@ -14,7 +14,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { deflateSync } from 'node:zlib';
 import * as fontkit from 'fontkit';
 import { DOMParser } from '@xmldom/xmldom';
-import { DEFAULT_FONTS, typesetHtml } from '../src/index';
+import { DEFAULT_FONTS, typesetFo, typesetHtml } from '../src/index';
 import { defaultFontBuffer, ensureFonts, loadCachedFont } from './helpers';
 import { expectGrowth, expectRatio } from './timing';
 import { svgTable, withTables } from './colorFontBuilder';
@@ -217,6 +217,46 @@ describe('直した悪い入力', () => {
   it('親文字の多い熟語ルビも、親文字ごとのルビ (separate) の数倍で組む', async () => {
     const pairs = '漢<rt>かんかんかん</rt>'.repeat(400);
     await expectRatio(3, () => html(H(`<p><ruby style="ruby-merge: auto">${pairs}</ruby></p>`)), () => html(H(`<p><ruby>${pairs}</ruby></p>`)), { label: '熟語ルビ' });
+  }, 300_000);
+  // HTM-180 (直した形の種): ページをまたぐ段組の中の、ページ (外の段) をまたぐ段組 (段組の入れ子の深さ 2)。中の段組は、外の段組の続く段の高さで
+  // 組むので、外の段組の釣り合わせの試し組みのたびに組み直す (design/nested-multicol.md)。段落 300 個で、入れ子の無い段組の 0.6〜1 秒に対して、
+  // 罫線・padding の無いもので 4 秒、あるもので 5 秒ほど (比 5〜7)。深さの上限で抑えるので、深さとともに 2 乗では増えない
+  it('ページをまたぐ段組の中の段組 (深さ 2) も、入れ子の無い段組の数倍で組む (HTM-180)', async () => {
+    const body = '<p>multi column text</p>'.repeat(300);
+    for (const css of ['.m { columns: 2 } p { margin: 0 }', '.m { columns: 2; padding: 4px 0; border-top: 1px solid } p { margin: 0 }']) {
+      await expectRatio(12, () => html(H(`<div class="m"><div class="m">${body}</div></div>`, css)), () => html(H(`<div class="m">${body}</div>`, css)), { label: '段組の入れ子' });
+    }
+  }, 600_000);
+  // NF-35 (直した形の種): keep の強さの比べ方。同じ整数の強さの keep-with-next の長い並び (新しいページにも入らない) は、緩める状態を二分で探す
+  // (1 つずつ緩めると、並びの長さの 2 乗の試し組みになる。直す途中の形で 300 個が 30 秒)。always の並びの数倍で組む
+  it('同じ整数の強さの keep-with-next の長い並びも、always の並びの数倍で組む (NF-35)', async () => {
+    const fo = (v: string) =>
+      `<?xml version="1.0"?><fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" font-size="10pt" line-height="12pt"><fo:layout-master-set><fo:simple-page-master master-name="p" page-width="300pt" page-height="200pt" margin="20pt"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="p"><fo:flow flow-name="xsl-region-body">${Array.from({ length: 300 }, (_, k) => `<fo:block keep-with-next="${v}">B${k}</fo:block>`).join('')}<fo:block>END</fo:block></fo:flow></fo:page-sequence></fo:root>`;
+    await expectRatio(3, () => typesetFo(fo('1'), { loadFont: loadCachedFont }), () => typesetFo(fo('always'), { loadFont: loadCachedFont }), { label: '整数の強さの並び' });
+  }, 300_000);
+  // NF-35 (直した形の種): 表の行の keep の強さ。整数の強さでつながった長い行の並び (何ページにもわたる) は、ページごとに切る所を選ぶ
+  // (並びの中の切れ目を、ページに入る範囲で 1 度ずつ見る)。強さの無い always の並び (前のとおり、ページの 9 割で切る) の数倍で組む
+  it('整数の強さでつながった表の行の長い並びも、always の並びの数倍で組む (NF-35)', async () => {
+    const fo = (v: (k: number) => string) =>
+      `<?xml version="1.0"?><fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" font-size="10pt" line-height="12pt"><fo:layout-master-set><fo:simple-page-master master-name="p" page-width="300pt" page-height="200pt" margin="20pt"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="p"><fo:flow flow-name="xsl-region-body"><fo:table width="100%"><fo:table-body>${Array.from({ length: 1500 }, (_, k) => `<fo:table-row keep-with-next="${v(k)}"><fo:table-cell><fo:block>R${k}</fo:block></fo:table-cell></fo:table-row>`).join('')}</fo:table-body></fo:table></fo:flow></fo:page-sequence></fo:root>`;
+    await expectRatio(3, () => typesetFo(fo((k) => String((k * 7) % 5 + 1)), { loadFont: loadCachedFont }), () => typesetFo(fo(() => 'always'), { loadFont: loadCachedFont }), { label: '整数の強さの行の並び' });
+  }, 300_000);
+  // NF-35・S-08 (直した形の種): 整数の強さの keep で、見出しと表が交互につながった長い並び (文書の全体が 1 つの並び)。ブロックの並びの
+  // 切れ目 (relaxedEnd) を、並びの途中の子ごとに先頭からたどり直し、試し組みが並びの終わりまで組んでいた (0.9.0 の束 K4 の main で 300 組が
+  // 18.6 秒、つながりの無い同じ文書は 0.68 秒)。切れ目を覚え、試し組みを先頭の次のページを開いた所で打ち切る。表の前後のつながりも
+  // (表ごとに、後ろのブロックの最初の行までの高さを試し組みで測る)、つながりの無い同じ文書の数倍で組む
+  it('前後のブロックとつながる表の多い文書も、つながりの無い同じ文書の数倍で組む', async () => {
+    const fo = (keep: boolean) =>
+      `<?xml version="1.0"?><fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" font-size="10pt" line-height="12pt"><fo:layout-master-set><fo:simple-page-master master-name="p" page-width="300pt" page-height="200pt" margin="20pt"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="p"><fo:flow flow-name="xsl-region-body">${Array.from({ length: 300 }, (_, t) => `<fo:block${keep ? ` keep-with-next="${(t % 4) + 1}"` : ''}>H${t}</fo:block><fo:table width="100%"${keep ? ' keep-with-next="3"' : ''}><fo:table-body>${Array.from({ length: (t % 7) + 2 }, (_, k) => `<fo:table-row${keep && k % 2 ? ' keep-with-next="2"' : ''}><fo:table-cell><fo:block>R${t}-${k}</fo:block></fo:table-cell></fo:table-row>`).join('')}</fo:table-body></fo:table>`).join('')}<fo:block>END</fo:block></fo:flow></fo:page-sequence></fo:root>`;
+    await expectRatio(3, () => typesetFo(fo(true), { loadFont: loadCachedFont }), () => typesetFo(fo(false), { loadFont: loadCachedFont }), { label: '前後とつながる表' });
+  }, 300_000);
+  // HTM-180 (まだ直していない): 罫線・padding のある段組の深い入れ子 (段組の入れ子の深さ 3 以上のものは 1 つの箱に組む)。中身の多い 1 つの箱の段組を、外の段組の
+  // 釣り合わせのたびに釣り合わせ直す。深さ 8 の入れ子の中の段落 300 個は、入れ子の無い段組の 40 倍ほど (0.9.0 の束 K3 の前の main で 16.7 秒と 0.42 秒。
+  // 後で 33.8 秒と 0.50 秒)。深い段は、組む回数の上限 (段組の入れ子 4 段) で 1 段に組む
+  it.skip('罫線・padding のある段組の深い入れ子も、入れ子の無い段組の数倍で組む', async () => {
+    const body = '<p>multi column text</p>'.repeat(300);
+    const css = '.m { columns: 2; padding: 4px 0; border-top: 1px solid } p { margin: 0 }';
+    await expectRatio(6, () => html(H('<div class="m">'.repeat(8) + body + '</div>'.repeat(8), css)), () => html(H(`<div class="m">${body}</div>`, css)), { label: '段組の深い入れ子' });
   }, 300_000);
 });
 

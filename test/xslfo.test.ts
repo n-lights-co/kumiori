@@ -269,7 +269,7 @@ describe('XSL-FO 変換: 画像・inline-container・背景色', () => {
   });
 
   it('段組のブロックコンテナの中の画像の width の百分率は、1 段の幅に対する割合', () => {
-    const r = imp(fo('<fo:block-container column-count="2" column-gap="10mm"><fo:block><fo:external-graphic src="a.png" content-width="scale-down-to-fit" width="50%"/></fo:block></fo:block-container>'));
+    const r = imp(fo('<fo:block-container xmlns:axf="http://www.antennahouse.com/names/XSL/Extensions" axf:column-count="2" axf:column-gap="10mm"><fo:block><fo:external-graphic src="a.png" content-width="scale-down-to-fit" width="50%"/></fo:block></fo:block-container>'));
     const c = r.document.sequences[0].flow.children[0] as LBlockContainer;
     const img = (c.children[0] as LBlock).children[0] as LImage;
     // 本文の幅 80mm、段の幅 (80 − 10) / 2 = 35mm の 50%
@@ -1970,17 +1970,20 @@ describe('XSL-FO の規格どおりでない読み方 (全体のレビュー)', 
     const xml = fo(`<fo:list-block><fo:list-item break-before="page" keep-together.within-page="always"><fo:list-item-label id="L1" color="red"><fo:block>1</fo:block></fo:list-item-label><fo:list-item-body><fo:block>x</fo:block></fo:list-item-body></fo:list-item></fo:list-block>
       <fo:table><fo:table-body><fo:table-row break-after="page"><fo:table-cell><fo:block>c</fo:block></fo:table-cell></fo:table-row></fo:table-body></fo:table>`);
     const [list, table] = seq(xml).flow.children as LTable[];
-    expect(list.body.rows[0]).toMatchObject({ breakBefore: 'page', keepTogether: true });
+    // 最初の項目の break-before・最後の行の break-after は、リスト・表の前後の区切りにする (§7.20.1・§7.20.2。xslfoImport の liftRowEdgeBreaks)
+    expect(list.breakBefore).toBe('page');
+    expect(list.body.rows[0]).toMatchObject({ keepTogether: true });
     expect(list.body.rows[0].cells[0]).toMatchObject({ id: 'L1', color: 'red' });
-    expect(table.body.rows[0].breakAfter).toBe('page');
+    expect(table.breakAfter).toBe('page');
   });
   it('NC-28 (7) list-item・table-row の break-before・break-after の種類 (odd-page・even-page・column) を残す (XSL 1.1 §7.20.1・§7.20.2)', () => {
     const item = (a: string) => `<fo:list-item ${a}><fo:list-item-label><fo:block>1</fo:block></fo:list-item-label><fo:list-item-body><fo:block>x</fo:block></fo:list-item-body></fo:list-item>`;
     const xml = fo(`<fo:list-block>${item('break-before="odd-page" break-after="even-page"')}${item('break-before="column"')}</fo:list-block>
       <fo:table><fo:table-body><fo:table-row break-before="even-page" break-after="odd-page"><fo:table-cell><fo:block>c</fo:block></fo:table-cell></fo:table-row></fo:table-body></fo:table>`);
     const [list, table] = seq(xml).flow.children as LTable[];
-    expect([list.body.rows[0].breakBefore, list.body.rows[0].breakAfter, list.body.rows[1].breakBefore]).toEqual(['odd-page', 'even-page', 'column']);
-    expect([table.body.rows[0].breakBefore, table.body.rows[0].breakAfter]).toEqual(['even-page', 'odd-page']);
+    // 最初の項目・行の break-before と最後の項目・行の break-after は、種類のまま、リスト・表の前後の区切りにする (liftRowEdgeBreaks)
+    expect([list.breakBefore, list.body.rows[0].breakAfter, list.body.rows[1].breakBefore]).toEqual(['odd-page', 'even-page', 'column']);
+    expect([table.breakBefore, table.breakAfter]).toEqual(['even-page', 'odd-page']);
   });
   it('NC-28 (7) 表の行・リストの項目の break-before="odd-page" は、白ページを挟んで奇数ページから', () => {
     const row = (a: string, t: string) => `<fo:table-row ${a}><fo:table-cell><fo:block>${t}</fo:block></fo:table-cell></fo:table-row>`;
