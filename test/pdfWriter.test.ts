@@ -356,12 +356,19 @@ describe('名前のプール', () => {
       gc();
       return process.memoryUsage().heapUsed;
     };
+    const LIMIT = 30 * 1024 * 1024;
     make('warm');
     const before = await heap();
     // 名前 2 万個 × 300 字 × 10 回 (強い参照で持つと 120MB ほど増える)
     for (let k = 0; k < 10; k++) make(`n${k}`);
-    const after = await heap();
-    expect(after - before).toBeLessThan(30 * 1024 * 1024);
+    // プールのキー (名前の文字列) は、FinalizationRegistry の後始末が Map から消す。V8 は後始末を GC の後の別のタスクで走らせるので、
+    // 機械の負荷が重いと、すぐには走らない (ci:local の build のジョブで、2 回待っただけでは 93MB 残った)。後始末が走るまで、少しずつ待ち直す (最大 5 秒)
+    let after = await heap();
+    for (let i = 0; i < 100 && after - before >= LIMIT; i++) {
+      await new Promise((res) => setTimeout(res, 50));
+      after = await heap();
+    }
+    expect(after - before).toBeLessThan(LIMIT);
     expect(PDFName.of('KeepMe')).toBe(keep);
   });
 });
