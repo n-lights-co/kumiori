@@ -79,7 +79,7 @@ import { parseIndividualTransform, parseTransformList, parseTransformOrigin } fr
 import type { ImportReport, ImportResult } from './xslfoImport';
 import { backgroundPdfSrc, normalizeSrc } from './assets';
 import { constrainReplaced } from './geometry';
-import { buildGrid, mergeBreaks, setGridReflow, type GridBuildItem, type GridBuildSpec } from './gridLayout';
+import { buildGrid, mergeBreaks, setFlexReflow, setGridReflow, type GridBuildItem, type GridBuildSpec } from './gridLayout';
 import { countDroppedLink, judgeExternalLink, type LinkPolicy } from './linkPolicy';
 import { ALL_AH, expand, isDroppedCssDeclaration, lengthPx, parseInitialLetter, percentPlusLength, positionXY, splitTextIndent } from './cssCascade';
 import { parseVariationSettings } from './fontVariation';
@@ -1410,6 +1410,9 @@ const BORDER_KEYWORDS_PT = { thin: 0.75, medium: 2.25, thick: 3.75 };
  * CSS の border の一括指定 (幅・線種・色)。半透明の色は #rrggbbaa のまま (文書の要素の罫線と同じに、描くときに下の色と重ねる)。
  * 書かなかった太さは初期値の medium (CSS Backgrounds 3 §3.3・§3.4。kw は thin・medium・thick の太さ (pt))
  */
+/** @footnote に書いても脚注の文に効かない、受け継がれる文字の性質 (css/footnote-area-text) */
+const FOOTNOTE_AREA_TEXT_PROPS = /^(font(-.*)?|color|line-height|letter-spacing|word-spacing|text-(align(-last)?|indent|transform|decoration.*|emphasis.*|shadow|combine-upright|orientation|autospace|spacing(-trim)?)|white-space|hyphens|word-break|line-break|overflow-wrap|tab-size|hanging-punctuation|ruby-.*|-ah-.*font.*)$/;
+
 function parseBorder(v: string, fs: number, kw = BORDER_KEYWORDS_PT): BorderSide | undefined {
   let width = kw.medium;
   let style = 'solid';
@@ -2441,408 +2444,431 @@ class HtmlImporter {
     };
     // grid の容器は、配置と行の帯の表の組み立て (gridNoRect。項目の中身を組み終えた後に呼ぶ: 大きなスタックフレームを、中身を読む間に積まない)
     if (isGrid) return this.gridNoRect(el, parent, items, extra, W, vert ? L : undefined);
-    const rowReverse = c('flex-direction') === 'row-reverse';
-    // 右から左へ書く容器 (direction: rtl): 主軸 (行の向き) の始めは右 (Flexbox 1 §2.1)。行の表も右から左に列を並べる (CSS 2.1 §17.5) ので、
-    // 列は主軸の始めからの順のままでよい。表が容器いっぱいになるように、伸びる列が無い行には終わりの側 (左) に空きの列を足す
-    const rtl = c('direction') === 'rtl';
-    if (rowReverse) items.reverse();
-    // wrap-reverse: 交差軸の始めと終わりを入れ替える (行は下から上へ積む。Flexbox 1 §5.2)
-    const crossReverse = c('flex-wrap') === 'wrap-reverse';
-    const fixed = autoOf(el, 'height') === false;
-    const len = (v: string, base: number) => (/%$/.test(v) ? (parseFloat(v) * base) / 100 : cssLen(v));
-    const colGap = len(c('column-gap'), W) ?? 0;
-    // row-gap の % は内容の高さに対する割合で、高さが決まっていなければ 0 (CSS Box Alignment 3 §8.1)
-    const rowGap = (/%$/.test(c('row-gap')) ? (fixed && cssLen(c('height')) !== undefined ? len(c('row-gap'), cssLen(c('height'))!) : 0) : cssLen(c('row-gap'))) ?? 0;
-    // 項目の外側の幅のうち、内容の幅以外 (左右の余白・枠・内側の余白)
-    const outer = (k: Item) => {
-      const kc = ics(k);
-      const p = (n: string) => cssLen(kc(n)) ?? 0;
-      return p('margin-left') + p('margin-right') + (kc('box-sizing') === 'border-box' ? 0 : p('padding-left') + p('padding-right') + p('border-left-width') + p('border-right-width'));
-    };
-    /**
-     * 行の 1 列: 項目 (el) か空き。w は固定の幅 (pt)、star があれば比例の列 (組版時の容器の幅の余りを star の比で分け、w を足す。表の 'N*' + widthExtra)
-     */
-    /** collapse の項目の支柱のもと: 畳む前の組みで同じ行にあった項目と、その幅 (同じ行の支柱どうしで分け合う) */
-    type StrutLine = Array<{ el: Item; w: number }>;
-    type Cell = { el?: Item; w: number; star?: number; strut?: StrutLine; flex?: LFlexItemColumn; late?: LFlexItemColumn; pct?: LTableColumn['percentWidth'] };
-    const lines: Cell[][] = [];
-    {
-      /**
-       * 項目の百分率 (calc の線形の和も) の max-width (既定のスタイルの img { max-width: 100% } も): 比 (f) と、外側の幅に足す分 (edge。
-       * 余白・枠・内側の余白と、長さの部分)。百分率の基準は flex の容器の内容の幅なので、組むときに、実際の容器の幅で解く (CSS 2.1 §10.4)。
-       * 百分率でなければ undefined
-       */
-      const pctMaxOf = (k: Item, kc: (n: string) => string): { f: number; edge: number } | undefined => {
-        const margins = (cssLen(kc('margin-left')) ?? 0) + (cssLen(kc('margin-right')) ?? 0);
-        const mxv = kc('max-width');
-        // 百分率 (calc の線形の和も) の max-width: 比と長さの部分 (StyleSource.percentOf)
-        const mp = this.src.percentOf?.(k.el, 'max-width');
-        const f = mp ? mp.f : /^[\d.]+%$/.test(mxv) ? parseFloat(mxv) / 100 : undefined;
-        return f === undefined ? undefined : { f, edge: (kc('box-sizing') === 'border-box' ? margins : outer(k)) + (mp ? mp.px * PT_PER_PX : 0) };
-      };
-      /**
-       * 縮める下限 (外側の幅)。min-width: auto は自動の最小の大きさ (Flexbox 1 §4.5): 中身の最も狭い幅 (min-content。max-width で抑える) と、
-       * 幅の指定があればその小さい方。overflow が visible でない (切り取る・流す) 項目は 0。min-width の指定があれば、それ
-       */
-      const minOf = (k: Item, kc: (n: string) => string, fixedW: boolean): { floor: number; minCap?: number; minAuto?: boolean; replacedMin?: LFlexItemColumn['replacedMin'] } => {
-        const margins = (cssLen(kc('margin-left')) ?? 0) + (cssLen(kc('margin-right')) ?? 0);
-        const mw = kc('min-width');
-        if (mw && mw !== 'auto') return { floor: (len(mw, W) ?? 0) + outer(k) };
-        if (!/^(visible|clip)?$/.test(kc('overflow-x') || kc('overflow'))) return { floor: outer(k) };
-        // 項目が画像そのもの: 自動の最小の大きさは、指定の幅か本来の幅 (中身の大きさの候補は置換要素の min-content の大きさ。Flexbox 1 §4.5)。
-        // 指定の幅・max-width で抑える。max-width の百分率の基準は flex の容器なので、組むときに容器の内容の幅で解き直す (LFlexItemColumn.replacedMin)。
-        // 中身の最も狭い幅の寄与 (縮められる置換要素の 0。CSS Sizing 3 §5.2.2) は、項目を包むブロックの中の画像のもの
-        if (!k.anon && !k.ps && k.el.localName === 'img') {
-          const content = measure(() => this.maxContentWidth(k.el)) + margins;
-          const bb = kc('box-sizing') === 'border-box';
-          const mxv = kc('max-width');
-          const pm = pctMaxOf(k, kc);
-          const maxPct = pm?.f;
-          const maxEdge = pm?.edge;
-          const capOf = (v: string) => {
-            const n = len(v, W);
-            return n === undefined ? undefined : n + (bb ? margins : outer(k));
-          };
-          const caps = [capOf(mxv), fixedW ? capOf(kc('width')) : undefined].filter((v): v is number => v !== undefined);
-          const minCap = caps.length ? Math.min(...caps) : undefined;
-          // 組むときに解き直す百分率の max-width は、cap に入れない
-          const fixedCap = maxPct !== undefined ? (fixedW ? capOf(kc('width')) : undefined) : minCap;
-          return {
-            floor: Math.min(content, minCap ?? Infinity),
-            replacedMin: { ...(fixedCap !== undefined ? { cap: fixedCap } : {}), ...(maxPct !== undefined ? { maxPct, maxEdge } : {}) },
-          };
-        }
-        const content = k.anon ? measure(() => this.minTextWidth(k.text ?? '', k.el)) : k.ps ? measure(() => this.minTextWidth(k.text ?? '', k.el, k.ps)) + (outer(k) - margins) : measure(() => this.minContentWidth(k.el, false));
-        // 中身の最も狭い幅の上限 (外側の幅): max-width と、幅の指定 (自動の最小の大きさは、指定の大きさを超えない)
-        const max = len(kc('max-width'), W);
-        const specified = fixedW ? len(kc('width'), W) : undefined;
-        const caps = [max, specified].filter((v): v is number => v !== undefined).map((v) => v + (kc('box-sizing') === 'border-box' ? 0 : outer(k) - margins) + margins);
-        const minCap = caps.length ? Math.min(...caps) : undefined;
-        return { floor: Math.min(content + margins, minCap ?? Infinity), minAuto: true, ...(minCap !== undefined ? { minCap } : {}) };
-      };
-      /** 項目の幅の基準 (w: flex-basis、無ければ width。分からなければ undefined)・伸び縮みの比と下限・上限。strut は collapse の項目の本来の幅 */
-      /** hypo: 縮める前の幅 (仮の主軸の大きさ。外側の幅)・mins: 縮める下限の求め方 (組版エンジンに測らせるとき。LFlexItemColumn) */
-      type Info = { el: Item; w: number | undefined; hypo?: number; grow: number; shrink: number; base: number; floor: number; mins?: { minAuto?: boolean; minCap?: number; replacedMin?: LFlexItemColumn['replacedMin'] }; cap?: number; capPct?: LFlexItemColumn['capPct']; pct?: LTableColumn['percentWidth']; orig?: Info };
-      const info = items.map((k): Info => {
+    // 行の分け方・項目の幅は、容器の内容の幅 W で決まる。折り返しの容器 (flex-wrap) は、組むときの容器の幅が見積もりと違えば、組版エンジンが
+    // その幅で組み立て直す (setFlexReflow。幅の決まらない所の容器: 幅が auto の表のセル・left と right で幅の決まる絶対配置の箱など)
+    const W0 = W;
+    const buildRows = (W: number): LBlock => {
+      const rowReverse = c('flex-direction') === 'row-reverse';
+      // 右から左へ書く容器 (direction: rtl): 主軸 (行の向き) の始めは右 (Flexbox 1 §2.1)。行の表も右から左に列を並べる (CSS 2.1 §17.5) ので、
+      // 列は主軸の始めからの順のままでよい。表が容器いっぱいになるように、伸びる列が無い行には終わりの側 (左) に空きの列を足す
+      const rtl = c('direction') === 'rtl';
+      if (rowReverse) items.reverse();
+      // wrap-reverse: 交差軸の始めと終わりを入れ替える (行は下から上へ積む。Flexbox 1 §5.2)
+      const crossReverse = c('flex-wrap') === 'wrap-reverse';
+      const fixed = autoOf(el, 'height') === false;
+      const len = (v: string, base: number) => (/%$/.test(v) ? (parseFloat(v) * base) / 100 : cssLen(v));
+      const colGap = len(c('column-gap'), W) ?? 0;
+      // row-gap の % は内容の高さに対する割合で、高さが決まっていなければ 0 (CSS Box Alignment 3 §8.1)
+      const rowGap = (/%$/.test(c('row-gap')) ? (fixed && cssLen(c('height')) !== undefined ? len(c('row-gap'), cssLen(c('height'))!) : 0) : cssLen(c('row-gap'))) ?? 0;
+      // 項目の外側の幅のうち、内容の幅以外 (左右の余白・枠・内側の余白)
+      const outer = (k: Item) => {
         const kc = ics(k);
-        // flex-basis: auto は width を使う (Flexbox 1 §7.2.3)。width が内容による大きさの語 (CSS Sizing 3 §3.2) なら、その語を基準にする
-        const b0 = kc('flex-basis');
-        const wKw = (kc('width') || '').trim().toLowerCase();
-        const b = (!b0 || b0 === 'auto') && /^(min-content|max-content|fit-content)$/.test(wKw) ? wKw : b0;
-        // ::before・::after は、幅の指定が長さか % なら、それ
-        const fixedW = k.ps || k.anon ? kc('width') !== 'auto' && len(kc('width'), W) !== undefined : autoOf(k.el, 'width') === false;
-        // flex-basis の min-content は中身の最も狭い幅、max-content・content は中身の幅 (下の見積もり)、fit-content は中身の幅を容器の幅で抑えたもの
-        // (Flexbox 1 §7.2.3・CSS Sizing 3 §2.1)。枠・内側の余白を含む見積もりなので、内容の幅に直す
-        const kwBasis = b === 'min-content' ? (k.anon ? measure(() => this.minTextWidth(k.text ?? '', k.el)) : k.ps ? measure(() => this.minTextWidth(k.text ?? '', k.el, k.ps)) : measure(() => this.minContentWidth(k.el, false))) : undefined;
-        const basis = kwBasis !== undefined ? Math.max(0, kwBasis - (outer(k) - (cssLen(kc('margin-left')) ?? 0) - (cssLen(kc('margin-right')) ?? 0))) : b && b !== 'auto' && !/content$/.test(b) ? len(b, W) : /content$/.test(b) ? undefined : fixedW ? len(kc('width'), W) : undefined;
-        const max = len(kc('max-width'), W);
-        const inner = basis === undefined ? undefined : max !== undefined ? Math.min(basis, max) : basis;
-        // flex-basis も width も無い項目は、中身の幅 (max-content) の見積もり。flex: 1 (basis 0) の項目は 0 から伸びる
-        // 書字方向が容器と直交する項目の中身の幅 (max-content の主軸の大きさ) は、項目を組んだ後の block の大きさ (行の数の幅。
-        // CSS Writing Modes 3 §7.3 の Note・Flexbox 1 §9.2 の 3)。読み込みのときには分からないので、列の幅を組版エンジンに測らせる
-        // (LTableColumn.fitContent)。ここの見積もり (1 行の幅) は、行に分けるとき・縮めるときの目安にだけ使う
-        if (inner === undefined && k.ortho) k.fit = true;
-        const est =
-          inner === undefined && k.ortho
-            ? Math.min(this.orthogonalItemEstimate(k.el, kc, autoOf(k.el, 'height') !== false), max ?? Infinity, W)
-            : inner === undefined
-            ? // 画像そのものの項目の基準の大きさは、本来の幅 (容器の幅で抑えない。Flexbox 1 §9.2 の 3 の E: max-content の大きさ)。容器より広い 2 つの画像は、
-              // 縮める比が基準の大きさの比になる (§9.7)。抑えると、どちらも容器の幅になり、等しく縮んでいた
-              Math.min(k.anon ? measure(() => this.textWidth((k.text ?? '').replace(CSS_WS, ' '), k.el)) : k.ps ? measure(() => this.pseudoMaxContentWidth(k.el, k.ps!, k.text ?? '')) : measure(() => this.maxContentWidth(k.el)), max ?? Infinity, !k.anon && !k.ps && k.el.localName === 'img' ? Infinity : W)
-            : undefined;
-        // 見積もりは枠・内側の余白を含むので、足すのは外側の余白だけ
-        const margins = (cssLen(kc('margin-left')) ?? 0) + (cssLen(kc('margin-right')) ?? 0);
-        const shrink = parseFloat(kc('flex-shrink'));
-        // 中身の幅で決まる項目は、列の幅を組版エンジンに測らせる (LTableColumn.fitContent。Flexbox 1 §9.2 の 3 の E)。
-        // ここの見積もり (字の幅の足し算) は、行を組むときの字の間の空白・行内の箱の余白と枠・::before の中身・語間・ページ番号の引用の字などを
-        // 数えきれず、見積もりが狭いと、最後の字が次の行に送られる (目次の項目名)。見積もりは、行に分けるとき (flex-wrap) の目安と、測れないときの幅にだけ使う
-        if (inner === undefined && est !== undefined) k.fit = true;
-        const mins = minOf(k, kc, fixedW);
-        let w = inner !== undefined ? inner + outer(k) : est !== undefined ? est + margins : undefined;
-        // 画像そのものの項目の仮の主軸の大きさは、flex-basis (百分率・0 も) を、自動の最小の大きさ (本来の幅か指定の幅。max-width で抑える) で
-        // 下から抑えたもの (Flexbox 1 §9.2 の 3 の E・§4.5)。flex: 0 0 30% の画像は、本来の幅より狭くしない (前は、セルが basis の幅で、
-        // 画像が本来の幅 (0.3.0) か、basis の幅に縮んで描かれていた)。百分率の max-width は、ここでは見積もりの幅で解く
-        if (mins.replacedMin && w !== undefined && inner !== undefined) {
-          const rm = mins.replacedMin;
-          const capPct = rm.maxPct !== undefined ? rm.maxPct * W + (rm.maxEdge ?? 0) : Infinity;
-          w = Math.max(w, Math.min(mins.floor, capPct));
-        }
-        const own: Info = {
-          el: k,
-          w,
-          hypo: w,
-          grow: parseFloat(kc('flex-grow')) || 0,
-          shrink: Number.isFinite(shrink) && shrink >= 0 ? shrink : 1,
-          // 縮める比の基準 (flex の基準の大きさ) と、縮める下限 (min-width と、内容の幅以外の分)
-          base: inner ?? est ?? 0,
-          floor: mins.floor,
-          mins,
-          // 伸ばす上限 (外側の幅。max-width が無ければ無し)
-          cap: max !== undefined ? max + outer(k) : undefined,
-          // 画像そのものの項目の、百分率の max-width (組むときに、実際の容器の幅で解く。LFlexItemColumn.capPct)。min-width・overflow で
-          // 自動の最小の大きさを外した項目 (replacedMin の無い項目) も
-          ...(!k.anon && !k.ps && k.el.localName === 'img' ? { capPct: pctMaxOf(k, kc) } : {}),
-        };
-        // 百分率の flex-basis (auto なら width) の項目 (画像そのもの・上限のあるもの・伸びるものは除く): 基準は flex の容器の内容の幅なので、
-        // 組むときに、実際の容器の幅で解き直す (LTableColumn.percentWidth。Flexbox 1 §7.2.3・§9.2 の 3 の A)。幅の決まらない所 (float・inline-block・
-        // 幅の auto の表のセルなど) の容器の中身の幅を測るときは、循環する百分率なので auto (中身の幅) として扱う (CSS Sizing 3 §5.2.1)
-        if (!k.anon && !k.ps && k.el.localName !== 'img' && kwBasis === undefined && inner !== undefined && max === undefined && !own.grow && !mins.replacedMin) {
-          const pb = b && b !== 'auto' ? this.src.percentOf?.(k.el, 'flex-basis') : fixedW ? this.src.percentOf?.(k.el, 'width') : undefined;
-          if (pb && pb.f > 0 && (kc('box-sizing') !== 'border-box' || (b && b !== 'auto'))) own.pct = { f: pb.f, edge: pb.px * PT_PER_PX + outer(k), ...(b && b !== 'auto' ? { basis: true as const } : {}) };
-        }
-        // collapse の項目 (§4.4・§9.1 の 4): 行に分けるときも、伸ばし縮めるときも、主軸の大きさは 0。畳む前の組み (orig) は支柱に使う
-        return k.collapse ? { el: k, w: 0, grow: 0, shrink: 0, base: 0, floor: 0, orig: own } : own;
-      });
-      /** 行に分ける (flex-wrap)。hidden (collapse の項目) は主軸の大きさも間の空きも 0 で、そこでは折り返さない (支柱は前の項目と同じ行に残る) */
-      const split = (list: Info[], hidden: (it: Info) => boolean): Info[][] => {
-        const out: Info[][] = [];
-        let cur: Info[] = [];
-        let used = 0;
-        let shownBefore = false;
-        for (const it of list) {
-          const w = it.w ?? 0;
-          const h = hidden(it);
-          // 間の空きは、見える項目どうしの間にだけ数える
-          const gap = !h && shownBefore ? colGap : 0;
-          if (c('flex-wrap') !== 'nowrap' && !h && shownBefore && used + gap + w > W + 0.5) {
-            out.push(cur);
-            cur = [];
-            used = w;
-          } else used += gap + w;
-          cur.push(it);
-          if (!h) shownBefore = true;
-        }
-        if (cur.length) out.push(cur);
-        return out;
+        const p = (n: string) => cssLen(kc(n)) ?? 0;
+        return p('margin-left') + p('margin-right') + (kc('box-sizing') === 'border-box' ? 0 : p('padding-left') + p('padding-right') + p('border-left-width') + p('border-right-width'));
       };
       /**
-       * 行の項目の幅を決める (it.w を書き換える。返す値は間の空きの合計)。入りきらなければ縮め (Flexbox 1 §9.7): はみ出した分を
-       * flex-shrink × 基準の大きさの比で分けて引く。下限 (min-width) に当たった項目はそこで止め、残りを他の項目で分ける。flex-shrink: 0 の項目は縮めない。
-       * 伸ばす上限 (max-width) に当たる項目は、その幅で止め (固定の列)、残りの余りをほかの項目で分ける (§9.7 の凍結)。
-       * 当たるかどうかは、読み込みのときの容器の幅 W で判定する
+       * 行の 1 列: 項目 (el) か空き。w は固定の幅 (pt)、star があれば比例の列 (組版時の容器の幅の余りを star の比で分け、w を足す。表の 'N*' + widthExtra)
        */
-      const resolveLine = (g: Info[], hidden: (it: Info) => boolean): number => {
-        // 間の空き (column-gap) は、collapse でない項目の間にだけ置く
-        const gaps = colGap * Math.max(g.filter((it) => !hidden(it)).length - 1, 0);
-        let over = g.reduce((a, it) => a + (it.w ?? 0), 0) + gaps - W;
-        const frozen = new Set<(typeof g)[number]>();
-        for (let pass = 0; pass <= g.length && over > 0.01; pass++) {
-          const act = g.filter((it) => it.w !== undefined && !frozen.has(it) && it.shrink > 0 && it.base > 0);
-          const sum = act.reduce((a, it) => a + it.shrink * it.base, 0);
-          if (!sum) break;
-          let taken = 0;
-          for (const it of act) {
-            const want = it.w! - (over * it.shrink * it.base) / sum;
-            const nw = Math.max(want, it.floor);
-            if (want < it.floor) frozen.add(it);
-            taken += it.w! - nw;
-            it.w = nw;
+      /** collapse の項目の支柱のもと: 畳む前の組みで同じ行にあった項目と、その幅 (同じ行の支柱どうしで分け合う) */
+      type StrutLine = Array<{ el: Item; w: number }>;
+      type Cell = { el?: Item; w: number; star?: number; strut?: StrutLine; flex?: LFlexItemColumn; late?: LFlexItemColumn; pct?: LTableColumn['percentWidth'] };
+      const lines: Cell[][] = [];
+      {
+        /**
+         * 項目の百分率 (calc の線形の和も) の max-width (既定のスタイルの img { max-width: 100% } も): 比 (f) と、外側の幅に足す分 (edge。
+         * 余白・枠・内側の余白と、長さの部分)。百分率の基準は flex の容器の内容の幅なので、組むときに、実際の容器の幅で解く (CSS 2.1 §10.4)。
+         * 百分率でなければ undefined
+         */
+        const pctMaxOf = (k: Item, kc: (n: string) => string): { f: number; edge: number } | undefined => {
+          const margins = (cssLen(kc('margin-left')) ?? 0) + (cssLen(kc('margin-right')) ?? 0);
+          const mxv = kc('max-width');
+          // 百分率 (calc の線形の和も) の max-width: 比と長さの部分 (StyleSource.percentOf)
+          const mp = this.src.percentOf?.(k.el, 'max-width');
+          const f = mp ? mp.f : /^[\d.]+%$/.test(mxv) ? parseFloat(mxv) / 100 : undefined;
+          return f === undefined ? undefined : { f, edge: (kc('box-sizing') === 'border-box' ? margins : outer(k)) + (mp ? mp.px * PT_PER_PX : 0) };
+        };
+        /**
+         * 縮める下限 (外側の幅)。min-width: auto は自動の最小の大きさ (Flexbox 1 §4.5): 中身の最も狭い幅 (min-content。max-width で抑える) と、
+         * 幅の指定があればその小さい方。overflow が visible でない (切り取る・流す) 項目は 0。min-width の指定があれば、それ
+         */
+        const minOf = (k: Item, kc: (n: string) => string, fixedW: boolean): { floor: number; minCap?: number; minAuto?: boolean; replacedMin?: LFlexItemColumn['replacedMin'] } => {
+          const margins = (cssLen(kc('margin-left')) ?? 0) + (cssLen(kc('margin-right')) ?? 0);
+          const mw = kc('min-width');
+          if (mw && mw !== 'auto') return { floor: (len(mw, W) ?? 0) + outer(k) };
+          if (!/^(visible|clip)?$/.test(kc('overflow-x') || kc('overflow'))) return { floor: outer(k) };
+          // 項目が画像そのもの: 自動の最小の大きさは、指定の幅か本来の幅 (中身の大きさの候補は置換要素の min-content の大きさ。Flexbox 1 §4.5)。
+          // 指定の幅・max-width で抑える。max-width の百分率の基準は flex の容器なので、組むときに容器の内容の幅で解き直す (LFlexItemColumn.replacedMin)。
+          // 中身の最も狭い幅の寄与 (縮められる置換要素の 0。CSS Sizing 3 §5.2.2) は、項目を包むブロックの中の画像のもの
+          if (!k.anon && !k.ps && k.el.localName === 'img') {
+            const content = measure(() => this.maxContentWidth(k.el)) + margins;
+            const bb = kc('box-sizing') === 'border-box';
+            const mxv = kc('max-width');
+            const pm = pctMaxOf(k, kc);
+            const maxPct = pm?.f;
+            const maxEdge = pm?.edge;
+            const capOf = (v: string) => {
+              const n = len(v, W);
+              return n === undefined ? undefined : n + (bb ? margins : outer(k));
+            };
+            const caps = [capOf(mxv), fixedW ? capOf(kc('width')) : undefined].filter((v): v is number => v !== undefined);
+            const minCap = caps.length ? Math.min(...caps) : undefined;
+            // 組むときに解き直す百分率の max-width は、cap に入れない
+            const fixedCap = maxPct !== undefined ? (fixedW ? capOf(kc('width')) : undefined) : minCap;
+            return {
+              floor: Math.min(content, minCap ?? Infinity),
+              replacedMin: { ...(fixedCap !== undefined ? { cap: fixedCap } : {}), ...(maxPct !== undefined ? { maxPct, maxEdge } : {}) },
+            };
           }
-          over -= taken;
-        }
-        if (g.some((it) => it.grow > 0 && it.cap !== undefined)) {
+          const content = k.anon ? measure(() => this.minTextWidth(k.text ?? '', k.el)) : k.ps ? measure(() => this.minTextWidth(k.text ?? '', k.el, k.ps)) + (outer(k) - margins) : measure(() => this.minContentWidth(k.el, false));
+          // 中身の最も狭い幅の上限 (外側の幅): max-width と、幅の指定 (自動の最小の大きさは、指定の大きさを超えない)
+          const max = len(kc('max-width'), W);
+          const specified = fixedW ? len(kc('width'), W) : undefined;
+          const caps = [max, specified].filter((v): v is number => v !== undefined).map((v) => v + (kc('box-sizing') === 'border-box' ? 0 : outer(k) - margins) + margins);
+          const minCap = caps.length ? Math.min(...caps) : undefined;
+          return { floor: Math.min(content + margins, minCap ?? Infinity), minAuto: true, ...(minCap !== undefined ? { minCap } : {}) };
+        };
+        /** 項目の幅の基準 (w: flex-basis、無ければ width。分からなければ undefined)・伸び縮みの比と下限・上限。strut は collapse の項目の本来の幅 */
+        /** hypo: 縮める前の幅 (仮の主軸の大きさ。外側の幅)・mins: 縮める下限の求め方 (組版エンジンに測らせるとき。LFlexItemColumn) */
+        type Info = { el: Item; w: number | undefined; hypo?: number; grow: number; shrink: number; base: number; floor: number; mins?: { minAuto?: boolean; minCap?: number; replacedMin?: LFlexItemColumn['replacedMin'] }; cap?: number; capPct?: LFlexItemColumn['capPct']; pct?: LTableColumn['percentWidth']; orig?: Info };
+        const info = items.map((k): Info => {
+          const kc = ics(k);
+          // flex-basis: auto は width を使う (Flexbox 1 §7.2.3)。width が内容による大きさの語 (CSS Sizing 3 §3.2) なら、その語を基準にする
+          const b0 = kc('flex-basis');
+          const wKw = (kc('width') || '').trim().toLowerCase();
+          const b = (!b0 || b0 === 'auto') && /^(min-content|max-content|fit-content)$/.test(wKw) ? wKw : b0;
+          // ::before・::after は、幅の指定が長さか % なら、それ
+          const fixedW = k.ps || k.anon ? kc('width') !== 'auto' && len(kc('width'), W) !== undefined : autoOf(k.el, 'width') === false;
+          // flex-basis の min-content は中身の最も狭い幅、max-content・content は中身の幅 (下の見積もり)、fit-content は中身の幅を容器の幅で抑えたもの
+          // (Flexbox 1 §7.2.3・CSS Sizing 3 §2.1)。枠・内側の余白を含む見積もりなので、内容の幅に直す
+          const kwBasis = b === 'min-content' ? (k.anon ? measure(() => this.minTextWidth(k.text ?? '', k.el)) : k.ps ? measure(() => this.minTextWidth(k.text ?? '', k.el, k.ps)) : measure(() => this.minContentWidth(k.el, false))) : undefined;
+          const basis = kwBasis !== undefined ? Math.max(0, kwBasis - (outer(k) - (cssLen(kc('margin-left')) ?? 0) - (cssLen(kc('margin-right')) ?? 0))) : b && b !== 'auto' && !/content$/.test(b) ? len(b, W) : /content$/.test(b) ? undefined : fixedW ? len(kc('width'), W) : undefined;
+          const max = len(kc('max-width'), W);
+          const inner = basis === undefined ? undefined : max !== undefined ? Math.min(basis, max) : basis;
+          // flex-basis も width も無い項目は、中身の幅 (max-content) の見積もり。flex: 1 (basis 0) の項目は 0 から伸びる
+          // 書字方向が容器と直交する項目の中身の幅 (max-content の主軸の大きさ) は、項目を組んだ後の block の大きさ (行の数の幅。
+          // CSS Writing Modes 3 §7.3 の Note・Flexbox 1 §9.2 の 3)。読み込みのときには分からないので、列の幅を組版エンジンに測らせる
+          // (LTableColumn.fitContent)。ここの見積もり (1 行の幅) は、行に分けるとき・縮めるときの目安にだけ使う
+          if (inner === undefined && k.ortho) k.fit = true;
+          const est =
+            inner === undefined && k.ortho
+              ? Math.min(this.orthogonalItemEstimate(k.el, kc, autoOf(k.el, 'height') !== false), max ?? Infinity, W)
+              : inner === undefined
+              ? // 画像そのものの項目の基準の大きさは、本来の幅 (容器の幅で抑えない。Flexbox 1 §9.2 の 3 の E: max-content の大きさ)。容器より広い 2 つの画像は、
+                // 縮める比が基準の大きさの比になる (§9.7)。抑えると、どちらも容器の幅になり、等しく縮んでいた
+                Math.min(k.anon ? measure(() => this.textWidth((k.text ?? '').replace(CSS_WS, ' '), k.el)) : k.ps ? measure(() => this.pseudoMaxContentWidth(k.el, k.ps!, k.text ?? '')) : measure(() => this.maxContentWidth(k.el)), max ?? Infinity, !k.anon && !k.ps && k.el.localName === 'img' ? Infinity : W)
+              : undefined;
+          // 見積もりは枠・内側の余白を含むので、足すのは外側の余白だけ
+          const margins = (cssLen(kc('margin-left')) ?? 0) + (cssLen(kc('margin-right')) ?? 0);
+          const shrink = parseFloat(kc('flex-shrink'));
+          // 中身の幅で決まる項目は、列の幅を組版エンジンに測らせる (LTableColumn.fitContent。Flexbox 1 §9.2 の 3 の E)。
+          // ここの見積もり (字の幅の足し算) は、行を組むときの字の間の空白・行内の箱の余白と枠・::before の中身・語間・ページ番号の引用の字などを
+          // 数えきれず、見積もりが狭いと、最後の字が次の行に送られる (目次の項目名)。見積もりは、行に分けるとき (flex-wrap) の目安と、測れないときの幅にだけ使う
+          if (inner === undefined && est !== undefined) k.fit = true;
+          const mins = minOf(k, kc, fixedW);
+          let w = inner !== undefined ? inner + outer(k) : est !== undefined ? est + margins : undefined;
+          // 画像そのものの項目の仮の主軸の大きさは、flex-basis (百分率・0 も) を、自動の最小の大きさ (本来の幅か指定の幅。max-width で抑える) で
+          // 下から抑えたもの (Flexbox 1 §9.2 の 3 の E・§4.5)。flex: 0 0 30% の画像は、本来の幅より狭くしない (前は、セルが basis の幅で、
+          // 画像が本来の幅 (0.3.0) か、basis の幅に縮んで描かれていた)。百分率の max-width は、ここでは見積もりの幅で解く
+          if (mins.replacedMin && w !== undefined && inner !== undefined) {
+            const rm = mins.replacedMin;
+            const capPct = rm.maxPct !== undefined ? rm.maxPct * W + (rm.maxEdge ?? 0) : Infinity;
+            w = Math.max(w, Math.min(mins.floor, capPct));
+          }
+          const own: Info = {
+            el: k,
+            w,
+            hypo: w,
+            grow: parseFloat(kc('flex-grow')) || 0,
+            shrink: Number.isFinite(shrink) && shrink >= 0 ? shrink : 1,
+            // 縮める比の基準 (flex の基準の大きさ) と、縮める下限 (min-width と、内容の幅以外の分)
+            base: inner ?? est ?? 0,
+            floor: mins.floor,
+            mins,
+            // 伸ばす上限 (外側の幅。max-width が無ければ無し)
+            cap: max !== undefined ? max + outer(k) : undefined,
+            // 画像そのものの項目の、百分率の max-width (組むときに、実際の容器の幅で解く。LFlexItemColumn.capPct)。min-width・overflow で
+            // 自動の最小の大きさを外した項目 (replacedMin の無い項目) も
+            ...(!k.anon && !k.ps && k.el.localName === 'img' ? { capPct: pctMaxOf(k, kc) } : {}),
+          };
+          // 百分率の flex-basis (auto なら width) の項目 (画像そのもの・上限のあるもの・伸びるものは除く): 基準は flex の容器の内容の幅なので、
+          // 組むときに、実際の容器の幅で解き直す (LTableColumn.percentWidth。Flexbox 1 §7.2.3・§9.2 の 3 の A)。幅の決まらない所 (float・inline-block・
+          // 幅の auto の表のセルなど) の容器の中身の幅を測るときは、循環する百分率なので auto (中身の幅) として扱う (CSS Sizing 3 §5.2.1)
+          if (!k.anon && !k.ps && k.el.localName !== 'img' && kwBasis === undefined && inner !== undefined && max === undefined && !own.grow && !mins.replacedMin) {
+            const pb = b && b !== 'auto' ? this.src.percentOf?.(k.el, 'flex-basis') : fixedW ? this.src.percentOf?.(k.el, 'width') : undefined;
+            if (pb && pb.f > 0 && (kc('box-sizing') !== 'border-box' || (b && b !== 'auto'))) {
+            own.pct = { f: pb.f, edge: pb.px * PT_PER_PX + outer(k), ...(b && b !== 'auto' ? { basis: true as const } : {}) };
+            // 組むときの幅で組み直すとき (setFlexReflow): 行に分ける幅も、その幅で解き直す (見積もりの幅 W0 で解いた値を使わない)
+            if (Math.abs(W - W0) > 0.5) own.w = own.hypo = pb.f * W + own.pct.edge;
+          }
+          }
+          // collapse の項目 (§4.4・§9.1 の 4): 行に分けるときも、伸ばし縮めるときも、主軸の大きさは 0。畳む前の組み (orig) は支柱に使う
+          return k.collapse ? { el: k, w: 0, grow: 0, shrink: 0, base: 0, floor: 0, orig: own } : own;
+        });
+        /** 行に分ける (flex-wrap)。hidden (collapse の項目) は主軸の大きさも間の空きも 0 で、そこでは折り返さない (支柱は前の項目と同じ行に残る) */
+        const split = (list: Info[], hidden: (it: Info) => boolean): Info[][] => {
+          const out: Info[][] = [];
+          let cur: Info[] = [];
+          let used = 0;
+          let shownBefore = false;
+          for (const it of list) {
+            const w = it.w ?? 0;
+            const h = hidden(it);
+            // 間の空きは、見える項目どうしの間にだけ数える
+            const gap = !h && shownBefore ? colGap : 0;
+            if (c('flex-wrap') !== 'nowrap' && !h && shownBefore && used + gap + w > W + 0.5) {
+              out.push(cur);
+              cur = [];
+              used = w;
+            } else used += gap + w;
+            cur.push(it);
+            if (!h) shownBefore = true;
+          }
+          if (cur.length) out.push(cur);
+          return out;
+        };
+        /**
+         * 行の項目の幅を決める (it.w を書き換える。返す値は間の空きの合計)。入りきらなければ縮め (Flexbox 1 §9.7): はみ出した分を
+         * flex-shrink × 基準の大きさの比で分けて引く。下限 (min-width) に当たった項目はそこで止め、残りを他の項目で分ける。flex-shrink: 0 の項目は縮めない。
+         * 伸ばす上限 (max-width) に当たる項目は、その幅で止め (固定の列)、残りの余りをほかの項目で分ける (§9.7 の凍結)。
+         * 当たるかどうかは、読み込みのときの容器の幅 W で判定する
+         */
+        const resolveLine = (g: Info[], hidden: (it: Info) => boolean): number => {
+          // 間の空き (column-gap) は、collapse でない項目の間にだけ置く
+          const gaps = colGap * Math.max(g.filter((it) => !hidden(it)).length - 1, 0);
+          let over = g.reduce((a, it) => a + (it.w ?? 0), 0) + gaps - W;
           const frozen = new Set<(typeof g)[number]>();
-          for (let pass = 0; pass <= g.length; pass++) {
-            const act = g.filter((it) => it.grow > 0 && !frozen.has(it));
-            const sumG = act.reduce((a, it) => a + it.grow, 0);
-            const free = W - g.reduce((a, it) => a + (it.w ?? 0), 0) - gaps;
-            if (!sumG || free <= 0) break;
-            const hit = act.filter((it) => it.cap !== undefined && (it.w ?? 0) + (free * it.grow) / sumG > it.cap);
-            if (!hit.length) break;
-            for (const it of hit) {
-              it.w = Math.max(it.w ?? 0, it.cap!);
-              it.grow = 0;
-              frozen.add(it);
+          for (let pass = 0; pass <= g.length && over > 0.01; pass++) {
+            const act = g.filter((it) => it.w !== undefined && !frozen.has(it) && it.shrink > 0 && it.base > 0);
+            const sum = act.reduce((a, it) => a + it.shrink * it.base, 0);
+            if (!sum) break;
+            let taken = 0;
+            for (const it of act) {
+              const want = it.w! - (over * it.shrink * it.base) / sum;
+              const nw = Math.max(want, it.floor);
+              if (want < it.floor) frozen.add(it);
+              taken += it.w! - nw;
+              it.w = nw;
+            }
+            over -= taken;
+          }
+          if (g.some((it) => it.grow > 0 && it.cap !== undefined)) {
+            const frozen = new Set<(typeof g)[number]>();
+            for (let pass = 0; pass <= g.length; pass++) {
+              const act = g.filter((it) => it.grow > 0 && !frozen.has(it));
+              const sumG = act.reduce((a, it) => a + it.grow, 0);
+              const free = W - g.reduce((a, it) => a + (it.w ?? 0), 0) - gaps;
+              if (!sumG || free <= 0) break;
+              const hit = act.filter((it) => it.cap !== undefined && (it.w ?? 0) + (free * it.grow) / sumG > it.cap);
+              if (!hit.length) break;
+              for (const it of hit) {
+                it.w = Math.max(it.w ?? 0, it.cap!);
+                it.grow = 0;
+                frozen.add(it);
+              }
             }
           }
-        }
-        return gaps;
-      };
-      const isCollapsed = (it: Info) => !!it.el.collapse;
-      // collapse の項目の支柱 (§9.4 の 15 の後): 畳む前に入っていた行の交差軸の大きさ。畳む前の組み (項目を本来の大きさで並べた行) の
-      // 同じ行の項目と、その幅を覚えておき、組版エンジンがその行を測るだけ組んだ高さを支柱にする (LBlock.phantom)
-      const struts = new Map<Item, StrutLine>();
-      if (info.some((it) => it.orig)) {
-        for (const ga of split(info.map((it) => ({ ...(it.orig ?? it) })), () => false)) {
-          const gaps = resolveLine(ga, () => false);
-          // 余りは、伸ばす比で (幅の分からない項目があれば等分で) 分けた幅にする
-          const free = Math.max(W - ga.reduce((a, it) => a + (it.w ?? 0), 0) - gaps, 0);
-          const gs = ga.reduce((a, it) => a + it.grow, 0);
-          const unk = ga.filter((it) => it.w === undefined).length;
-          const line: StrutLine = ga.map((it) => ({ el: it.el, w: (it.w ?? 0) + (gs > 0 ? (free * it.grow) / Math.max(gs, 1) : unk && it.w === undefined ? free / unk : 0) }));
-          for (const it of ga) if (it.el.collapse) struts.set(it.el, line);
-        }
-      }
-      for (const g of split(info, isCollapsed)) {
-        const shown = g.filter((it) => !isCollapsed(it)).length;
-        resolveLine(g, isCollapsed);
-        // 余り (容器の幅 − 項目の幅の合計) の分け方は、比例の列 (star) にして組版に任せる: 容器の幅がここで見た W と違っても
-        // (余白 0 の 1 ページ目の全面の表紙など) 正しく分かれる。flex-grow の項目はその比で、幅の分からない項目は等分、
-        // 伸びる項目が無ければ justify-content の空きの列で分ける
-        const growSum = g.reduce((a, it) => a + it.grow, 0);
-        const unknown = g.filter((it) => it.w === undefined);
-        const stars = g.map((it) => (growSum > 0 ? it.grow : unknown.length && it.w === undefined ? 1 : 0));
-        // 項目の margin-left / margin-right: auto は、伸びる項目が無ければ余りを吸い取る (Flexbox 1 §8.1。バーコードを右端に寄せるなど)
-        // 列の並びは主軸の始めから。右から左の行 (rtl) では、物理の左の margin が終わりの側になる
-        const autoM = g.map((it) => {
-          if (it.el.collapse) return { l: false, r: false };
-          const l = ics(it.el)('margin-left') === 'auto';
-          const r = ics(it.el)('margin-right') === 'auto';
-          return rtl ? { l: r, r: l } : { l, r };
-        });
-        const autoSpacers = growSum === 0 && unknown.length === 0 && autoM.some((a) => a.l || a.r);
-        const spacers = growSum > 0 || unknown.length > 0 || autoSpacers;
-        const n = shown;
-        // justify-content の空き (比例): center は前後に 1、終わりへ寄せるなら前に 1、space-between は間に 1、space-around は間に 2・前後に 1、
-        // space-evenly はすべて 1。項目が 1 つの space-between は flex-start と同じ (Flexbox 1 §8.2)。row-reverse の flex-start は右へ寄せる
-        let jc = flexJustify(c('justify-content'), rowReverse, true, rtl);
-        if (jc === 'space-between' && n < 2) jc = rowReverse ? 'end' : 'start';
-        // flex-grow の合計が 1 未満なら、項目は余りのその割合だけ取り、残り (1 − 合計) は justify-content で分ける (Flexbox 1 §9.7 の 4)
-        const rest = growSum > 0 && growSum < 1 && unknown.length === 0 ? 1 - growSum : 0;
-        const leadU = jc === 'center' || jc === 'space-around' || jc === 'space-evenly' || jc === 'end' ? 1 : 0;
-        let trailU = jc === 'center' || jc === 'space-around' || jc === 'space-evenly' ? 1 : 0;
-        const betweenU = jc === 'space-between' ? 1 : jc === 'space-around' ? 2 : jc === 'space-evenly' ? 1 : 0;
-        // 始めに寄せるときの残りは、終わりの側の空きにする
-        if (rest && !leadU && !trailU && !betweenU) trailU = 1;
-        const units = leadU + trailU + betweenU * (n - 1) || 1;
-        const share = spacers ? (rest ? rest / units : 0) : 1;
-        const lead = leadU * share;
-        const trail = trailU * share;
-        const between = betweenU * share;
-        // 中身に合わせる列 (組むときに測る項目) のある行は、項目を縮める前の幅で並べ、入りきらなければ組版エンジンが縮め直す
-        // (LTableColumn.flexItem。ここで見積もりから縮めた幅は、測った幅と食い違う)。縮めずに済んだ項目は、伸ばす上限で止めた幅のまま
-        const engineShrinks = g.some((it) => it.el.fit && !it.el.collapse);
-        const flexOf = (it: Info): LFlexItemColumn => {
-          const edge = outer(it.el);
-          return { shrink: it.shrink, basis: it.base, edge, floor: it.floor, ...(it.mins?.minAuto ? { minAuto: true } : {}), ...(it.mins?.minCap !== undefined ? { minCap: it.mins.minCap } : {}), ...(it.mins?.replacedMin ? { replacedMin: it.mins.replacedMin } : {}), ...(it.cap !== undefined ? { cap: it.cap } : {}), ...(it.capPct ? { capPct: it.capPct } : {}) };
+          return gaps;
         };
-        const line: Cell[] = [];
-        if (lead) line.push({ w: 0, star: lead });
-        let seen = 0;
-        g.forEach((it, k) => {
-          if (it.el.collapse) {
-            line.push({ el: it.el, w: 0, strut: struts.get(it.el) });
-            return;
+        const isCollapsed = (it: Info) => !!it.el.collapse;
+        // collapse の項目の支柱 (§9.4 の 15 の後): 畳む前に入っていた行の交差軸の大きさ。畳む前の組み (項目を本来の大きさで並べた行) の
+        // 同じ行の項目と、その幅を覚えておき、組版エンジンがその行を測るだけ組んだ高さを支柱にする (LBlock.phantom)
+        const struts = new Map<Item, StrutLine>();
+        if (info.some((it) => it.orig)) {
+          for (const ga of split(info.map((it) => ({ ...(it.orig ?? it) })), () => false)) {
+            const gaps = resolveLine(ga, () => false);
+            // 余りは、伸ばす比で (幅の分からない項目があれば等分で) 分けた幅にする
+            const free = Math.max(W - ga.reduce((a, it) => a + (it.w ?? 0), 0) - gaps, 0);
+            const gs = ga.reduce((a, it) => a + it.grow, 0);
+            const unk = ga.filter((it) => it.w === undefined).length;
+            const line: StrutLine = ga.map((it) => ({ el: it.el, w: (it.w ?? 0) + (gs > 0 ? (free * it.grow) / Math.max(gs, 1) : unk && it.w === undefined ? free / unk : 0) }));
+            for (const it of ga) if (it.el.collapse) struts.set(it.el, line);
           }
-          if (seen++ > 0 && (colGap > 0.4 || between)) line.push({ w: colGap, ...(between ? { star: between } : {}) });
-          if (autoSpacers && autoM[k].l) line.push({ w: 0, star: 1 });
-          const w = engineShrinks && it.hypo !== undefined ? Math.max(it.w ?? 0, it.hypo) : (it.w ?? 0);
-          // 組むときの容器の幅で縮め直す (late) のは、1 行の容器 (nowrap) だけ。折り返す容器は、行に分けたのが見積もりの幅 W なので、
-          // 狭い所で縮めて 1 行に詰めると、折り返すべき項目が詰まる (Flexbox 1 §9.3)。折り返しは W のまま (組むときの幅で分け直さない)
-          const late = !this.src.rect && c('flex-wrap') === 'nowrap';
-          line.push({ el: it.el, w, ...(stars[k] ? { star: stars[k] } : {}), ...(engineShrinks ? { flex: flexOf(it) } : late ? { late: flexOf(it) } : {}), ...(it.pct && !stars[k] && (engineShrinks || late) ? { pct: it.pct } : {}) });
-          if (autoSpacers && autoM[k].r) line.push({ w: 0, star: 1 });
-        });
-        if (trail) line.push({ w: 0, star: trail });
-        lines.push(line);
-      }
-    }
-    // wrap-reverse: 行を下から上へ積む (最初の行がいちばん下。Flexbox 1 §5.2)
-    if (crossReverse) lines.reverse();
-    // 高さの決まった容器の行が 1 つなら、行の高さは容器の内側の高さ (1 行の容器 (nowrap) と、align-content: normal・stretch で
-    // 伸ばした行。Flexbox 1 §9.4 の 15・§9.6 の 9)。項目の揃え・stretch・上下の margin: auto は、容器の高さの中で効く
-    const pb = (n: string) => cssLen(c(n)) ?? 0;
-    const innerH = fixed && cssLen(c('height')) !== undefined ? cssLen(c('height'))! - (c('box-sizing') === 'border-box' ? pb('padding-top') + pb('padding-bottom') + pb('border-top-width') + pb('border-bottom-width') : 0) : undefined;
-    const ac0 = alignKeyword(c('align-content'));
-    // WeasyPrint の組み方 (flexSingleLineFullWp): 折り返しの容器の 1 つだけの行も、align-content に関わらず容器の高さにする
-    const fullLine = lines.length === 1 && innerH !== undefined && innerH > 0 && (c('flex-wrap') === 'nowrap' || ac0 === 'normal' || ac0 === 'stretch' || !!this.opts.flexSingleLineFullWp);
-    // 高さの決まった複数行の容器の align-content: stretch (normal も同じ): 余った高さを行に等しく分ける (Flexbox 1 §8.4・§9.4 の 15)。
-    // 行の表に伸ばす比 1 を付け、組版エンジンが行とセルを伸ばす
-    const stretchLines = fixed && lines.length > 1 && (ac0 === 'normal' || ac0 === 'stretch');
-    const children: LBlockLevel[] = [];
-    if (rtl) for (const line of lines) if (!line.some((cell) => cell.star)) line.push({ w: 0, star: 1 });
-    /** 項目のセル: 行の中の縦の揃え・伸ばしを付ける */
-    const itemCell = (item: Item): LTableCell => {
-      const n = item.node;
-      // 書字方向が容器と直交する項目: 主軸の大きさ (横書きの容器なら幅 = 項目の block の大きさ) は、組むときに列の幅にする (fillOrthogonal)。
-      // 指定の大きさは消さない (列の幅を測るときの大きさ)
-      if (item.ortho) (n as LBlock).fillOrthogonal = true;
-      // ほかの項目は、主軸の大きさの指定 (横書きの容器なら width、縦書きの容器なら height) を消す: 主軸の大きさは列の幅で決まる。
-      // 交差軸の大きさの指定 (縦書きの容器の項目の width) は残す
-      else delete (n as LBlock)[L('width') as 'width' | 'height'];
-      // 行の中の縦の揃え (align-self、無ければ容器の align-items)。baseline は、同じ行の baseline の項目の最初の行の基線をそろえる
-      // (Flexbox 1 §8.3。セルの vertical-align: baseline と同じ)。交差軸 (上下) の margin: auto は、揃えより先に空きを取る (§8.1)
-      const ic = ics(item);
-      const as = ic('align-self');
-      const mt = ic('margin-top') === 'auto';
-      const mb = ic('margin-bottom') === 'auto';
-      const x = mt && mb ? 'center' : mt ? 'end' : mb ? 'start' : flexCross(as && as !== 'auto' ? as : c('align-items'), crossReverse);
-      const blockAlign = x === 'center' || x === 'end' || x === 'baseline' || x === 'last-baseline' ? x : undefined;
-      // stretch (既定): 項目を行の高さまで伸ばす (背景・枠が行いっぱいに広がる。表紙の帯など)
-      // 交差軸の大きさ (高さ) の決まった項目は伸ばさない。max-height があれば、そこで止める (§8.3: 交差軸の大きさが auto の項目だけを伸ばす)
-      const auto = item.ps || item.anon ? !/\d/.test(ic('height')) || ic('height') === 'auto' : autoOf(item.el, 'height') !== false;
-      const stretch = x === 'stretch' && auto;
-      // 1 行の、交差軸の大きさの決まった容器の、伸ばす項目の交差軸の大きさは、容器の内側の大きさで、決まった大きさとして扱う (Flexbox 1 §9.8)。
-      // 書字方向が容器と直交する項目では、交差軸が項目の行の向きなので、その大きさで行を折り返す (ほかの項目は、組んだ後で行の高さまで伸ばす)
-      if (stretch && item.ortho && fullLine && innerH !== undefined) {
-        const q = (p: string) => cssLen(ic(p)) ?? 0;
-        const edges = (n as LBlock).boxSizing === 'border-box' ? 0 : q('padding-top') + q('padding-bottom') + q('border-top-width') + q('border-bottom-width');
-        (n as LBlock)[L('height') as 'height' | 'width'] = Math.max(0, innerH - q('margin-top') - q('margin-bottom') - edges);
-      }
-      const mh = stretch ? cssLen(ic('max-height')) : undefined;
-      const stretchMax = mh === undefined ? undefined : mh + (ic('box-sizing') === 'border-box' ? 0 : (cssLen(ic('padding-top')) ?? 0) + (cssLen(ic('padding-bottom')) ?? 0) + (cssLen(ic('border-top-width')) ?? 0) + (cssLen(ic('border-bottom-width')) ?? 0));
-      return { type: 'table-cell', keepEdgeSpace: true, ...(blockAlign ? { blockAlign } : {}), ...(stretch ? { stretchContent: true } : {}), ...(stretchMax !== undefined ? { stretchMax } : {}), children: [n] };
-    };
-    /** 支柱のもとの行 → 畳む前の行を組んだ表 (測るだけ組む。基線の揃えで行が高くなる分も入る。Flexbox 1 §9.4 の 8) */
-    const strutTables = new Map<StrutLine, { table: LTable; total: number }>();
-    const strutTable = (sl: StrutLine) => {
-      let t = strutTables.get(sl);
-      if (!t) {
-        const table = { type: 'table', columns: sl.map((x) => ({ type: 'table-column', width: Math.max(x.w, 0) })), body: { type: 'table-body', rows: [{ type: 'table-row', cells: sl.map((x) => itemCell(x.el)) }] } } as LTable;
-        strutTables.set(sl, (t = { table, total: sl.reduce((a, x) => a + Math.max(x.w, 0), 0) }));
-      }
-      return t;
-    };
-    lines.forEach((line, k) => {
-      const columns: LTableColumn[] = line.map((cell) => ({
-        type: 'table-column',
-        ...(cell.star ? { width: `${cell.star}*` as const, ...(cell.w ? { widthExtra: cell.w } : {}) } : { width: Math.max(cell.w, 0) }),
-        ...(cell.el?.fit ? { fitContent: true } : {}),
-        ...(cell.flex ? { flexItem: cell.flex } : {}),
-        ...(cell.late ? { flexLate: cell.late } : {}),
-        ...(cell.pct ? { percentWidth: cell.pct } : {}),
-      }));
-      const cells: LTableCell[] = line.map((cell) => {
-        if (!cell.el) return { type: 'table-cell', children: [] };
-        // collapse の項目の支柱: 幅 0 の列の中に、畳む前の行の高さの空の箱を置く (phantom。中身は描かない。伸ばさず、揃えない)。
-        // 測る行の長さは主軸の向き (縦書きの容器では高さ)
-        if (cell.strut) {
-          // 中の id は、リンク・target-counter() の飛び先として残す (LBlock.phantomIds)
-          const ids = collectIds(cell.el.node);
-          const { table, total } = strutTable(cell.strut);
-          return { type: 'table-cell', keepEdgeSpace: true, children: [{ type: 'block', phantom: true, [L('width')]: total, ...(ids.length ? { phantomIds: ids } : {}), children: [table] } as LBlock] };
         }
-        return itemCell(cell.el);
+        for (const g of split(info, isCollapsed)) {
+          const shown = g.filter((it) => !isCollapsed(it)).length;
+          resolveLine(g, isCollapsed);
+          // 余り (容器の幅 − 項目の幅の合計) の分け方は、比例の列 (star) にして組版に任せる: 容器の幅がここで見た W と違っても
+          // (余白 0 の 1 ページ目の全面の表紙など) 正しく分かれる。flex-grow の項目はその比で、幅の分からない項目は等分、
+          // 伸びる項目が無ければ justify-content の空きの列で分ける
+          const growSum = g.reduce((a, it) => a + it.grow, 0);
+          const unknown = g.filter((it) => it.w === undefined);
+          const stars = g.map((it) => (growSum > 0 ? it.grow : unknown.length && it.w === undefined ? 1 : 0));
+          // 項目の margin-left / margin-right: auto は、伸びる項目が無ければ余りを吸い取る (Flexbox 1 §8.1。バーコードを右端に寄せるなど)
+          // 列の並びは主軸の始めから。右から左の行 (rtl) では、物理の左の margin が終わりの側になる
+          const autoM = g.map((it) => {
+            if (it.el.collapse) return { l: false, r: false };
+            const l = ics(it.el)('margin-left') === 'auto';
+            const r = ics(it.el)('margin-right') === 'auto';
+            return rtl ? { l: r, r: l } : { l, r };
+          });
+          const autoSpacers = growSum === 0 && unknown.length === 0 && autoM.some((a) => a.l || a.r);
+          const spacers = growSum > 0 || unknown.length > 0 || autoSpacers;
+          const n = shown;
+          // justify-content の空き (比例): center は前後に 1、終わりへ寄せるなら前に 1、space-between は間に 1、space-around は間に 2・前後に 1、
+          // space-evenly はすべて 1。項目が 1 つの space-between は flex-start と同じ (Flexbox 1 §8.2)。row-reverse の flex-start は右へ寄せる
+          let jc = flexJustify(c('justify-content'), rowReverse, true, rtl);
+          if (jc === 'space-between' && n < 2) jc = rowReverse ? 'end' : 'start';
+          // flex-grow の合計が 1 未満なら、項目は余りのその割合だけ取り、残り (1 − 合計) は justify-content で分ける (Flexbox 1 §9.7 の 4)
+          const rest = growSum > 0 && growSum < 1 && unknown.length === 0 ? 1 - growSum : 0;
+          const leadU = jc === 'center' || jc === 'space-around' || jc === 'space-evenly' || jc === 'end' ? 1 : 0;
+          let trailU = jc === 'center' || jc === 'space-around' || jc === 'space-evenly' ? 1 : 0;
+          const betweenU = jc === 'space-between' ? 1 : jc === 'space-around' ? 2 : jc === 'space-evenly' ? 1 : 0;
+          // 始めに寄せるときの残りは、終わりの側の空きにする
+          if (rest && !leadU && !trailU && !betweenU) trailU = 1;
+          const units = leadU + trailU + betweenU * (n - 1) || 1;
+          const share = spacers ? (rest ? rest / units : 0) : 1;
+          const lead = leadU * share;
+          const trail = trailU * share;
+          const between = betweenU * share;
+          // 中身に合わせる列 (組むときに測る項目) のある行は、項目を縮める前の幅で並べ、入りきらなければ組版エンジンが縮め直す
+          // (LTableColumn.flexItem。ここで見積もりから縮めた幅は、測った幅と食い違う)。縮めずに済んだ項目は、伸ばす上限で止めた幅のまま
+          const engineShrinks = g.some((it) => it.el.fit && !it.el.collapse);
+          const flexOf = (it: Info): LFlexItemColumn => {
+            const edge = outer(it.el);
+            return { shrink: it.shrink, basis: it.base, edge, floor: it.floor, ...(it.mins?.minAuto ? { minAuto: true } : {}), ...(it.mins?.minCap !== undefined ? { minCap: it.mins.minCap } : {}), ...(it.mins?.replacedMin ? { replacedMin: it.mins.replacedMin } : {}), ...(it.cap !== undefined ? { cap: it.cap } : {}), ...(it.capPct ? { capPct: it.capPct } : {}) };
+          };
+          const line: Cell[] = [];
+          if (lead) line.push({ w: 0, star: lead });
+          let seen = 0;
+          g.forEach((it, k) => {
+            if (it.el.collapse) {
+              line.push({ el: it.el, w: 0, strut: struts.get(it.el) });
+              return;
+            }
+            if (seen++ > 0 && (colGap > 0.4 || between)) line.push({ w: colGap, ...(between ? { star: between } : {}) });
+            if (autoSpacers && autoM[k].l) line.push({ w: 0, star: 1 });
+            const w = engineShrinks && it.hypo !== undefined ? Math.max(it.w ?? 0, it.hypo) : (it.w ?? 0);
+            // 組むときの容器の幅で縮め直す (late) のは、1 行の容器 (nowrap) だけ。折り返す容器は、行に分けたのが見積もりの幅 W なので、
+            // 狭い所で縮めて 1 行に詰めると、折り返すべき項目が詰まる (Flexbox 1 §9.3)。折り返しは W のまま (組むときの幅で分け直さない)
+            const late = !this.src.rect && c('flex-wrap') === 'nowrap';
+            line.push({ el: it.el, w, ...(stars[k] ? { star: stars[k] } : {}), ...(engineShrinks ? { flex: flexOf(it) } : late ? { late: flexOf(it) } : {}), ...(it.pct && !stars[k] && (engineShrinks || late) ? { pct: it.pct } : {}) });
+            if (autoSpacers && autoM[k].r) line.push({ w: 0, star: 1 });
+          });
+          if (trail) line.push({ w: 0, star: trail });
+          lines.push(line);
+        }
+      }
+      // wrap-reverse: 行を下から上へ積む (最初の行がいちばん下。Flexbox 1 §5.2)
+      if (crossReverse) lines.reverse();
+      // 高さの決まった容器の行が 1 つなら、行の高さは容器の内側の高さ (1 行の容器 (nowrap) と、align-content: normal・stretch で
+      // 伸ばした行。Flexbox 1 §9.4 の 15・§9.6 の 9)。項目の揃え・stretch・上下の margin: auto は、容器の高さの中で効く
+      const pb = (n: string) => cssLen(c(n)) ?? 0;
+      const innerH = fixed && cssLen(c('height')) !== undefined ? cssLen(c('height'))! - (c('box-sizing') === 'border-box' ? pb('padding-top') + pb('padding-bottom') + pb('border-top-width') + pb('border-bottom-width') : 0) : undefined;
+      const ac0 = alignKeyword(c('align-content'));
+      // WeasyPrint の組み方 (flexSingleLineFullWp): 折り返しの容器の 1 つだけの行も、align-content に関わらず容器の高さにする
+      const fullLine = lines.length === 1 && innerH !== undefined && innerH > 0 && (c('flex-wrap') === 'nowrap' || ac0 === 'normal' || ac0 === 'stretch' || !!this.opts.flexSingleLineFullWp);
+      // 高さの決まった複数行の容器の align-content: stretch (normal も同じ): 余った高さを行に等しく分ける (Flexbox 1 §8.4・§9.4 の 15)。
+      // 行の表に伸ばす比 1 を付け、組版エンジンが行とセルを伸ばす
+      const stretchLines = fixed && lines.length > 1 && (ac0 === 'normal' || ac0 === 'stretch');
+      const children: LBlockLevel[] = [];
+      if (rtl) for (const line of lines) if (!line.some((cell) => cell.star)) line.push({ w: 0, star: 1 });
+      /** 項目のセル: 行の中の縦の揃え・伸ばしを付ける */
+      const itemCell = (item: Item): LTableCell => {
+        const n = item.node;
+        // 書字方向が容器と直交する項目: 主軸の大きさ (横書きの容器なら幅 = 項目の block の大きさ) は、組むときに列の幅にする (fillOrthogonal)。
+        // 指定の大きさは消さない (列の幅を測るときの大きさ)
+        if (item.ortho) (n as LBlock).fillOrthogonal = true;
+        // ほかの項目は、主軸の大きさの指定 (横書きの容器なら width、縦書きの容器なら height) を消す: 主軸の大きさは列の幅で決まる。
+        // 交差軸の大きさの指定 (縦書きの容器の項目の width) は残す
+        else delete (n as LBlock)[L('width') as 'width' | 'height'];
+        // 行の中の縦の揃え (align-self、無ければ容器の align-items)。baseline は、同じ行の baseline の項目の最初の行の基線をそろえる
+        // (Flexbox 1 §8.3。セルの vertical-align: baseline と同じ)。交差軸 (上下) の margin: auto は、揃えより先に空きを取る (§8.1)
+        const ic = ics(item);
+        const as = ic('align-self');
+        const mt = ic('margin-top') === 'auto';
+        const mb = ic('margin-bottom') === 'auto';
+        const x = mt && mb ? 'center' : mt ? 'end' : mb ? 'start' : flexCross(as && as !== 'auto' ? as : c('align-items'), crossReverse);
+        const blockAlign = x === 'center' || x === 'end' || x === 'baseline' || x === 'last-baseline' ? x : undefined;
+        // stretch (既定): 項目を行の高さまで伸ばす (背景・枠が行いっぱいに広がる。表紙の帯など)
+        // 交差軸の大きさ (高さ) の決まった項目は伸ばさない。max-height があれば、そこで止める (§8.3: 交差軸の大きさが auto の項目だけを伸ばす)
+        const auto = item.ps || item.anon ? !/\d/.test(ic('height')) || ic('height') === 'auto' : autoOf(item.el, 'height') !== false;
+        const stretch = x === 'stretch' && auto;
+        // 1 行の、交差軸の大きさの決まった容器の、伸ばす項目の交差軸の大きさは、容器の内側の大きさで、決まった大きさとして扱う (Flexbox 1 §9.8)。
+        // 書字方向が容器と直交する項目では、交差軸が項目の行の向きなので、その大きさで行を折り返す (ほかの項目は、組んだ後で行の高さまで伸ばす)
+        if (stretch && item.ortho && fullLine && innerH !== undefined) {
+          const q = (p: string) => cssLen(ic(p)) ?? 0;
+          const edges = (n as LBlock).boxSizing === 'border-box' ? 0 : q('padding-top') + q('padding-bottom') + q('border-top-width') + q('border-bottom-width');
+          (n as LBlock)[L('height') as 'height' | 'width'] = Math.max(0, innerH - q('margin-top') - q('margin-bottom') - edges);
+        }
+        const mh = stretch ? cssLen(ic('max-height')) : undefined;
+        const stretchMax = mh === undefined ? undefined : mh + (ic('box-sizing') === 'border-box' ? 0 : (cssLen(ic('padding-top')) ?? 0) + (cssLen(ic('padding-bottom')) ?? 0) + (cssLen(ic('border-top-width')) ?? 0) + (cssLen(ic('border-bottom-width')) ?? 0));
+        return { type: 'table-cell', keepEdgeSpace: true, ...(blockAlign ? { blockAlign } : {}), ...(stretch ? { stretchContent: true } : {}), ...(stretchMax !== undefined ? { stretchMax } : {}), children: [n] };
+      };
+      /** 支柱のもとの行 → 畳む前の行を組んだ表 (測るだけ組む。基線の揃えで行が高くなる分も入る。Flexbox 1 §9.4 の 8) */
+      const strutTables = new Map<StrutLine, { table: LTable; total: number }>();
+      const strutTable = (sl: StrutLine) => {
+        let t = strutTables.get(sl);
+        if (!t) {
+          const table = { type: 'table', columns: sl.map((x) => ({ type: 'table-column', width: Math.max(x.w, 0) })), body: { type: 'table-body', rows: [{ type: 'table-row', cells: sl.map((x) => itemCell(x.el)) }] } } as LTable;
+          strutTables.set(sl, (t = { table, total: sl.reduce((a, x) => a + Math.max(x.w, 0), 0) }));
+        }
+        return t;
+      };
+      lines.forEach((line, k) => {
+        const columns: LTableColumn[] = line.map((cell) => ({
+          type: 'table-column',
+          ...(cell.star ? { width: `${cell.star}*` as const, ...(cell.w ? { widthExtra: cell.w } : {}) } : { width: Math.max(cell.w, 0) }),
+          ...(cell.el?.fit ? { fitContent: true } : {}),
+          ...(cell.flex ? { flexItem: cell.flex } : {}),
+          ...(cell.late ? { flexLate: cell.late } : {}),
+          ...(cell.pct ? { percentWidth: cell.pct } : {}),
+        }));
+        const cells: LTableCell[] = line.map((cell) => {
+          if (!cell.el) return { type: 'table-cell', children: [] };
+          // collapse の項目の支柱: 幅 0 の列の中に、畳む前の行の高さの空の箱を置く (phantom。中身は描かない。伸ばさず、揃えない)。
+          // 測る行の長さは主軸の向き (縦書きの容器では高さ)
+          if (cell.strut) {
+            // 中の id は、リンク・target-counter() の飛び先として残す (LBlock.phantomIds)
+            const ids = collectIds(cell.el.node);
+            const { table, total } = strutTable(cell.strut);
+            return { type: 'table-cell', keepEdgeSpace: true, children: [{ type: 'block', phantom: true, [L('width')]: total, ...(ids.length ? { phantomIds: ids } : {}), children: [table] } as LBlock] };
+          }
+          return itemCell(cell.el);
+        });
+        this.report.counts.tables++;
+        const lineTable = { type: 'table', columns, flexLine: true, ...(stretchLines ? { flexGrow: 1 } : {}), ...(k > 0 && rowGap > 0 ? { margin: { top: rowGap } } : {}), body: { type: 'table-body', rows: [{ type: 'table-row', ...(fullLine ? { minHeight: innerH } : {}), cells }] } } as LTable;
+        this.flexLineBreaks(lineTable, cells.filter((_, j) => !!line[j].el && !line[j].strut));
+        children.push(lineTable);
       });
-      this.report.counts.tables++;
-      const lineTable = { type: 'table', columns, flexLine: true, ...(stretchLines ? { flexGrow: 1 } : {}), ...(k > 0 && rowGap > 0 ? { margin: { top: rowGap } } : {}), body: { type: 'table-body', rows: [{ type: 'table-row', ...(fullLine ? { minHeight: innerH } : {}), cells }] } } as LTable;
-      this.flexLineBreaks(lineTable, cells.filter((_, j) => !!line[j].el && !line[j].strut));
-      children.push(lineTable);
-    });
-    this.report.counts.blocks++;
-    // 高さの決まった容器の行の揃え: 複数行 (flex-wrap の複数行と grid) は align-content、1 行だけなら行の高さは容器いっぱいなので
-    // align-items (center・flex-end で項目を上下の中央・下端に。章扉の見出しを縦の中央に置くなど。Flexbox 1 §9.4)。
-    // wrap-reverse は交差軸が下から上なので、flex-start は下端に寄せる (stretch・normal は stretchLines で行を伸ばす)
-    const ac = alignKeyword(c('align-content'));
-    const ai = flexCross(c('align-items'), crossReverse);
-    const acx = /^space-(between|around|evenly)$/.test(ac) ? (ac as 'space-between' | 'space-around' | 'space-evenly') : flexCross(ac, crossReverse);
-    // 折り返しの容器 (flex-wrap: wrap・wrap-reverse) は複数行の容器なので、行が 1 つでも align-content で揃える (§8.4)
-    const multiLine = lines.length > 1 || (c('flex-wrap') !== 'nowrap' && innerH !== undefined);
-    const blockAlign: LBlockContainer['blockAlign'] = !fixed || fullLine
-      ? undefined
-      : multiLine
-        ? acx === 'center' || acx === 'end' || /^space-/.test(acx)
-          ? (acx as 'center' | 'end' | 'space-between' | 'space-around' | 'space-evenly')
-          : undefined
-        : ai === 'center' || ai === 'end' || ai === 'last-baseline'
-          ? ai === 'last-baseline' ? 'end' : ai
-          : undefined;
-    const out = { type: fixed ? 'block-container' : 'block', ...this.textStyle(el, parent), ...this.paragraphStyle(el, parent), ...this.boxStyle(el), ...(blockAlign ? { blockAlign } : {}), ...this.flexCbOf(el), children: [...extra, ...children] } as LBlock;
-    // flex・grid の容器は、新しい整形文脈を作る (Flexbox 1 §3・CSS Grid 1 §5.1・CSS Display 3 §2.6 の independent formatting context):
-    // 外の float に重ならず、その横の幅に縮む (CSS 2.1 §9.5。前は float の下に重ねて組んでいた)
-    if (!fixed) out.bfc = true;
-    this.flexContainerBreaks(out, children);
-    return out;
+      this.report.counts.blocks++;
+      // 高さの決まった容器の行の揃え: 複数行 (flex-wrap の複数行と grid) は align-content、1 行だけなら行の高さは容器いっぱいなので
+      // align-items (center・flex-end で項目を上下の中央・下端に。章扉の見出しを縦の中央に置くなど。Flexbox 1 §9.4)。
+      // wrap-reverse は交差軸が下から上なので、flex-start は下端に寄せる (stretch・normal は stretchLines で行を伸ばす)
+      const ac = alignKeyword(c('align-content'));
+      const ai = flexCross(c('align-items'), crossReverse);
+      const acx = /^space-(between|around|evenly)$/.test(ac) ? (ac as 'space-between' | 'space-around' | 'space-evenly') : flexCross(ac, crossReverse);
+      // 折り返しの容器 (flex-wrap: wrap・wrap-reverse) は複数行の容器なので、行が 1 つでも align-content で揃える (§8.4)
+      const multiLine = lines.length > 1 || (c('flex-wrap') !== 'nowrap' && innerH !== undefined);
+      const blockAlign: LBlockContainer['blockAlign'] = !fixed || fullLine
+        ? undefined
+        : multiLine
+          ? acx === 'center' || acx === 'end' || /^space-/.test(acx)
+            ? (acx as 'center' | 'end' | 'space-between' | 'space-around' | 'space-evenly')
+            : undefined
+          : ai === 'center' || ai === 'end' || ai === 'last-baseline'
+            ? ai === 'last-baseline' ? 'end' : ai
+            : undefined;
+      const out = { type: fixed ? 'block-container' : 'block', ...this.textStyle(el, parent), ...this.paragraphStyle(el, parent), ...this.boxStyle(el), ...(blockAlign ? { blockAlign } : {}), ...this.flexCbOf(el), children: [...extra, ...children] } as LBlock;
+      // flex・grid の容器は、新しい整形文脈を作る (Flexbox 1 §3・CSS Grid 1 §5.1・CSS Display 3 §2.6 の independent formatting context):
+      // 外の float に重ならず、その横の幅に縮む (CSS 2.1 §9.5。前は float の下に重ねて組んでいた)
+      if (!fixed) out.bfc = true;
+      this.flexContainerBreaks(out, children);
+      return out;
+    };
+    // 行の表の組み立ては、項目の端の区切り (break-before・break-after) を項目から行の表へ移す (flexLineBreaks の takeEdgeBreak) ので、
+    // 組み直すときは、その前に項目の区切りを戻す
+    const restoreBreaks = !vert && c('flex-wrap') !== 'nowrap' ? edgeBreakSnapshot(items.map((it) => it.node)) : undefined;
+    const built = buildRows(W);
+    if (restoreBreaks)
+      setFlexReflow(built, {
+        W,
+        extra: extra.length,
+        build: (w) => {
+          restoreBreaks();
+          return buildRows(w);
+        },
+      });
+    return built;
   }
 
   /**
@@ -9308,25 +9334,52 @@ class HtmlImporter {
   private tableRowPages(el: Element, header: LTableRow[], body: LTableRow[], footer: LTableRow[], rowEls: Map<LTableRow, Element>) {
     const tableUsed = this.pageUsed.get(el);
     const inFlow = tableUsed !== undefined && !this.inRunning && el.parentElement !== null && this.pageFlowEls.has(el.parentElement);
+    /** 行 (と、その行の行グループ) に書いた page の名前 */
+    const rowPage = (tr: Element): { own?: string; g?: Element; gOwn?: string } => {
+      const g = tr.parentElement && tr.parentElement !== el && /^table-(row|header|footer)-group$/.test(this.display(tr.parentElement)) ? tr.parentElement : undefined;
+      const own = !this.atDepthLimit(tr) ? ownPageName(this.pg(tr).page) : undefined;
+      const gOwn = g && !this.atDepthLimit(g) ? ownPageName(this.pg(g).page) : undefined;
+      return { own, g, gOwn };
+    };
+    // 見出しの最初の行・フッターの最後の行の page (CSS Paged Media 3 §8.1): 見出しの最初の行は表の最初の子の箱なので、その値が表の始めのページの値
+    // (表は、その名前のページから始まる。本体の行の auto は、その名前として読む)。フッターの最後の行の値は表の終わりのページの値で、後ろの箱の
+    // 始めのページの値と違えば、間で改ページする (後ろの箱は、自分の名前のページへ)。見出し・フッターのほかの行の page は読まない (知らせる)
+    const sws = new Map<number, PageSwitch>();
+    const hTr = header.length ? rowEls.get(header[0]) : undefined;
+    const fTr = footer.length ? rowEls.get(footer[footer.length - 1]) : undefined;
+    const hp = hTr && inFlow ? rowPage(hTr) : undefined;
+    const fp = fTr && inFlow ? rowPage(fTr) : undefined;
+    const hOwn = hp ? (hp.own ?? hp.gOwn) : undefined;
+    const fOwn = fp ? (fp.own ?? fp.gOwn) : undefined;
     for (const row of [...header, ...footer]) {
       const tr = rowEls.get(row);
-      if (tr) this.pageIgnored(tr, ['表の見出し・フッターの行', 'table header and footer rows']);
+      if (!tr || (tr === hTr && hOwn !== undefined) || (tr === fTr && fOwn !== undefined)) continue;
+      this.pageIgnored(tr, ['表の見出し・フッターの行', 'table header and footer rows']);
     }
-    const sws = new Map<number, PageSwitch>();
+    if (hTr && hOwn !== undefined) {
+      this.pageUsed.set(hTr, hOwn);
+      const sw = this.pageSwitchAt(hTr, hOwn, true);
+      if (sw) sws.set(0, sw);
+    }
+    const startUsed = hOwn ?? tableUsed;
     body.forEach((row, k) => {
       const tr = rowEls.get(row);
       if (!tr) return;
       if (!inFlow) return this.pageIgnored(tr, ['表の行', 'table rows']);
-      const g = tr.parentElement && tr.parentElement !== el && /^table-row-group$/.test(this.display(tr.parentElement)) ? tr.parentElement : undefined;
-      const own = !this.atDepthLimit(tr) ? ownPageName(this.pg(tr).page) : undefined;
-      const gOwn = g && !this.atDepthLimit(g) ? ownPageName(this.pg(g).page) : undefined;
-      const used = own ?? gOwn ?? tableUsed;
+      const { own, g, gOwn } = rowPage(tr);
+      // (流れの中の表 (inFlow) では、表の名前 tableUsed がある)
+      const used = own ?? gOwn ?? startUsed!;
       this.pageUsed.set(tr, used);
-      if (g) this.pageUsed.set(g, gOwn ?? tableUsed);
+      if (g) this.pageUsed.set(g, gOwn ?? startUsed!);
       // 最初の行の切り替えは、表の前に置く (表ごと次のページの組へ)
       const sw = this.pageSwitchAt(tr, used, own !== undefined || gOwn !== undefined);
       if (sw) sws.set(k, sw);
     });
+    // 表の終わりのページの値 (フッターの最後の行の page): 後ろの箱の名前と違えば、後ろの箱の前で切り替える (pageSwitchAt が比べる)
+    if (fTr && fOwn !== undefined) {
+      this.pageUsed.set(fTr, fOwn);
+      this.curPage = fOwn;
+    }
     if (sws.size) this.tableRowSwitches.set(body, sws);
   }
 
@@ -9679,10 +9732,32 @@ class HtmlImporter {
    * 脚注の書式: @page の @footnote (区切り線: border-top (個別の指定も)・border-length、上の空き: margin-top・padding-top (一括指定も)) と、
    * ::footnote-call / ::footnote-marker (番号の書式 counter(footnote, …) と前後の文字、参照番号の字の大きさ)
    */
+  /** @footnote の字の書式の警告 (css/footnote-area-text) を出したか (文書で 1 度) */
+  private footnoteTextWarned = false;
+
   private footnoteOptions(master: PageMaster, box: Record<string, string> | undefined, rootFs: number): FootnoteOptions | undefined {
     const fo: FootnoteOptions = {};
     const bodyFs = cssLen(this.cs(this.bodyEl!)('font-size')) ?? rootFs;
     if (box) {
+      // @footnote の字の書式 (font-size・color・line-height など、受け継がれる文字の性質): 脚注の文は、元の場所の親から書式を受け継ぐ
+      // (CSS の受け継ぎは要素の木に沿う。CSS Cascade 4 §7・GCPM 3 §2 の float: footnote は、要素を脚注の領域へ移すだけ) ので、効かない。
+      // 書けば効くと思われやすいので、文書で 1 度だけ知らせる
+      const textProps = Object.keys(box).filter((k) => FOOTNOTE_AREA_TEXT_PROPS.test(k));
+      if (textProps.length && !this.footnoteTextWarned) {
+        this.footnoteTextWarned = true;
+        const names = textProps.join(', ');
+        this.report.diagnostics = [
+          ...(this.report.diagnostics ?? []),
+          diag(
+            'css/footnote-area-text',
+            msg(
+              `@footnote の字の書式 (${names}) は脚注の文に効きません。脚注の文は、元の場所 (float: footnote の要素の親) から書式を受け継ぎます。脚注の要素か ::footnote-marker に書いてください`,
+              `text formatting on @footnote (${names}) does not apply to the footnote text: the footnote text inherits from its original place (the parent of the float: footnote element). Write it on the footnote element or ::footnote-marker instead`,
+            ),
+            { properties: names },
+          ),
+        ];
+      }
       // 罫線の個別の指定 (border-top-width など) と、margin・padding の一括指定を、辺ごとの指定にする (読むのは辺ごとの指定)
       const rootEl = (this.bodyEl?.ownerDocument as Document | undefined)?.documentElement ?? this.bodyEl!;
       const d = expandBoxSides(marginBorderDecls(physicalPageDecls(box, this.cs(rootEl)('writing-mode'), this.cs(rootEl)('direction') === 'rtl'), this.cs(this.bodyEl!)('color')));
@@ -9701,9 +9776,25 @@ class HtmlImporter {
       const rwm = this.cs(this.bodyEl!)('writing-mode');
       const vert = /^(vertical|sideways-rl)/.test(rwm);
       const [is, ie, bs] = vert ? ['top', 'bottom', rwm === 'vertical-lr' ? 'left' : 'right'] : ['left', 'right', 'top'];
-      const pl = sp(`padding-${is}`);
-      const pr = sp(`padding-${ie}`);
+      // 区切り (block の始め側の罫線) 以外の罫線は、脚注の領域の枠として描く (FootnoteOptions.areaBorder)。行の向きの罫線の太さは、
+      // 脚注本文の始め側・終わり側の空きに足し、block の終わり側の罫線と padding は、最後の脚注の後ろに空ける (endSpace)
+      const be = vert ? (rwm === 'vertical-lr' ? 'right' : 'left') : 'bottom';
+      const sideBorder = (sd: string) => {
+        const v = box![`border-${sd}`] ?? box!.border;
+        const pb = v ? parseBorder(v, fs) : undefined;
+        return pb && pb.width > 0 ? pb : undefined;
+      };
+      const areaBorder: Partial<Record<'top' | 'right' | 'bottom' | 'left', BorderSide>> = {};
+      for (const sd of [is, ie, be] as const) {
+        const pb = sideBorder(sd);
+        if (pb) areaBorder[sd as 'top' | 'right' | 'bottom' | 'left'] = { width: pb.width, color: pb.color, ...(pb.style && pb.style !== 'solid' ? { style: pb.style as BorderSide['style'], symmetric: true } : {}) };
+      }
+      if (Object.keys(areaBorder).length) fo.areaBorder = areaBorder;
+      const pl = sp(`padding-${is}`) + (areaBorder[is as 'left']?.width ?? 0);
+      const pr = sp(`padding-${ie}`) + (areaBorder[ie as 'right']?.width ?? 0);
       if (pl || pr) fo.inset = { start: pl, end: pr };
+      const endSpace = sp(`padding-${be}`) + (areaBorder[be as 'bottom']?.width ?? 0);
+      if (endSpace > 0) fo.endSpace = endSpace;
       const bsBorder = vert ? (box[`border-${bs}`] ?? box.border) : bt;
       const b2 = vert ? (bsBorder ? parseBorder(bsBorder, fs) : undefined) : b;
       // 脚注の領域の高さの上限 (GCPM 3 §2.4.2 の max-height)。百分率は本文の領域の高さ (縦書きは幅) に対して。none は上限なし
@@ -10586,6 +10677,42 @@ function estLimits(max: number | undefined, min: number | undefined): { max?: nu
 /**
  * edgeBreak と同じにたどった、最初 (最後) の子の強制の区切りを返し、子からは外す (容器へ移す。表のセルの中身の区切りを、行の区切りにするとき)
  */
+/**
+ * 項目の端の区切り (takeEdgeBreak がたどる、最初・最後の流れの中の子の並びの break-before・break-after) を覚え、戻す関数を返す
+ * (折り返しの flex の容器を、組むときの幅で組み直すとき: setFlexReflow)
+ */
+function edgeBreakSnapshot(nodes: ReadonlyArray<LBlockLevel | LInlineLevel>): () => void {
+  const saved: Array<{ n: { breakBefore?: BreakKind | boolean; breakAfter?: BreakKind | boolean }; b?: BreakKind | boolean; a?: BreakKind | boolean }> = [];
+  const seen = new Set<object>();
+  const walk = (children: ReadonlyArray<LBlockLevel | LInlineLevel>, side: 'before' | 'after') => {
+    let c: LBlockLevel | LInlineLevel | undefined;
+    if (side === 'before') {
+      for (const x of children) if (inFlowChild(x)) { c = x; break; }
+    } else {
+      for (let i = children.length - 1; i >= 0; i--) if (inFlowChild(children[i])) { c = children[i]; break; }
+    }
+    if (!c || typeof c === 'string' || (c.type !== 'block' && c.type !== 'table' && c.type !== 'block-container')) return;
+    if (!seen.has(c)) {
+      seen.add(c);
+      const n = c as { breakBefore?: BreakKind | boolean; breakAfter?: BreakKind | boolean };
+      saved.push({ n, b: n.breakBefore, a: n.breakAfter });
+    }
+    if (c.type === 'block') walk(c.children, side);
+  };
+  for (const n of nodes) {
+    walk([n], 'before');
+    walk([n], 'after');
+  }
+  return () => {
+    for (const { n, b, a } of saved) {
+      if (b === undefined) delete n.breakBefore;
+      else n.breakBefore = b;
+      if (a === undefined) delete n.breakAfter;
+      else n.breakAfter = a;
+    }
+  };
+}
+
 function takeEdgeBreak(children: ReadonlyArray<LBlockLevel | LInlineLevel>, side: 'before' | 'after'): BreakKind | undefined {
   let c: LBlockLevel | LInlineLevel | undefined;
   if (side === 'before') {

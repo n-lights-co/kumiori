@@ -1931,8 +1931,15 @@ export interface FootnoteOptions {
   spacing?: number;
   /** 脚注の領域の背景の色 (CSS の @footnote の background-color)。区切りの前の空き (spaceBefore) の後ろから、領域の終わりまで塗る */
   areaBackground?: string;
-  /** 脚注の領域の行の始め側・終わり側の内側の空き pt (CSS の @footnote の padding-left・padding-right など) */
+  /** 脚注の領域の行の始め側・終わり側の内側の空き pt (CSS の @footnote の padding-left・padding-right などと、その側の罫線の太さ) */
   inset?: { start?: number; end?: number };
+  /**
+   * 脚注の領域の、区切り (block の始め側の罫線) 以外の罫線 (CSS の @footnote の border-right・border-bottom・border-left など。物理の辺)。
+   * 区切りの前の空き (spaceBefore) の後ろから、領域の終わりまでの箱に描く
+   */
+  areaBorder?: BorderStyle;
+  /** 脚注の領域の終わりの空き pt (CSS の @footnote の block の終わり側の padding と罫線の太さ)。最後の脚注の後ろに空ける */
+  endSpace?: number;
   /**
    * 脚注の領域の高さの上限 pt (区切りの線と、その前後の空きを含む。CSS GCPM 3 §2.4.2 の @footnote の max-height)。
    * 超える脚注は、行で分けて (分けられなければ丸ごと) 次のページへ送る。ページに脚注しか無いときは上限を超えてよい
@@ -2058,6 +2065,11 @@ export interface LBlockContainer extends BaseNode, BoxStyle {
    * (CSS Grid 1 §8.5・§9.1)
    */
   layered?: boolean;
+  /**
+   * layered の子が、同じ grid の行の帯を分けた表 (一部だけ重なる grid の項目を、重ならない組に分けたもの): 行の高さを、どの表でも
+   * 同じ行のいちばん高い値にそろえる (CSS Grid 1 §11.5: 行の大きさは、その行のすべての項目から決まる)
+   */
+  gridLayers?: boolean;
   type: 'block-container';
   /**
    * 中身が収める高さを超えたら、字の大きさ・行の高さを詰めて収める (アンテナハウスの拡張の overflow="condense" と axf:overflow-condense)。
@@ -2420,9 +2432,10 @@ export interface LTable extends BaseNode, BoxStyle {
    */
   /**
    * justify: grid の容器の justify-content (CSS Box Alignment 3 §5.1・CSS Grid 1 §10.5)。列の幅の和が容器の内容の幅より狭いとき、余りを
-   * 列の前 (start は無し・center は半分・end は全部) か、列の間 (space-between・space-around・space-evenly) に配る
+   * 列の前 (start は無し・center は半分・end は全部) か、列の間 (space-between・space-around・space-evenly) に配る。
+   * rtl: 右から左へ書く grid の容器の表 (終わり (左) の側に、残りを取る空きの列がある)。列の前の余りは、右の側に空ける
    */
-  gridTemplate?: { tracks: string; gap: number; gapPct?: number; items?: GridItemFloor[]; repeat?: number; collapse?: number[]; justify?: 'center' | 'end' | 'space-between' | 'space-around' | 'space-evenly' };
+  gridTemplate?: { tracks: string; gap: number; gapPct?: number; items?: GridItemFloor[]; repeat?: number; collapse?: number[]; justify?: 'center' | 'end' | 'space-between' | 'space-around' | 'space-evenly'; rtl?: boolean };
   /** HTML のリスト (ul・ol と display: list-item) を組む表 (記号の列と本文の列)。中身の幅を測るとき、本文の列は置く場所いっぱいでなく、本文の中身の幅を数える (LNode.listContentI) */
   listTable?: boolean;
   type: 'table';

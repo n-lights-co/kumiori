@@ -34,6 +34,7 @@ export type DiagnosticCode =
   | 'css/invalid-attr-value'
   | 'css/unreferenced-stylesheet'
   | 'css/media-page-size'
+  | 'css/footnote-area-text'
   | 'font/face-not-found'
   | 'limit/nesting-depth'
   | 'limit/css-import'
@@ -166,6 +167,7 @@ const DIAGNOSTIC_TABLE: Record<DiagnosticCode, DiagnosticSeverity> = {
   'css/invalid-attr-value': 'warning',
   'css/unreferenced-stylesheet': 'info',
   'css/media-page-size': 'warning',
+  'css/footnote-area-text': 'warning',
   'font/face-not-found': 'warning',
   'limit/nesting-depth': 'warning',
   'limit/css-import': 'error',

@@ -138,7 +138,7 @@ import { FootnoteCtx, footUnits, splitEntry, withLabel, type FootEntry, type Foo
 import { breakEdgeBorder, collapsedOuterHalves, collapseTableBorders, firstRowBorderWidths, placeCells } from './tableBorders';
 import { limitTableSpans } from './tableLimits';
 import { gridNeedsMaxContent, gridTrackPlan, gridTracks, type GridItemSizes, type GridTrackPlan } from './gridTracks';
-import { buildGrid, gridReflowOf, gridRowFrOf } from './gridLayout';
+import { buildGrid, flexReflowOf, gridReflowOf, gridRowFrOf } from './gridLayout';
 import { formatPageNumber } from './pageNumber';
 import { applyTextTransform } from './textTransform';
 import { maxOf, minOf, pushAll } from './arrayLoop';
@@ -958,6 +958,7 @@ interface TableCtx {
   sizes: number[];
   savedSpacing: { i: number; b: number } | undefined;
   savedRowspanAh: boolean;
+  savedGridRows: boolean;
   savedTableBreak: TableBreakLines | undefined;
   savedTrailOut: number | undefined;
   headerRows: LNode[];
@@ -2130,6 +2131,11 @@ class Flow {
   /** 組んでいる表の LTable.rowspanMiddleAh (アンテナハウス互換) */
   private rowspanMiddleAh = false;
   /**
+   * いま組んでいる表が grid の行の帯の表か: 行をまたぐ項目の高さの余りを、またぐ行のうち伸ばせる行 (高さの決まっていない行) に等しく配る
+   * (CSS Grid 1 §11.5.1 の Distribute extra space。表の行は、最後の行に足す)
+   */
+  private gridRows = false;
+  /**
    * 組んでいる collapse の表の、改ページの境目で罫線を決め直すための線 (layoutTable が設定)。
    * header: 続きのページで表ヘッダーを繰り返すか、compat: 内側の線を後ろのセルが全体の太さで持つ組み方 (collapseToAfterCell) か
    */
@@ -2481,6 +2487,8 @@ class Flow {
     const bgNode = this.foot.makeBackground(this.wm, this.rootI, this.footReserve);
     if (bgNode) area.children.push(bgNode);
     if (sep) area.children.push(sep);
+    // 領域の終わりの空き (endSpace) は sepHeight に含めて数えたので、脚注はその分だけ前 (区切りの直後) から置く
+    b -= this.foot.endSpace;
     this.footnotes.forEach((e, k) => {
       if (k > 0) b += this.foot!.gapAfter(this.footnotes[k - 1]);
       e.node.i = 0;
@@ -4632,6 +4640,7 @@ class Flow {
   layoutBlockLevel(node: LBlockLevel, ps: ResolvedStyle) {
     // repeat(auto-fill | auto-fit, …) の列のある grid の容器: 組むときの容器の幅で回数が変われば、組み立て直す (gridReflow)
     if ((node.type === 'block' || node.type === 'block-container') && gridReflowOf(node)) node = this.gridReflow(node);
+    if ((node.type === 'block' || node.type === 'block-container') && flexReflowOf(node)) node = this.flexReflow(node);
     // 百分率の寸法は、いまの箱 (包含ブロック) の内容の幅で解く (CSS 2.1 §10.1・§10.2)。絶対配置の箱は、基準の箱を組んでから解く
     if (node.type === 'block') {
       // 続きの位置の記録 (BlockStep)。続きから組むときは、記録の段の節 (百分率を解いた後のもの) から組む
@@ -7103,7 +7112,8 @@ class Flow {
       this.layoutOrthogonal(blk, resolveStyle(ps, blk), ps, fillB);
       return undefined;
     }
-    if (this.paginating && desc.bsizeExplicit == null && !node.rotation && !(node.columns && node.columns.count > 1) && node.overflow !== 'hidden' && st.wm === this.wm && !flips) {
+    // 子を重ねる箱 (layered) は、ブロックとしてページをまたがせない (子を同じ所から重ねて組むので、1 つの箱として組む)
+    if (this.paginating && desc.bsizeExplicit == null && !node.rotation && !node.layered && !(node.columns && node.columns.count > 1) && node.overflow !== 'hidden' && st.wm === this.wm && !flips) {
       const { columns: _c, rotation: _r, blockAlign: _a, layer: _l, top: _t, left: _x, right: _rt, bottom: _b, absolutePosition: _p, ...rest } = node;
       // layoutBlockLevel が積んだブロックの段 (このコンテナを、そのまま組むときだけ。続きから組めるブロックにする)
       const bs = this.boxStep?.via === node ? this.boxStep.step : undefined;
@@ -7617,13 +7627,47 @@ class Flow {
       if (node.layered) {
         // 子を重ねて置く箱 (LBlockContainer.layered。grid の同じ領域の項目): 子ごとに、内容の箱の上端から組み、高さはいちばん高い子
         // (CSS Grid 1 §9.1: 重なる項目。後の子が上に描かれる)
-        used = 0;
-        kids = [];
-        for (const child of node.children) {
-          const one = new Flow(this.host, { wm: wmC, markerSink: this.markerSink, footnotes: this.foot, rootI: Math.max(isize - desc.bpI, 0), abs: this.abs, pageSize: this.pageSize, referenceArea: true });
-          one.layoutChildren([child], st);
-          used = Math.max(used, one.finishAtomic());
-          kids.push(...one.root.children);
+        const layer = (children: typeof node.children): { used: number; kids: LNode[] } => {
+          let h = 0;
+          const ks: LNode[] = [];
+          for (const child of children) {
+            const one = new Flow(this.host, { wm: wmC, markerSink: this.markerSink, footnotes: this.foot, rootI: Math.max(isize - desc.bpI, 0), abs: this.abs, pageSize: this.pageSize, referenceArea: true });
+            one.layoutChildren([child], st);
+            h = Math.max(h, one.finishAtomic());
+            ks.push(...one.root.children);
+          }
+          return { used: h, kids: ks };
+        };
+        ({ used, kids } = layer(node.children));
+        // grid の行の帯を分けた表 (gridLayers): 行の高さを、どの表でも同じ行のいちばん高い値にそろえて組み直す (CSS Grid 1 §11.5)。
+        // 行をまたぐ項目の余りは、どの組の項目も入れた行の大きさに配る (§11.5.1) ので、先に行をまたがない項目だけで行の基準の高さを求め、
+        // それを行の最小にしてから組み、最後に、同じ行のいちばん高い値にそろえる
+        if (node.gridLayers && kids.length === node.children.length) {
+          const rowsOf = (ns: LNode[]): number[][] =>
+            ns.map((n) => {
+              const out: number[] = [];
+              const walk = (x: LNode) => {
+                for (const c of x.children) {
+                  if (c.kind === 'row') out.push(c.bsize);
+                  else if (c.kind !== 'cell') walk(c);
+                }
+              };
+              walk(n);
+              return out;
+            });
+          const tables = node.children.filter((t): t is LTable => typeof t !== 'string' && t.type === 'table');
+          const n = tables[0]?.body.rows.length ?? 0;
+          const maxOf = (hs: number[][]) => Array.from({ length: n }, (_v, j) => Math.max(0, ...hs.map((h) => h[j] ?? 0)));
+          const withRows = (f: (r: LTableRow, j: number) => LTableRow) => node.children.map((t) => (typeof t !== 'string' && t.type === 'table' ? ({ ...t, body: { ...t.body, rows: t.body.rows.map(f) } } as LTable) : t)) as typeof node.children;
+          const minRows = (m: number[]) => withRows((r, j) => ({ ...r, minHeight: Math.max(r.minHeight ?? 0, m[j] ?? 0) }));
+          if (n && tables.length === node.children.length && tables.every((t) => t.body.rows.length === n)) {
+            // 行をまたぐセルの中身を空にした組み (行の基準の高さ)
+            const base = maxOf(rowsOf(layer(withRows((r) => ({ ...r, cells: r.cells.map((c) => ((c.rowSpan ?? 1) > 1 ? { ...c, children: [] } : c)) }))).kids));
+            ({ used, kids } = layer(minRows(base)));
+            const hs = rowsOf(kids);
+            const max = maxOf(hs);
+            if (hs.some((h) => h.some((v, j) => v < max[j] - EPS))) ({ used, kids } = layer(minRows(max)));
+          }
         }
       } else {
         sub.layoutChildren(node.children, st);
@@ -9230,6 +9274,34 @@ class Flow {
   }
 
   /**
+   * 折り返しの flex の容器 (flexReflowOf): 組むときの容器の内容の幅が、読み込みのときの見積もり (FlexReflow.W) と違えば、その幅で行に分け直した
+   * 容器にする (Flexbox 1 §9.3: 行は容器の内容の幅で分ける)。中身の幅を測る組版 (幅の決まらないとき) では、組み直さない (見積もりの行のまま)。
+   * 幅ごとに 1 度だけ組み立てる
+   */
+  private flexReflow<T extends LBlockLevel>(node: T): T {
+    const info = flexReflowOf(node)!;
+    const desc = describeBox(node as LBlock, this.wm);
+    if (this.intrinsic && this.percentBase() === undefined && desc.isizeExplicit == null) return node;
+    const W = desc.isizeExplicit ?? Math.max(this.contentI() - desc.m.is - desc.m.ie - desc.bpI, 0);
+    if (!(W > 0) || Math.abs(W - info.W) <= 0.5) return node;
+    const key = Math.round(W * 100) / 100;
+    let made = info.nodes.get(key);
+    if (!made) {
+      const built = info.build(key);
+      // 組み直した行の表は入力の節の通し番号を持たないので、その行の最初の項目の番号を引き継ぐ (容器の中の子を、伸ばす比・auto の余白で
+      // 見分けるため。行の表どうしは、違う項目から始まるので番号が重ならない)。元の表と同じ物 (行が変わらない) は、そのまま
+      for (const t of built.children) {
+        if (typeof t === 'string' || t.type !== 'table' || sourceRef(t) !== undefined) continue;
+        const first = t.body.rows[0]?.cells.find((c) => c.children.length)?.children[0];
+        if (first) copySourceRef(first, t);
+      }
+      made = withRef(node as LBlock, built) as LBlockLevel;
+      info.nodes.set(key, made);
+    }
+    return made as T;
+  }
+
+  /**
    * fr の行のある grid の帯の表 (gridLayout の gridRowFrOf): fr の行の高さを決める (CSS Grid 1 §11.7 Expand Flexible Tracks。行の帯を 1 本の行として
    * 数える)。帯の中身の高さ (fr の行の基準の大きさ) を測るだけ組んで求め、容器の高さが決まっていれば、その残り (fr でない帯の高さと間を引いたもの) を
    * fr の係数で分け (§11.7.1 Find the Size of an fr。基準の大きさより小さくなる帯は、fr でないものとして除く)、決まらなければ、帯の高さ ÷ 係数
@@ -9371,7 +9443,9 @@ class Flow {
       const g = this.gridLineColumns(node, desc, st);
       gridWhole = g.whole;
       // justify-content の列の前の余り: 表の始めの余白に足す (列の間の余りは、間隔の列の幅に入れてある)
-      if (g.lead) desc = { ...desc, m: { ...desc.m, is: desc.m.is + g.lead }, ...(desc.isizeExplicit != null ? { isizeExplicit: Math.max(desc.isizeExplicit - g.lead, 0) } : {}) };
+      // 右から左へ書く容器 (gridTemplate.rtl): 列の前は右の側 (行の始め)。表は右から列を並べ、残りは終わり (左) の側の空きの列が取る
+      // (CSS Box Alignment 3 §5.1 の start・end は、容器の書字方向の行の始め・終わり)
+      if (g.lead) desc = { ...desc, m: node.gridTemplate.rtl && this.wm === 'horizontal-tb' ? { ...desc.m, ie: desc.m.ie + g.lead } : { ...desc.m, is: desc.m.is + g.lead }, ...(desc.isizeExplicit != null ? { isizeExplicit: Math.max(desc.isizeExplicit - g.lead, 0) } : {}) };
       const resolved: LTable = { ...node, columns: g.columns };
       copySourceRef(node, resolved);
       node = resolved;
@@ -9553,13 +9627,15 @@ class Flow {
     }
     const savedSpacing = this.spacing;
     const savedRowspanAh = this.rowspanMiddleAh;
+    const savedGridRows = this.gridRows;
+    this.gridRows = !!node.gridTemplate;
     const savedTableBreak = this.tableBreak;
     const savedTrailOut = this.tableTrailOut;
     this.tableTrailOut = undefined;
     this.spacing = sp;
     this.rowspanMiddleAh = !!node.rowspanMiddleAh;
     this.tableBreak = node.breakBorders ? { ...node.breakBorders, header: !!node.header?.rows.length && !node.omitHeaderAtBreak, compat: !!node.collapseToAfterCell } : undefined;
-    const ctx: TableCtx = { node, st, desc, out, caps, capIs, capTableI, bottomMargin, bottomCaptions, frame, cb, outerCb, sp, sizes, savedSpacing, savedRowspanAh, savedTableBreak, savedTrailOut, headerRows: [], footerRows: [], repeatFooter: false, reserve: 0 };
+    const ctx: TableCtx = { node, st, desc, out, caps, capIs, capTableI, bottomMargin, bottomCaptions, frame, cb, outerCb, sp, sizes, savedSpacing, savedRowspanAh, savedGridRows, savedTableBreak, savedTrailOut, headerRows: [], footerRows: [], repeatFooter: false, reserve: 0 };
     // fo:retrieve-table-marker のある表は、見出し・フッターを断片ごとに組む (layoutTableWithMarkers)。無い表は、いままでどおり 1 度だけ組んで繰り返す
     if ((node.header && collectTableRetrieves(node.header.rows).length) || (node.footer && collectTableRetrieves(node.footer.rows).length)) {
       this.layoutTableWithMarkers(node, st, sizes);
@@ -9647,11 +9723,12 @@ class Flow {
 
   /** 表の後半: 表の端の間隔を足し、箱を閉じ、下の見出しを置く */
   private tableTail(c: TableCtx) {
-    const { node, sp, savedSpacing, savedRowspanAh, savedTableBreak, savedTrailOut, cb, outerCb, out, bottomCaptions, caps, st, capIs, capTableI, bottomMargin } = c;
+    const { node, sp, savedSpacing, savedRowspanAh, savedGridRows, savedTableBreak, savedTrailOut, cb, outerCb, out, bottomCaptions, caps, st, capIs, capTableI, bottomMargin } = c;
     // 最後の行と表の端の間の間隔
     if (sp?.b) this.cursor += sp.b;
     this.spacing = savedSpacing;
     this.rowspanMiddleAh = savedRowspanAh;
+    this.gridRows = savedGridRows;
     this.tableBreak = savedTableBreak;
     this.closeFrame();
     // リストの最後の項目の末尾の余白 (trailingSpaceOut): 表の後ろの余白と重ねる (CSS 2.1 §8.3.1)
@@ -10358,7 +10435,11 @@ class Flow {
     rows.forEach((r, j) => r.maxHeight !== undefined && (heights[j] = Math.min(heights[j], Math.max(r.maxHeight, r.minHeight ?? 0))));
     for (const p of [...placed].filter((q) => q.span > 1).sort((a, b) => a.span - b.span)) {
       const have = heights.slice(p.row, p.row + p.span).reduce((a, b) => a + b, 0);
-      if (p.node.bsize > have) heights[p.row + p.span - 1] += p.node.bsize - have;
+      if (!(p.node.bsize > have)) continue;
+      // grid の行の帯の表: 余りを、またぐ行のうち高さの決まっていない行に等しく配る (CSS Grid 1 §11.5.1)。無ければ最後の行
+      const grow = this.gridRows ? Array.from({ length: p.span }, (_v, k) => p.row + k).filter((j) => !(rows[j].maxHeight !== undefined && rows[j].maxHeight === rows[j].minHeight)) : [];
+      if (grow.length) for (const j of grow) heights[j] += (p.node.bsize - have) / grow.length;
+      else heights[p.row + p.span - 1] += p.node.bsize - have;
     }
     // 行の前の間隔 (noSpacingBefore の行は空けない: empty-cells: hide の高さ 0 の行の縦の間隔は片側だけ。CSS 2.1 §17.6.1.1)
     const sbOf = (j: number) => (rows[j]?.noSpacingBefore ? 0 : sb);
@@ -15104,7 +15185,11 @@ export class LayoutEngine {
           const bgNode = foot.makeBackground(wm, g.rootI, r.b);
           if (bgNode) area.children.push(bgNode);
           if (sepNode) area.children.push(sepNode);
-          for (const e of r.placed) area.children.push(e.node);
+          // 領域の終わりの空き (endSpace) は sepHeight に含めて数えたので、脚注はその分だけ前 (区切りの直後) から置く
+          for (const e of r.placed) {
+            if (foot.endSpace) e.node.b -= foot.endSpace;
+            area.children.push(e.node);
+          }
           pg.root.children.push(area);
         }
       }

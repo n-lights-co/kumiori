@@ -423,6 +423,95 @@
      [22.5, 7.5, 75, 37.5]
     ]
    }
+  },
+  {
+   "name": "flex-wrap: 幅が auto の表のセルの中 (表は容器の幅に収まる)",
+   "body": "<div style=\"width:200px\"><table style=\"border-collapse:separate;border-spacing:0\"><tr><td><div style=\"display:flex;flex-wrap:wrap\"><div style=\"background:#c00000;width:60px;height:20px\"></div><div style=\"background:#00c000;width:60px;height:20px\"></div><div style=\"background:#0000c0;width:60px;height:20px\"></div><div style=\"background:#c0c000;width:60px;height:20px\"></div><div style=\"background:#c000c0;width:60px;height:20px\"></div></div></td></tr></table></div>",
+   "css": "td { padding: 0 }",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 45, 15]
+    ],
+    "#00c000": [
+     [45, 0, 45, 15]
+    ],
+    "#0000c0": [
+     [90, 0, 45, 15]
+    ],
+    "#c0c000": [
+     [0, 15, 45, 15]
+    ],
+    "#c000c0": [
+     [45, 15, 45, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex-wrap: 幅が auto の表のセルの中 (隣のセルと分ける)",
+   "body": "<div style=\"width:300px\"><table style=\"border-collapse:separate;border-spacing:0;width:100%\"><tr><td style=\"width:100px;background:#808080\">x</td><td><div style=\"display:flex;flex-wrap:wrap\"><div style=\"background:#c00000;width:60px;height:20px\"></div><div style=\"background:#00c000;width:60px;height:20px\"></div><div style=\"background:#0000c0;width:60px;height:20px\"></div><div style=\"background:#c0c000;width:60px;height:20px\"></div><div style=\"background:#c000c0;width:60px;height:20px\"></div></div></td></tr></table></div>",
+   "css": "td { padding: 0 }",
+   "boxes": {
+    "#808080": [
+     [0, 0, 75, 30]
+    ],
+    "#c00000": [
+     [75, 0, 45, 15]
+    ],
+    "#00c000": [
+     [120, 0, 45, 15]
+    ],
+    "#0000c0": [
+     [165, 0, 45, 15]
+    ],
+    "#c0c000": [
+     [75, 15, 45, 15]
+    ],
+    "#c000c0": [
+     [120, 15, 45, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex-wrap: 幅の決まらない inline-block の中 (max-width)",
+   "body": "<div style=\"width:300px\"><span style=\"display:inline-block;max-width:150px\"><div style=\"display:flex;flex-wrap:wrap\"><div style=\"background:#c00000;width:60px;height:20px\"></div><div style=\"background:#00c000;width:60px;height:20px\"></div><div style=\"background:#0000c0;width:60px;height:20px\"></div><div style=\"background:#c0c000;width:60px;height:20px\"></div><div style=\"background:#c000c0;width:60px;height:20px\"></div></div></span></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 45, 15]
+    ],
+    "#00c000": [
+     [45, 0, 45, 15]
+    ],
+    "#0000c0": [
+     [0, 15, 45, 15]
+    ],
+    "#c0c000": [
+     [45, 15, 45, 15]
+    ],
+    "#c000c0": [
+     [0, 30, 45, 15]
+    ]
+   }
+  },
+  {
+   "name": "flex-wrap: 絶対配置の箱 (幅の指定なし) の中",
+   "body": "<div style=\"position:relative;width:200px;height:100px\"><div style=\"position:absolute;left:0;top:0;right:30px\"><div style=\"display:flex;flex-wrap:wrap\"><div style=\"background:#c00000;width:60px;height:20px\"></div><div style=\"background:#00c000;width:60px;height:20px\"></div><div style=\"background:#0000c0;width:60px;height:20px\"></div><div style=\"background:#c0c000;width:60px;height:20px\"></div><div style=\"background:#c000c0;width:60px;height:20px\"></div></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 45, 15]
+    ],
+    "#00c000": [
+     [45, 0, 45, 15]
+    ],
+    "#0000c0": [
+     [0, 15, 45, 15]
+    ],
+    "#c0c000": [
+     [45, 15, 45, 15]
+    ],
+    "#c000c0": [
+     [0, 30, 45, 15]
+    ]
+   }
   }
  ]
 }

@@ -69,6 +69,42 @@ describe('@footnote', () => {
     expect(y + h).toBeCloseTo(180, 1);
     expect(h).toBeGreaterThan(5);
   });
+
+  it('上以外の罫線と padding を描く: 左右の罫線と padding の内側に脚注を置き、下の padding と罫線の分を最後の脚注の後ろに空ける', async () => {
+    const doc = (fn: string) =>
+      `<!DOCTYPE html><html><head><style>@page { size: 200pt 200pt; margin: 20pt; @footnote { background-color: #00c000; margin-top: 6pt; border-top: 1pt solid #000; ${fn} } } .fn { float: footnote } .r { background: #c00000 }</style></head><body>本文<span class="fn"><span class="r">注の文</span></span></body></html>`;
+    const plain = await pageBoxes(doc(''));
+    const framed = await pageBoxes(doc('border-left: 2pt solid #00f; border-right: 3pt solid #00f; border-bottom: 4pt solid #00f; padding: 0 5pt 6pt 7pt'));
+    const area = framed.bg['#00c000'][0];
+    const note = framed.bg['#c00000'][0];
+    // 脚注は、左の罫線 2pt と padding 7pt の内側から (枠の無いときより 9pt 右。頭の番号の後ろの文で比べる)
+    expect(note[0] - plain.bg['#c00000'][0][0]).toBeCloseTo(2 + 7, 1);
+    // 領域の下端は本文の領域の下端。脚注の下端から、下の padding 6pt と罫線 4pt を空ける
+    expect(area[1] + area[3]).toBeCloseTo(180, 1);
+    expect(area[1] + area[3] - (note[1] + note[3])).toBeGreaterThan(10 - 0.01);
+    expect(area[1] + area[3] - (note[1] + note[3]) - 10).toBeCloseTo(plain.bg['#00c000'][0][1] + plain.bg['#00c000'][0][3] - (plain.bg['#c00000'][0][1] + plain.bg['#c00000'][0][3]), 1);
+    // 罫線の分だけ領域が高い (同じ脚注の高さ)
+    expect(framed.bg['#00c000'][0][3] - plain.bg['#00c000'][0][3]).toBeCloseTo(10, 1);
+    // 枠の箱に罫線を付ける (左・右・下)
+    const r = await typesetHtml(doc('border-left: 2pt solid #00f; border-bottom: 4pt solid #00f'), { loadFont: loadCachedFont });
+    const borders: unknown[] = [];
+    const walk = (a: AreaNode) => {
+      const b = (a as unknown as { border?: Record<string, { width: number; color: string }> }).border;
+      if (b?.left?.color === '#0000ff') borders.push(Object.keys(b).sort());
+      for (const c of childrenOf(a)) walk(c);
+    };
+    walk(r.areaTree.sheets[0].page as unknown as AreaNode);
+    expect(borders).toEqual([['bottom', 'left']]);
+  });
+
+  it('字の書式は脚注の文に効かない (受け継ぐのは元の場所から): css/footnote-area-text を 1 度だけ出す', async () => {
+    const doc = (fn: string) => `<!DOCTYPE html><html><head><style>@page { size: 200pt 200pt; margin: 20pt; @footnote { ${fn} } } @page :first { @footnote { ${fn} } } .fn { float: footnote }</style></head><body>本文<span class="fn">注の文</span><span class="fn">注 2</span></body></html>`;
+    const codes = async (fn: string) => (await typesetHtml(doc(fn), { loadFont: loadCachedFont })).diagnostics.filter((d) => d.code === 'css/footnote-area-text');
+    const w = await codes('font-size: 20pt; color: red; border-top: 1pt solid');
+    expect(w).toHaveLength(1);
+    expect(w[0].message).toContain('font-size, color');
+    expect(await codes('border-top: 1pt solid; padding-top: 2pt; max-height: 50%')).toHaveLength(0);
+  });
 });
 
 describe('css/media-page-size', () => {

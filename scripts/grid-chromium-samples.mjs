@@ -207,4 +207,20 @@ export const SAMPLES = [
     name: 'min-content の列の border-collapse: collapse の表の項目',
     body: grid('grid-template-columns:min-content 1fr', items(2, (k) => (k === 0 ? TABLE_C : 'y'))),
   },
+  {
+    name: '右から左の grid の justify-content: center・end・space-between',
+    body: `${grid('direction:rtl;grid-template-columns:100px 100px;justify-content:center;column-gap:10px', items(2, (k) => `x${k}`))}${grid('direction:rtl;grid-template-columns:80px 80px;justify-content:end', items(2, (k) => `e${k}`, (k) => `background:${COLORS[k + 2]}`))}${grid('direction:rtl;grid-template-columns:80px 80px 80px;justify-content:space-between', items(3, (k) => `s${k}`, (k) => `background:${COLORS[k + 4]}`))}`,
+  },
+  {
+    name: '一部だけ重なる項目 (列が重なる。同じ行に重ねて置き、行の高さはいちばん高い項目)',
+    body: grid('grid-template-columns:100px 100px 100px', items(3, (k) => (k === 1 ? blk(30, 60) : `x${k}`), (k) => ['grid-column:1 / 3;grid-row:1', 'grid-column:2 / 4;grid-row:1', 'grid-column:1;grid-row:2'][k])),
+  },
+  {
+    name: '一部だけ重なる項目 (行をまたぐ項目と重なる)',
+    body: grid('grid-template-columns:100px 100px', items(3, (k) => (k === 0 ? blk(40, 70) : `x${k}`), (k) => ['grid-column:1;grid-row:1 / 3', 'grid-column:1 / 3;grid-row:2', 'grid-column:2;grid-row:1'][k])),
+  },
+  {
+    name: '行をまたぐ背の高い項目の余りを、またぐ auto の行に等しく配る',
+    body: grid('grid-template-columns:100px 100px;row-gap:5px', items(3, (k) => (k === 0 ? blk(40, 70) : `x${k}`), (k) => ['grid-column:1;grid-row:1 / 3', 'grid-column:2;grid-row:2', 'grid-column:2;grid-row:1'][k])),
+  },
 ];

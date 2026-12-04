@@ -81,6 +81,7 @@ Diagnostics with the same code and text but different locations are separate dia
 | `css/invalid-attr-value` | warning | a declaration whose value is invalid after `attr()` substitution was ignored | — |
 | `css/unreferenced-stylesheet` | info | a stylesheet not referenced from the document was not applied | — |
 | `css/media-page-size` | warning | the author CSS uses `@media` conditions that depend on the paper size (`width`, `height`, `aspect-ratio`, `orientation` and the like), and the `@page` `size` paper differs from the paper used for media queries (A4 portrait by default; changed with `pageSize` or `--page-size`). As the specification says, `@media` was evaluated against the paper used, not against `size` (CSS Paged Media 3 §7.1). To evaluate it against the `size` paper, pass that size as `pageSize` (one per typesetting) | `mediaPage`, `pageSize` |
+| `css/footnote-area-text` | warning | text formatting (`font-size`, `color`, `line-height` and other inherited text properties) was written on `@footnote`. The footnote text inherits from its original place (the parent of the `float: footnote` element), so it has no effect (once per document) | `properties` |
 | `font/face-not-found` | warning | the font file of an `@font-face` was not found (the next font is used) | `font`, `url` |
 | `limit/nesting-depth` | warning | elements are nested too deeply; the deep ones were laid out at a shallower level | — |
 | `limit/css-import` | error | too much CSS is imported (`@import`); the rest was not read | `file` |
