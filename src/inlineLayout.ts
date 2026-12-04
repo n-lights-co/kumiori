@@ -1702,8 +1702,11 @@ function breakRun(ctx: BreakContext, s0: BreakState, width: (i: number) => numbe
  * st は、行を持つブロックの書式 (行の長さを測るのに使う)
  */
 export interface WrapStyle {
-  style: 'balance' | 'pretty';
+  /** 行の並べ方 (無ければ 1 行ずつ先から決める。avoidWidow だけを使うとき) */
+  style?: 'balance' | 'pretty';
   st: ResolvedStyle;
+  /** 段落の最後の行の 1 語を避ける (ResolvedStyle.avoidWidowWords。avoidWidowLines) */
+  avoidWidow?: boolean;
 }
 
 /** balance で行の長さをそろえる、行の数の上限 (§5.4: 釣り合わせる行が 10 を超えるなら、auto として扱ってよい) */
@@ -1830,7 +1833,7 @@ const PRETTY_TOTAL_FIT_MAX_LINES = 100;
 /** totalFit: 両端揃え・行末の空きを広げてよい量 (和字などの字間 1 か所あたり、字の大きさに対する比) */
 const TF_CJK_STRETCH = 0.25;
 /** totalFit: 欧文の語間を広げてよい量 (空白の幅に対する比。TeX の語間の伸びと同じ 1/2) */
-const TF_SPACE_STRETCH = 0.5;
+export const TF_SPACE_STRETCH = 0.5;
 /** totalFit: 追い出す側の候補の数 */
 const TF_SHORTER = 2;
 /** totalFit: 行ごとの重み・分綴した行の重み・続けて分綴した行の重み (TeX の \linepenalty・\hyphenpenalty・\doublehyphendemerits の考え方) */
@@ -1839,6 +1842,15 @@ const TF_HYPHEN_PENALTY = 50;
 const TF_DOUBLE_HYPHEN = 3000;
 /** totalFit: 悪さの上限 (はみ出す行・広げられない行) */
 const TF_MAX_BADNESS = 10000;
+
+/**
+ * 行の空きの悪さ (totalFit と組版の検品の報告で同じ式): 100 × (空き / 広げてよい量)^3 (TeX の badness の考え方)。
+ * 広げてよい量が無いのに空きがあれば、上限に近い値 (比 10)
+ */
+export function stretchBadness(free: number, stretch: number): number {
+  const r = stretch > 0 ? free / stretch : free > FIT_EPS ? 10 : 0;
+  return Math.min(100 * r * r * r, TF_MAX_BADNESS);
+}
 /**
  * totalFit: 行の番号ごとに残す行頭の数。調べる行頭の数は、行の番号 (1 行ずつ先から決めた行の数の 2 倍まで) × この数で抑えられ、
  * totalFit に入る段落 (PRETTY_TOTAL_FIT_MAX_LINES 行まで) では、2 × 100 × 6 = 1,200 個まで (行頭ごとに切り出す候補は 5 本まで)
@@ -1900,9 +1912,7 @@ function totalFit(ctx: BreakContext, L: number, lines: RawLine[], st: ResolvedSt
     }
     const free = L - nat;
     if (raw.last) return nat - raw.indent < L * PRETTY_SHORT_RATIO ? 100 : 0;
-    const stretch = lineStretch(raw);
-    const r = stretch > 0 ? free / stretch : free > FIT_EPS ? 10 : 0;
-    return Math.min(100 * r * r * r, TF_MAX_BADNESS);
+    return stretchBadness(free, lineStretch(raw));
   };
   // 行の番号ごとに、行頭を広げる。次の行の行頭は、重みの軽いものから TF_BEAM 個だけ残す (和文は字ごとに行頭がありうるので、
   // 残さないと行頭の数が行の数の何倍にも膨らむ)。同じ行頭に来た道は、軽いほうだけ残す
@@ -1982,7 +1992,108 @@ export function breakLines(atoms: Atom[], L: number, firstIndent: number, hangin
   const lines = breakRun(ctx, { start: 0, first: true, afterForced: false, run: 0 }, () => L, atoms.length, states);
   // pretty: 行の数が上限までの段落は、段落全体で行を分ける (totalFit)。超える段落は、終わりの数行だけ切り直す (rewrap)
   if (wrap?.style === 'pretty' && lines.length <= PRETTY_TOTAL_FIT_MAX_LINES) return totalFit(ctx, L, lines, wrap.st);
-  return wrap ? rewrap(ctx, L, lines, states!, wrap) : lines;
+  const out = wrap?.style ? rewrap(ctx, L, lines, states!, wrap) : lines;
+  // 段落の最後の行の 1 語を避ける (pretty は、上で最後の行の短さを避けている)。balance で切り直した組は、そのまま
+  return wrap?.avoidWidow && wrap.style !== 'pretty' && out === lines ? avoidWidowLines(ctx, L, lines, states!, wrap.st) : out;
+}
+
+/** 閉じ括弧・句読点 (UAX #14 の CL・CP に当たる字と、’ ”)。和文の最後の行の字に数えない (axf:avoid-widow-words-cjk-punctuation) */
+const WIDOW_PUNCT = /[\p{Pe}\u3001\u3002\uff0c\uff0e\uff61\uff64\u2019\u201d]/u;
+const WIDOW_CJK = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\u3000-\u303f\uff00-\uffef]/u;
+
+/**
+ * 段落の最後の行が短すぎるか (avoidWidowWords): 長さの指定があれば、最後の行の中身がその長さに満たない。無ければ、欧文の行は 1 語、
+ * 和文の行 (和字を含む行) は 1 文字 (avoidWidowPunctuation のときは、閉じ括弧・句読点と指定の字を数えない)
+ */
+function widowLine(raw: RawLine, L: number, st: ResolvedStyle, byLength = true): boolean {
+  const aw = st.avoidWidowWords;
+  if (!aw) return false;
+  const min = byLength ? (aw.minLength ?? (aw.minRatio !== undefined ? aw.minRatio * L : undefined)) : undefined;
+  if (min !== undefined) {
+    const len = lineFitLength(raw, L, st);
+    return len !== undefined && len - raw.indent < min - FIT_EPS;
+  }
+  const items = raw.items.filter((a) => a.kind !== 'break' && !a.idMark && !a.staticMark);
+  const text = items.map((a) => (a.isSpace ? ' ' : (a.cluster ?? a.first))).join('');
+  if (WIDOW_CJK.test(text)) {
+    const p = st.avoidWidowPunctuation;
+    const skip = (a: Atom) => a.isSpace || (!!p && (WIDOW_PUNCT.test(a.first) || (!!p.extra && p.extra.includes(a.first))));
+    return items.filter((a) => !skip(a)).length === 1;
+  }
+  // 欧文: 空白で区切った語の数 (語の途中で分けた atom は、空白の無い並びで 1 語)
+  let words = 0;
+  let inWord = false;
+  for (const a of items) {
+    if (a.isSpace) inWord = false;
+    else if (!inWord) {
+      inWord = true;
+      words++;
+    }
+  }
+  return words === 1;
+}
+
+/**
+ * 段落の最後の行の 1 語を避ける (アンテナハウスの拡張 axf:avoid-widow-words。lines・states は、行の長さ L で 1 行ずつ先から切り出した結果)。
+ * 強制改行で区切った組ごとに、最後の行が短すぎれば (widowLine):
+ *  1. 追い込み: 最後の 2 行を 1 行に切り直し、詰めてよい量 (追込みの約物のアキ・語間) で長さ L に収まれば、それにする
+ *     (アンテナハウスの見本の説明: 1 語だけにならないように追い込む)
+ *  2. 入らなければ、追い出し: 組の終わりの 4 行を、行の長さを少しずつ狭めて (3/4 まで) 切り直し、行の数を変えずに最後の行が短すぎない
+ *     最も広い長さで切った行にする (pretty の切り直しと同じ形)
+ * 長さ・パーセント値の指定は、組の全部の行を狭め、行を 1 本まで増やしてよいとして 2 を試し、届かなければ 1 語・1 文字の決まりで 1・2 を行う
+ * (アンテナハウスの説明では、長さの指定は段落全体で行を分ける組み方 (axf:line-break="bpil") のときだけ効く。Kumiori はその組み方を持たない)。
+ * どれも見つからなければ、そのまま
+ */
+function avoidWidowLines(ctx: BreakContext, L: number, lines: RawLine[], states: BreakState[], st: ResolvedStyle): RawLine[] {
+  const out: RawLine[] = [];
+  let g = 0;
+  while (g < lines.length) {
+    let e = g;
+    while (e < lines.length - 1 && !lines[e].last) e++;
+    const stop = e + 1 < states.length ? states[e + 1].start : ctx.atoms.length;
+    const group = lines.slice(g, e + 1);
+    const n = group.length;
+    const fitsAll = (ls: RawLine[], W: number) => ls.every((l) => lineFitLength(l, W, st) !== undefined);
+    const plain = !group.some((l) => l.items.some((a) => a.kind === 'leader'));
+    const aw = st.avoidWidowWords || {};
+    const hasLength = aw.minLength !== undefined || aw.minRatio !== undefined;
+    /** 最後の行が短すぎなければ切り直す (byLength: 長さの指定で見るか。false なら 1 語・1 文字の決まり) */
+    const fix = (byLength: boolean): RawLine[] | undefined => {
+      if (!(n >= 2 && plain && widowLine(group[n - 1], L, st, byLength) && fitsAll(group, L))) return undefined;
+      // 1. 追い込み (長さで見ないとき): 最後の 2 行を、長さを広げて 1 行に切り出し、詰めて L に収まるか
+      if (!byLength) {
+        const s = states[g + n - 2];
+        for (const extra of [0.25, 0.5, 1, 2]) {
+          const after = { ...s };
+          const ls = breakRun(ctx, s, () => L + extra * st.fontSize, stop, undefined, 1, after);
+          if (ls.length !== 1 || after.start < stop || ls[0].hang) continue;
+          const need = lineNatural(ls[0], st) - L;
+          if (need > lineSqueezable(ls[0].items, true, false) + FIT_EPS) break;
+          const line: RawLine = { ...ls[0], last: group[n - 1].last };
+          if (need > FIT_EPS) line.squeezeMax = need + FIT_EPS;
+          if (lineFitLength(line, L, st) === undefined) break;
+          return [...group.slice(0, n - 2), line];
+        }
+      }
+      // 2. 追い出し: 終わりの数行を狭めて切り直す。長さで見るときは、終わりの数行だけでは届かないことが多いので、組の全部の行を狭め
+      // (行の数の上限は pretty の段落全体の組み方と同じ)、行を 1 本まで増やしてよい (最後の行に、指定の長さの中身を残す)
+      const k = byLength && n <= PRETTY_TOTAL_FIT_MAX_LINES ? n : Math.min(PRETTY_TAIL_LINES, n);
+      const grow = byLength ? 1 : 0;
+      const s = states[g + n - k];
+      const step = Math.max(st.fontSize / 4, 0.25, (L * (1 - PRETTY_MIN_WIDTH_RATIO)) / PRETTY_MAX_TRIALS);
+      for (let W = L - step; W >= L * PRETTY_MIN_WIDTH_RATIO - step * 1e-6; W -= step) {
+        const ls = breakRun(ctx, s, () => W, stop);
+        if (ls.length < k || ls.length > k + grow || !fitsAll(ls, W)) continue;
+        if (!widowLine(ls[ls.length - 1], L, st, byLength)) return [...group.slice(0, n - k), ...settleGroup(ls, L, st, group[n - 1].last)];
+      }
+      return undefined;
+    };
+    // 長さの指定が届かなければ (アンテナハウスの説明では、長さの指定は段落全体で行を分ける組み方 (bpil) のときだけ効く)、1 語・1 文字の決まりで直す
+    const chosen = (hasLength ? fix(true) : undefined) ?? fix(false);
+    pushAll(out, chosen ?? group);
+    g = e + 1;
+  }
+  return out;
 }
 
 // ───────────────────────── 行内配置 ─────────────────────────

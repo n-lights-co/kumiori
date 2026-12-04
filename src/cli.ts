@@ -34,6 +34,8 @@
  *  - --max-pages <N>: 先頭から N ページまで組んだら止める (長い文書のプレビュー。API の maxPages。N より後ろを指すページ番号の参照は "?")
  *  - --system-fonts: 読み込んだどの書体にも字形の無い字を、OS の書体で組む (既定は使わない。組んだ結果が機械の書体で変わる)。
  *    --no-outside-files と一緒には使えない (OS の書体のフォルダは、入力のディレクトリの外)
+ *  - --explain-breaks (実験的): 改ページの説明 (TypesetOptions.explainBreaks) を、出力の名前の拡張子を替えた .breaks.json に書く
+ *  - --inspect (実験的): 組版の検品の報告 (TypesetOptions.inspect) を、出力の名前の拡張子を替えた .inspect.json に書く
  *  - --low-memory: メモリを節約して組む (ページ番号の参照を決める組み直しで、前の回のページを使い回さない。数千ページの文書で、
  *    使うメモリが 4 割ほどになり、時間は 1.5 倍ほどになる。PDF は同じ)
  *  - --link-schemes http,https,…: PDF に動作を書くリンクの URL のスキーム (既定 http,https,mailto,tel。* はすべて)
@@ -92,7 +94,7 @@ import type { HtmlDefaults } from './htmlPrepare';
 import { parsePageSize } from './htmlImport';
 import { FO_COMPATS, HTML_STYLES, type FoCompat } from './compat';
 import { isXhtmlFile } from './xhtml';
-import { decodeDocumentText, typeset, typesetToPdf, typesetToPdfStream, type KumioriFile, type TypesetOptions, type TypesetPdfOptions } from './api';
+import { decodeDocumentText, typeset, typesetToPdf, typesetToPdfStream, type KumioriFile, type TypesetOptions, type TypesetPdfOptions, type TypesetResult } from './api';
 import { normalizeSrc } from './assets';
 import { RESOURCE_USE, type ResourceUse } from './resourceUse';
 import type { Diagnostic } from './diagnostics';
@@ -207,6 +209,10 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     systemFonts: boolean;
     /** メモリ節約 (--low-memory): 組み直しで前の回のページを使い回さず、組み終えたページの組版の途中の結果を手放す (時間は増える) */
     lowMemory: boolean;
+    /** 改ページの説明を JSON に書く (--explain-breaks。実験的) */
+    explainBreaks: boolean;
+    /** 組版の検品の報告を JSON に書く (--inspect。実験的) */
+    inspect: boolean;
     /** PDF に動作を書くリンクの URL のスキーム (--link-schemes。無ければ既定の http・https・mailto・tel) */
     linkSchemes?: string[];
     /** ファイルを開く動作のリンクも PDF に書く (--link-launch) */
@@ -255,6 +261,8 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     outsideFiles: true,
     systemFonts: false,
     lowMemory: false,
+    explainBreaks: false,
+    inspect: false,
     verbose: false,
     diagnostics: 'text',
     ignoreWarnings: [],
@@ -367,6 +375,8 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     else if (a === '--no-outside-files') out.outsideFiles = false;
     else if (a === '--system-fonts') out.systemFonts = true;
     else if (a === '--low-memory') out.lowMemory = true;
+    else if (a === '--explain-breaks') out.explainBreaks = true;
+    else if (a === '--inspect') out.inspect = true;
     else if (a === '--verbose') out.verbose = true;
     else if (a === '--diagnostics') {
       const v = value(k++);
@@ -853,6 +863,8 @@ async function convert(input: string, output: string, args: Args, text: string) 
     ...(args.pdfua ? { pdfua: { warnings: pdfxWarnings } } : {}),
     ...(args.documentLang ? { documentLang: args.documentLang } : {}),
     ...(args.maxPages !== undefined ? { maxPages: args.maxPages } : {}),
+    ...(args.explainBreaks ? { explainBreaks: true } : {}),
+    ...(args.inspect ? { inspect: true } : {}),
     // 書体の置き場・キャッシュから読んだ書体のファイルも、出力で上書きしない (note)
     loadFont: localFont(args.fontDir, args.noFontCache ? undefined : args.fontCache ? path.resolve(args.fontCache) : defaultFontCacheDir(), undefined, undefined, note),
     lang: messageLang(),
@@ -890,7 +902,19 @@ async function convert(input: string, output: string, args: Args, text: string) 
   // PDF/X・PDF/A (後の検査が書いた全体を読み直す) と、標準出力・ふつうのファイルでない書き出し先 (/dev/stdout など) は、全体を作ってから書く
   const dest = output !== '-' && !args.pdfx && !args.pdfa ? streamTarget(output) : undefined;
   let res: { pageCount: number; truncated: boolean; layoutMs: number; diagnostics: Diagnostic[] };
-  if (dest) {
+  if (args.explainBreaks || args.inspect) {
+    // 改ページの説明・検品の報告は、組んだ結果 (エリアツリー) から書くので、組んでから PDF にする (ページを書いたら手放す書き方は使えない)
+    const { lowMemory: _lm, ...pdfOpts } = pdfOptions;
+    const r = await typeset(text, docOptions);
+    const pdf = await r.toPdf(pdfOpts);
+    res = { pageCount: r.pageCount, truncated: r.truncated, layoutMs: r.layoutMs, diagnostics: r.diagnostics };
+    settleReads();
+    const reports = reportFiles(output, input, args);
+    checkOutputFiles([...(output === '-' ? [] : [output]), ...reports.map((x) => x.file)], input, read);
+    if (output === '-') process.stdout.write(pdf);
+    else writeOutput(output, input, pdf);
+    writeReports(reports, input, r, output);
+  } else if (dest) {
     res = await streamOutput(
       dest,
       (write) => typesetToPdfStream(text, docOptions, write, pdfOptions),
@@ -1063,6 +1087,7 @@ function truncatedNote(truncated: boolean, args: Args): string {
 async function convertToPages(input: string, output: string, args: Args, text: string, docOptions: TypesetOptions, format: 'svg' | 'png', read: ReadonlySet<string>, settleReads: () => void) {
   const label = format.toUpperCase();
   const res = await typeset(text, docOptions);
+  const reports = reportFiles(output, input, args);
   // 文書に無いページを指した範囲があれば、何も書かずに誤りにする (指したページを黙って落とさない)
   const missing = missingPageRanges(args.pages, res.pageCount);
   if (missing.length) {
@@ -1078,7 +1103,8 @@ async function convertToPages(input: string, output: string, args: Args, text: s
   if (many && output === '-') throw new Error(msg(`${label} を標準出力に書けるのは、1 ページだけのときです (--pages で 1 ページを選んでください)`, `${label} can be written to standard output only for a single page (choose one page with --pages)`));
   // 書く前に、書くページのファイルの名前をまとめて確かめる (文書の使う画像・入力・この実行の別の出力を上書きしない。1 枚も書かずに誤りにする)
   settleReads();
-  if (output !== '-') checkOutputFiles(pages.map((p) => pageFile(output, p, res.pageCount, numbered, `.${format}`)), input, read);
+  checkOutputFiles([...(output !== '-' ? pages.map((p) => pageFile(output, p, res.pageCount, numbered, `.${format}`)) : []), ...reports.map((x) => x.file)], input, read);
+  writeReports(reports, input, res, output);
   const names: string[] = [];
   for (const p of pages) {
     // SVG は、1 つの HTML に並べて入れても id がぶつからないように、id の頭にページの番号を付ける
@@ -1236,6 +1262,28 @@ export function sameStatTarget(a: { dev: bigint; ino: bigint }, b: { dev: bigint
  * 変換の報告を書く先: 出力が標準出力 (-) か、標準出力と同じもの (-o /dev/stdout > out.pdf、-o /dev/stdout | cat) なら標準エラー
  * (標準出力に書くと、書いた PDF の先頭を報告の行で上書きして壊していた)。ほかは標準出力
  */
+/**
+ * 改ページの説明 (--explain-breaks)・検品の報告 (--inspect) の JSON のファイル。名前は出力の名前の拡張子を替えたもの
+ * (a.pdf → a.breaks.json・a.inspect.json)。標準出力に書くときは、入力の名前から
+ */
+function reportFiles(output: string, input: string, args: Pick<Args, 'explainBreaks' | 'inspect'>): Array<{ kind: 'breaks' | 'inspect'; file: string }> {
+  const base = output === '-' ? (input === '-' ? 'stdin' : input) : output;
+  const stem = base.replace(/\.[^./\\]*$/, '');
+  return [...(args.explainBreaks ? [{ kind: 'breaks' as const, file: `${stem}.breaks.json` }] : []), ...(args.inspect ? [{ kind: 'inspect' as const, file: `${stem}.inspect.json` }] : [])];
+}
+
+/** 報告の JSON を書く (版 1: { version, input, pageBreaks } と { version, input, issues }。実験的) */
+function writeReports(reports: ReadonlyArray<{ kind: 'breaks' | 'inspect'; file: string }>, input: string, r: TypesetResult, output: string): void {
+  const log = reportLog(output);
+  for (const { kind, file } of reports) {
+    const list = kind === 'breaks' ? (r.areaTree.pageBreaks ?? []) : (r.inspection?.issues ?? []);
+    const body = kind === 'breaks' ? { version: 1, input, pageBreaks: list } : { version: 1, input, issues: list };
+    writeOutput(file, input, `${JSON.stringify(body, null, 1)}\n`);
+    const n = list.length;
+    log(`${printable(path.basename(file))}: ${kind === 'breaks' ? msg(`改ページの説明 ${n} 件`, `${n} page break explanation${n === 1 ? '' : 's'}`) : msg(`組版の傷 ${n} 件`, `${n} typesetting issue${n === 1 ? '' : 's'}`)}`);
+  }
+}
+
 function reportLog(output: string): (...a: unknown[]) => void {
   if (output === '-') return console.error;
   // ファイルの種類を問わずに、装置と i ノードの番号を比べる (パイプの /dev/stdout も: -o /dev/stdout | cat > p.pdf で、報告の行が PDF の
@@ -1541,8 +1589,8 @@ export function sourceDateEpoch(env: Record<string, string | undefined>): Date |
 
 /** 使い方 (--help と、使い方の誤りのときに出す)。日本語 */
 export const USAGE_JA = [
-  '使い方: kumiori <HTML ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <用紙>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
-  '        kumiori <FO ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
+  '使い方: kumiori <HTML ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <用紙>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
+  '        kumiori <FO ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
   '        kumiori a.html b.fo … -o <出力先のディレクトリ>',
   '        kumiori - -o - [--base <dir>] < 入力 > 出力.pdf',
   '        kumiori --help | --version',
@@ -1587,6 +1635,8 @@ export const USAGE_JA = [
   '  --no-fetch-styles         文書が http(s) で参照する CSS を取得しない',
   '  --no-outside-files        文書が file: の URL や ../ で指した、入力のディレクトリの外のファイルを読まない (他人の書いた文書を組むとき)',
   '  --low-memory              メモリを節約して組む (組み直しで前の回のページを再利用しない。数千ページの文書でメモリが 4 割ほど、時間は 1.5 倍ほど)',
+  '  --explain-breaks          改ページの説明: 区切りごとの規則 (強制の区切り・keep・widows/orphans・脚注・浮動・入りきらない箱) を、出力の名前の .breaks.json に書く [実験的]',
+  '  --inspect                 組版の検品の報告: 組版の傷 (段落の最後の行の 1 文字・ページの末の見出し・約物の続き・語間の川・ハイフネーションの続きなど) を、出力の名前の .inspect.json に書く [実験的]',
   '  --link-schemes <a,b>      PDF に動作を書くリンクの URL のスキーム (既定 http,https,mailto,tel。* はすべて。ほかのスキームのリンクは文字だけを組む)',
   '  --link-launch             ファイルを開く動作のリンク (PDF でない相対のファイル・絶対パス・//host/…) も PDF に書く (既定は書かない)',
   '  --link-relative <file|uri> スキームの無い相対のリンク (x.pdf・a.mp3) の書き方。file: ファイルを開く動作 (GoToR・Launch。既定)、uri: 書かれた参照のままの URI の動作 (ブラウザーの中の PDF ビューアーでも開ける)',
@@ -1615,8 +1665,8 @@ export const USAGE_JA = [
 
 /** 使い方。英語 */
 export const USAGE_EN = [
-  'Usage: kumiori <HTML file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <size>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
-  '       kumiori <FO file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
+  'Usage: kumiori <HTML file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <size>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
+  '       kumiori <FO file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
   '       kumiori a.html b.fo … -o <output directory>',
   '       kumiori - -o - [--base <dir>] < input > output.pdf',
   '       kumiori --help | --version',
@@ -1661,6 +1711,8 @@ export const USAGE_EN = [
   '  --no-fetch-styles         do not fetch stylesheets the document references over http(s)',
   '  --no-outside-files        do not read files outside the input directory that the document points at with file: URLs or ../ (for documents written by others)',
   '  --low-memory              typeset with less memory (re-layouts do not reuse the pages of the previous pass; about 40% of the memory for documents of thousands of pages, about 1.5 times the time)',
+  '  --explain-breaks          explain page breaks: write the rule behind each break (forced breaks, keeps, widows/orphans, footnotes, floats, boxes that do not fit) to <output name>.breaks.json [experimental]',
+  '  --inspect                 typesetting inspection: write the typesetting flaws (a single character on the last line of a paragraph, headings at the foot of a page, stacked punctuation, rivers, consecutive hyphens, etc.) to <output name>.inspect.json [experimental]',
   '  --link-schemes <a,b>      URL schemes whose links get an action in the PDF (default http,https,mailto,tel; * means all; other links are typeset as plain text)',
   '  --link-launch             also write links that open a file (relative non-PDF files, absolute paths, //host/…) to the PDF (off by default)',
   '  --link-relative <file|uri> how scheme-less relative links (x.pdf, a.mp3) are written: file = open-file actions (GoToR/Launch; default), uri = a URI action with the reference as written (works in browser PDF viewers)',

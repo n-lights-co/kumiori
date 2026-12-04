@@ -21,6 +21,7 @@
 export { typeset, typesetHtml, typesetFo, typesetToPdf, typesetToPdfStream, createTypesetter, decodeDocumentText } from './api';
 export type { TypesetOptions, TypesetResult, TypesetPdfResult, TypesetPdfOptions, TypesetPdfStreamResult, PdfOutput, PdfOptions, RenderPageOptions, RenderPageSvgOptions, RenderPagePngOptions, Typesetter, TypesetterOptions, DocumentOptions, KumioriFile, KumioriFileData, HtmlDefaults, FontSpec, LinkPolicy, KumioriLimits, ResourceContext, TypesetProgress, MemoryUsage, TypesetterMemoryUsage, TypesetterCacheDetail, ReleaseCacheKinds } from './api';
 export type { SystemFontSource, SystemFontRequest, SystemFontMatch, SystemFontKind } from './types';
+export type { PageBreakInfo, PageBreakRule, TypesetInspection, TypesetIssue, TypesetIssueKind } from './types';
 // オプションの値の型 (TypesetOptions の compat・lang、PdfOptions の pdfx・pdfa)
 export type { FoCompat } from './compat';
 export type { MessageLang } from './messages';

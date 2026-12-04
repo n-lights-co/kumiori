@@ -107,6 +107,8 @@ The tables below list all the options. Their types and the finer rules are in th
 | `lang` | Language of `warnings` and error messages: `ja` or `en`. Japanese by default. Calls with different `lang` values that run at the same time (without awaiting each other) each keep their own language | `--lang` |
 | `diagnostics` | How diagnostics are handled. List in `{ ignore: [...] }` the names of diagnostics not to report (`css/unknown-property` and so on; [`docs/en/diagnostics.md`](diagnostics.md)). Warnings with those names go into neither `warnings` nor `diagnostics` (including warnings while writing the PDF). An unknown name does not stop typesetting and is reported with the warning `api/unknown-diagnostic-code` | `--ignore-warning` |
 | `maxPages` | How many pages to lay out from the start (an integer of 1 or more; the whole document by default; [Laying out only the first pages](#laying-out-only-the-first-pages-maxpages)) | `--max-pages` |
+| `explainBreaks` | (Experimental) collect explanations of page breaks (`areaTree.pageBreaks`; [Explaining page breaks and inspecting the typesetting](#explaining-page-breaks-and-inspecting-the-typesetting-explainbreaks-inspect)) | `--explain-breaks` |
+| `inspect` | (Experimental) make a typesetting inspection (`inspection`; `true` or `{ kinds }`) | `--inspect` |
 
 ### Style and fonts
 
@@ -166,6 +168,7 @@ Check the exact names and syntax of the options in the Command column in the lis
 | `diagnostics` | The same events as `warnings`, with codes and locations ([Errors and diagnostics](#errors-and-diagnostics)) |
 | `layoutMs` | The time spent typesetting, in milliseconds (loading and writing the PDF are not included) |
 | `truncated` | Whether layout stopped early because of `maxPages` ([Laying out only the first pages](#laying-out-only-the-first-pages-maxpages)) |
+| `inspection` | (Experimental) the typesetting inspection (only with `inspect`; [Explaining page breaks and inspecting the typesetting](#explaining-page-breaks-and-inspecting-the-typesetting-explainbreaks-inspect)) |
 | `toPdf(options)` | Returns the PDF bytes (`Uint8Array`) |
 | `toPdfStream(output, options)` | Writes the same PDF as `toPdf` to an output as a stream and returns `{ bytes }` (the number of bytes written) ([Writing the PDF as a stream](#writing-the-pdf-as-a-stream-typesettopdfstream)) |
 | `renderPage(canvas, i, options)` | Draws a page onto a canvas (browser). Returns a `Promise<void>` that resolves when the page is drawn |
@@ -637,6 +640,46 @@ r.truncated; // true if layout stopped early
 - With a container (`createTypesetter`), a stopped document keeps what it remembered (such as paragraph line breaks) but does not advance the generation of the memory
   (the count that keeps what the previous document used). Previewing many times does not throw away what was remembered from the last full layout.
 - `maxPages` is not a limit (`limits`). Going over it is not an error; the result up to that page is returned. To refuse documents longer than a given page count, check `truncated`.
+
+## Explaining page breaks and inspecting the typesetting (explainBreaks, inspect)
+
+(Experimental) may change in a minor version even after 1.0.
+
+With `explainBreaks: true`, the rule behind each page (column) break is put in `areaTree.pageBreaks`. With `inspect: true`, the laid-out result is searched for typesetting flaws, which are put in `inspection.issues`. Neither is collected by default, and the time and memory of typesetting without them do not change.
+
+```js
+const r = await typeset(html, { explainBreaks: true, inspect: true });
+for (const b of r.areaTree.pageBreaks) console.log(b.sheet, b.level, b.rule, b.source?.line);
+for (const i of r.inspection.issues) console.log(i.kind, i.sheet, i.text, i.source?.line);
+```
+
+Each page break explanation (`PageBreakInfo`) is one break.
+
+| Field | Meaning |
+| --- | --- |
+| `sheet` | the page before the break (from 0) |
+| `level` | `page` (a page break) or `column` (a column break within the same page) |
+| `column` | on a multi-column page, the column before the break (from 0) |
+| `rule` | the rule that decided the break: `forced` (a forced break such as `break-before` and `break-after`; the kind is in `kind`), `keep-with-next`, `keep-with-previous`, `keep-together` (also `break-inside: avoid`), `orphans`, `widows`, `footnote` (a line and the footnote it refers to do not fit together), `float` (a float or an initial letter box does not fit), `unbreakable` (a box that cannot be split does not fit in the rest of the page), `fill` (an ordinary break) |
+| `violated` | `true` only on breaks where `keep-together`, `orphans` or `widows` could not be kept (the box or the lines do not fit even on a new page, so the rule was relaxed) |
+| `source` | the input location of the element with the rule (for `fill`, the content moved to the next page), in the same form as the `source` of diagnostics (`file`, `line`, `column`, `element`, `sourceRef`) |
+
+Each typesetting flaw (`TypesetIssue`) has `kind`, `sheet`, `rect` (the box of the lines, in pt in sheet coordinates), `text` (the text of the lines), `lines` (the number of consecutive lines) and `source` (the input location of the paragraph). The kinds to look for can be narrowed, as in `inspect: { kinds: ['river', 'loose-line'] }`.
+
+| `kind` | Flaw | Basis |
+| --- | --- | --- |
+| `short-last-line` | the last line of a paragraph is a single character (punctuation and closing brackets are not counted); for Latin text, a single word | JLREQ §3.5.4 (widow adjustment of paragraphs), Latin typesetting practice |
+| `stranded-heading` | a heading is left at the foot of a page without the text after it | JLREQ §4.1.7 |
+| `stacked-punctuation` | within a paragraph, punctuation at the start or end of the line on 3 or more consecutive lines (`edge` is `start` or `end`) | typesetting practice |
+| `stacked-line-start` | within a paragraph, the same character (for Latin text, the same word) at the start of 3 or more consecutive lines | typesetting practice |
+| `river` | widened word spaces lining up vertically over 3 or more lines | Latin typesetting practice |
+| `consecutive-hyphens` | 3 or more consecutive lines ending with a hyphenation | Latin typesetting practice (at most 2) |
+| `page-end-hyphen` | the last line of a page ends with a hyphenation | Latin typesetting practice |
+| `loose-line` | too wide word spaces on a justified line (the line's `badness` is over 200, the same formula as the whole-paragraph line breaking of `text-wrap: pretty`) | Latin typesetting practice |
+
+Headings are HTML `h1` to `h6`, headings in the tagged PDF structure, and blocks with keep-with-next (the way XSL-FO marks headings). Only the lines of the body region are read (not running heads and page numbers).
+
+The command's `--explain-breaks` and `--inspect` write them to `.breaks.json` and `.inspect.json` named after the output ([`docs/cli.md`](cli.md)).
 
 ## Files and external resources
 
@@ -1214,8 +1257,10 @@ These may change incompatibly in a minor version even after 1.0. Such a change i
 | `PdfOptions.spacingActualText` | whether to add the original text (ActualText) at widened gaps between characters ([PDF](#pdf-topdf)) |
 | `KumioriLimits.svgFilterWorkTotal` | the whole-document limit on the work for computing SVG filters in pixels ([Input limits](#input-limits-limits)) |
 | `AreaTree.structure`, `AreaStructure`, `StructNode`, `ArtifactKind` | the structure tree for tagged PDF |
+| `TypesetOptions.explainBreaks`, `AreaTree.pageBreaks`, `PageBreakInfo`, `PageBreakRule` | page break explanations ([Explaining page breaks and inspecting the typesetting](#explaining-page-breaks-and-inspecting-the-typesetting-explainbreaks-inspect)) |
+| `TypesetOptions.inspect`, `TypesetResult.inspection`, `TypesetInspection`, `TypesetIssue`, `TypesetIssueKind` | the typesetting inspection (same section) |
 
-In the command, `--no-drawio`, `--drawio-stencils`, `--drawio-stencils-url`, `--fetch-drawio-stencils`, `--plugin`, `--plugin-option`, `--spacing-actual-text` and `--no-spacing-actual-text` are experimental.
+In the command, `--no-drawio`, `--drawio-stencils`, `--drawio-stencils-url`, `--fetch-drawio-stencils`, `--plugin`, `--plugin-option`, `--spacing-actual-text`, `--no-spacing-actual-text`, `--explain-breaks` and `--inspect` are experimental.
 
 ### Not promised
 

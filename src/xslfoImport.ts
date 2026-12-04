@@ -2641,6 +2641,28 @@ class Importer {
         if (jt.trim) s.textJustifyTrim = jt.trim;
       }
     }
+    // axf:avoid-widow-words・axf:avoid-widow-words-cjk-punctuation (アンテナハウスの拡張。名前空間の付いた拡張なので、どのモードでも読む。継承する):
+    // 段落の最後の行に 1 語 (和文は 1 文字) だけを残さない。値は true・false・長さ・パーセント値 (最後の行に残す中身の長さ。パーセント値は行の長さに対して)。
+    // 約物の扱い: true は閉じ括弧・句読点 (UAX #14 の CL・CP と ’ ”) を字に数えない。true・false 以外の文字列は、その字も数えない。auto は false と同じ
+    // (アンテナハウスの公開の見本 axf-avoid-widow-words-1・axf-avoid-widow-words-cjk-punctuation-1 の説明と組んだ結果に合わせる)
+    const aw = this.attr(el, 'axf:avoid-widow-words');
+    if (aw !== undefined) {
+      const v = aw.trim();
+      const fs = s.fontSize ?? ctx.fontSize;
+      if (v === 'false') s.avoidWidowWords = false;
+      else if (v === 'true') s.avoidWidowWords = {};
+      else if (/^\d+(\.\d+)?%$/.test(v)) s.avoidWidowWords = { minRatio: parseFloat(v) / 100 };
+      else {
+        const n = this.len(v, fs);
+        if (n !== undefined && n >= 0) s.avoidWidowWords = { minLength: n };
+        else this.miss(`axf:avoid-widow-words:${v}`);
+      }
+    }
+    const awp = this.attr(el, 'axf:avoid-widow-words-cjk-punctuation');
+    if (awp !== undefined) {
+      const v = awp.trim();
+      s.avoidWidowPunctuation = v === 'false' || v === 'auto' ? false : v === 'true' ? {} : { extra: v };
+    }
     // line-stacking-strategy (§7.16.6): line-height は行の高さを line-height そのものに。font-height・max-height は従来どおり
     // 分綴 (hyphenate) と言語 (xml:lang・language。分綴の規則を選ぶ)
     const hy = this.attr(el, 'hyphenate');
@@ -3136,6 +3158,19 @@ class Importer {
     const keep = (k: string) => keepVals(k).some((v) => v === 'always' || keepInt(v));
     if (keep('keep-with-next')) o.keepWithNext = true;
     if (keep('keep-with-previous')) o.keepWithPrevious = true;
+    // within-page だけの keep (within-column の成分も、成分を書かない形も保たない): 同じページに置けばよく、段組のページの段の区切りは許す
+    // (§7.20.3〜§7.20.5: within-column は同じ段、within-page は同じページの領域に置く。§4.8: 段の区切りは within-page の keep を破らない)。
+    // 成分を書かない形 (keep-together="always") は、成分のすべてを同じ値にする (§5.11 の複合の値の書き方)
+    const pageOnly = (k: string) => {
+      const [pg, col, all] = keepVals(k);
+      const on = (v: string | undefined) => v === 'always' || keepInt(v);
+      return on(pg) && !on(col) && !on(all);
+    };
+    const po: NonNullable<LBlock['keepPageOnly']> = {};
+    if (o.keepTogether && pageOnly('keep-together')) po.together = true;
+    if (o.keepWithNext && pageOnly('keep-with-next')) po.next = true;
+    if (o.keepWithPrevious && pageOnly('keep-with-previous')) po.previous = true;
+    if (po.together || po.next || po.previous) o.keepPageOnly = po;
     // overflow (§7.21.2): hidden・scroll・error-if-overflow は、印刷では切り抜きと同じ
     const ov = this.attr(el, 'overflow');
     if (ov === 'hidden' || ov === 'scroll' || ov === 'error-if-overflow') o.overflow = 'hidden';
@@ -4903,13 +4938,28 @@ class Importer {
     return false;
   }
 
-  /** 表のセルの構造の属性 (ISO 32000-1 §14.8.5.7): またぐ行・列の数と、見出しのセルの向き (fo:table-header の中のセルは列の見出し) */
+  /**
+   * 表のセルの構造の属性 (ISO 32000-1 §14.8.5.7): またぐ行・列の数と、見出しのセルの向き。fo:table-header の中のセルは列の見出し。
+   * 本体の行の見出しのセル (role・axf:pdftag で TH にしたもの) は、同じ行に見出しでないセルがあれば行の見出し、行のセルがみな見出しなら列の見出し
+   * (HTML §4.9.12.2 の auto の決め方と同じ。XSL 1.1 に見出しの向きの性質は無い)
+   */
   private cellStruct(e: XEl, n: Omit<StructNode, 'kids' | 'parent'>) {
     const cs = parseInt(e.getAttribute?.('number-columns-spanned') ?? '1', 10);
     const rs = parseInt(e.getAttribute?.('number-rows-spanned') ?? '1', 10);
     if (cs > 1) n.colSpan = Math.min(cs, 1000);
     if (rs > 1) n.rowSpan = Math.min(rs, 65534);
-    if (n.role === 'TH') n.scope = 'Column';
+    if (n.role === 'TH') n.scope = this.inTableHeader(e) || !this.rowHasDataCell(e) ? 'Column' : 'Row';
+  }
+
+  /** セル e の行に、見出しでないセル (role・axf:pdftag で TH にしていない fo:table-cell) があるか */
+  private rowHasDataCell(e: XEl): boolean {
+    const row = this.parents.get(e);
+    if (!row) return false;
+    return this.els(row).some((c) => {
+      if (this.name(c) !== 'table-cell') return false;
+      const tag = (c.getAttribute?.('axf:pdftag') ?? c.getAttribute?.('role') ?? '').replace(/^(['"])(.*)\1$/, '$2').trim();
+      return tag !== 'TH';
+    });
   }
 
   // ───────────────────────── 表・リスト ─────────────────────────
