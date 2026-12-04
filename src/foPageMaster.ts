@@ -52,11 +52,17 @@ export interface MasterInfo {
    * すべての fo:region-body の名前・矩形 (pt。ページの左上から)・段の数・段の間隔 (pt)。
    * fo:flow-map で 2 つ以上の領域をつないで流すとき (PageMaster.bodyChain) に使う
    */
-  bodyRects?: Array<{ name: string; x: number; y: number; w: number; h: number; columns: number; gap?: number; /** 書字方向と reference-orientation (向きの違う領域のつなぎを見つける) */ orient: string }>;
+  bodyRects?: Array<{ name: string; x: number; y: number; w: number; h: number; columns: number; gap?: number; /** 書字方向と reference-orientation (向きの違う領域のつなぎを見つける) */ orient: string; /** 見開きのページマスターの、左 (0)・右 (1) のページ */ side?: 0 | 1 }>;
   /** page-width・page-height が indefinite (XSL 1.1 §7.27.15・§7.27.13: 大きさを中身で決める)。media-usage が bounded-in-one-dimension のときに使う */
   indefinite?: { width?: true; height?: true };
   /** page-width・page-height を書いた (auto でない) か (§7.27.11 の bounded-in-one-dimension: どちらか一方だけを書く) */
   specified: { width: boolean; height: boolean };
+  /**
+   * 見開きのページマスター (axf:spread-page-master。readSpreadMaster)。leftW は左のページの幅 (pt)。rightRegions は右のページの柱などの
+   * 領域 (region-before など。仮のページの座標)。regionRects は左のページの領域と、またがる領域 (axf:spread-region)。
+   * bodyRects の side は、その region-body が左 (0)・右 (1) のどちらのページのものか
+   */
+  spread?: { leftW: number; rightRegions: Map<string, RegionRect>; spreadRegions: Set<string> };
 }
 
 /** ページマスターの読み取りが Importer から借りる読み方 (属性・長さ・色・罫線・背景画像など) と設定 */
@@ -325,6 +331,135 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
     ...(indefinite.width || indefinite.height ? { indefinite } : {}),
     specified: { width: isSet('page-width'), height: isSet('page-height') },
   };
+}
+
+/**
+ * 見開きのページマスター (アンテナハウスの拡張 axf:spread-page-master と、子の axf:spread-region) を、左右のページを並べた 1 枚の仮のページの
+ * マスターにする。製品の公開の説明 (ahf-spread.html) と見本 (axf-spread-page-1・-2) で確かめた動き (自分の言葉で):
+ * - axf:left-page-master-reference・axf:right-page-master-reference は、左右のページの fo:simple-page-master の名前。仮のページの幅は左右の和、
+ *   高さは左のページのもの。左右のページの領域 (region-body・region-before など) は、それぞれのページの位置に置く (右は左の幅だけ右へずらす)。
+ * - axf:spread-region は、左右のページにまたがる 1 つの領域。margin (と width・height) は見開きの全体に対する位置で、region-name の流れを置く。
+ *   罫線・padding・背景・reference-orientation・writing-mode を持つ。
+ * - またがる領域が region-body に重なるときは、region-body を、重ならない所のいちばん広い矩形に縮め、覆い尽くすときは外す。
+ * - axf:spread-page-master 自身の背景 (background-color・background-image など) は、見開きの全体に 1 つ。
+ * left・right が見つからなければ undefined (呼ぶ側が知らせる)
+ */
+export function readSpreadMaster(fo: FoPageHost, m: XEl, masters: ReadonlyMap<string, MasterInfo>): MasterInfo | undefined {
+  const name = fo.attr(m, 'master-name') ?? 'master';
+  const L = masters.get(fo.attr(m, 'axf:left-page-master-reference') ?? '');
+  const R = masters.get(fo.attr(m, 'axf:right-page-master-reference') ?? '');
+  if (!L || !R || L.spread || R.spread) return undefined;
+  const fs = fo.defaultFontSize;
+  const W = L.pageW + R.pageW;
+  const H = L.pageH;
+  const dx = L.pageW;
+  // またがる領域 (pt。仮のページの左上から)。margin の百分率は、見開きの全体の幅に対する割合
+  const spreadRegions = new Map<string, RegionRect>();
+  const spreadBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
+  const bgs: RegionBg[] = [];
+  for (const r of fo.els(m)) {
+    if (fo.name(r) !== 'spread-region') continue;
+    const side4 = (k: string, i: number) => fo.box4(r, k)?.[i];
+    const mg = (p: string, rel: string, i: number) => fo.len(fo.attr(r, `margin-${p}`) ?? fo.attr(r, `margin-${rel}`) ?? side4('margin', i), fs, W) ?? 0;
+    const top = mg('top', 'before', 0);
+    const right = mg('right', 'end', 1);
+    const bottom = mg('bottom', 'after', 2);
+    const left = mg('left', 'start', 3);
+    const wv = fo.len(fo.attr(r, 'width'), fs, W);
+    const hv = fo.len(fo.attr(r, 'height'), fs, H);
+    const box = { x: left, y: top, w: Math.max(wv ?? W - left - right, 0), h: Math.max(hv ?? H - top - bottom, 0) };
+    const rn = fo.attr(r, 'region-name') ?? 'xsl-region-body';
+    // 罫線と padding の内側に中身を置く (罫線は領域の矩形の内側に描く。ふつうの領域の互換モードの描き方と同じ)
+    const border = fo.border(r, { fontSize: fs, wm: 'horizontal-tb', startIndent: 0, endIndent: 0, refOrigin: { x: 0, y: 0 }, ws: WS_INITIAL } as Ctx);
+    const nb = normBorder(border);
+    const bw = (k: 'top' | 'right' | 'bottom' | 'left') => (nb[k] && nb[k]!.width > 0 ? nb[k]!.width : 0);
+    const pd = (p: string, rel: string, i: number) => Math.max(fo.len(fo.attr(r, `padding-${p}`) ?? fo.attr(r, `padding-${rel}`) ?? side4('padding', i), fs, box.w) ?? 0, 0);
+    const it = bw('top') + pd('top', 'before', 0);
+    const ir = bw('right') + pd('right', 'end', 1);
+    const ib = bw('bottom') + pd('bottom', 'after', 2);
+    const il = bw('left') + pd('left', 'start', 3);
+    const color = fo.color(fo.attr(r, 'background-color'));
+    const image = fo.backgroundImage(r, { fontSize: fs } as Ctx);
+    const hasBorder = !!border && Object.values(border).some((v) => v && v.width > 0);
+    if (color || image || hasBorder) bgs.push({ ...box, color, image, ...(hasBorder ? { border } : {}) });
+    spreadBoxes.push(box);
+    spreadRegions.set(rn, {
+      x: box.x + il,
+      y: box.y + it,
+      w: Math.max(box.w - il - ir, 0),
+      h: Math.max(box.h - it - ib, 0),
+      wm: fo.wmOf(fo.attr(r, 'writing-mode') ?? ''),
+      ro: fo.refOrientation(r),
+      align: fo.attr(r, 'display-align'),
+      clip: ['hidden', 'scroll', 'error-if-overflow'].includes(fo.attr(r, 'overflow') ?? ''),
+    });
+  }
+  // region-body: 左右のページのもの (右はずらす)。またがる領域に重なれば、重ならない所のいちばん広い矩形に縮め、覆い尽くされれば外す
+  const bodies: NonNullable<MasterInfo['bodyRects']> = [];
+  const sides: Array<[MasterInfo, number, 0 | 1]> = [[L, 0, 0], [R, dx, 1]];
+  for (const [info, ox, side] of sides) {
+    const rs = info.bodyRects?.length ? info.bodyRects : [{ name: info.bodyName, x: info.bodyOrigin.x, y: info.bodyOrigin.y, w: info.bodySize.w, h: info.bodySize.h, columns: info.master.columns?.count ?? 1, orient: '' }];
+    for (const b of rs) {
+      let rect: { x: number; y: number; w: number; h: number } | undefined = { x: b.x + ox, y: b.y, w: b.w, h: b.h };
+      for (const s of spreadBoxes) if (rect) rect = uncovered(rect, s);
+      if (rect) bodies.push({ ...b, ...rect, side });
+    }
+  }
+  const shift = (rects: Map<string, RegionRect>) => new Map([...rects].map(([k, r]) => [k, { ...r, x: r.x + dx }] as const));
+  const regionRects = new Map(L.regionRects);
+  for (const [k, r] of spreadRegions) regionRects.set(k, r);
+  // 見開きの全体の背景 (axf:spread-page-master の background-color・background-image。アンテナハウスの拡張の要素なので、どのモードでも読む)
+  const ownColor = fo.color(fo.attr(m, 'background-color'));
+  const ownImage = fo.backgroundImage(m, { fontSize: fs } as Ctx);
+  const ownBg: RegionBg[] = ownColor || ownImage ? [{ x: 0, y: 0, w: W, h: H, color: ownColor, image: ownImage }] : [];
+  const first = bodies[0];
+  const master: PageMaster = {
+    ...L.master,
+    width: W / PT_PER_MM,
+    height: H / PT_PER_MM,
+    // 仮のページは塗り足し・トンボを持たない (分けた後の左右のシートが、それぞれのマスターのものを持つ)
+    bleed: 0,
+    trimMarks: false,
+    spread: { left: L.master, right: R.master, leftWidth: dx / PT_PER_MM },
+    margins: first ? { top: first.y / PT_PER_MM, left: first.x / PT_PER_MM, right: (W - first.x - first.w) / PT_PER_MM, bottom: (H - first.y - first.h) / PT_PER_MM } : L.master.margins,
+  };
+  for (const k of ['bleedSides', 'trimMarkMargin', 'trimMarkMargins', 'cornerMarks', 'centerMarks', 'trimMarkLineWidth', 'trimMarkColor', 'trimMarkLength', 'trimMarkBleedExtend', 'trimMarkSpineWidth', 'trimMarkZeroMargin', 'cropAreaVisible', 'backgroundColor', 'backgroundImage', 'sideNotes', 'rotation'] as const) delete master[k];
+  return {
+    name,
+    master,
+    regionBgs: [...ownBg, ...L.regionBgs, ...R.regionBgs.map((b) => ({ ...b, x: b.x + dx })), ...bgs],
+    regionRects,
+    bodyOrigin: first ? { x: first.x, y: first.y } : L.bodyOrigin,
+    bodySize: first ? { w: first.w, h: first.h } : L.bodySize,
+    ...(L.bodyWm ? { bodyWm: L.bodyWm } : {}),
+    ...(L.bodyWmAttr ? { bodyWmAttr: L.bodyWmAttr } : {}),
+    ...(L.bodyRtl ? { bodyRtl: true } : {}),
+    bodyName: L.bodyName,
+    bodyRects: bodies,
+    ...(L.footnoteStacking ? { footnoteStacking: L.footnoteStacking } : {}),
+    pageW: W,
+    pageH: H,
+    specified: { width: true, height: true },
+    spread: { leftW: dx, rightRegions: shift(R.regionRects), spreadRegions: new Set(spreadRegions.keys()) },
+  };
+}
+
+/** 矩形 a から、重なる矩形 c を除いた所のうち、いちばん広い矩形 (重ならなければ a、覆い尽くされれば undefined) */
+function uncovered(a: { x: number; y: number; w: number; h: number }, c: { x: number; y: number; w: number; h: number }) {
+  const ax1 = a.x + a.w;
+  const ay1 = a.y + a.h;
+  const cx1 = c.x + c.w;
+  const cy1 = c.y + c.h;
+  const eps = 0.01;
+  if (c.x >= ax1 - eps || cx1 <= a.x + eps || c.y >= ay1 - eps || cy1 <= a.y + eps) return a;
+  const parts = [
+    { x: a.x, y: a.y, w: a.w, h: c.y - a.y },
+    { x: a.x, y: cy1, w: a.w, h: ay1 - cy1 },
+    { x: a.x, y: a.y, w: c.x - a.x, h: a.h },
+    { x: cx1, y: a.y, w: ax1 - cx1, h: a.h },
+  ].filter((r) => r.w > eps && r.h > eps);
+  if (!parts.length) return undefined;
+  return parts.reduce((best, r) => (r.w * r.h > best.w * best.h ? r : best));
 }
 
 /**

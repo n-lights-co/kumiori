@@ -184,10 +184,14 @@ export function collapseTableBorders(table: LTable, wm: WritingMode): LTable {
         edgeAny[side] = true;
         edgeWin[side] = wider(edgeWin[side], w);
         (edgeSegs[side] ??= []).push(w);
-      } else markOpen((below ?? above)!, side);
+      } else if (!emptyRow(below ? b - 1 : b)) markOpen((below ?? above)!, side);
       put(below ?? above, side, w);
     }
   };
+  // セルの 1 つも無い行 (<tr></tr>): 高さは 0 (CSS 2.1 §17.5.3: 行の高さはセルの高さの最大)。その行との境目は、欠けたセルとの境目と違い、
+  // 隣のセルが全体の太さで描かず、半分だけをセルに入れる (向こうの半分は、高さ 0 の行の中。CSS 2.1 §17.6.2。Chromium と同じ。
+  // XSL-FO の fo:table-row は、セルを 1 つ以上持つ (XSL 1.1 §6.7.8) ので当たらない)
+  const emptyRow = (y: number) => y >= 0 && y < nRows && grid[y].length === 0;
   for (let b = 0; b <= nRows; b++) {
     for (const [x0, x1, above, below] of pairSegments(b > 0 ? grid[b - 1] : undefined, b < nRows ? grid[b] : undefined)) {
       if (above && above === below) continue;
