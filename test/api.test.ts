@@ -11,6 +11,7 @@ import { encodeJpeg } from '../src/jpeg';
 import { encodePngStored } from '../src/pixels';
 import { DEFAULT_FONTS, createTypesetter, typeset, typesetFo, typesetHtml, walkAreaTree, serializeAreaTree, parseAreaTree, type FontSpec, type GlyphArea } from '../src/index';
 import { AssetStore } from '../src/assets';
+import { ImageCache } from '../src/imageCache';
 import { elementOfImage, noteImageElement, releaseRenderCaches } from '../src/canvasRenderer';
 import { FONT_BYTES_PER_GLYPH, FontManager } from '../src/fontManager';
 import { __setMemoryRuntimeForTest, memoryRuntime } from '../src/memoryEstimate';
@@ -1188,6 +1189,23 @@ describe('組んだ結果のメモリの見積もりと手放す (memoryUsage・
     expect(u.layout).toBeGreaterThan(untagged.memoryUsage().layout);
   });
 
+  it('Typesetter を使わない typeset の結果は、結果ごとの描画のための画像のキャッシュを images に数える (Typesetter の結果は数えない)', async () => {
+    // Node には ImageBitmap が無いので、キャッシュの持つ大きさを差し替えて確かめる
+    const proto = ImageCache.prototype as unknown as { memoryBytes(): number };
+    const memoryBytes = proto.memoryBytes;
+    proto.memoryBytes = () => 4096;
+    try {
+      const own = await typeset('<p>本文です。</p>', { loadFont });
+      expect(own.memoryUsage().images).toBe(4096);
+      await own.dispose();
+      const t = await createTypesetter({ loadFont });
+      const shared = await t.typeset('<p>本文です。</p>');
+      expect(shared.memoryUsage().images).toBe(0);
+      expect(t.memoryUsage().cacheDetail.images).toBe(4096);
+    } finally {
+      proto.memoryBytes = memoryBytes;
+    }
+  });
   it('Typesetter と共有する書体 (既定の書体・OS の書体) は数えず、Typesetter.memoryUsage が数える。dispose しても、次の文書を組める', async () => {
     const sys = buildTestFont({ family: 'Test Memory System', chars: [0xf0101] });
     const systemFonts: SystemFontSource = {

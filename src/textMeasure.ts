@@ -116,6 +116,25 @@ const STYLE_KEYS = new Set<string>([
   'textAutospace',
 ]);
 
+/** white-space の値 (CSS Text 4 §3 の、1 つのキーワードで書くもの) */
+const WHITE_SPACES = new Set(['normal', 'pre', 'nowrap', 'pre-wrap', 'break-spaces', 'pre-line']);
+/** writingMode に書ける値 (TextStyle の型と同じ) */
+const WRITING_MODES = new Set(['horizontal-tb', 'vertical-rl', 'vertical-lr']);
+
+/** 文字列の中の引用符 (" と ') が、どれも閉じているか */
+function quotesClosed(v: string): boolean {
+  let q: string | undefined;
+  for (const c of v) {
+    if (q) {
+      if (c === q) q = undefined;
+    } else if (c === '"' || c === "'") q = c;
+  }
+  return q === undefined;
+}
+
+/** CSS のプロパティの名前を、style のキー (camelCase) にする */
+export const styleKeyOf = (css: string) => css.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
+
 /** 行の長さの上限 (pt。PDF のページの大きさの上限 200 インチ。ISO 32000-2 の附属書 C) */
 export const MAX_MEASURE_LENGTH = 14400;
 
@@ -137,6 +156,13 @@ export function checkMeasureArgs(text: unknown, style: unknown, width?: unknown)
     if (k === 'lang' ? !/^[A-Za-z0-9-]{1,64}$/.test(v) : /[;{}<>\\]|\/\*|url\s*\(|@import/i.test(v) || v.length > 1000)
       throw bad(`style.${k} の値 ${JSON.stringify(v.slice(0, 100))} は使えません`, `style.${k} cannot be ${JSON.stringify(v.slice(0, 100))}`, `style.${k}`);
   }
+  // 型で決まった値だけを受ける (writingMode の sideways-rl・大文字などを、黙って横書きとして読まない)
+  const st = style as TextStyle;
+  if (st.writingMode !== undefined && !WRITING_MODES.has(st.writingMode))
+    throw bad(`style.writingMode は ${[...WRITING_MODES].join('・')} のどれかにしてください`, `style.writingMode must be one of ${[...WRITING_MODES].join(', ')}`, 'style.writingMode');
+  if (st.direction !== undefined && st.direction !== 'ltr' && st.direction !== 'rtl') throw bad('style.direction は ltr か rtl にしてください', 'style.direction must be ltr or rtl', 'style.direction');
+  // 閉じない引用符は、後ろの宣言を呑み込む (CSS Syntax 3 §4.3.5 の文字列は、閉じなければ宣言の終わりまで続く) ので断る
+  for (const [k, v] of Object.entries(style)) if (typeof v === 'string' && !quotesClosed(v)) throw bad(`style.${k} の引用符が閉じていません`, `style.${k} has an unclosed quote`, `style.${k}`);
   if (width !== undefined && (typeof width !== 'number' || !Number.isFinite(width) || width <= 0 || width > MAX_MEASURE_LENGTH))
     throw bad(`width は 0 より大きく ${MAX_MEASURE_LENGTH} 以下の数 (pt) にしてください`, `width must be a number (pt) greater than 0 and at most ${MAX_MEASURE_LENGTH}`, 'width');
 }
@@ -156,7 +182,12 @@ export function measureDocument(text: string, style: TextStyle, width?: number):
     if (v === undefined || k === 'lang' || k === 'writingMode') continue;
     let value = typeof v === 'number' ? (LENGTHS.has(k) ? `${v}pt` : String(v)) : v;
     // 行を分けない (measureText): 空白をまとめる指定は nowrap に、改行を残して行も分ける指定は、改行を残して行を分けない pre にする
-    if (k === 'whiteSpace' && width === undefined) value = /^(pre-wrap|break-spaces|pre)$/.test(value.trim()) ? 'pre' : /^pre-line$/.test(value.trim()) ? 'pre-line' : 'nowrap';
+    // white-space のキーワードは、大文字・小文字を区別しない (CSS Values 4 §6.1)。
+    // pre-line は、空白をまとめて改行を残し、行の長さで折り返さない指定 (text-wrap-mode: nowrap。CSS Text 4 §3・§5.1) にする
+    if (k === 'whiteSpace') value = value.trim().toLowerCase();
+    if (k === 'whiteSpace' && width === undefined && WHITE_SPACES.has(value)) {
+      value = /^(pre-wrap|break-spaces|pre)$/.test(value) ? 'pre' : value === 'pre-line' ? 'pre-line; text-wrap-mode: nowrap' : 'nowrap';
+    }
     decls.push(`${cssName(k)}: ${value}`);
   }
   if (width === undefined && style.whiteSpace === undefined) decls.push('white-space: nowrap');

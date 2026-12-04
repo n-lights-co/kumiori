@@ -151,6 +151,16 @@ describe('Typesetter の再利用のキャッシュ', () => {
     await t.typeset(doc);
     expect(adopted).toBe(without);
   });
+
+  it('測っても、前の文書のページと行分けのキャッシュは変えない。初めて使うフォントを測ると、フォントの下ごしらえ (fontPrep) には入る (説明のとおり)', async () => {
+    const own = await createTypesetter({ loadFont: loadCachedFont });
+    await own.typeset('<!DOCTYPE html><html lang="ja"><body><p>吾輩は猫である。</p></body></html>');
+    const before = own.memoryUsage().cacheDetail;
+    await own.measureText('abc', { fontFamily: 'monospace' });
+    const after = own.memoryUsage().cacheDetail;
+    expect([after.pages, after.lines]).toEqual([before.pages, before.lines]);
+    expect(after.fontPrep).toBeGreaterThanOrEqual(before.fontPrep);
+  });
 });
 
 describe('選択肢のエラー (KumioriOptionError)', () => {
@@ -171,5 +181,37 @@ describe('選択肢のエラー (KumioriOptionError)', () => {
     expect(await option(t.breakLines('a', {}, 0))).toBe('width');
     expect(await option(t.breakLines('a', {}, Number.POSITIVE_INFINITY))).toBe('width');
     expect(await option(t.breakLines('a', {}, undefined as never))).toBe('width');
+  });
+
+  it('型の外の値・読めない値を、黙って既定の値にしない (writingMode・direction・閉じない引用符・負の大きさなど)', async () => {
+    expect(await option(t.measureText('a', { writingMode: 'sideways-rl' as never }))).toBe('style.writingMode');
+    expect(await option(t.measureText('a', { writingMode: 'VERTICAL-RL' as never }))).toBe('style.writingMode');
+    expect(await option(t.measureText('a', { direction: 'auto' as never }))).toBe('style.direction');
+    // 閉じない引用符は、後ろの宣言を呑み込むので断る
+    expect(await option(t.measureText('a', { fontFamily: '"serif', fontSize: 30 }))).toBe('style.fontFamily');
+    expect(await option(t.measureText('a', { fontFamily: "'serif" }))).toBe('style.fontFamily');
+    // CSS として読めない値 (負の大きさ・範囲の外の太さ・知らないキーワード)
+    expect(await option(t.measureText('a', { fontSize: -3 }))).toBe('style.fontSize');
+    expect(await option(t.measureText('a', { fontSize: '-3pt' }))).toBe('style.fontSize');
+    expect(await option(t.measureText('a', { lineHeight: -1 }))).toBe('style.lineHeight');
+    expect(await option(t.measureText('a', { fontWeight: 5000 }))).toBe('style.fontWeight');
+    expect(await option(t.breakLines('a', { textAlign: 'bogus' as never }, 100))).toBe('style.textAlign');
+    expect(await option(t.measureText('a', { letterSpacing: 'abc' }))).toBe('style.letterSpacing');
+    // 読める値は通る (引用符の中の ' や、閉じた引用符)
+    await expect(t.measureText('a', { fontFamily: '"Times New Roman", serif' })).resolves.toBeDefined();
+    await expect(t.measureText('a', { fontFamily: '"Bob\'s Font", serif' })).resolves.toBeDefined();
+  });
+
+  it('whiteSpace の大文字は小文字と同じに読み、measureText の pre-line は改行だけで分ける (折り返さない)', async () => {
+    const pre = await t.measureText('a b\nc d', { whiteSpace: 'PRE' });
+    expect(pre.lines.map((l) => l.text)).toEqual(['a b', 'c d']);
+    const line = await t.measureText('a  b\nc d', { whiteSpace: 'pre-line' });
+    expect(line.lines.map((l) => l.text)).toEqual(['a b', 'c d']);
+    expect(await option(t.measureText('a', { whiteSpace: 'bogus' }))).toBe('style.whiteSpace');
+  });
+
+  it('releaseCaches の知らない種類の名前は断る', () => {
+    expect(() => t.releaseCaches({ image: true } as never)).toThrow(KumioriOptionError);
+    expect(() => t.releaseCaches({ lines: true, pages: false })).not.toThrow();
   });
 });
