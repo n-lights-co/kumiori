@@ -136,6 +136,18 @@ describe('入れ子の深さと、組む回数 (LAY-12・LAY-13)', () => {
     for (const n of [3, 5, 7]) expect(serializeAreaTree(E.engine.layout(mixed(n))), `${n} 段`).toBe(serializeAreaTree(plain.layout(mixed(n))));
   }, 120_000);
 
+  it('折り返す flex の容器の入れ子 (HTML): 組むブロックの数が深さに比例する (SEC-48)', () => {
+    // 行に収まらなくなる深さ (A5 で 70 段ほど) から、項目を最小の幅に縮めて測る。直す前は、折り返す行の min-content が段ごとに 0.01pt ずつ広がり、
+    // 祖先の段を測るたびに子孫を違う幅で組み直した (110 段で 3 万ブロック。7KB の HTML で 30 秒ほど)
+    const wrap = (n: number) => html(nest('<div style="display:flex;flex-wrap:wrap"><div>x</div>', '</div>', n, 'y'));
+    const blocks = (n: number) => (E.engine.layout(wrap(n)), E.engine.stats.blocks);
+    const a = blocks(110);
+    const b = blocks(220);
+    expect(a).toBeLessThanOrEqual(110 * 30);
+    expect(b).toBeLessThanOrEqual(220 * 30);
+    expect(b / a).toBeLessThan(2.6);
+  }, 120_000);
+
   it('入れ子の表の中のページ番号の参照・脚注・読めない画像の警告は、覚えを切った組版と同じ', () => {
     const fn = (k: number) => `<fo:footnote><fo:inline><fo:footnote-citation/></fo:inline><fo:footnote-body><fo:block><fo:footnote-citation/> 脚注 ${k} p.<fo:page-number-citation ref-id="s2"/></fo:block></fo:footnote-body></fo:footnote>`;
     const cell = (inner: string) => `<fo:table><fo:table-body><fo:table-row><fo:table-cell border="1pt solid black">${inner}</fo:table-cell></fo:table-row></fo:table-body></fo:table>`;

@@ -19,7 +19,7 @@ import { limits, noteLimitReached } from './limits';
 import { currentCall } from './callContext';
 import { apply, invert, mul, type Matrix, type Seg } from './matrix';
 import { strokeOutline } from './strokeOutline';
-import { decodePng } from './colorGlyphCanvas';
+import { decodePngRgbaSync } from './pixels';
 import { decodeJpegCounted } from './jpeg';
 import { parseColor } from './color';
 import { defaultSubregion, subregionAttrs, subregionRefs } from './svgFilterSubregion';
@@ -406,7 +406,7 @@ interface Painter {
    */
   cache?: Map<object, Float32Array>;
   /**
-   * 読めない画像 (decode・decodeImage が undefined を返すもの: CMYK の JPEG・インターレースの PNG・壊れた画像など) の画素。
+   * 読めない画像 (decode・decodeImage が undefined を返すもの: CMYK の JPEG・壊れた画像など) の画素。
    * 渡せば、例外にせず、返した画素で描く (undefined を返せば、その画像だけを描かない)。渡さなければ、例外 (Error('image')) にする
    * (透明を平らにする処理は、例外を受けて、別の道で描く)。マスク・模様・グループの中の画像にも当てる
    */
@@ -416,8 +416,10 @@ interface Painter {
 /** 画像 (PNG・JPEG) の画素 (RGBA 8 ビット)。読めなければ undefined */
 function decodeImage(img: NonNullable<SvgShape['image']>): { w: number; h: number; rgba: Uint8Array } | undefined {
   if (img.kind === 'png') {
-    const p = decodePng(img.bytes);
-    return p ? { w: p.width, h: p.height, rgba: new Uint8Array(p.data.buffer, p.data.byteOffset, p.data.length) } : undefined;
+    // PDF に入れるときと同じ復号 (pixels.ts の decodePngRgbaSync): 灰・RGB の tRNS (W3C の PNG の仕様 (Second Edition) §11.3.2.1)・
+    // Adam7 の飛び越し (§8.2) も読み、上限は文書の画像と同じ (imagePixels)
+    const p = decodePngRgbaSync(img.bytes);
+    return p ? { w: p.width, h: p.height, rgba: p.rgba } : undefined;
   }
   // 画素に戻すので、呼び出しのピクセルの合計 (imagePixelsTotal) に数える
   const j = decodeJpegCounted(img.bytes);

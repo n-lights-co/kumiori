@@ -4,7 +4,24 @@
 
 バージョンの番号は [セマンティック バージョニング](https://semver.org/lang/ja/) に従います。0.x の間は、互換の無い変更も minor のバージョン (0.2.0 など) で出すことがあります。
 
-## 未公開
+## 0.9.0 (2026-12-04)
+
+1.0 の前の最後の大きなバージョンです。主な変更は次のとおりです (詳しくは、下の各項目)。
+
+- **公開の API**: 公開の API を「安定」と「実験的」に分け、1.0 から semver のとおりに保つ約束を決めました ([`docs/library.md`](docs/library.md) の「API の安定性 (バージョンをまたいだ約束)」)。
+  1.0 で互換の無くなる直し (`typesetToPdfStream` の引数の並び、PDF/UA・PDF/X・PDF/A の `warnings` の配列など) は、0.9 では古い書き方も前と同じに動き、警告 `api/deprecated-call`・`api/deprecated-option` で知らせます。
+  警告とエラーの文の言語の既定は、実行環境のロケールで決めます (日本語のままにするには `lang: 'ja'`)。
+- **XSL-FO**: 見開きのページマスター (`axf:spread-page-master`・`axf:spread-region`)、`fo:flow-map`、`fo:scaling-value-citation`、`fo:color-profile`、`intrusion-displace`、`z-index`、表の行・列の `visibility="collapse"`、
+  `relative-position` などの、残っていた未対応のプロパティを組むようにしました。アンテナハウスの拡張 (`axf:avoid-widow-words`・`axf:ruby`・`axf:text-emphasis-style`・`axf:break-distance` など) も読みます。
+- **HTML と CSS**: CSS Grid (行・名前の付いた領域・自動の配置・`subgrid`)、回り込みの形 (`shape-outside`)、`display: run-in`、透視の入る変換と 3D の変換、`border-image`・`text-shadow`・`background-clip: text`、熟語ルビ、
+  `font-size-adjust`・`font-variant-alternates` などのフォントの指定を組むようにしました。ページの区切り (`break-before: avoid`・表の行をまたぐセル・padding のある箱) を CSS Fragmentation 3 と Chromium・WeasyPrint に合わせ、
+  `--style weasyprint` を WeasyPrint の組み方に合わせました。**組版の結果が変わる** 文書があります (各項目に、変わる文書を書いています)。
+- **フォントと PDF**: 字を読み並べる部品を上流の fontkit 3.0.0 にし (ほぼすべての PDF のバイト列が変わります)、PDF の書き出し (フォントの埋め込み・フォームの欄・オブジェクト) を自前にしました。
+  SVG の文字と数式の文字は、PDF の文字として描画します (文字として選べます)。
+- **タイプセッターの再組版**: HTML のカスケードと XSL-FO の page-sequence の読み込みを、直していない所で再利用します (結果は初めから組んだものと同じ)。
+- **セキュリティと上限**: 細工した入力 (画像・フォント・PDF・EPS・CGM・CSS) で時間とメモリを使い切らせない直しと、呼び出しの全体の上限 (`imagePixelsTotal`・`fontReadsTotal`・`fetchTotalMs`・`fetchTotalBytes`・`varSubstitutionChars`・`forcedBlankPages` など) を足しました。
+  上限は [`docs/library.md`](docs/library.md) の「入力の上限 (limits)」、診断の名前は [`docs/diagnostics.md`](docs/diagnostics.md) にあります。
+- **(実験的) 改ページの説明と組版の検品**: `explainBreaks` (`--explain-breaks`) で、ページの区切りごとの理由を、`inspect` (`--inspect`) で、組版の傷 (段落の最後の行が 1 文字・見出しだけがページの末に残る・語間の川など) を報告します。
 
 - **警告とエラーの文の言語の既定を、実行環境のロケールで決める**: `lang` (`messageLang`) を省いたときの言語を、日本語に決め打ちせず、実行環境のロケールで決めます (`ja` で始まれば日本語、ほかは英語。ブラウザーは `navigator.language`、Node は `Intl` の既定のロケールで、`LANG`・`LC_ALL` などから決まります)。
   いままでどおり日本語にするには、`lang: 'ja'` と書いてください。コマンドの言語の決め方 (`--lang`・`KUMIORI_LANG`・`LANG` など) と、画面 (日本語) は変わりません。文の言い回しと言語は約束の外なので、プログラムで見分けるときは、診断とエラーの `code` を使ってください。
@@ -81,6 +98,12 @@
 - **XSL-FO の `force-page-count` の数値で足す白ページに、文書の全体の上限を置く** (セキュリティの直し): 互換の指定 (`--compat antenna`) で読む
   `force-page-count` の数値 (アンテナハウスの拡張) は、白ページを page-sequence ごとに 1 万ページまで足せたので、数 KB の FO で数十万ページを作らせられました。
   足す白ページの数を、新しい上限 `forcedBlankPages` (文書の全体。既定 1 万) までにします。上限に当たると `limit/reached` の診断を出します。
+- **CSS の `var()` の置き換えと `@page :nth()` に、呼び出しの全体の上限を置く** (セキュリティの直し。組版の結果は、上限に当たらない文書では変わらない):
+  `var()` を何段も膨らませた値を多くの要素で使うと、要素ごとに長い値を作り直して、数 KB の HTML で 30 秒以上を使わせられました。
+  1 回の呼び出しで `var()` を置き換えて作る文字の合計を、新しい上限 `varSubstitutionChars` (既定 64M 字) までにし、超えた後の `var()` を含む宣言は、計算値の時点で無効にします
+  (CSS Custom Properties 1 §3.3)。上限に当たると `limit/reached` の診断を出します。
+  `@page :nth()` の鍵の多い文書 (`@page :nth(i) {}` を 4 万並べた 780KB の文書で 87 秒) は、`@page` の規則を鍵ごとに重ね直さないようにし (同じ文書で 1.3 秒)、
+  鍵の数を、同じ名前のページの続く並びごとに 1,000 個まで (宣言の多い `@page` では、さらに少なく) にします。超えた鍵の `:nth()` の規則は使わず、警告 `limit/page-nth` を出します。
 - **ネットワークから取る資源の、呼び出しの全体の大きさに上限を置く** (セキュリティの直し): gzip などで縮めた小さな応答を並べた数百バイトの文書が、
   1 件の上限 (`fileBytes`・`cssBytes`) × 件数のメモリを使わせられました (画像 8 件で約 4.6GB、`@import` の CSS 100 件で約 3.5GB)。
   取って持つ画像・CSS・フォントの大きさの合計 (展開した後の大きさ) を、新しい上限 `fetchTotalBytes` (既定 512MB) までにします。画像として読めない応答は、
@@ -308,7 +331,7 @@
 - XSL-FO の `axf:form-field` で、文字の欄の揃え (`axf:field-text-align`。PDF の欄の Q) と、入りきらない文字を送らない指定 (`axf:field-scroll="false"`。DoNotScroll の旗) を読み、`axf:field-type="signature"` を、まだ署名していない署名の欄 (FT が Sig。ISO 32000-2 §12.7.5.5) にする (いままでは読まずに報告していた)
 - XSL-FO の `axf:form-field` のボタンのアイコン (`axf:field-button-icon`) と、キャプションとの並べ方 (`axf:field-button-layout`) を読み、欄の注釈の MK の I・TP (ISO 32000-2 §12.5.6.19) と見た目に書く
 - XSL-FO の `axf:form-field` の `axf:field-name-suffix-page-number` を読み、フィールドの名前の後ろに、置かれたページのページ番号を、その値の書式 (`format` と同じ) で付ける (`fo:static-content` のフォームを、ページごとに別のフィールドにする。アンテナハウスの公開の説明と見本と同じ形)
-- XSL-FO の見開きのページマスター (アンテナハウスの拡張 `axf:spread-page-master` と、左右のページにまたがる領域 `axf:spread-region`) を組む。見開きは左右の 2 ページになり、ページ番号・ページマスターの並び・`force-page-count` では 2 ページと数える。またがる領域に重なる `region-body` は縮め、左右の `region-body` は左から順につないで流す。リンクの飛び先とページ番号の参照は、物の置かれたページ。`force-page-count` の白ページに見開きが選ばれて偶奇を合わせられないときは、白ページを足さずに知らせる (`layout/force-page-count-unmet`) (`docs/xslfo-import.md`)
+- XSL-FO の見開きのページマスター (アンテナハウスの拡張 `axf:spread-page-master` と、左右のページにまたがる領域 `axf:spread-region`) を組む。見開きは左右の 2 ページになり、ページ番号・ページマスターの並び・`force-page-count` では 2 ページと数える。またがる領域に重なる `region-body` は縮め、左右の `region-body` は左から順につないで流す。リンクの飛び先とページ番号の参照は、物の置かれたページ。`force-page-count` の白ページに見開きが選ばれて偶奇を合わせられないときは、白ページを足さずに知らせる (`layout/force-page-count-unmet`)。またがる領域へ流す中身が見開きに収まらないときは、見開きでないページには置けないので、残りを捨ててエラー `layout/region-flow-overflow` を出す (`docs/xslfo-import.md`)
 - XSL-FO の互換モード (`--compat antenna`) で、`right` だけを書いて `left` も幅も書いていない絶対配置の `fo:block-container` の左の端を、基準の領域の左端に置く (前は紙の左端に置き、幅が紙の左端から `right` の所までになっていた)
 - XSL-FO の見開きのページ: 左右をまたぐ物の右のページの写しを、タグ付き PDF の飾り (Artifact) にする (読む順に 1 度だけ出る)。本文の領域が右のページだけにある見開きの id のリンクとページ番号の参照を右のページに、`force-page-count` の白ページの見開きにも右のページを足す
 - XSL-FO の `axf:printer-marks` の値 `crop-trim` (仕上がりの位置だけの角のトンボ)・`cross-circle`・`cross-registration` (円を重ねたセンタートンボ) を読む (前は読まずにトンボを描かなかった)

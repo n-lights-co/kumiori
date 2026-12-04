@@ -12,6 +12,7 @@ import { LayoutEngine } from '../src/layoutEngine';
 import { exifSwapsAxes, prepareSvgImagesForCanvas, renderSheetToCanvas } from '../src/canvasRenderer';
 import { encodePngStored } from '../src/pixels';
 import { base64 } from '../src/base64';
+import { pngWith } from './pngFixtures';
 import { FontManager } from '../src/fontManager';
 import { Measurer } from '../src/measurer';
 import { FAMILY, defaultFontBuffer, doc, fontBuffer, makeEngine } from './helpers';
@@ -112,7 +113,7 @@ describe('SVG の放射グラデーションを画素にする (SVG 2 §14.2.3.2
   });
 });
 
-/** w × h の単色の PNG。interlaced なら、IHDR の interlace method を 1 にする (組版の画素の読み取り (decodePng) が読まない) */
+/** w × h の単色の PNG。interlaced なら、IHDR の interlace method だけを 1 にする (頭だけを見る試験に使う) */
 function png(w: number, h: number, rgba: [number, number, number, number], interlaced = false): Uint8Array {
   const px = new Uint8Array(w * h * 4);
   for (let i = 0; i < w * h; i++) px.set(rgba, i * 4);
@@ -121,9 +122,33 @@ function png(w: number, h: number, rgba: [number, number, number, number], inter
   return b;
 }
 const dataUri = (b: Uint8Array) => `data:image/png;base64,${base64(b)}`;
+/** 頭に n バイトの APP2 (ICC の入れ物) を置いた JPEG の頭。nf は成分の数 (4 なら CMYK: 組版の画素の読み取りが読まない) */
+function jpegHead(nf: number, app = 10000, w = 10, h = 10): Uint8Array {
+  const b = [0xff, 0xd8, 0xff, 0xe2, ((app + 2) >> 8) & 0xff, (app + 2) & 0xff, ...new Array(app).fill(0)];
+  b.push(0xff, 0xc0, 0, 8 + 3 * nf, 8, h >> 8, h & 0xff, w >> 8, w & 0xff, nf, ...new Array(3 * nf).fill(1), 0xff, 0xd9);
+  return new Uint8Array(b);
+}
+const jpegUri = (b: Uint8Array) => `data:image/jpeg;base64,${base64(b)}`;
+/** 組版の画素の読み取り (decodeShapeImage) が読まない画像 (4 × 4 の CMYK の JPEG の頭) */
+const unreadable = jpegUri(jpegHead(4, 10, 4, 4));
+
+describe('SVG の中の PNG を画素にする (filter の中の画像の読み取り: PDF に入れるときと同じ復号)', () => {
+  // 20 × 20 の RGB: 左半分は青、右半分は白 (tRNS で透明。W3C の PNG の仕様 (Second Edition) §11.3.2.1)
+  const f = (x: number) => (x < 10 ? [0, 0, 255] : [255, 255, 255]);
+  for (const interlace of [false, true])
+    it(`tRNS の色の画素は透明${interlace ? ' (Adam7 の飛び越しの PNG)' : ''}`, () => {
+      const data = pngWith(20, 20, 2, (x) => f(x), { trns: [255, 255, 255], interlace });
+      const d = parseSvg(svg(`<image width="100" height="100" preserveAspectRatio="none" xlink:href="${dataUri(data)}"/>`), parse) as SvgDoc;
+      // 読めなければ例外 (missingImage を渡さないとき)
+      const px = paintShapesToPixels(d.shapes, [1, 0, 0, 1, 0, 0], 100, 100);
+      const at = (x: number, y: number) => [...px.subarray((y * 100 + x) * 4, (y * 100 + x) * 4 + 4)].map((v) => Math.round(v * 255));
+      expect(at(20, 50)).toEqual([0, 0, 255, 255]);
+      expect(at(80, 50)[3]).toBe(0);
+    });
+});
 
 describe('SVG の中の読めない画像', () => {
-  const src = svg(`<rect width="100" height="100" fill="#00f"/><image x="0" y="0" width="50" height="50" preserveAspectRatio="none" xlink:href="${dataUri(png(4, 4, [255, 0, 0, 255], true))}"/>`);
+  const src = svg(`<rect width="100" height="100" fill="#00f"/><image x="0" y="0" width="50" height="50" preserveAspectRatio="none" xlink:href="${unreadable}"/>`);
   it('missingImage を渡せば、例外にせず、その画像だけを描かない (ほかの図形は描く)', () => {
     const d = parseSvg(src, parse) as SvgDoc;
     const px = paintShapesToPixels(d.shapes, [1, 0, 0, 1, 0, 0], 100, 100, { missingImage: () => undefined });
@@ -219,7 +244,7 @@ describe('ブラウザの画像の無い SVG の画像を Canvas に描く (draw
   });
   it('読めない画像 (インターレースの PNG) のある SVG: 例外にせず、ほかの図形を描く', () => {
     const assets = new AssetStore();
-    register(assets, 'b.svg', svg(`<rect width="100" height="100" fill="#00f"/><image width="50" height="50" preserveAspectRatio="none" xlink:href="${dataUri(png(4, 4, [255, 0, 0, 255], true))}"/>`));
+    register(assets, 'b.svg', svg(`<rect width="100" height="100" fill="#00f"/><image width="50" height="50" preserveAspectRatio="none" xlink:href="${unreadable}"/>`));
     const tree = layout(assets, E.fonts, [{ src: 'b.svg', width: 100, height: 100 }]);
     puts.length = 0;
     expect(() => render(tree, assets, E.fonts, 1)).not.toThrow();
@@ -230,7 +255,7 @@ describe('ブラウザの画像の無い SVG の画像を Canvas に描く (draw
   });
   it('読めない画像は、前もって createImageBitmap で読んだ画素で描く (Web Worker の中: prepareSvgImagesForCanvas)', async () => {
     const assets = new AssetStore();
-    register(assets, 'c.svg', svg(`<image width="100" height="100" preserveAspectRatio="none" xlink:href="${dataUri(png(4, 4, [255, 0, 0, 255], true))}"/>`));
+    register(assets, 'c.svg', svg(`<image width="100" height="100" preserveAspectRatio="none" xlink:href="${unreadable}"/>`));
     const tree = layout(assets, E.fonts, [{ src: 'c.svg', width: 100, height: 100 }]);
     // 作り物の ImageBitmap (getImageData は、どの画素も 200)
     vi.stubGlobal('createImageBitmap', async () => ({ width: 4, height: 4, close: () => {} }));
@@ -354,22 +379,14 @@ describe('Web Worker の中の前もっての用意 (prepareSvgImagesForCanvas) 
     return { calls, sizes, options };
   }
   const img = (href: string) => `<image width="10" height="10" xlink:href="${href}"/>`;
-  /** 頭に n バイトの APP2 (ICC の入れ物) を置いた JPEG の頭。nf は成分の数 (4 なら CMYK: 組版の画素の読み取りが読まない) */
-  function jpegHead(nf: number, app = 10000, w = 10, h = 10): Uint8Array {
-    const b = [0xff, 0xd8, 0xff, 0xe2, ((app + 2) >> 8) & 0xff, (app + 2) & 0xff, ...new Array(app).fill(0)];
-    b.push(0xff, 0xc0, 0, 8 + 3 * nf, 8, h >> 8, h & 0xff, w >> 8, w & 0xff, nf, ...new Array(3 * nf).fill(1), 0xff, 0xd9);
-    return new Uint8Array(b);
-  }
-  const jpegUri = (b: Uint8Array) => `data:image/jpeg;base64,${base64(b)}`;
 
-  it('読める画像 (ふつうの PNG) は、頭だけを見て、読まない', async () => {
-    const { calls } = await prepare(img(dataUri(png(4, 4, [0, 0, 255, 255]))));
+  it('読める画像 (PNG は、飛び越しのものも、組版の画素の読み取りが読むので見ない) は、読まない', async () => {
+    const { calls } = await prepare(img(dataUri(png(4, 4, [0, 0, 255, 255]))) + img(dataUri(png(4, 4, [0, 0, 255, 255], true))));
     expect(calls).toEqual([]);
   });
   it('同じ中身の読めない画像が何度出ても、1 度だけ読む', async () => {
-    const u = dataUri(png(4, 4, [255, 0, 0, 255], true));
-    const { calls } = await prepare(img(u) + img(u) + img(u));
-    expect(calls).toEqual(['image/png']);
+    const { calls } = await prepare(img(unreadable) + img(unreadable) + img(unreadable));
+    expect(calls).toEqual(['image/jpeg']);
   });
   it('JPEG の SOF が、大きな APP の区切りの後にあっても (base64 の頭の数 KB の外)、成分の数で見分ける。改行を挟んだ base64 も', async () => {
     const cmyk = jpegUri(jpegHead(4));
@@ -378,7 +395,7 @@ describe('Web Worker の中の前もっての用意 (prepareSvgImagesForCanvas) 
     expect(calls).toEqual(['image/jpeg']);
   });
   it('1 枚が大きい画像は、400 万画素まで縮めて読む', async () => {
-    const { sizes } = await prepare(img(dataUri(png(4, 4, [255, 0, 0, 255], true))), 4000, 3000);
+    const { sizes } = await prepare(img(unreadable), 4000, 3000);
     expect(sizes).toHaveLength(1);
     const [w, h] = sizes[0];
     expect(w * h).toBeLessThanOrEqual(4_000_000);
@@ -441,7 +458,7 @@ describe('Web Worker の中の前もっての用意 (prepareSvgImagesForCanvas) 
     expect(exifSwapsAxes(new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, 20, 0x45]), 'jpeg')).toBe(false);
   });
   it('読んだ画素の合計が 3,200 万画素を超える分は、読まない (例外にしない)', async () => {
-    const body = Array.from({ length: 9 }, (_, i) => img(dataUri(png(4, 4, [i, 0, 0, 255], true)))).join('');
+    const body = Array.from({ length: 9 }, (_, i) => img(jpegUri(jpegHead(4, 10 + i, 4, 4)))).join('');
     const { calls } = await prepare(body, 2000, 2000);
     expect(calls).toHaveLength(8);
   });

@@ -637,14 +637,19 @@ export class AssetStore {
       let epsSvg: string | undefined;
       /** EPS を描いたときの、描けなかったもの (解釈系の warnings) と、途中で止まった理由 (error)。描いた画像の notes にして、組版の警告に出す (前は捨てていた) */
       const epsNotes: string[] = [];
+      /** PostScript で描けた (警告あり) が、プレビューを先に試すときの、PostScript の絵。プレビューから何も描けなければ、これで描く */
+      let epsFallback: { svg: string; notes: string[] } | undefined;
       if (info.mime === 'application/postscript') {
         // 実行の時間は、この入れ物 (文書) の EPS の合計にも上限がある (eps.ts の EPS_DOCUMENT_MILLIS)
         // PostScript の解釈系 (eps.ts と psInterp.ts など) は、EPS が出てきたときだけ読み込む (画面・ブラウザ向けのライブラリでは別のチャンク)
         const { epsToSvg } = rejoin(thisCall(), await import('./eps'));
         const r = rejoin(thisCall(), await epsToSvg(bytes, { budget: epsBudgetOf(this) }).catch(() => undefined));
-        if (r && r.count > 0 && (!r.warnings.length || !epsPreview(bytes))) {
-          epsSvg = r.svg;
-          epsNotes.push(...r.warnings, ...r.notes, ...(r.error ? [r.error] : []));
+        if (r && r.count > 0) {
+          const notes = [...r.warnings, ...r.notes, ...(r.error ? [r.error] : [])];
+          if (!r.warnings.length || !epsPreview(bytes)) {
+            epsSvg = r.svg;
+            epsNotes.push(...notes);
+          } else epsFallback = { svg: r.svg, notes };
         }
       }
       // TIFF と、TIFF のプレビューを持つ EPS は、画素を読んで描く (大きさは元の形式の値)
@@ -655,8 +660,9 @@ export class AssetStore {
       if (png) return this.register(name, { mime: 'image/png', bytes: png, width: info.width, height: info.height });
       const element = isTiff ? rejoin(thisCall(), await decodeTiff(tiff!)) : undefined;
       if (element) return this.register(name, { mime: info.mime, bytes, width: info.width, height: info.height, element });
-      // WMF・EMF (と WMF のプレビューを持つ EPS) は、描画命令を SVG にして描く (PDF にはベクターのまま入る)
-      const preview = info.mime === 'application/postscript' && tiff && !element ? tiff : undefined;
+      // WMF・EMF (と WMF のプレビューを持つ EPS) は、描画命令を SVG にして描く (PDF にはベクターのまま入る)。
+      // 読めなかった TIFF のプレビューは、WMF として読ませない
+      const preview = info.mime === 'application/postscript' && tiff && !isTiff ? tiff : undefined;
       // CGM は要素を読んで SVG にする (cgm.ts)
       // 描けなかった要素・上限を超えて描かなかった画像の警告 (cgm.ts の CgmResult.warnings・metafile.ts の warnings) は、描いた画像の notes にして
       // 組版の警告に出す (前は捨てていた)
@@ -668,7 +674,7 @@ export class AssetStore {
       const cgm = !epsSvg && info.mime === 'image/cgm' ? rejoin(thisCall(), await import('./cgm')).cgmToSvg(bytes, images) : undefined;
       if (cgm) notes.push(...cgm.warnings);
       const metafile = !epsSvg && !cgm && (info.mime === 'image/wmf' || info.mime === 'image/emf' || preview) ? rejoin(thisCall(), await import('./metafile')) : undefined;
-      const svg =
+      let svg =
         epsSvg ??
         cgm?.svg ??
         (!metafile
@@ -680,6 +686,11 @@ export class AssetStore {
               : preview
                 ? metafile.wmfToSvg(preview, info.width, info.height, notes, images)
                 : undefined);
+      // プレビュー (TIFF・WMF) から何も描けなければ、PostScript で描いた絵を使う (描けなかったものは警告に出す)
+      if (!svg && epsFallback) {
+        svg = epsFallback.svg;
+        notes.push(...epsFallback.notes);
+      }
       if (svg) {
         const asset = rejoin(thisCall(), await this.registerSvg(name, svg, info.width, info.height, notes.length ? { notes: [...new Set(notes)] } : {}));
         if (asset) return asset;

@@ -224,7 +224,7 @@ function keepRaster(doc: SvgDoc, key: string, r: SvgRaster) {
 /** 画像の画素 (RGBA 8 ビット。乗算していない値) */
 type Pixels = { w: number; h: number; rgba: Uint8Array };
 /**
- * SVG の中の画像のうち、組版の画素の読み取り (decodeShapeImage) で読めないもの (CMYK の JPEG・インターレースの PNG など) を、
+ * SVG の中の画像のうち、組版の画素の読み取り (decodeShapeImage) で読めないもの (CMYK の JPEG など) を、
  * Web Worker の中で前もって createImageBitmap で読んだ画素 (prepareSvgImagesForCanvas)。画像の置き場ごと (組んだ結果と一緒に消える)・
  * 中身ごと (鍵は中身の長さと散らし値)。pixels は、読んだ画素の数の合計
  */
@@ -329,19 +329,13 @@ class Base64Head {
 }
 
 /**
- * 画像の頭から、組版の画素の読み取り (decodeShapeImage) が読まない画像か (前もって読むものを選ぶ。読める画像を 2 度読まない) と、
- * 画素の大きさを見る。PNG はインターレース (PNG §8.2 の Adam7。IHDR (§11.2.2) の interlace method が 0 でない)、JPEG は CMYK・YCCK
- * (成分が 4 つ。T.81 §B.2.2 の Nf) と、ハフマンの基本・拡張・プログレッシブ (SOF0・SOF1・SOF2) のほかの符号化 (算術符号・ロスレスなど)。
+ * JPEG の頭から、組版の画素の読み取り (decodeShapeImage) が読まない画像か (前もって読むものを選ぶ。読める画像を 2 度読まない) と、
+ * 画素の大きさを見る。読まないのは、CMYK・YCCK (成分が 4 つ。T.81 §B.2.2 の Nf) と、ハフマンの基本・拡張・プログレッシブ
+ * (SOF0・SOF1・SOF2) のほかの符号化 (算術符号・ロスレスなど)。PNG は、どの形 (Adam7 の飛び越し (PNG §8.2) も) も decodeShapeImage が読むので見ない。
  * JPEG の SOF は、APP の区切り (EXIF・ICC など) の後にあるので、区切りの長さで飛ばしながら、要る所までを戻す (§B.1.1.4。区切りの中身は戻すが、
  * 符号化された画像の本体 (SOS の後) は戻さない)。見分けられなければ undefined
  */
-function imageHead(r: Base64Head, kind: 'png' | 'jpeg'): { undecodable: boolean; w: number; h: number } | undefined {
-  if (kind === 'png') {
-    const b = r.bytes(29);
-    if (b.length <= 28 || b[12] !== 0x49 || b[13] !== 0x48 || b[14] !== 0x44 || b[15] !== 0x52) return undefined;
-    const u32 = (o: number) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
-    return { undecodable: b[28] !== 0, w: u32(16), h: u32(20) };
-  }
+function jpegHead(r: Base64Head): { undecodable: boolean; w: number; h: number } | undefined {
   let b = r.bytes(2);
   if (b[0] !== 0xff || b[1] !== 0xd8) return undefined;
   for (let p = 2; ; ) {
@@ -398,7 +392,7 @@ function pixelsOfElement(el: CanvasImageSource, maxPixels?: number): Pixels | un
  * Web Worker の中で Canvas に描く (renderPage) SVG の画像 (ブラウザの画像を持たないもの。drawSvgShapes で図形を画素にして描くもの) の、
  * 描く前に待つ用意 (Canvas の描画は同期なので、組んだ後に、ここで待っておく)。
  * - SVG の style の @font-face (data: の書体) を読み込む (PDF の toVectors と同じ registerSvgFonts。組んだ後に読むので、本文の書体は変わらない)
- * - SVG の中の data: の画像のうち、組版の画素の読み取りで読めないもの (CMYK の JPEG・インターレースの PNG) を、createImageBitmap で画素にしておく。
+ * - SVG の中の data: の画像のうち、組版の画素の読み取りで読めないもの (CMYK の JPEG など) を、createImageBitmap で画素にしておく。
  *   どの画像も、base64 の頭だけを戻して見分ける (読める画像は、全部を戻さない)。同じ中身の画像は 1 度だけ読む。
  *   1 枚は SVG_IMAGE_PREPARE_MAX_PIXELS まで縮めて読み、合わせて SVG_IMAGE_PREPARE_TOTAL_PIXELS を超える分は読まない (描かない)
  * ブラウザの画面 (Image がある) と Node (OffscreenCanvas が無い) では、何もしない
@@ -415,13 +409,12 @@ export async function prepareSvgImagesForCanvas(assets: AssetStore, fonts: FontM
     if (text.includes('@') && /@font-face/i.test(text)) rejoin(thisCall(), await registerSvgFonts(fonts, text));
     if (typeof createImageBitmap === 'undefined' || (store && store.pixels >= SVG_IMAGE_PREPARE_TOTAL_PIXELS)) continue;
     // data: の URL の初めだけを探し、中身 (base64) は、頭だけを見る (読める画像の中身を、全部は読み通さない)
-    const re = /data:image\/(png|jpe?g);base64,/gi;
-    for (let m: RegExpExecArray | null; (m = re.exec(text)); ) {
-      const kind = m[1].toLowerCase() === 'png' ? ('png' as const) : ('jpeg' as const);
+    const re = /data:image\/jpe?g;base64,/gi;
+    while (re.exec(text)) {
       const start = re.lastIndex;
-      let head: ReturnType<typeof imageHead>;
+      let head: ReturnType<typeof jpegHead>;
       try {
-        head = imageHead(new Base64Head(text, start), kind);
+        head = jpegHead(new Base64Head(text, start));
       } catch {
         continue;
       }
@@ -456,13 +449,13 @@ export async function prepareSvgImagesForCanvas(assets: AssetStore, fonts: FontM
         // 幅だけを渡したときと同じ縦横の比 (ブラウザの計算の丸めで、高さが 1 画素違うことはある。Chromium は単精度で計算する) になり、
         // 読み違えても、画像が歪むだけで、上限 (の 1 行ぶん) を超えない
         const over = head.w > 0 && head.h > 0 && head.w * head.h > SVG_IMAGE_PREPARE_MAX_PIXELS;
-        const swapped = exifSwapsAxes(bytes, kind);
+        const swapped = exifSwapsAxes(bytes, 'jpeg');
         const [srcW, srcH] = swapped ? [head.h, head.w] : [head.w, head.h];
         const resizeWidth = Math.max(1, Math.floor(srcW * Math.sqrt(SVG_IMAGE_PREPARE_MAX_PIXELS / (head.w * head.h))));
         const resize: ImageBitmapOptions | undefined = over
           ? { resizeWidth, resizeHeight: Math.max(1, Math.ceil((srcH * resizeWidth) / srcW)), resizeQuality: 'high' }
           : undefined;
-        const blob = new Blob([bytes as BlobPart], { type: kind === 'png' ? 'image/png' : 'image/jpeg' });
+        const blob = new Blob([bytes as BlobPart], { type: 'image/jpeg' });
         const bmp = rejoin(thisCall(), await (resize ? createImageBitmap(blob, resize) : createImageBitmap(blob)));
         px = pixelsOfElement(bmp, SVG_IMAGE_PREPARE_MAX_PIXELS);
         bmp.close();

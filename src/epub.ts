@@ -340,23 +340,47 @@ function wrapperAttrs(el: Element, extraStyle: string): string {
 }
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
-/** HTML の書き方で書き出す (XHTML の <a/> のような空要素も、閉じタグを付けて書く) */
-function toHtml(n: Node): string {
-  if (n.nodeType === 3) return escapeText(n.textContent ?? '');
-  if (n.nodeType === 4) return escapeText(n.textContent ?? '');
-  if (n.nodeType !== 1) return '';
-  const el = n as Element;
-  const name = el.localName;
-  let attrs = '';
-  for (const a of Array.from(el.attributes)) {
-    if (a.name === 'xmlns' || a.name.startsWith('xmlns:')) continue;
-    attrs += ` ${a.name}="${escapeAttr(a.value)}"`;
+/**
+ * HTML の書き方で書き出す (XHTML の <a/> のような空要素も、閉じタグを付けて書く)。
+ * 木を再帰でなく、自前のスタックでたどる (ブラウザーの XML の読み取りは数千段の入れ子をエラーなしで読むので、再帰では
+ * 4000 段ほどの章で呼び出しのスタックが尽き、EPUB の全体が読めなかった)
+ */
+function toHtml(root: Node): string {
+  const out: string[] = [];
+  // 開く節 (Node) と、閉じタグ (string) を積む
+  const stack: Array<Node | string> = [root];
+  while (stack.length) {
+    const top = stack.pop()!;
+    if (typeof top === 'string') {
+      out.push(top);
+      continue;
+    }
+    const n = top;
+    if (n.nodeType === 3 || n.nodeType === 4) {
+      out.push(escapeText(n.textContent ?? ''));
+      continue;
+    }
+    if (n.nodeType !== 1) continue;
+    const el = n as Element;
+    const name = el.localName;
+    let attrs = '';
+    for (const a of Array.from(el.attributes)) {
+      if (a.name === 'xmlns' || a.name.startsWith('xmlns:')) continue;
+      attrs += ` ${a.name}="${escapeAttr(a.value)}"`;
+    }
+    if (VOID.has(name)) {
+      out.push(`<${name}${attrs}>`);
+      continue;
+    }
+    // pre・textarea・listing の開始タグの直後の改行は、HTML の構文では読み捨てられる (HTML Living Standard §13.2.6.4.7 の "pre"・"listing" と
+    // "textarea" の開始タグ)。中身が改行で始まるときは、改行をもう 1 つ書く (§13.3 の書き出しの注意)
+    const lead = /^(pre|textarea|listing)$/.test(name) && el.firstChild?.nodeType === 3 && (el.firstChild.textContent ?? '').startsWith('\n') ? '\n' : '';
+    out.push(`<${name}${attrs}>${lead}`);
+    stack.push(`</${name}>`);
+    const kids = el.childNodes;
+    for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
   }
-  if (VOID.has(name)) return `<${name}${attrs}>`;
-  // pre・textarea・listing の開始タグの直後の改行は、HTML の構文では読み捨てられる (HTML Living Standard §13.2.6.4.7 の "pre"・"listing" と
-  // "textarea" の開始タグ)。中身が改行で始まるときは、改行をもう 1 つ書く (§13.3 の書き出しの注意)
-  const lead = /^(pre|textarea|listing)$/.test(name) && el.firstChild?.nodeType === 3 && (el.firstChild.textContent ?? '').startsWith('\n') ? '\n' : '';
-  return `<${name}${attrs}>${lead}${Array.from(el.childNodes).map(toHtml).join('')}</${name}>`;
+  return out.join('');
 }
 
 /** 属性の値の逃がし (" も) */

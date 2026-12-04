@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_FONTS, typesetHtml, childrenOf, type AreaNode } from '../src/index';
 import { isShapeOutsideValue, parseShapeMargin, parseShapeOutside, shapeRows, shapeSize, type ShapeGeometry } from '../src/shapeOutside';
 import { ensureFonts, loadCachedFont } from './helpers';
+import { pngWith } from './pngFixtures';
 
 beforeAll(async () => {
   await ensureFonts([...DEFAULT_FONTS.base]);
@@ -94,6 +95,21 @@ describe('帯の表 (shapeRows)', () => {
     const t = shapeRows({ shape: { kind: 'inset', top: pt(0), right: pt(0), bottom: pt(0), left: pc(0.5) } }, geo({ wm: 'vertical-rl', outerI: 100, outerB: 100 }), none)!;
     expect(shapeSize({ step: t.step, size: t.hi }, 10, 20)!.size).toBeCloseTo(100, 5);
     expect(shapeSize({ step: t.step, size: t.hi }, 60, 70)).toBeUndefined();
+  });
+  it('画像の形: PNG の tRNS の色の画素は透明 (shape-image-threshold で形の外)。飛び越しの PNG も読む', () => {
+    // 20 × 20: 左半分は青、右半分は白 (tRNS で透明。W3C の PNG の仕様 (Second Edition) §11.3.2.1)。灰の PNG も同じ
+    const f = (x: number) => (x < 10 ? [0, 0, 255] : [255, 255, 255]);
+    for (const [what, bytes] of [
+      ['RGB', pngWith(20, 20, 2, (x) => f(x), { trns: [255, 255, 255] })],
+      ['RGB の飛び越し', pngWith(20, 20, 2, (x) => f(x), { trns: [255, 255, 255], interlace: true })],
+      ['灰', pngWith(20, 20, 0, (x) => [x < 10 ? 0 : 255], { trns: [255] })],
+    ] as const) {
+      const src = { bytes: () => ({ bytes, mime: 'image/png' }) };
+      const t = shapeRows({ image: { src: what } }, geo(), src);
+      expect(t, what).toBeDefined();
+      // 不透明の左半分だけが形 (CSS Shapes 1 §6.2: 不透明度がしきい値 0 より大きい画素)
+      expect(shapeSize({ step: t!.step, size: t!.hi }, 40, 60)!.size, what).toBeCloseTo(50, 0);
+    }
   });
   it('点の多い折れ線も、帯の数は上限の内', () => {
     const points = Array.from({ length: 100000 }, (_, k) => [pc(k % 2), pc(k / 100000)] as [ReturnType<typeof pc>, ReturnType<typeof pc>]);

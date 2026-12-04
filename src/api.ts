@@ -385,7 +385,7 @@ export interface TypesetResult {
   renderPageToSvg(pageIndex: number, options?: RenderPageSvgOptions): Promise<string>;
   /**
    * ページ (0 から数える) を PNG (8 ビットの RGB。紙は白) にする (ブラウザーでも Node でも使える。依存を追加しない)。
-   * 文字はフォントファイルのアウトラインから描画する。ピクセルにできない画像 (CMYK の JPEG・インターレースの PNG) は描画せずに、warnings に追加する
+   * 文字はフォントファイルのアウトラインから描画する。ピクセルにできない画像 (CMYK の JPEG・壊れた画像など) は描画せずに、warnings に追加する
    */
   renderPageToPng(pageIndex: number, options?: RenderPagePngOptions): Promise<Uint8Array>;
   /**

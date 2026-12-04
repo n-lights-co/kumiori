@@ -21,8 +21,8 @@ import { decodeModifiedHuffman } from './ccitt';
 import { fontFamilyOf } from './epsInfo';
 import { isCgm } from './imageInfo';
 export { isCgm };
-import { maxPixels, metafilePixelBudget, metafileSvgBudget } from './imageLimits';
-import { decodeJpeg } from './jpeg';
+import { maxPixels, metafilePixelBudget, metafileSvgBudget, takeImagePixels } from './imageLimits';
+import { decodeJpeg, jpegInfo } from './jpeg';
 import { encodePngStored } from './pixels';
 import { inflateBytes, lzwBytes } from './psFilters';
 import { msg } from './messages';
@@ -58,6 +58,12 @@ const NOMINAL_MARKER_SIZE = 1.34 / 0.75;
  * 書体の大文字の高さは書体ごとに違い、ここでは書体を読まないので、仮に 0.72 em とする (仮定)
  */
 const CAP_HEIGHT_EM = 0.72;
+/**
+ * TILE の JPEG (圧縮の形 7) の画素の数の、タイルのセルの数 (ctp × ctl。小さいタイルは 16 × 16 とみなす) に対する上限の倍率。
+ * タイルの画像はセルの分だけを使い、JPEG の寸法がセルより大きくなるのは、区画 (8 × 8・16 × 16。ITU-T T.81 A.2) に揃えた埋めの分くらいなので、
+ * 4 倍を超える寸法は、使わない画素を復号させるだけのものとみなす
+ */
+const TILE_JPEG_SLACK = 4;
 
 type Rgb = [number, number, number];
 type Pt = [number, number];
@@ -3040,6 +3046,26 @@ export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8
           for (let i = 0; i < t.ctp; i++) putPacked(t.rgba, at(j, i), bits[j * rowLen + i] ? fgP : bgP);
     } else if (kind === 7 && !bitonal) {
       // 登録簿の 7: baseline JPEG。BS は JPEG のデータ。色は直接色の RGB として置く (SDR の JPEG の色の型は読まない)
+      // JPEG の画素はタイルの大きさと関係なく頭の寸法 (SOF。ITU-T T.81 B.2.2) で決まる。タイルの画像は、タイルのセル (ctp × ctl。第 1 部 7.6.29) の
+      // 分だけを使うので、セルの数の TILE_JPEG_SLACK 倍 (JPEG の区画 (8 × 8・16 × 16) への埋めの分) を超える寸法の JPEG は、復号せずに警告する
+      // (前は、1 セルのタイルに 1152 × 1152 の 611 バイトの JPEG を 1,600 個並べた 995KB の CGM で、95 秒を警告なしに使った)。
+      // 使う JPEG は、復号の前に、頭の寸法で、文書の画素の上限 (takePixels) と、呼び出しのピクセルの合計 (imagePixelsTotal。
+      // jpeg.ts の decodeJpegCounted と同じ形) に数える。頭の読めない JPEG は読まない
+      const info = jpegInfo(bs);
+      const n = info ? info.width * info.height : 0;
+      if (!info || n <= 0) {
+        warn(msg('TILE の JPEG が読めません', 'cannot read the JPEG of TILE'));
+        return;
+      }
+      if (n > TILE_JPEG_SLACK * Math.max(t.ctp * t.ctl, 16 * 16)) {
+        warn(msg('TILE の JPEG の寸法がタイルのセルの数より大きすぎるので描画しません', 'the JPEG of TILE is not drawn because its size is far larger than the cells of the tile'));
+        return;
+      }
+      if (!takePixels(n, msg('TILE の JPEG', 'the JPEG of TILE'))) return;
+      if (!takeImagePixels(n)) {
+        warn(msg('TILE の JPEG は、呼び出しの画像のピクセルの合計が上限 (imagePixelsTotal) を超えるので描画しません', 'the JPEG of TILE is not drawn because the total pixels of the images in this call exceed the limit (imagePixelsTotal)'));
+        return;
+      }
       const px = decodeJpeg(bs);
       if (!px) {
         warn(msg('TILE の JPEG が読めません', 'cannot read the JPEG of TILE'));

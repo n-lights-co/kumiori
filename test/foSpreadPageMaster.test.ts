@@ -262,6 +262,29 @@ describe('axf:spread-page-master', () => {
     expect(rows.some((r, i) => i >= 3 && r.includes('つなぐ15'))).toBe(true);
   });
 
+  it('fo:flow-map で、見開きのまたがる領域どうしをつなぐと、並びの順に埋める (2 つ目からの領域を外さない)', async () => {
+    // 見開き c の、上のまたがる領域 a (10mm〜30mm) と下のまたがる領域 b (50mm〜70mm)。流れ x を a → b につなぐ
+    const masters =
+      `<axf:spread-page-master master-name="c" axf:left-page-master-reference="p" axf:right-page-master-reference="p">` +
+      `<axf:spread-region region-name="a" margin-top="10mm" margin-left="10mm" margin-right="10mm" height="20mm"/>` +
+      `<axf:spread-region region-name="b" margin-top="50mm" margin-left="10mm" margin-right="10mm" height="20mm"/></axf:spread-page-master>`;
+    const map =
+      `<fo:flow-map flow-map-name="F"><fo:flow-assignment><fo:flow-source-list><fo:flow-name-specifier flow-name-reference="x"/></fo:flow-source-list>` +
+      `<fo:flow-target-list><fo:region-name-specifier region-name-reference="a"/><fo:region-name-specifier region-name-reference="b"/></fo:flow-target-list></fo:flow-assignment>` +
+      `<fo:flow-assignment><fo:flow-source-list><fo:flow-name-specifier flow-name-reference="xsl-region-body"/></fo:flow-source-list>` +
+      `<fo:flow-target-list><fo:region-name-specifier region-name-reference="xsl-region-body"/></fo:flow-target-list></fo:flow-assignment></fo:flow-map>`;
+    const x = `<fo:flow flow-name="x">${Array.from({ length: 8 }, (_, i) => `<fo:block>つなぐ${i}</fo:block>`).join('')}</fo:flow>`;
+    const r = await typesetFo(doc(`<fo:page-sequence master-reference="c" flow-map-reference="F">${footer}${x}<fo:flow flow-name="xsl-region-body"><fo:block>本文</fo:block></fo:flow></fo:page-sequence>`, masters + map), { loadFont: loadCachedFont });
+    expect(r.diagnostics ?? []).toEqual([]);
+    // a に 4 行、b に 4 行: 1 つの見開き (2 シート) に収まり、a からあふれた中身は、同じ見開きの b に続く (直す前は b を外し、次の見開きの a に置いた)
+    expect(r.areaTree.sheets.length).toBe(2);
+    const rows = texts(r.areaTree.sheets[0]);
+    const at = (t: string) => rows.find((v) => v.t.includes(t))?.y;
+    expect(at('つなぐ0')!).toBeLessThan(30 * PT);
+    expect(at('つなぐ7')!).toBeGreaterThan(50 * PT);
+    expect(at('つなぐ7')!).toBeLessThan(70 * PT);
+  });
+
   it('axf:printer-marks の crop-trim は仕上がりの線だけの角のトンボ、cross-registration は円を重ねたセンタートンボ', async () => {
     const pm = (marks: string) =>
       `<?xml version="1.0"?><fo:root ${NS}><fo:layout-master-set><fo:simple-page-master master-name="m" page-width="100mm" page-height="100mm" axf:bleed="3mm" axf:printer-marks="${marks}"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="m"><fo:flow flow-name="xsl-region-body"><fo:block>a</fo:block></fo:flow></fo:page-sequence></fo:root>`;

@@ -165,7 +165,7 @@ interface Diagnostic {
 | `pdf/color-glyph-plus` | warning | 色つきの字形の合成 PLUS を、ふつうの重ねで描画した | — |
 | `pdf/invalid-object-dropped` | warning | 暗号化した PDF で、貼った PDF の図の読めなかったオブジェクトを暗号化できないので、空 (null) にした | `objects` (個数) |
 | `pdf/open-action-page` | warning | 開いたときのページ (`PdfOptions.viewer.openAction` など) がページの範囲の外なので、書かなかった | `page` (ページの番号) |
-| `png/image-not-drawn` | error | `renderPageToPng` で、ラスタライズできない画像 (CMYK の JPEG・壊れた画像・SVG の画像の中のインターレースの PNG など) を描画しなかった | `src` (SVG の中の画像では、その画像を含む SVG の画像の `src`) |
+| `png/image-not-drawn` | error | `renderPageToPng` で、ラスタライズできない画像 (CMYK の JPEG・壊れた画像など) を描画しなかった | `src` (SVG の中の画像では、その画像を含む SVG の画像の `src`) |
 | `png/image-limit` | error | `renderPageToPng` で、1 ページでラスタライズする画像のピクセルの数が上限 (合わせて 4 億ピクセル) を超えたので、残りの画像を描画しなかった | `src` (SVG の中の画像では、その画像を含む SVG の画像の `src`) |
 | `png/raster-budget` | error | `renderPageToPng` で、ページをラスタライズする計算量が上限を超えたので、残りの図形・文字・画像を描画しなかった (描画しきれない SVG の画像はプレースホルダー) | — |
 | `png/layer-limit` | warning | `renderPageToPng` で、入れ子の不透明度のグループ・マスクが多く、同時に持つオフスクリーンのバッファー (ページの外の描画先) のピクセルの数 (クリッピングを含めて) が上限 (ページのピクセルの数の 8 倍 (1,600 万ピクセルより少なくはしない)、かつ 6,400 万ピクセル) を超えるので、不透明度のグループをオフスクリーンのバッファーを使わずに描画するか (中の図形ごとに不透明度を掛ける)、オフスクリーンのバッファーに描画した所までを重ねてから続きを描画し (どちらも中の重なりは濃くなる)、広げられないマスク・色つきの字形の合成を描画しなかった (広がるオフスクリーンのバッファーは、実際に広げた大きさで数える) | — |

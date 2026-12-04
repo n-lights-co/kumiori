@@ -323,6 +323,18 @@ describe('直した悪い入力', () => {
       `<?xml version="1.0"?><fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" font-size="10pt" line-height="12pt"><fo:layout-master-set><fo:simple-page-master master-name="p" page-width="300pt" page-height="200pt" margin="20pt"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="p"><fo:flow flow-name="xsl-region-body">${Array.from({ length: 300 }, (_, t) => `<fo:block${keep ? ` keep-with-next="${(t % 4) + 1}"` : ''}>H${t}</fo:block><fo:table width="100%"${keep ? ' keep-with-next="3"' : ''}><fo:table-body>${Array.from({ length: (t % 7) + 2 }, (_, k) => `<fo:table-row${keep && k % 2 ? ' keep-with-next="2"' : ''}><fo:table-cell><fo:block>R${t}-${k}</fo:block></fo:table-cell></fo:table-row>`).join('')}</fo:table-body></fo:table>`).join('')}<fo:block>END</fo:block></fo:flow></fo:page-sequence></fo:root>`;
     await expectRatio(3, () => typesetFo(fo(true), { loadFont: loadCachedFont }), () => typesetFo(fo(false), { loadFont: loadCachedFont }), { label: '前後とつながる表' });
   }, 300_000);
+  // SEC-45 (直した): 行の中で見つけた絶対配置の箱 (top・left が auto で、static position に置くもの) の目印の箱を、箱ごとに、基準の箱の断片の木
+  // (ページを基準にする箱は、置いた行ごとに、まだ置いていない箱ごとに行の木) の頭からたどって探し、箱の数の 2 乗の手間がかかった
+  // (直す前の main で、position: relative の div の中に <p>…<span style="position:absolute">a</span></p> を 1 万個並べた 0.5MB の文書が 154 秒)。
+  // 断片の木 (行の木) を 1 度だけたどって、目印をまとめて探す
+  it('行の中で見つけた絶対配置の箱の多い文書の手間は、箱の数にほぼ比例する (基準の箱の中)', async () => {
+    const doc = (n: number) => H('<div style="position:relative">' + Array.from({ length: n }, (_, k) => `<p>p${k}<span style="position:absolute">a</span></p>`).join('') + '</div>');
+    await expectGrowth(8, (n) => html(doc(n)), 1000, { label: '基準の箱の中の絶対配置の箱', reps: 2 });
+  }, 300_000);
+  it('行の中で見つけた絶対配置の箱の多い文書の手間は、箱の数にほぼ比例する (ページを基準にする箱)', async () => {
+    const doc = (n: number) => H('<p>' + Array.from({ length: n }, (_, k) => `w${k} <span style="position:absolute">a</span>`).join(' ') + '</p>');
+    await expectGrowth(8, (n) => html(doc(n)), 1000, { label: 'ページを基準にする絶対配置の箱', reps: 2 });
+  }, 300_000);
   // HTM-180 (まだ直していない): 罫線・padding のある段組の深い入れ子 (段組の入れ子の深さ 3 以上のものは 1 つの箱に組む)。中身の多い 1 つの箱の段組を、外の段組の
   // 釣り合わせのたびに釣り合わせ直す。深さ 8 の入れ子の中の段落 300 個は、入れ子の無い段組の 40 倍ほど (0.9.0 の束 K3 の前の main で 16.7 秒と 0.42 秒。
   // 後で 33.8 秒と 0.50 秒)。深い段は、組む回数の上限 (段組の入れ子 4 段) で 1 段に組む

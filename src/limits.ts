@@ -86,7 +86,7 @@ export interface KumioriLimits {
   /** 1 回の呼び出しで読むフォントの表の読みの回数の合計 (フォントを確かめる読み・整形の表・CFF の輪郭)。上げ下げできる */
   fontReadsTotal?: number;
   /**
-   * 1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG と、縮小・CMYK への変換・PNG への描画で展開する JPEG。PDF にそのまま入れる JPEG は数えない) のピクセルの合計。上げ下げできる
+   * 1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG と、縮小・CMYK への変換・PNG への描画・CGM のタイルで展開する JPEG。PDF にそのまま入れる JPEG は数えない) のピクセルの合計。上げ下げできる
    */
   imagePixelsTotal?: number;
   /** 渡したファイル 1 つ・取得する画像 1 件・EPUB の 1 項目の大きさ (バイト)。上げ下げできる */
@@ -258,7 +258,7 @@ export type LimitName = keyof KumioriLimits;
 export const LIMIT_DEFS = {
   // 画像・ファイル・取得
   fontReadsTotal: { def: 32_000_000, kind: 'size', ceiling: 2 ** 40, ja: '1 回の呼び出しで読むフォントの表の読みの回数の合計 (フォントを確かめる読み・整形の表・CFF の輪郭)', en: 'total number of reads of font tables in one call (checking fonts, layout tables, CFF outlines)' },
-  imagePixelsTotal: { def: 1e9, kind: 'size', ceiling: PIXELS_CEILING * 100, ja: '1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG と、縮小・CMYK への変換・PNG への描画で展開する JPEG。PDF にそのまま入れる JPEG は数えない) のピクセルの合計', en: 'total pixels of the raster images decoded to pixels in one call (GIF, BMP, WebP, TIFF, PNG, and JPEG decoded for downsampling, CMYK conversion or PNG rendering; JPEG embedded in PDF as is is not counted)' },
+  imagePixelsTotal: { def: 1e9, kind: 'size', ceiling: PIXELS_CEILING * 100, ja: '1 回の呼び出しでピクセルに展開するラスター画像 (GIF・BMP・WebP・TIFF・PNG と、縮小・CMYK への変換・PNG への描画・CGM のタイルで展開する JPEG。PDF にそのまま入れる JPEG は数えない) のピクセルの合計', en: 'total pixels of the raster images decoded to pixels in one call (GIF, BMP, WebP, TIFF, PNG, and JPEG decoded for downsampling, CMYK conversion, PNG rendering or CGM tiles; JPEG embedded in PDF as is is not counted)' },
   imagePixels: { def: 1e8, kind: 'size', ceiling: PIXELS_CEILING, ja: '1 枚の画像のピクセルの数 (EPS の画像の合計、PNG に書き出すときにキャッシュする画像も)', en: 'pixels in one image (also the total of EPS images, and the images kept when writing PNG)' },
   fileBytes: { def: 256 * MB, kind: 'size', ceiling: BYTES_CEILING, ja: '渡したファイル 1 つ・取得する画像 1 件の大きさ (バイト。画面で EPUB を読むときの 1 項目の大きさにも使う。画面では既定の値)', en: 'size of one given file or one fetched image (bytes; also the size of one EPUB entry when the browser app reads an EPUB, with the default value there)' },
   cssBytes: { def: 16 * MB, kind: 'size', ceiling: BYTES_CEILING, ja: '取得する CSS 1 件の大きさ (バイト)', en: 'size of one fetched CSS file (bytes)' },

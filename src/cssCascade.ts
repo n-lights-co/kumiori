@@ -20,7 +20,7 @@ import { parseVariationSettings } from './fontVariation';
 import { UNSUPPORTED_CSS_PROPERTIES, UNSUPPORTED_CSS_VALUES } from './cssUnsupported';
 import { is3dTransformValue } from './cssTransform';
 import { isShapeOutsideValue } from './shapeOutside';
-import { asciiLower, createSelectorMemo, matches, matchesAbove, matchesRightmost, namespaceKey, parentDecides, parseSelectorList, selectorIndex, setDocumentMode, splitsAtParent, type Selector } from './cssSelector';
+import { asciiLower, createSelectorMemo, matches, matchesAbove, matchesRightmost, namespaceKey, parentDecides, parseSelectorList, selectorIndex, selectorListParts, setDocumentMode, splitsAtParent, type Selector } from './cssSelector';
 import type { StyleSource } from './htmlImport';
 import { addSelectorDeps, diffDomShapes, domShape, type DomShape, type SelectorDeps } from './cascadeReuse';
 import { blockLevelDisplay, bodyPageSwitchHolder, ownPageName, pageSwitchBox, pageSwitchHolder } from './pageFlow';
@@ -320,6 +320,11 @@ interface RuleEntry {
   /** 左の部分を最後に照合した要素の親と、その答え (split の規則。兄弟に使い回す) */
   abovePar?: Node | null;
   aboveOk?: boolean;
+  /**
+   * 同じセレクタ (同じ Selector) の規則の並び (この規則を含む。宣言の順)。並びの先頭の規則にだけ置き、索引には先頭の規則だけを入れる。
+   * 照合はセレクタで決まり (出どころ・層・宣言によらない。Selectors 4 §3)、詳細度もセレクタで決まるので、1 度照合して、並びの全部の規則を当てる
+   */
+  same?: RuleEntry[];
 }
 
 /** 計算値 (要素 1 つ分) */
@@ -2758,7 +2763,24 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
       const nk = r.ns ? `${r.selector}\u0002${namespaceKey(r.ns)}` : r.selector;
       ruleKey?.push(`${origin}\u0001${r.layer ?? ''}\u0001${nk}\u0001${JSON.stringify(r.list)}`);
       let sels = selCache.get(nk);
-      if (!sels) selCache.set(nk, (sels = parseSelectorList(r.selector, false, r.ns)));
+      if (!sels) {
+        sels = parseSelectorList(r.selector, false, r.ns);
+        // 並び (h1, p) の 1 つずつは、同じ字の 1 つだけのセレクタ (p) と同じ Selector にする (同じセレクタの規則をまとめて照合する。下の RuleEntry.same)
+        if (sels.length > 1) {
+          const nsk = r.ns ? `\u0002${namespaceKey(r.ns)}` : '';
+          const parts = selectorListParts(r.selector);
+          if (parts.length === sels.length) {
+            sels = sels.map((s, k) => {
+              const pk = parts[k] + nsk;
+              const one = selCache.get(pk);
+              if (one?.length === 1) return one[0];
+              selCache.set(pk, [s]);
+              return s;
+            });
+          }
+        }
+        selCache.set(nk, sels);
+      }
       // 書いた順の宣言 (list)。同じ性質が並ぶときは、それぞれの !important で比べる
       const decls = r.list.map(([k, v, i]) => [k, v, !!i] as [string, string, boolean]);
       for (const sel of sels) rules.push({ sel, decls, origin, order: order++, ...(r.layer !== undefined ? { layer: r.layer } : {}) });
@@ -2798,9 +2820,19 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
   // 右端だけで分けると、「.c1 p」「.c2 p」… のように右端が同じ規則が 2 万個あるとき、p の要素ごとに 2 万個を照合する
   // (2 万規則 × 2000 要素 (814KB) で 57 秒)。祖先の名前でも分けて、要素の祖先が持つ名前の規則だけを候補にする
   // (ブラウザが祖先の名前の集まりで規則をふるい落とすのと同じ考え方。候補を減らすだけで、合うかどうかは matches が決める)
+  // 同じセレクタの規則は、まとめて 1 つとして索引に入れる (RuleEntry.same)。「p { margin-left: 1px }」を 2 万個書いた文書で、
+  // 段落ごとに 2 万個を候補にして照合していた (規則の数 × 要素の数)。セレクタの字が同じ規則は、同じ Selector を持つ (selCache)
   const plain = newGroup();
   const byAncestor = new Map<string, RuleGroup>();
+  const head = new Map<Selector, RuleEntry>();
   for (const r of rules) {
+    const h = head.get(r.sel);
+    if (h) {
+      h.same!.push(r);
+      continue;
+    }
+    r.same = [r];
+    head.set(r.sel, r);
     const anc = ancestorKey(r.sel);
     const g = anc === undefined ? plain : (byAncestor.get(anc) ?? byAncestor.set(anc, newGroup()).get(anc)!);
     const c = r.sel.compounds[0];
@@ -3060,7 +3092,8 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     const prev = lastDecls;
     if (onlyRules && prev && prev.pseudo === pseudo && prev.hits.length === hits.length && prev.hits.every((r, k) => r === hits[k])) return prev.out;
     // 規則の宣言 (宣言は下で並べ直すので、規則のほかの宣言の後に加えてよい)
-    for (const r of hits) r.decls.forEach(([p, v, imp], k) => push(p, v, imp, r.origin, r.sel.specificity, r.order + k / 1e4, r.layer));
+    // (hits は同じセレクタの規則の並びの先頭。並びの全部の規則の宣言を加える)
+    for (const h of hits) for (const r of h.same!) r.decls.forEach(([p, v, imp], k) => push(p, v, imp, r.origin, r.sel.specificity, r.order + k / 1e4, r.layer));
     out.sort((a, b) => b.rank - a.rank || (a.lay === b.lay ? 0 : b.lay > a.lay ? 1 : -1) || b.spec - a.spec || b.order - a.order);
     lastDecls = onlyRules ? { ...(pseudo !== undefined ? { pseudo } : {}), hits, out } : undefined;
     return out;
