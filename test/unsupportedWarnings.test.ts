@@ -33,11 +33,11 @@ describe('未対応の CSS の数え上げ (cssUnsupported)', () => {
   });
   it('未対応のプロパティ・値・知らないプロパティを数える (対応しているもの・接頭辞付き・カスタム プロパティは数えない)', () => {
     const css = parseCss(
-      '.g { display: grid; font: caption; grid-template-columns: 1fr 1fr } .s { position: relative; top: 0 } .t { hyphenate-limit-last: page }' +
+      '.g { display: grid; font: caption; grid-template-columns: 1fr 1fr } .s { position: relative; top: 0 }' +
         ' p { hyphens: auto; font-size: math; -webkit-line-clamp: 2; --gap: 1em; margin-inline: 1em; colr: red; opacity: .5; transform: rotate(5deg) } h1 { shape-margin: 1em; font-size: math !important }',
     );
     const r = unsupportedCssReport(css);
-    expect(r.unsupported).toEqual({ 'font: caption': 1, 'hyphenate-limit-last: page': 1, 'font-size: math': 2 });
+    expect(r.unsupported).toEqual({ 'font: caption': 1, 'font-size: math': 2 });
     expect(r.unknown).toEqual({ colr: 1 });
   });
   it('一覧は対応仕様説明書 16 章の「対応していないプロパティ」と同じ', () => {
@@ -81,11 +81,11 @@ describe('未対応の CSS の数え上げ (cssUnsupported)', () => {
 describe('typeset の warnings', () => {
   it('HTML: 未対応の CSS と知らないプロパティを 1 行ずつ知らせる (style 属性も数える)。無ければ出さない', async () => {
     const html =
-      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>t</title><style>.g { display: grid; font: caption } .s { hyphenate-limit-last: page }</style></head>' +
+      '<!DOCTYPE html><html><head><meta charset="utf-8"><title>t</title><style>.g { display: grid; font: caption }</style></head>' +
       '<body><div class="g"><p>a</p><p>b</p></div><p class="s" style="font-size: math; colr: red">s</p></body></html>';
     const r = await typesetHtml(html, { name: 't.html', loadFont });
     const miss = r.warnings.find((w) => w.startsWith('未対応の CSS を無視しました: '));
-    expect(miss).toBe('未対応の CSS を無視しました: font-size: math、font: caption、hyphenate-limit-last: page');
+    expect(miss).toBe('未対応の CSS を無視しました: font-size: math、font: caption');
     const unknown = r.warnings.find((w) => w.startsWith('知らない CSS のプロパティを無視しました'));
     expect(unknown).toBe('知らない CSS のプロパティを無視しました (スペルミスか未対応): colr');
     const clean = await typesetHtml('<!DOCTYPE html><html><head><title>t</title><style>p { margin: 1em; text-indent: 1em; hyphens: auto }</style></head><body><p>x</p></body></html>', { name: 't.html', loadFont });

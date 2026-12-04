@@ -66,9 +66,7 @@ export function isPrintIrrelevantCssProperty(p: string): boolean {
 }
 
 /** 対応しているプロパティのうち、読まない値 (16 章の 2 つ目の表のうち、値で見分けられるもの) */
-export const UNSUPPORTED_CSS_VALUES: Readonly<Record<string, readonly string[]>> = {
-  'hyphenate-limit-last': ['column', 'page', 'spread'],
-};
+export const UNSUPPORTED_CSS_VALUES: Readonly<Record<string, readonly string[]>> = {};
 
 /**
  * カスケードでは読まないが、この値なら Kumiori の組み方そのものなので、未対応にも知らないプロパティにも数えない値 (prop → 値)。

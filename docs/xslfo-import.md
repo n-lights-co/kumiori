@@ -390,14 +390,31 @@ keep-with-next が連なる並び: 並びの先頭ブロックと、並びの次
 - `fo:scaling-value-citation` (§6.6.15): `ref-id` の `fo:external-graphic` に当てた倍率 (`scale-option` の幅か高さ。§7.30.14) に `intrinsic-scale-value` (§7.30.9) を掛け、整数のパーセントにして、`format`・`grouping-separator`・`grouping-size` の書式で出す (ページ番号の参照と同じく、収束するまで組み直す。引く画像が無ければ `?` にして警告)。`allowed-width-scale`・`allowed-height-scale` (§7.15.1・§7.15.2): 枠に合わせる画像 (`content-width`・`content-height` の `scale-to-fit` など) の倍率を、並びの中の、枠に収まる最大の値にする (§7.15.5。`any` は、ほかの値で収まらないときだけ。縦横の比を保つときは、両方の並びで使える値)
 - `fo:color-profile` (§6.4.4) と `rgb-icc()` (§5.10.2): 宣言したプロファイルの名前の `rgb-icc(r, g, b, 名前, 成分…)` は、PDF では、そのプロファイル (`src`。入力のファイルと一緒に渡したもの) の ICCBased の色空間で成分を書き、`rendering-intent` (§7.18.3) を `ri` で書く。プロファイルが見つからないか読めない・成分の数がプロファイルの色空間と合わないときと、画面・SVG・PNG・PDF/X・PDF/A の出力では、始めの 3 つの sRGB の色で描く
 - `border-collapse="collapse-with-precedence"` と `border-before-precedence`・`border-after-precedence`・`border-start-precedence`・`border-end-precedence` (§7.28.1・§7.28.2・§7.28.4・§7.28.6・§6.7.10): 罫線を重ねる表で、線分ごとに優先順位 (`force` か整数。初期値は表 6・セル 5・列 4・行 3・本体 2・ヘッダー 1・フッター 0) のいちばん高い罫線を選ぶ。同じ順位なら collapse の規則で選ぶ。罫線の無い要素は数えない
-- `intrusion-displace` (§7.19.3。継承される): `none` は回り込みの横でも行をずらさない。`line` (と `auto`) は行の端を回り込みに重ならないだけずらす。`indent` は、さらに、値を書いたブロックの中の行どうしの端の違い (入れ子のブロックの字下げ) を保つ。`block` は、ブロックの始めに重なる回り込みに重ならないだけ、ブロックの端をずらす (ブロックのすべての行がその幅になる)
+- `intrusion-displace` (§7.19.3。継承される): `none` は回り込みの横でも行をずらさない。`line` (と `auto`) は行の端を回り込みに重ならないだけずらす (`fo:block-container` の `auto` は `block` と同じ)。`indent` は、さらに、値を書いたブロックの中の行どうしの端の違い (入れ子のブロックの字下げ) を保つ。`block` は、ブロックの始めに重なる回り込みに重ならないだけ、ブロックの端をずらす (ブロックのすべての行がその幅になる)
+- `media-usage` (§7.27.11) の `bounded-in-one-dimension` と、`page-height`・`page-width` の `indefinite` (§7.27.13・§7.27.15): page-sequence ごとに 1 ページを作り、行を積む向きの大きさ (横書きは高さ、縦書きは幅) を中身で決める。組版の前に、仮の大きなページでその page-sequence だけを組んで測る (脚注は中身の後ろに詰めた大きさで数える)。`media-usage` が `auto` のときは、最初のページマスターの一方が `indefinite` なら、この組み方にする。行の向きの大きさを中身で決めるものと `unbounded` は、報告して `paginate` で組む
+- `page-citation-strategy` (§7.30.10): `fo:page-number-citation-last` が数えるページ。`all` (初期値) は、要素が生んだ白ページ (要素と最後の子孫の `break-after`、次の兄弟の `break-before` の偶奇合わせ) と、外に置く領域 (脚注の続き・次のページへ送った float) のページも数える。`non-blank` は白ページを数えない。`normal` は普通の領域のページだけ
+- `fo:character` の `suppress-at-line-break` (§7.17.3。`suppress` は行の始め・終わりで捨て、`retain` は空白でも捨てない) と `treat-as-word-space` (§7.17.7。`true` は `word-spacing` を足し、`false` は足さない)
+- `glyph-orientation-horizontal` (§7.29.2): 角度を 0・90・180・270 度に丸め、字ごとに時計回りに回す (90・270 度の字の送りは 1 em)。`glyph-orientation-vertical` (§7.29.3) の 180deg・270deg は、立てた字・倒した字をさらに 180 度回す
+- `clip` (§7.21.1): `overflow` が `visible` でない箱を `rect(上, 右, 下, 左)` で切り抜く。4 つの値は箱のそれぞれの辺から測る (CSS2 §11.1.2 の定義)
+- `letter-spacing.minimum` (§7.17.2): 両端揃えの行で、字間を `.optimum − .minimum` まで詰める
+- `font` の略記のシステムのフォントの語 (`caption`・`icon`・`menu`・`message-box`・`small-caption`・`status-bar`。CSS2 §15.2.5): `sans-serif` の `medium` (`small-caption` は `smaller`)
+- `hyphenation-keep` (§7.16.1) の `column`・`page`: 段・ページを分ける直前の行が分綴した行なら、その行を次の段・ページへ送る (行は分け直さない)
+- `fo:multi-switch`・`fo:multi-case`・`fo:multi-toggle`・`fo:multi-properties`・`fo:multi-property-set` (§6.9): 印刷のページでの見え方 (最初に見える `fo:multi-case`、`fo:basic-link` の中の `active-state="link"`) で組む。`fo:title` (§6.4.21) は組まず、報告もしない
+- `relative-position` (§7.13.5): `fo:block` のほかの要素 (行内の要素・`fo:block-container`・表など) と縦書きのブロックも動かす。行内の要素は、行を組んだ後で字・箱・枠を動かす
+- `z-index` (§7.30.18): 絶対配置の箱を、値の小さいものから描く。コンテナーの中の負の値の箱は、コンテナーの中身の背面
+- 表の行・行グループ・列の `visibility="collapse"` (§7.30.17・CSS2 §17.5.5): 行・列を場所ごと取り除く
+- `clear` (§7.19.1) の `inside`・`outside` (ページの偶奇で綴じ側・小口側を読み替える) と、`fo:float`・`fo:block-container`・`fo:table-and-caption` の `clear`
+- block 方向の上限 (横書きの `max-height`、縦書きの `max-width`、`block-progression-dimension.maximum`) と縦書きの `min-width`: 中身が多くても箱は上限で止まる。枠を書かず上限だけを書いた画像は、`scale-to-fit` で上限に収まるまで縮める
+- `scaling-method` (§7.15.13): `integer-pixels` は補間しない描き方、`resample-any-method` は補間する描き方。`background-attachment` (§7.8.2) は値だけを確かめる (印刷のページは動かない)
+- 画像・`fo:inline-container` の `alignment-baseline`・`alignment-adjust`、縦書きの行の基線の揃え、フォントの BASE の表 (OpenType) の基線の位置、`dominant-baseline="use-script"`
 - `alignment-baseline`・`alignment-adjust`・`dominant-baseline` (§7.14.1・§7.14.2・§7.14.5): 横書きの行の中の `fo:inline` などで、そろえる点 (`alignment-adjust` の基線の名前か長さ。長さ・パーセント (`line-height` に対する値) の正の値は箱を上げる) を、親の基線の表の `alignment-baseline` の基線にそろえる。`dominant-baseline` の基線の名前と `reset-size` は、その要素の字の大きさで基線の表を決め直す (決め直さない auto の要素は、親の表 (字の大きさも) を受け継ぐので、`alignment-baseline` だけでは動かない)。基線の位置は CSS Inline 3 の付録 A.2 のとおり、フォントの上下の高さから決める
 
 ### まだ仕様どおりでないもの
 
-- `font-size-adjust` は読まない。互換モードでは、`word-spacing` の `<space>` は `.optimum` だけを使う (`.minimum`・`.maximum` は未対応として報告する)
-- `intrusion-displace` の `auto` は、参照領域 (`fo:block-container` など) でも `line` と同じに扱う (仕様では `block`)。`block` は、ブロックの始めに置いてある回り込みだけを見る (ブロックの中で後から置いた回り込みには、ブロックの端をずらさない)
-- `alignment-baseline`・`alignment-adjust`・`dominant-baseline` は、横書きの `fo:inline` などの行内の要素だけ (画像・`fo:inline-container`・縦書きの行は、これまでどおり)。基線の位置は、フォントの基線の表 (BASE) を読まずに、フォントの上下の高さから決める
+- 互換モードでは、`word-spacing` の `<space>` は `.optimum` だけを使う (`.minimum`・`.maximum` は未対応として報告する)
+- `intrusion-displace` の `auto` は、`fo:block-container` では `block` と同じ (仕様どおり) だが、ほかの参照領域 (`fo:table`・`fo:table-cell`) では `line` と同じに扱う。`block` は、ブロックの始めに置いてある回り込みだけを見る (ブロックの中で後から置いた回り込みには、ブロックの端をずらさない)
+- 画像・`fo:inline-container` の `alignment-adjust` の基線の名前は、包む行内の要素のフォントの基線の表の位置をそろえる点にする (画像そのものの基線の表は作らない)
+- `fo:flow-map` で 2 つ以上の領域をつなぐのは、region-body どうしだけ (region-body でない領域は、つなぎに入れない)。つないだ領域の脚注は、参照を置いた領域の下に置き (領域に段組があれば段の下)、向きの違う領域をつないだときは、最初の領域の向きで組んで知らせる
 - 回転・縦書きのブロックコンテナーの中の絶対配置の基準 (コンテナーに切り替えない)
 - `simple-page-master` の `reference-orientation`
 
@@ -443,7 +460,7 @@ keep-with-next が連なる並び: 並びの先頭ブロックと、並びの次
 - 傍注 (marginal-notes のサンプルの書き方): float の中身が負の `start-indent` / `end-indent` で本文の外へはみ出すときは、本文の行幅を変えずに余白へ置く。`float="inside" / "outside"` は組むページの偶奇で start / end を決める。
 - `simple-page-master` と `region-body` の `margin` の略記 (2〜4 値) を、上・右・下・左に展開する (これまでは 1 値しか読めなかった)。
 - `axf:document-info` (document-title・author・subject・keywords) を PDF の文書情報に入れる。name の値は、アンテナハウスの説明の一覧による (タイトルは document-title)。説明に無い title もタイトルとして読むが、document-title に書き換えるよう通知する (両方あれば document-title)。PDF の開き方の名前 (pagelayout・pagemode・hidetoolbar・hidemenubar・hidewindowui・fitwindow・centerwindow・displaydoctitle・openaction) は、文書の `info.viewer` に読み、PDF の Catalog と ViewerPreferences に書く (`PdfOptions.viewer` が欄ごとに優先)。openaction は `#Named=` の FirstPage・LastPage・NextPage・PrevPage とページの番号だけで、JavaScript などは報告する。ほかの名前も報告する。`fo:page-sequence` の `axf:printer-duplex` (1・2・3) は、印刷の両面の既定 (ViewerPreferences の Duplex) にする。
-- トンボ: `fo:simple-page-master` の辺ごとの塗り足し (`axf:bleed-top`・`-right`・`-bottom`・`-left`) と、辺ごとの紙の端から仕上がりまで (`axf:crop-offset-top` など。まとめた名前より優先)、トンボの線の色・長さ・塗り足しの無い辺のマージン (`axf:printer-marks-line-color`・`-line-length`・`-zero-margin`)、仕上がりの外の表示 (`axf:crop-area-visibility="visible"`) を読む。`-line-length` の 2 つ目の値と `axf:printer-marks-spine-width` は報告する。
+- トンボ: `fo:simple-page-master` の辺ごとの塗り足し (`axf:bleed-top`・`-right`・`-bottom`・`-left`) と、辺ごとの紙の端から仕上がりまで (`axf:crop-offset-top` など。まとめた名前より優先)、トンボの線の色・長さ・塗り足しの無い辺のマージン (`axf:printer-marks-line-color`・`-line-length`・`-zero-margin`)、仕上がりの外の表示 (`axf:crop-area-visibility="visible"`) を読む。`-line-length` の 2 つ目の値で、仕上がりの線のトンボ (角とセンタートンボ) を塗り足しの中へその長さだけ伸ばす (その辺の塗り足しの幅まで)。`axf:printer-marks-spine-width` が 0 より大きければ、ページを見開きと見て、上下のセンタートンボを背幅トンボ (中央 ± 幅の半分の 2 本) にする。
 - しおり: `fo:bookmark-tree` (`internal-destination`・`starting-state`) と、拡張 (`axf:*`) の `axf:outline-level` / `axf:outline-title` / `axf:outline-group` から、PDF のアウトラインを作る (リンク先は、その id が最初に置かれたページ)。
 - 背景画像: `background-image`・`background-repeat`・`background-position(-horizontal/-vertical)`、大きさは `axf:background-content-width/height` か `axf:background-size` (長さ・百分率・`auto`・`cover`・`contain`。最初のレイヤーだけ。無ければ画像本来の大きさ)。ブロック・セル・ブロックコンテナー・リージョン (`fo:region-body`・`fo:region-before` など。XSL 1.1 §6.4.14〜§6.4.18) に対応。PDF にも埋め込む (SVG はベクタのまま)。
 - 背景を塗る範囲: 背景の色・画像は padding の矩形まで (XSL 1.1 §4.9.4: 背景は padding-rectangle に塗る。罫線の下には塗らない。`--compat` によらない)。破線・点線・二重線などの罫線のすき間や、透明の色の罫線の下には、背景が見えない。不透明の実線と立体の線種 (`groove`・`ridge`・`inset`・`outset`) の罫線は下の背景を隠して見た目が同じなので、塗り方は今までどおり (罫線のボックスまで)。行内のボックス (`fo:inline`) の背景の色と、collapse の表 (`border-collapse="collapse"`) の外枠の罫線に重なるセルの背景は、まだ罫線の下まで塗る。

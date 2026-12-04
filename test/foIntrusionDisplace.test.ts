@@ -92,3 +92,22 @@ describe('fo:table・fo:list-block の clear (XSL 1.1 §7.19.1)', () => {
     expect(c.unsupported).toEqual({});
   });
 });
+
+describe('intrusion-displace の auto と参照領域 (XSL 1.1 §7.19.3)', () => {
+  const box = (attrs: string) => {
+    const r = importXslFo(fo(`${float}<fo:block-container ${attrs}><fo:block>${text}</fo:block></fo:block-container>`), parse, { compat: 'spec' });
+    const t = E.engine.layout(r.document);
+    const rb = t.sheets[0].page.regionBody;
+    return lineXs(rb, -rb.x).filter((_, k) => k > 0);
+  };
+  it('fo:block-container の auto は block と同じ: 回り込みの下の行も、コンテナーごとずれる', () => {
+    const xs = box('');
+    expect(xs.length).toBeGreaterThan(3);
+    for (const x of xs) expect(x).toBeCloseTo(W, 1);
+  });
+  it('line を書けば、行だけをずらす', () => {
+    const xs = box('intrusion-displace="line"');
+    expect(xs[0]).toBeCloseTo(W, 1);
+    expect(xs[xs.length - 1]).toBeCloseTo(0, 1);
+  });
+});

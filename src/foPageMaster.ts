@@ -48,6 +48,15 @@ export interface MasterInfo {
   footnoteStacking?: string;
   pageW: number;
   pageH: number;
+  /**
+   * fo:region-body が 2 つ以上あるときの、すべての region-body の名前・矩形 (pt。ページの左上から)・段の数・段の間隔 (pt)。
+   * fo:flow-map で 2 つ以上の領域をつないで流すとき (PageMaster.bodyChain) に使う。1 つなら付けない
+   */
+  bodyRects?: Array<{ name: string; x: number; y: number; w: number; h: number; columns: number; gap?: number; /** 書字方向と reference-orientation (向きの違う領域のつなぎを見つける) */ orient: string }>;
+  /** page-width・page-height が indefinite (XSL 1.1 §7.27.15・§7.27.13: 大きさを中身で決める)。media-usage が bounded-in-one-dimension のときに使う */
+  indefinite?: { width?: true; height?: true };
+  /** page-width・page-height を書いた (auto でない) か (§7.27.11 の bounded-in-one-dimension: どちらか一方だけを書く) */
+  specified: { width: boolean; height: boolean };
 }
 
 /** ページマスターの読み取りが Importer から借りる読み方 (属性・長さ・色・罫線・背景画像など) と設定 */
@@ -91,12 +100,22 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
   const fs = fsOf(m, fsOf(lms, fsOf(root, fo.defaultFontSize)));
   // page-width・page-height (XSL 1.1 §7.27.15・§7.27.13) は用紙の大きさなので、1pt 未満の長さは組めない。読めない値と同じく、
   // 既定の大きさ (auto: §7.27.13 の「UA が決める」大きさ) にして知らせる (前は、負の幅のまま組み、SVG・PNG の書き出しが負の大きさになっていた)
+  const indefinite: { width?: true; height?: true } = {};
   const pageLen = (k: 'page-width' | 'page-height', dflt: number) => {
+    // indefinite: 中身で決める (bounded-in-one-dimension のときだけ。組版の前に、既定の大きさで組んで測る: LayoutEngine の fitBoundedPages)
+    if (fo.attr(m, k)?.trim() === 'indefinite') {
+      indefinite[k === 'page-width' ? 'width' : 'height'] = true;
+      return dflt;
+    }
     const v = fo.len(fo.attr(m, k), fs);
     if (v === undefined) return dflt;
     if (v >= 1 && Number.isFinite(v)) return v;
     fo.miss(`${k}:${(fo.attr(m, k) ?? '').slice(0, 20)}`);
     return dflt;
+  };
+  const isSet = (k: string) => {
+    const v = fo.attr(m, k)?.trim();
+    return v !== undefined && v !== 'auto' && v !== 'indefinite';
   };
   const W = pageLen('page-width', DEFAULT_PAGE_WIDTH);
   const H = pageLen('page-height', DEFAULT_PAGE_HEIGHT);
@@ -126,6 +145,9 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
   let colRule: BorderSide | undefined;
   let bodyRo: Rotation = 0;
   let bodyName = 'xsl-region-body';
+  /** すべての fo:region-body (XSL 1.1 §6.4.13 は 1 つ以上と書く。region-name で分ける) の矩形 (pt。ページの左上から) と段組 */
+  const bodyRects: NonNullable<MasterInfo['bodyRects']> = [];
+  const bodyBgs: RegionBg[] = [];
   for (const r of fo.els(m)) {
     const n = fo.name(r);
     if (n === 'region-body') {
@@ -133,9 +155,13 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
       const p = (s: string, rel: string) => fo.len(fo.attr(r, `margin-${s}`) ?? fo.attr(r, `margin-${rel}`) ?? side4(r, s), fs, W - ml - mr) ?? 0;
       body = { top: p('top', 'before'), right: p('right', 'end'), bottom: p('bottom', 'after'), left: p('left', 'start') };
       const wm = fo.attr(r, 'writing-mode') ?? fo.attr(m, 'writing-mode');
-      if (wm) bodyWm = fo.wmOf(wm);
-      bodyWmAttr = wm;
-      bodyRtl = wm === 'rl-tb' || wm === 'rl' || wm === 'rl-bt';
+      // 2 つ目からの region-body の書字方向・回転は、本文の向きにしない (つないだ領域は、最初の領域の向きで組む。design/region-chaining.md)
+      const firstBody = !bodyRects.length;
+      if (firstBody) {
+        if (wm) bodyWm = fo.wmOf(wm);
+        bodyWmAttr = wm;
+        bodyRtl = wm === 'rl-tb' || wm === 'rl' || wm === 'rl-bt';
+      }
       columns = fo.posInt(fo.attr(r, 'column-count')) || 1;
       // column-gap は符号の無い長さ。負の値は 0pt にする (XSL 1.1 §7.27.3)
       const gapR = fo.len(fo.attr(r, 'column-gap'), fs);
@@ -155,7 +181,23 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
       regionBg.body = fo.color(fo.attr(r, 'background-color') ?? fo.attr(r, 'axf:background-color'));
       regionBorder.body = regionBorderOf(fo, r, fs);
       regionImg.body = fo.backgroundImage(r, { fontSize: fs } as Ctx);
-      bodyRo = fo.refOrientation(r);
+      const ro = fo.refOrientation(r);
+      if (firstBody) bodyRo = ro;
+      // region-body の背景 (2 つ以上の region-body なら、それぞれの矩形に)
+      const rbBg = fo.color(fo.attr(r, 'background-color') ?? fo.attr(r, 'axf:background-color'));
+      const rbImg = fo.backgroundImage(r, { fontSize: fs } as Ctx);
+      const rbBorder = regionBorderOf(fo, r, fs);
+      if (rbBg || rbImg || rbBorder) bodyBgs.push({ x: ml + body.left, y: mt + body.top, w: W - ml - mr - body.left - body.right, h: H - mt - mb - body.top - body.bottom, color: rbBg, image: rbImg, border: rbBorder });
+      bodyRects.push({
+        name: fo.attr(r, 'region-name') ?? 'xsl-region-body',
+        x: ml + body.left,
+        y: mt + body.top,
+        w: Math.max(W - ml - mr - body.left - body.right, 0),
+        h: Math.max(H - mt - mb - body.top - body.bottom, 0),
+        columns,
+        ...(columnGapPt !== undefined ? { gap: columnGapPt } : {}),
+        orient: `${wm ? (fo.wmOf(wm) ?? '') : ''}|${ro}`,
+      });
     } else if (n.startsWith('region-')) {
       const rn = n.slice('region-'.length);
       // extent の百分率は、ページの block 方向 (before・after) または inline 方向 (start・end) の寸法に対する割合。負の値は 0 (§7.27.4)
@@ -261,7 +303,8 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
   for (const k of ['before', 'after', 'start', 'end'] as const) {
     if ((regionBg[k] || regionImg[k] || regionBorder[k]) && rect[k].w > 0 && rect[k].h > 0) bgs.push({ ...rect[k], color: regionBg[k], image: regionImg[k], border: regionBorder[k] });
   }
-  if (regionBg.body || regionImg.body || regionBorder.body) {
+  if (bodyRects.length > 1) bgs.push(...bodyBgs);
+  else if (regionBg.body || regionImg.body || regionBorder.body) {
     bgs.push({ x: ml + body.left, y: mt + body.top, w: W - ml - mr - body.left - body.right, h: H - mt - mb - body.top - body.bottom, color: regionBg.body, image: regionImg.body, border: regionBorder.body });
   }
   return {
@@ -275,9 +318,12 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
     bodyWmAttr,
     bodyRtl,
     bodyName,
+    ...(bodyRects.length > 1 ? { bodyRects } : {}),
     ...(footStacking ? { footnoteStacking: footStacking } : {}),
     pageW: W,
     pageH: H,
+    ...(indefinite.width || indefinite.height ? { indefinite } : {}),
+    specified: { width: isSet('page-width'), height: isSet('page-height') },
   };
 }
 
@@ -286,7 +332,8 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
  * axf:printer-marks-line-width・-line-color・-line-length・-zero-margin・-over-content・-spine-width・axf:crop-area-visibility)。
  * printer-marks の crop は角のトンボ、cross はセンタートンボ。crop-offset は紙の端から仕上がり位置まで (1〜4 値。上・右・下・左)。
  * 辺ごとの名前 (axf:bleed-top・axf:crop-offset-top など) は、まとめた名前より優先する (製品の公開の説明 ahf-ext.html のトンボの節)。
- * カラーバーなどの画像 (url(...))、line-length の 2 つ目の値 (塗り足しの中へはみ出させる長さ)、spine-width (見開きの背のトンボ) は描かずに報告する。
+ * line-length の 2 つ目の値は、仕上がりの線のトンボを塗り足しの中へはみ出させる長さ (塗り足しの幅まで。省けば 0)、spine-width は見開きの
+ * 背表紙の幅 (0 より大きければ、上下のセンタートンボを背幅トンボにする。どちらも ahf-ext.html の同じ名前の項)。カラーバーなどの画像 (url(...)) は描かずに報告する。
  * over-content (トンボを内容の上に描く) は読むが、トンボは塗り足しの外に描き、内容は塗り足しの端で切るので、どちらでも同じに見える
  */
 function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
@@ -359,14 +406,21 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
     if (c) out.trimMarkColor = c;
     else fo.miss(`axf:printer-marks-line-color="${lc.slice(0, 20)}"`);
   }
-  // トンボの線の長さ (auto は既定の 10mm)。2 つ目の値 (塗り足しの中へはみ出させる長さ) は描かない
+  // トンボの線の長さ (auto は既定の 10mm)。2 つ目の値は、仕上がりの線のトンボを塗り足しの中へはみ出させる長さ (製品の公開の説明 ahf-ext.html の
+  // axf:printer-marks-line-length: 塗り足しの幅を超える値はその幅に切り詰め、省けば 0。見本 axf-printer-marks-over-content-1 の
+  // 35mm 40mm (塗り足し 5mm) では、角とセンタートンボの仕上がりの線が、塗り足しの端から仕上がりの位置まで伸びる)
   const ll = fo.attr(m, 'axf:printer-marks-line-length')?.trim();
   if (ll && ll !== 'auto') {
     const parts = ll.split(/\s+/);
     const v = lenMm(parts[0]);
     if (v !== undefined && v > 0) out.trimMarkLength = v;
     else fo.miss(`axf:printer-marks-line-length="${ll.slice(0, 20)}"`);
-    if (parts.length > 1) fo.miss(msg('axf:printer-marks-line-length の 2 つ目の値 (塗り足しの中へはみ出させる長さ)', 'the second value of axf:printer-marks-line-length (extending into the bleed)'));
+    if (parts.length > 1) {
+      const e = lenMm(parts[1]);
+      if (e !== undefined) {
+        if (e > 0) out.trimMarkBleedExtend = e;
+      } else fo.miss(`axf:printer-marks-line-length="${ll.slice(0, 20)}"`);
+    }
   }
   // 塗り足しの無い辺の、仕上がりとトンボの間のマージン (auto は既定)
   const zm = fo.attr(m, 'axf:printer-marks-zero-margin')?.trim();
@@ -377,8 +431,14 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
   }
   // トンボを内容の上に描くか: トンボは塗り足しの外に描くので、どちらでも同じ (読んだ印だけ)
   fo.attr(m, 'axf:printer-marks-over-content');
+  // 見開きの背表紙の幅 (製品の公開の説明 ahf-ext.html の axf:printer-marks-spine-width: 0pt より大きければ、版面を左右の見開きと見て、
+  // 背表紙の部分のセンタートンボを背幅トンボとして出す)。上下のセンタートンボを、背の両端 (中央 ± 幅の半分) の 2 本にする (paint.ts)
   const sw = fo.attr(m, 'axf:printer-marks-spine-width')?.trim();
-  if (sw && (fo.len(sw, fs) ?? 0) > 0) fo.miss(msg('axf:printer-marks-spine-width (見開きの背のトンボ)', 'axf:printer-marks-spine-width (spine marks of a spread)'));
+  if (sw) {
+    const v = lenMm(sw);
+    if (v === undefined) fo.miss(`axf:printer-marks-spine-width="${sw.slice(0, 20)}"`);
+    else if (v > 0) out.trimMarkSpineWidth = v;
+  }
   // 仕上がり (塗り足し) の外にはみ出した内容を描く (visible)。hidden (初期値) は塗り足しの端で切る
   const cav = fo.attr(m, 'axf:crop-area-visibility')?.trim();
   if (cav === 'visible') out.cropAreaVisible = true;

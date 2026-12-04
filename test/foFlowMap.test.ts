@@ -76,12 +76,12 @@ describe('fo:flow-map の読み込み', () => {
     expect(b.report.notes).toEqual(['flow-map-reference "nothing" に合う fo:flow-map が無いので、各 fo:flow を、flow-name と同じ名前の領域へ流しました']);
   });
 
-  it('領域の並びが 2 つ以上 (領域をつないで流す) は未対応: 最初の使える領域へ流して注意に出す', () => {
+  it('region-body と、region-body でない領域をつなぐ並びは未対応: 最初の使える領域へ流して注意に出す (region-body どうしは test/foRegionChain.test.ts)', () => {
     const map = `<fo:flow-map flow-map-name="fm"><fo:flow-assignment><fo:flow-source-list><fo:flow-name-specifier flow-name-reference="a"/></fo:flow-source-list>` +
       `<fo:flow-target-list><fo:region-name-specifier region-name-reference="xsl-region-body"/><fo:region-name-specifier region-name-reference="xsl-region-start"/></fo:flow-target-list></fo:flow-assignment></fo:flow-map>`;
     const r = importXslFo(fo(flow('a', '<fo:block>AAA</fo:block>'), map, 'fm'), parse, { compat: 'spec' });
     expect(JSON.stringify(r.document.sequences[0].flow.children)).toContain('AAA');
-    expect(r.report.notes).toEqual(['fo:flow-target-list の 2 つ以上の領域をつないで流すことには未対応なので、"xsl-region-body" だけへ流しました']);
+    expect(r.report.notes).toEqual(['fo:flow-target-list の、region-body でない領域をつないで流すことには未対応なので、"xsl-region-body" だけへ流しました']);
   });
 });
 
@@ -116,5 +116,28 @@ describe('fo:static-content の割り当て', () => {
     const r = pages(fo(`<fo:static-content flow-name="head"><fo:block>HEAD</fo:block></fo:static-content>` + flow('main', '<fo:block>BODY</fo:block>'), map, 'fm'));
     expect(r.pages.map((p) => [p.body, p.side])).toEqual([['BODY', 'HEAD']]);
     expect(r.report.unsupported).toEqual({});
+  });
+});
+
+describe('回した領域への流れ (reference-orientation。§7.21.3)', () => {
+  it('region-start の reference-orientation="90" の領域へ流す流れは、回した領域の中に組む (報告しない)', () => {
+    const src = (ro: string) =>
+      `<?xml version="1.0"?><fo:root ${NS} font-size="10pt"><fo:layout-master-set><fo:simple-page-master master-name="m" page-width="100mm" page-height="60mm" margin="5mm">` +
+      `<fo:region-body margin-left="25mm"/><fo:region-start extent="20mm" ${ro}/></fo:simple-page-master>` +
+      `<fo:flow-map flow-map-name="f"><fo:flow-assignment><fo:flow-source-list><fo:flow-name-specifier flow-name-reference="side"/></fo:flow-source-list><fo:flow-target-list><fo:region-name-specifier region-name-reference="xsl-region-start"/></fo:flow-target-list></fo:flow-assignment>` +
+      `<fo:flow-assignment><fo:flow-source-list><fo:flow-name-specifier flow-name-reference="xsl-region-body"/></fo:flow-source-list><fo:flow-target-list><fo:region-name-specifier region-name-reference="xsl-region-body"/></fo:flow-target-list></fo:flow-assignment></fo:flow-map></fo:layout-master-set>` +
+      `<fo:page-sequence master-reference="m" flow-map-reference="f"><fo:flow flow-name="side"><fo:block>abc</fo:block></fo:flow><fo:flow flow-name="xsl-region-body"><fo:block>x</fo:block></fo:flow></fo:page-sequence></fo:root>`;
+    const r = importXslFo(src('reference-orientation="90"'), parse, { compat: 'spec' });
+    expect(r.report.notes ?? []).toEqual([]);
+    const t = E.engine.layout(r.document);
+    // 領域の箱が回っている (Area の orientation)
+    const rots: number[] = [];
+    const walk = (a: Area) => {
+      const g = a as unknown as { orientation?: number; children?: Area[] };
+      if (g.orientation) rots.push(g.orientation);
+      for (const c of g.children ?? []) walk(c);
+    };
+    for (const a of t.sheets[0].page.absoluteAreas ?? []) walk(a);
+    expect(rots).toContain(90);
   });
 });

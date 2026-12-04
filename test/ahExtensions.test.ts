@@ -111,6 +111,40 @@ describe('axf:ruby (ルビの要素)', () => {
     expect(im.report.unsupported['axf:ruby-align="end"']).toBe(1);
   });
 
+  it('前にルビの大きさの違うルビがある行の両側のルビも、上のルビを祖先の axf:ruby-color で描く (PNG)', async () => {
+    // 同じ行の前に axf:ruby-font-size の違うルビ (下の側) があると、後ろの両側のルビの上の注釈の色が描かれないことがないかを、
+    // PNG の画素で確かめる (上の注釈「とうなん」は、親文字の上の帯にある)
+    const xml =
+      '<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" xmlns:axf="http://www.antennahouse.com/names/XSL/Extensions" xml:lang="ja">' +
+      '<fo:layout-master-set><fo:simple-page-master master-name="m" page-width="120mm" page-height="30mm" margin="5mm"><fo:region-body/></fo:simple-page-master></fo:layout-master-set>' +
+      '<fo:page-sequence master-reference="m"><fo:flow flow-name="xsl-region-body" font-size="16pt">' +
+      '<fo:block axf:ruby-position="after" axf:ruby-color="#ff0000">下<axf:ruby axf:ruby-font-size="0.4"><axf:ruby-base>漢字</axf:ruby-base><axf:ruby-text>かんじ</axf:ruby-text></axf:ruby>と両側' +
+      '<axf:ruby axf:ruby-position="after"><axf:ruby-base><axf:ruby axf:ruby-position="before"><axf:ruby-base>東南</axf:ruby-base><axf:ruby-text>とうなん</axf:ruby-text></axf:ruby></axf:ruby-base><axf:ruby-text>たつみ</axf:ruby-text></axf:ruby></fo:block>' +
+      '</fo:flow></fo:page-sequence></fo:root>';
+    const r = await typeset(xml, { loadFont: loadCachedFont });
+    // 上の注釈の字の位置 (エリアツリーの「とうなん」の字) の帯の中に、赤い画素がある
+    const glyphs: Area[] = [];
+    const walk = (a: Area) => {
+      if (a.type === 'glyph' && /[とうなん]/.test((a as Area & { text: string }).text)) glyphs.push(a);
+      for (const c of childrenOf(a)) walk(c);
+    };
+    for (const s of r.areaTree.sheets) walk(s as unknown as Area);
+    expect(glyphs.length).toBeGreaterThan(0);
+    const { PNG } = await import('pngjs');
+    const dpi = 144;
+    const png = PNG.sync.read(Buffer.from(await r.renderPageToPng(0, { dpi })));
+    const k = dpi / 72;
+    const top = Math.min(...glyphs.map((g) => g.y));
+    const bottom = Math.max(...glyphs.map((g) => g.y + g.height));
+    let red = 0;
+    for (let y = Math.floor(top * k); y < Math.ceil(bottom * k); y++)
+      for (let x = 0; x < png.width; x++) {
+        const i = (y * png.width + x) * 4;
+        if (png.data[i] > 150 && png.data[i + 1] < 100 && png.data[i + 2] < 100) red++;
+      }
+    expect(red).toBeGreaterThan(20);
+  });
+
   it('axf:ruby の字の書式は、ルビを包む行内の要素に当たる', () => {
     const { block } = firstBlock(fo('<fo:block><axf:ruby color="#0000ff"><axf:ruby-base>字</axf:ruby-base><axf:ruby-text>じ</axf:ruby-text></axf:ruby></fo:block>'));
     const inl = collect<LInline>(block, (x) => x.type === 'inline').find((x) => x.children.some((c) => typeof c !== 'string' && c.type === 'ruby'));
@@ -349,11 +383,45 @@ describe('トンボ・塗り足しの辺ごとの指定 (axf:bleed-top・axf:cro
     expect(h!.x1).toBeCloseTo(t.x - 2 * MM, 3);
     expect(h!.x1 - h!.x2).toBeCloseTo(5 * MM, 3);
   });
-  it('報告するもの: line-length の 2 つ目の値・spine-width', () => {
-    const im = importXslFo(withMaster('axf:printer-marks-line-length="5mm 1mm" axf:printer-marks-spine-width="10mm" axf:printer-marks-over-content="true"'), parse);
+  it('line-length の 2 つ目の値で、仕上がりの線のトンボを塗り足しの中へ (塗り足しの幅まで) 伸ばす', async () => {
+    // 塗り足しは上 3mm・左 0mm。2 つ目の値 1mm は、上の辺では 1mm、塗り足しの無い左の辺では 0 (塗り足しの幅まで)
+    const r = await typeset(withMaster('axf:bleed="3mm" axf:bleed-left="0mm" axf:crop-offset="20mm" axf:printer-marks-line-length="5mm 1mm" axf:printer-marks-over-content="true"'), { loadFont: loadCachedFont });
+    const s = r.areaTree.sheets[0];
+    expect(s.trimMarkBleedExtend).toBeCloseTo(1 * MM, 3);
+    const { trimMarkLines } = await import('../src/paint');
+    const lines = trimMarkLines(s);
+    const t = s.trimBox;
+    // 左上の角の垂直の仕上がり線 (x = 仕上がりの左): 上の塗り足しの端 (3mm) から 1mm 中へ
+    const v = lines.find((l) => l.x1 === t.x && l.x2 === t.x && l.y2 < t.y);
+    expect(v!.y1).toBeCloseTo(t.y - 2 * MM, 3);
+    // 左上の角の水平の仕上がり線 (y = 仕上がりの上): 左は塗り足しが無いので、仕上がりの位置から
+    const h = lines.find((l) => l.y1 === t.y && l.y2 === t.y && l.x2 < t.x);
+    expect(h!.x1).toBeCloseTo(t.x, 3);
+    // 上のセンタートンボの縦線も、上の塗り足しの中へ 1mm
+    const mx = t.x + t.width / 2;
+    const c = lines.find((l) => Math.abs(l.x1 - mx) < 1e-6 && l.x2 === l.x1 && l.y2 < t.y);
+    expect(c!.y1).toBeCloseTo(t.y - 2 * MM, 3);
+    // 2 つ目の値の書けないもの (長さでない) は報告する
+    const im = importXslFo(withMaster('axf:printer-marks-line-length="5mm x"'), parse);
     expect(Object.keys(im.report.unsupported).some((k) => k.includes('line-length'))).toBe(true);
-    expect(Object.keys(im.report.unsupported).some((k) => k.includes('spine-width'))).toBe(true);
-    expect(Object.keys(im.report.unsupported).some((k) => k.includes('over-content'))).toBe(false);
+    expect(Object.keys(importXslFo(withMaster('axf:printer-marks-line-length="5mm 1mm" axf:printer-marks-over-content="true"'), parse).report.unsupported)).toEqual([]);
+  });
+  it('spine-width で、上下のセンタートンボを背幅トンボ (背の両端の 2 本) にする', async () => {
+    const r = await typeset(withMaster('axf:bleed="3mm" axf:printer-marks-spine-width="10mm"'), { loadFont: loadCachedFont });
+    const s = r.areaTree.sheets[0];
+    expect(s.trimMarkSpineWidth).toBeCloseTo(10 * MM, 3);
+    const { trimMarkLines } = await import('../src/paint');
+    const t = s.trimBox;
+    const mx = t.x + t.width / 2;
+    const top = trimMarkLines(s).filter((l) => l.x1 === l.x2 && l.y2 < t.y && l.x1 > t.x && l.x1 < t.x + t.width);
+    // 上の縦線は、中央の 1 本でなく、中央 ± 5mm の 2 本
+    expect(top.map((l) => l.x1 - mx).sort((a, b) => a - b).map((d) => Math.round(d / MM))).toEqual([-5, 5]);
+    // 左右のセンタートンボは 1 本のまま
+    const my = t.y + t.height / 2;
+    expect(trimMarkLines(s).filter((l) => l.y1 === l.y2 && Math.abs(l.y1 - my) < 1e-6 && l.x2 < t.x)).toHaveLength(1);
+    // 0 は背幅トンボにしない。長さでない値は報告する
+    expect(importXslFo(withMaster('axf:printer-marks-spine-width="0pt"'), parse).report.unsupported).toEqual({});
+    expect(Object.keys(importXslFo(withMaster('axf:printer-marks-spine-width="wide"'), parse).report.unsupported).some((k) => k.includes('spine-width'))).toBe(true);
   });
 });
 

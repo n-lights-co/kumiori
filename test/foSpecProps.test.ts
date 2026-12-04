@@ -62,11 +62,11 @@ describe('XSL-FO の一括指定 (§7.31・§5.2)', () => {
     expect(b.lineHeight).toBe(1.5);
     expect(fams).toContainEqual(['My Font', 'serif']);
   });
-  it('font: システムの書体の語 (caption など)・読めない値は、何もせずに報告する', () => {
+  it('font: システムの書体の語 (caption など) は sans-serif の medium。読めない値は、何もせずに報告する', () => {
     const r = imp(`<fo:block font="caption">a</fo:block><fo:block font="bold">b</fo:block>`);
     const b = r.document.sequences[0].flow.children[0] as LBlock;
-    expect(b.fontSize).toBeUndefined();
-    expect(r.report.unsupported['font:caption']).toBe(1);
+    expect(b.fontSize).toBe(12);
+    expect(r.report.unsupported['font:caption']).toBeUndefined();
     expect(r.report.unsupported['font:bold']).toBe(1);
   });
   it('background: 色・画像・繰り返し・位置に分ける (§7.31.1)', () => {
@@ -152,13 +152,11 @@ describe('XSL-FO の寸法の上限・下限 (§7.15.8〜§7.15.11・§5.3.3)', 
     expect(ys.length).toBe(2);
     expect(ys[1] - ys[0]).toBeCloseTo(30 * MM, 3);
   });
-  it('縦書きの箱の上限・下限は、読まずに報告する (組版に受け皿が無い)', () => {
+  it('縦書きの箱の上限・下限 (test/foMaxBlock.test.ts): min-width・max-width が block 方向、min-height・max-height が inline 方向', () => {
     const r = imp(`<fo:block-container writing-mode="tb-rl" max-height="40mm" min-width="10mm"><fo:block>a</fo:block></fo:block-container>`);
-    expect(r.report.unsupported['max-height']).toBe(1);
-    expect(r.report.unsupported['min-width']).toBe(1);
+    expect(r.report.unsupported).toEqual({});
     const bc = r.document.sequences[0].flow.children[0] as LBlockContainer;
-    expect(bc.height).toBeUndefined();
-    expect(bc.minBlockSize).toBeUndefined();
+    expect(bc.minBlockSize).toBeCloseTo(10 * MM, 3);
   });
   it('縦書きの表の行: block 方向の下限・上限は min-width・max-width (§5.3.3)', () => {
     const t = first(
@@ -176,10 +174,12 @@ describe('XSL-FO の寸法の上限・下限 (§7.15.8〜§7.15.11・§5.3.3)', 
     expect(row.minHeight).toBeCloseTo(12 * MM, 6);
     expect(row.maxHeight).toBeCloseTo(20 * MM, 6);
   });
-  it('受け皿の無い向き (ブロックの block 方向の上限) は報告する', () => {
+  it('ブロックの block 方向の上限 (max-height) は、高さでなく上限として読む', () => {
     const r = imp(`<fo:block max-height="20mm">a</fo:block>`);
-    expect(r.report.unsupported['max-height']).toBe(1);
-    expect((r.document.sequences[0].flow.children[0] as LBlock).height).toBeUndefined();
+    expect(r.report.unsupported).toEqual({});
+    const b = r.document.sequences[0].flow.children[0] as LBlock & { blockSizeMax?: number };
+    expect(b.height).toBeUndefined();
+    expect(b.blockSizeMax).toBeCloseTo(20 * MM, 3);
   });
 });
 
@@ -227,10 +227,23 @@ describe('XSL-FO の clear (§7.19.1)', () => {
     const x = (attrs: string) => glyphPos(E.engine.layout(imp(`${vfloat}<fo:block ${attrs}>a</fo:block>`, 'spec', undefined, 'writing-mode="tb-rl"').document).sheets[0], 'a')!.x;
     expect(x('') - x('clear="both"')).toBeGreaterThan(25 * MM);
   });
-  it('inside・outside と、fo:block 以外の要素の clear は、読まずに報告する', () => {
-    const r = imp(`${float('start')}<fo:block clear="inside">a</fo:block><fo:block-container clear="both"><fo:block>b</fo:block></fo:block-container>`);
-    expect(r.report.unsupported['clear:inside']).toBe(1);
-    expect(r.report.unsupported['clear (fo:block-container)']).toBe(1);
+  it('inside・outside は、ページの偶奇で綴じ側・小口側を読み替える (1 ページ目は右ページで、綴じ側は左 = start)', () => {
+    const y = (attrs: string) => glyphPos(E.engine.layout(imp(`${float('start')}<fo:block ${attrs}>a</fo:block>`).document).sheets[0], 'a')!.y;
+    const beside = y('');
+    expect(y('clear="inside"') - beside).toBeGreaterThan(25 * MM);
+    expect(y('clear="outside"')).toBeCloseTo(beside, 6);
+    expect(imp(`<fo:block clear="inside">a</fo:block>`).report.unsupported).toEqual({});
+  });
+  it('fo:block-container・fo:table-and-caption・fo:float の clear も、その側の先の float の下に置く', () => {
+    const at = (body: string) => glyphPos(E.engine.layout(imp(`${float('start')}${body}`).document).sheets[0], 'a')!.y;
+    const beside = at('<fo:block-container><fo:block>a</fo:block></fo:block-container>');
+    expect(at('<fo:block-container clear="start"><fo:block>a</fo:block></fo:block-container>') - beside).toBeGreaterThan(25 * MM);
+    const tac = (c: string) => `<fo:table-and-caption ${c}><fo:table><fo:table-body><fo:table-row><fo:table-cell><fo:block>a</fo:block></fo:table-cell></fo:table-row></fo:table-body></fo:table></fo:table-and-caption>`;
+    expect(at(tac('clear="both"')) - at(tac(''))).toBeGreaterThan(25 * MM);
+    // fo:float: 同じ側でない float の下にも置く (end の float を clear="start" で、start の float の下へ)
+    const fl = (c: string) => `<fo:block>x</fo:block><fo:float float="end" ${c}><fo:block-container width="20mm"><fo:block>a</fo:block></fo:block-container></fo:float><fo:block>y</fo:block>`;
+    expect(at(fl('clear="start"')) - at(fl(''))).toBeGreaterThan(20 * MM);
+    expect(imp(`<fo:block-container clear="both"><fo:block>b</fo:block></fo:block-container>`).report.unsupported).toEqual({});
   });
 });
 
@@ -367,14 +380,15 @@ describe('glyph-orientation-vertical・glyph-orientation-horizontal (§7.29.3・
     const inner = first(`<fo:block-container writing-mode="tb-rl" height="40mm" glyph-orientation-vertical="0deg"><fo:block>A<fo:inline glyph-orientation-vertical="auto">B</fo:inline></fo:block></fo:block-container>`) as unknown as LBlockContainer;
     expect(((inner.children[0] as LBlock).children[1] as LInline).textOrientation).toBe('mixed');
   });
-  it('受け皿の無い向き (180・270 度、横書きの 0 度以外)・単位の無い値は、読まずに報告する', () => {
+  it('180・270 度は、立てた字・倒した字をさらに 180 度回す (glyphFlip)。単位の無い値は、読まずに報告する', () => {
     const un = (attrs: string) => imp(v(attrs)).report.unsupported;
-    expect(un('glyph-orientation-vertical="180deg"')['glyph-orientation-vertical:180deg']).toBe(1);
-    expect(un('glyph-orientation-vertical="270deg"')['glyph-orientation-vertical:270deg']).toBe(1);
+    expect(un('glyph-orientation-vertical="180deg"')).toEqual({});
+    expect(un('glyph-orientation-vertical="270deg"')).toEqual({});
     expect(un('glyph-orientation-vertical="90"')['glyph-orientation-vertical:90']).toBe(1);
-    expect(un('glyph-orientation-horizontal="90deg"')['glyph-orientation-horizontal:90deg']).toBe(1);
+    expect(un('glyph-orientation-horizontal="90deg"')).toEqual({});
     expect(un('glyph-orientation-horizontal="0deg" glyph-orientation-vertical="90deg"')).toEqual({});
-    expect((first(v('glyph-orientation-vertical="180deg"')) as unknown as LBlockContainer).textOrientation).toBeUndefined();
+    const c = first(v('glyph-orientation-vertical="180deg"')) as unknown as LBlockContainer & { glyphFlip?: boolean };
+    expect([c.textOrientation, c.glyphFlip]).toEqual(['upright', true]);
   });
 });
 
@@ -399,10 +413,9 @@ describe('relative-position (§7.13.5・§5.5.5)', () => {
     expect(p1.a.y - p0.a.y).toBeCloseTo(5, 6);
     expect(p1.b).toEqual(p0.b);
   });
-  it('fo:block のほかの要素・縦書きのブロックの relative は、読まずに報告する', () => {
+  it('fo:block のほかの要素・縦書きのブロックの relative も読む (test/foRelativePosition.test.ts)', () => {
     const r = imp(`<fo:block><fo:inline relative-position="relative" top="2pt">a</fo:inline></fo:block><fo:block-container writing-mode="tb-rl" height="30mm"><fo:block relative-position="relative" top="2pt">b</fo:block></fo:block-container>`);
-    expect(r.report.unsupported['relative-position (fo:inline)']).toBe(1);
-    expect(r.report.unsupported['relative-position (縦書き)']).toBe(1);
+    expect(r.report.unsupported).toEqual({});
   });
 });
 
@@ -443,13 +456,12 @@ describe('visibility (§7.30.17)', () => {
     expect(hiddenImages('')).toBe(0);
     expect(hiddenImages('visibility="hidden"')).toBe(1);
   });
-  it('表の行・列の collapse (行・列を取り除く動き) は hidden として扱い、報告する。読めない値も報告する', () => {
+  it('表の行の collapse は行を取り除く (test/foVisibilityCollapse.test.ts)。読めない値は報告する', () => {
     const r = imp(`<fo:table table-layout="fixed" width="50mm"><fo:table-column column-width="50mm"/><fo:table-body><fo:table-row visibility="collapse" background-color="#ff0000"><fo:table-cell><fo:block>x</fo:block></fo:table-cell></fo:table-row></fo:table-body></fo:table><fo:block visibility="maybe">a</fo:block>`);
-    expect(r.report.unsupported['visibility:collapse (fo:table-row)']).toBe(1);
+    expect(r.report.unsupported['visibility:collapse (fo:table-row)']).toBeUndefined();
     expect(r.report.unsupported['visibility:maybe']).toBe(1);
     const t = r.document.sequences[0].flow.children[0] as LTable;
-    expect(t.body.rows[0].color).toBe('transparent');
-    expect(t.body.rows[0].cells[0].backgroundColor).toBeUndefined();
+    expect(t.body.rows).toEqual([]);
   });
 });
 

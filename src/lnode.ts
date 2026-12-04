@@ -18,7 +18,7 @@ export interface GlyphPayload {
   color: string;
   baselineX: number;
   baselineY: number;
-  rotation: 0 | 90;
+  rotation: 0 | 90 | 180 | 270;
   scaleX: number;
   advance: number;
   italic?: boolean;
@@ -162,6 +162,8 @@ export interface LNode {
   form?: import('./types').FormField;
   /** 絶対配置を本文の背面に置く */
   behind?: boolean;
+  /** 絶対配置の箱の重なりの順 (LBlockContainer.zIndex) */
+  z?: number;
   /** CSS の回り込みの箱 (Area.float。描く順を変える) */
   float?: boolean;
   // table
@@ -285,6 +287,11 @@ export interface ResolvedStyle {
   fontFeatures?: string[];
   fontPalette?: import('./colorGlyph').FontPaletteStyle;
   textOrientation?: 'mixed' | 'upright' | 'sideways';
+  /** 横書きの字の向き (TextStyle.glyphOrientationHorizontal) */
+  glyphOrientationHorizontal?: 0 | 90 | 180 | 270;
+  glyphFlip?: boolean;
+  /** 行内の要素の relative-position のずらしを、祖先の行内の要素の分まで足したもの (TextStyle.relativeShift) */
+  relShift?: { x: number; y: number };
   /** 行の中を逆の向きに進める (TextStyle.inlineReverse。writing-mode: sideways-lr) */
   inlineReverse?: boolean;
   /** 行の終わりではみ出した字の描き方 (TextStyle.textOverflow) */
@@ -329,6 +336,14 @@ export interface ResolvedStyle {
   lastLineEndIndent?: number;
   /** 基線の表 (XSL-FO の scaled-baseline-table。主な基線の名前と、表の字の大きさ・書体の書式)。無ければ、行の書式の alphabetic の表 */
   baselineTable?: { dom: import('./types').BaselineName; st: ResolvedStyle };
+  /** XSL-FO の fo:character の suppress-at-line-break・treat-as-word-space (TextStyle の同じ名前。継承しない) */
+  suppressAtBreak?: 'suppress' | 'retain';
+  treatAsWordSpace?: boolean;
+  /** 字の上の高さ・下の深さ (pt。TextStyle.textAltitude・textDepth。継承しない) */
+  textAltitude?: number;
+  textDepth?: number;
+  /** 空白の字に飾りの線を引かない (TextStyle.scoreSpaces) */
+  scoreSpaces?: false;
   /** 回り込みの食い込みのずらし方 (TextStyle.intrusionDisplace) */
   intrusionDisplace?: 'auto' | 'none' | 'line' | 'indent' | 'block';
   textIndentEachLine?: boolean;
@@ -338,6 +353,7 @@ export interface ResolvedStyle {
   tabSize?: number | { length: number };
   fixedLetterSpacing?: boolean;
   letterSpacingStretch?: number;
+  letterSpacingShrink?: number;
   rubyScale: number;
   hanging: boolean;
   orphans: number;
@@ -519,6 +535,9 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     fontFeatures: n.fontFeatures ?? parent.fontFeatures,
     fontPalette: n.fontPalette ?? parent.fontPalette,
     textOrientation: n.textOrientation ?? parent.textOrientation,
+    glyphOrientationHorizontal: n.glyphOrientationHorizontal ?? parent.glyphOrientationHorizontal,
+    glyphFlip: n.glyphFlip ?? parent.glyphFlip,
+    relShift: n.relativeShift ? { x: n.relativeShift.x + (parent.relShift?.x ?? 0), y: n.relativeShift.y + (parent.relShift?.y ?? 0) } : parent.relShift,
     ...((n.inlineReverse ?? parent.inlineReverse) ? { inlineReverse: true } : {}),
     ...((n.textOverflow ?? parent.textOverflow) ? { textOverflow: n.textOverflow ?? parent.textOverflow } : {}),
     wordSpaceShrink: n.wordSpaceShrink ?? parent.wordSpaceShrink,
@@ -553,18 +572,24 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     wordBreak: n.wordBreak ?? parent.wordBreak,
     lineBreak: n.lineBreak ?? parent.lineBreak,
     breakClear: n.breakClear,
+    suppressAtBreak: n.suppressAtBreak,
+    treatAsWordSpace: n.treatAsWordSpace,
+    textAltitude: n.textAltitude,
+    textDepth: n.textDepth,
     // 基線の表 (XSL 1.1 §7.14.5): 子の auto の要素へ伝わる (inlineFlatten.ts の flattenInlineElement が、決め直した inline で書く)
     baselineTable: parent.baselineTable,
     textIndent: n.textIndent ?? parent.textIndent,
     textIndentHanging: n.textIndentHanging ?? parent.textIndentHanging,
     lastLineEndIndent: n.lastLineEndIndent ?? parent.lastLineEndIndent,
     intrusionDisplace: n.intrusionDisplace ?? parent.intrusionDisplace,
+    scoreSpaces: n.scoreSpaces === undefined ? parent.scoreSpaces : n.scoreSpaces ? undefined : false,
     textIndentEachLine: n.textIndentEachLine ?? parent.textIndentEachLine,
     letterSpacing: n.letterSpacing ?? parent.letterSpacing,
     wordSpacing: n.wordSpacing ?? parent.wordSpacing,
     tabSize: n.tabSize ?? parent.tabSize,
     fixedLetterSpacing: n.fixedLetterSpacing ?? parent.fixedLetterSpacing,
     letterSpacingStretch: n.letterSpacingStretch ?? parent.letterSpacingStretch,
+    letterSpacingShrink: n.letterSpacingShrink ?? parent.letterSpacingShrink,
     rubyScale: n.rubyScale ?? parent.rubyScale,
     hanging: n.hangingPunctuation ?? parent.hanging,
     orphans: n.orphans ?? parent.orphans,

@@ -408,8 +408,9 @@ export function applyPaintEffects(sheets: readonly SheetArea[], entries: readonl
       const k = e.fx.clip;
       const l = k.left ?? 0;
       const t = k.top ?? 0;
-      const r = k.right ?? box.a.width;
-      const b = k.bottom ?? box.a.height;
+      // XSL-FO の clip (fromSides。CSS2 §11.1.2): right・bottom は、右・下の端から内へ測る
+      const r = k.right === undefined ? box.a.width : k.fromSides ? box.a.width - k.right : k.right;
+      const b = k.bottom === undefined ? box.a.height : k.fromSides ? box.a.height - k.bottom : k.bottom;
       box.a.clipRect = { x: l, y: t, width: Math.max(r - l, 0), height: Math.max(b - t, 0) };
     }
     if (box && e.fx.transform && hasPerspective(e.fx.transform)) {

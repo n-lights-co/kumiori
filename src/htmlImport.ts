@@ -835,7 +835,8 @@ const HYPHEN_LIMIT_PROPS = ['hyphenate-character', 'hyphenate-limit-chars', 'hyp
  *  - hyphenate-character: auto は既定の字 (指定なし)。文字列はそのまま (空の文字列も有効: 何も出さずに分ける)
  *  - hyphenate-limit-chars: 語・切れ目の前・後の最小の字数。3 つ目を省くと 2 つ目と同じ、2 つ目を省くと auto。auto は指定なし
  *  - hyphenate-limit-lines: no-limit は指定なし
- *  - hyphenate-limit-last: always だけ (段落の最後の行の 1 つ前の行)。column・page・spread は読まない (未対応の値として報告する。cssUnsupported)
+ *  - hyphenate-limit-last: always は段落の最後の行の 1 つ前の行と、段・ページ・見開きの区切りの直前の行。column・page・spread は、その種類の区切りの
+ *    直前の行だけ (noBreakAfter)
  *  - hyphenate-limit-zone: 長さ、または行の長さに対する百分率
  */
 function hyphenLimitsOf(c: (name: string) => string): HyphenLimits {
@@ -852,7 +853,11 @@ function hyphenLimitsOf(c: (name: string) => string): HyphenLimits {
   if (after !== undefined) o.minAfter = after;
   const lines = num((c('hyphenate-limit-lines') ?? '').trim());
   if (lines !== undefined) o.maxLines = lines;
-  if ((c('hyphenate-limit-last') ?? '').trim().toLowerCase() === 'always') o.noLast = true;
+  // always: 段落の最後の行の 1 つ前の行と、段・ページ・見開きの区切りの直前の行。column・page・spread: その種類の区切りの直前の行だけ (§6.3.5)
+  const last = (c('hyphenate-limit-last') ?? '').trim().toLowerCase();
+  if (last === 'always') o.noLast = true;
+  if (last === 'always' || last === 'column') o.noBreakAfter = 'column';
+  else if (last === 'page' || last === 'spread') o.noBreakAfter = last;
   const zone = (c('hyphenate-limit-zone') ?? '').trim();
   if (/%$/.test(zone)) {
     const r = parseFloat(zone) / 100;
@@ -1817,6 +1822,9 @@ class HtmlImporter {
   report: ImportReport = { unsupported: Object.create(null), notes: [], images: [], counts: { sequences: 1, blocks: 0, tables: 0, footnotes: 0, floats: 0, rubies: 0 } };
   /** ブラウザが確定させない指定 (要素ごと、::before / ::after ごと) */
   private paged = new Map<Element, Record<string, string>>();
+  /** 禁則の文字 (-ah-append-non-starter-characters など)・縁取り (-webkit-text-stroke・-ah-text-stroke) の指定が文書にあるか (run で決める) */
+  private hasKinsokuDecl = true;
+  private hasStrokeDecl = true;
   private pagedPseudo = new Map<Element, Partial<Record<'::before' | '::after' | '::marker', Record<string, string>>>>();
   /** カウンター (名前ごとの入れ子。owner の要素の中身を読み終えたら外す) */
   private counters = new Map<string, Array<{ owner: Element | null; v: number }>>();
@@ -5621,15 +5629,15 @@ class HtmlImporter {
       // 書いた名前だけを、祖先の値と違えば渡す (組版が名前ごとに継承する。lnode.ts)
       // これらの名前はカスケードが知らず、自前で読んだ指定 (pagedInherited。祖先ごとに覚える) にだけあるので、ブラウザの確定値は見ない
       // (要素ごとに 14 回の確定値の読み出しが、組版の時間の 1 割ほどになった)
-      const kin = kinsokuOf((k) => {
+      const kin = this.hasKinsokuDecl && kinsokuOf((k) => {
         const v = this.pagedInherited(el, k);
         return v && v !== (parent ? this.pagedInherited(parent, k) : '') ? v : undefined;
       }, '');
       if (kin) s.kinsoku = kin;
       // 縁取り (-webkit-text-stroke・-ah-text-stroke。どのスタイルでも読む。継承する): 祖先と同じ指定なら渡さない (組版が継承する)
-      const tsS = this.pagedInherited(el, 'text-stroke');
-      const tsW = this.pagedInherited(el, 'text-stroke-width');
-      const tsC = this.pagedInherited(el, 'text-stroke-color');
+      const tsS = this.hasStrokeDecl ? this.pagedInherited(el, 'text-stroke') : '';
+      const tsW = this.hasStrokeDecl ? this.pagedInherited(el, 'text-stroke-width') : '';
+      const tsC = this.hasStrokeDecl ? this.pagedInherited(el, 'text-stroke-color') : '';
       if ((tsS || tsW || tsC) && (!parent || tsS !== this.pagedInherited(parent, 'text-stroke') || tsW !== this.pagedInherited(parent, 'text-stroke-width') || tsC !== this.pagedInherited(parent, 'text-stroke-color'))) {
         const ts = textStrokeOf(tsS, tsW, tsC, c('color'), cssLen(c('font-size')) ?? 12);
         if (ts !== undefined) s.textStroke = ts;
@@ -11193,6 +11201,28 @@ class HtmlImporter {
       });
     this.footnoteRules = rules.filter((r) => /::footnote-(call|marker)\s*$/.test(r.selector.trim()) && pseudoBaseMatches(r.selector));
     this.collectPaged(doc, rules, rootVars);
+    // 禁則の文字・縁取りの指定 (自前で読む名前) を、文書のどこかに書いたか。書いていない文書 (ほとんど) では、要素ごとの読み出しを省く。
+    // 規則から当てた指定 (paged) と、style 属性の宣言 (pg が後で読む) の両方を見る
+    {
+      const hit = (re: RegExp) =>
+        {
+          if ([...this.paged.values()].some((m) => Object.keys(m).some((k) => re.test(k)))) return true;
+          // 渡される DOM は linkedom・xmldom など (querySelectorAll・getElementsByTagName('*') の無いもの・効かないものもある) なので、
+          // 根の要素から子の要素 (children) を自前でたどる (linkedom では、文書の初めの doctype の nextSibling が根の要素を指さないので、
+          // 文書の firstChild からはたどらない。深い入れ子でも積み上げないよう、積みの配列で)
+          const stack: Element[] = doc.documentElement ? [doc.documentElement] : [];
+          while (stack.length) {
+            const e = stack.pop()!;
+            if (re.test(e.getAttribute?.('style') ?? '')) return true;
+            // children の無い DOM (xmldom など) は childNodes の要素
+            const ch: ArrayLike<Node> | undefined = e.children ?? e.childNodes;
+            if (ch) for (let i = 0; i < ch.length; i++) if (ch[i].nodeType === 1) stack.push(ch[i] as Element);
+          }
+          return false;
+        };
+      this.hasKinsokuDecl = hit(/non-(?:starter|end-of-line)-characters/);
+      this.hasStrokeDecl = hit(/text-stroke/);
+    }
     this.bodyEl = bodyEl;
     this.warnIneffectiveWarichu(bodyEl);
     const rootFs = cssLen(this.cs(html)('font-size')) ?? 12;

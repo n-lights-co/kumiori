@@ -21,6 +21,8 @@ export interface FootEntry {
   after?: number;
   /** 行内に並べる脚注 (footnote-display: inline・compact、axf:footnote-stacking="inline") の本体。後ろの脚注を、同じ段落に続けて組める */
   inl?: FootInline;
+  /** 参照を置いた所の祖先のブロックの id (page-citation-strategy の all・non-blank: 続きを置いたページも、その id のページに数える) */
+  anchorIds?: string[];
 }
 
 /** 行内に並べる脚注の本体 (FootEntry.inl): 1 つの段落に続けて組んだ脚注と、それぞれを行の途中で分けないか */
@@ -460,9 +462,11 @@ export class FootnoteCtx {
 export function splitEntry(e: FootEntry, budget: number): { head: FootEntry; rest: FootEntry } | null {
   const r = splitView(views.get(e) ?? viewOf(e.node), budget, true);
   if (!r) return null;
+  const rest = restEntry(r.rest, e.after);
+  if (e.anchorIds) rest.anchorIds = e.anchorIds;
   return {
-    head: { node: r.head, height: r.head.bsize },
-    rest: restEntry(r.rest, e.after),
+    head: { node: r.head, height: r.head.bsize, ...(e.anchorIds ? { anchorIds: e.anchorIds } : {}) },
+    rest,
   };
 }
 

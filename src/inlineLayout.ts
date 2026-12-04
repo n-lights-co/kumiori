@@ -226,6 +226,8 @@ export interface InlineContentArea {
 /** 罫線・余白つきの inline (文字を囲む枠) */
 export interface InlineFrame {
   id: number;
+  /** 枠の行内の要素の relative-position のずらし (ResolvedStyle.relShift。物理の向き、右・下が正) */
+  relShift?: { x: number; y: number };
   /** 内容の領域 (inlineBoxFontMetrics の文書)。無ければ、中の字の大きさの箱を囲む */
   area?: InlineContentArea;
   /** 物理辺の罫線と余白 */
@@ -1329,7 +1331,10 @@ function breakOneAt(atoms: Atom[], start: number, L: number, indent: number, han
     while (j > lead && atoms[j].clusterCont) j--;
     if (j <= lead) for (j = k; j < n && atoms[j].clusterCont; ) j++;
   }
-  return { line: makeLine(atoms.slice(start, j), false, indent), next: j };
+  // 行の始めの、suppress-at-line-break="suppress" の字 (XSL 1.1 §7.17.3) は捨てる (分割点の後ろに残るもの。空白の字は、分割点の前に残って行末で捨てる)
+  let next = j;
+  while (next < n && atoms[next].st.suppressAtBreak === 'suppress') next++;
+  return { line: makeLine(atoms.slice(start, j), false, indent), next };
 }
 
 /** 行を切り出した後で足す枠の空きの、並びの番号 (flattenInline の番号と重ならないよう、負の数) */
@@ -1698,6 +1703,10 @@ function squeezeParts(a: Atom, tail: boolean, head: boolean, last: boolean): num
   // 割注の字の送りは、2 行に割ったときの見積もり (prepareWarichu) なので、詰めない
   if (a.kind !== 'glyph' || a.wari) return out;
   out[0] = wordSpaceSqueeze(a, last);
+  // letter-spacing.minimum (XSL 1.1 §7.17.2): 両端揃えの行では、字間を .optimum − .minimum まで詰めてよい (語間と同じ段階)。
+  // 行末の字の後ろの字間は捨てるので数えない
+  const lss = a.st.letterSpacingShrink;
+  if (lss && !tail && (a.lsTrail || a.lsLead) && (last ? a.st.textAlignLast === 'justify' : a.st.textAlign === 'justify')) out[0] += lss;
   const fs = a.st.fontSize;
   // -ah-text-justify-trim (アンテナハウスの拡張。textJustifyTrim.ts): 約物のアキを詰めない指定 (none など) と、句点類・中点類を除く指定
   const jt = a.st.textJustifyTrim;
@@ -2732,8 +2741,26 @@ export function glyphNode(
   const size = g.fontSize > 0 && Math.abs(g.fontSize - fontSize) > 1e-9 ? g.fontSize : fontSize;
   let baselineX = 0;
   let baselineY = br * fontSize;
-  let rotation: 0 | 90 = 0;
+  let rotation: 0 | 90 | 180 | 270 = 0;
   let text = g.vertical?.glyph ?? g.draw ?? ch;
+  const goh = wm === 'horizontal-tb' ? st.glyphOrientationHorizontal : undefined;
+  if (goh) {
+    // glyph-orientation-horizontal (XSL 1.1 §7.29.2): 字を時計回りに回す。字の領域 (送り × 字の大きさの em の箱) の中に、回した字を置く。
+    // 180 度: 字の右端・em の箱の上から (1 − 上の比) の所が原点。90・270 度: 送りは 1 em (inlineFlatten.ts が決める) で、回した字を
+    // 箱の縦の中央に置く (字の基線と直角の字を、行の中央の線にそろえる。§7.29.2 の、回した字の縦の基準の点を基線にそろえる決まりの簡略)
+    const w = g.naturalWidth;
+    rotation = goh;
+    if (goh === 180) {
+      baselineX = w;
+      baselineY = (1 - br) * size + (fontSize - size) / 2;
+    } else if (goh === 90) {
+      baselineX = (g.advance - (g.spacing ?? 0) - size) / 2 + (1 - br) * size;
+      baselineY = (fontSize - w) / 2;
+    } else {
+      baselineX = (g.advance - (g.spacing ?? 0) - size) / 2 + br * size;
+      baselineY = (fontSize + w) / 2;
+    }
+  }
   if (wm !== 'horizontal-tb' && g.vertical) {
     const v = g.vertical;
     if (v.mode === 'rotate') {
@@ -2746,9 +2773,15 @@ export function glyphNode(
       baselineX = (fontSize - g.naturalWidth) / 2 + v.dx * size;
       baselineY = br * size + v.dy * size;
     }
+    // glyph-orientation-vertical の 180deg・270deg (XSL 1.1 §7.29.3): 字の箱 (字の大きさ × 送り) の中心のまわりに、さらに 180 度回す
+    if (st.glyphFlip) {
+      rotation = rotation === 90 ? 270 : 180;
+      baselineX = fontSize - baselineX;
+      baselineY = g.advance - (g.spacing ?? 0) - baselineY;
+    }
   }
   // OpenType の機能による字の位置のずれ (palt など。送りは計測で済んでいる)。描く原点に入れる
-  if (wm === 'horizontal-tb' && st.fontFeatures?.length) {
+  if (wm === 'horizontal-tb' && !goh && st.fontFeatures?.length) {
     const off = featureOffset(g.font, text, st.fontFeatures);
     if (off) {
       baselineX += (off.x * size) / g.font.unitsPerEm;
@@ -3061,7 +3094,9 @@ export function buildLineNode(
   while (k < entries.length) {
     // 同一 run の連続する atom を 1 つの InlineArea にまとめる
     let e = k + 1;
-    while (e < entries.length && entries[e].a.runId === entries[k].a.runId) e++;
+    // score-spaces="false" (XSL 1.1 §7.30.15): 空白の字には飾りの線を引かないので、空白の並びで区切る
+    const noScore = entries[k].a.st.scoreSpaces === false;
+    while (e < entries.length && entries[e].a.runId === entries[k].a.runId && (!noScore || entries[e].a.isSpace === entries[k].a.isSpace)) e++;
     const group = entries.slice(k, e);
     // 右から左の行では、続く atom ほど左にある。範囲は位置の最小・最大で取る
     // 最小・最大はループで取る (Math.min(...配列) は、要素を 1 つずつ引数に積むので、1 行に 12 万を超える字があるとスタックを使い切る)
@@ -3254,7 +3289,13 @@ export function buildLineNode(
       }
     }
     const deco = group[0].a.st.textDecoration;
-    addDecorations(inline, group[0].a.st, lm, span, wm, deco?.thickness || deco?.underlinePosition ? group.find((g) => g.a.g)?.a.g?.font : undefined);
+    if (!(noScore && group[0].a.isSpace)) addDecorations(inline, group[0].a.st, lm, span, wm, deco?.thickness || deco?.underlinePosition ? group.find((g) => g.a.g)?.a.g?.font : undefined);
+    // relative-position の行内の要素 (ResolvedStyle.relShift): 字の並びの箱と、字の背景の箱を動かす
+    const rs = group[0].a.st.relShift;
+    if (rs) {
+      shiftLogical(inline, rs, wm);
+      if (bg) shiftLogical(line.children[0], rs, wm);
+    }
     line.children.push(inline);
     k = e;
   }
@@ -3331,6 +3372,17 @@ export function frameSlices(pls: PositionedLine[]): Array<Map<number, { before: 
   return out;
 }
 
+/** 節を、物理の向きのずらし (右・下が正) だけ動かす (行の中の節は、論理の向きの i・b で置く) */
+function shiftLogical(n: LNode, s: { x: number; y: number }, wm: WritingMode) {
+  if (wm === 'horizontal-tb') {
+    n.i += s.x;
+    n.b += s.y;
+  } else {
+    n.i += s.y;
+    n.b += wm === 'vertical-rl' ? -s.x : s.x;
+  }
+}
+
 function drawInlineFrames(line: LNode, entries: { a: Atom; off: number; w: number }[], lm: LineMetrics, emTop: number, wm: WritingMode, rtl: boolean, slices?: Map<number, { before: number; after: number }>, sliceSink?: (id: number, slice: NonNullable<LNode['slice']>) => void) {
   if (!entries.some((e) => e.a.frames?.length)) return;
   // この行に現れる枠ごとに、この行で枠に入っている atom (始端・終端の余白を含む) の範囲と、行の切れ目で切れた側を求める
@@ -3350,6 +3402,25 @@ function drawInlineFrames(line: LNode, entries: { a: Atom; off: number; w: numbe
   // 内側の枠ほど後 (手前) に描く。どれも文字より奥 (行の先頭) に入れる
   const list = [...spans.values()].sort((x, y) => y.depth - x.depth);
   for (const sp of list) {
+    const f = sp.frame;
+    // relative-position の行内の要素の枠: この枠で足した節 (リンクの範囲・輪郭線・罫線と背景) を、組んだ後で動かす
+    const before = f.relShift ? new Set(line.children) : undefined;
+    drawOneFrame(line, sp, lm, emTop, wm, rtl, slices, sliceSink);
+    if (before) for (const c of line.children) if (!before.has(c)) shiftLogical(c, f.relShift!, wm);
+  }
+}
+
+function drawOneFrame(
+  line: LNode,
+  sp: { frame: InlineFrame; cutStart: boolean; cutEnd: boolean; first: boolean; lo: number; hi: number; atoms: Atom[] },
+  lm: LineMetrics,
+  emTop: number,
+  wm: WritingMode,
+  rtl: boolean,
+  slices?: Map<number, { before: number; after: number }>,
+  sliceSink?: (id: number, slice: NonNullable<LNode['slice']>) => void,
+) {
+  {
     const f = sp.frame;
     // 内容の領域が決まっている枠 (CSS の inline) は、その領域。無ければ、枠は中の字の大きさの箱 (em の箱) を囲み、リンク・注釈の範囲は行の em の箱
     const area = areaExtent(f.area, lm, emTop);
@@ -3377,7 +3448,7 @@ function drawInlineFrames(line: LNode, entries: { a: Atom; off: number; w: numbe
         }),
       );
     }
-    if (!f.box) continue;
+    if (!f.box) return;
     const pl = toLogical(f.padding, wm);
     const bl = borderToLogicalWidths(f.border, wm);
     const border: BorderStyle = { ...f.border };

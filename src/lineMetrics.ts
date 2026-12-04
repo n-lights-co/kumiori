@@ -73,8 +73,10 @@ function lineMetricsXsl(pl: PositionedLine, wm: WritingMode, block: ResolvedStyl
   // 代わりの書体の字 (和文の書体で組んだ漢字・仮名など) は、最初に使える書体 (primaryFont) の上下: 欧文だけの行と基線をそろえる
   const altDep = (a: Atom): { above: number; below: number } => {
     const f = a.primaryFont ?? a.g?.font;
-    if (wm === 'horizontal-tb' && a.kind === 'glyph' && f?.ascent !== undefined && f.descent !== undefined) return { above: f.ascent * a.st.fontSize, below: f.descent * a.st.fontSize };
-    return atomAboveBelow(a, wm);
+    const r = wm === 'horizontal-tb' && a.kind === 'glyph' && f?.ascent !== undefined && f.descent !== undefined ? { above: f.ascent * a.st.fontSize, below: f.descent * a.st.fontSize } : atomAboveBelow(a, wm);
+    // fo:character の text-altitude・text-depth (§7.29.4・§7.29.5): 書体の値に代える (横書きの字)
+    if (wm === 'horizontal-tb' && a.kind === 'glyph') return { above: a.st.textAltitude ?? r.above, below: a.st.textDepth ?? r.below };
+    return r;
   };
   // ブロックの字の上下: ブロックと同じ書体の字があればその書体の値、無ければ em の箱
   // 書体の指定は、斜体の書体・幅の違う書体を指す印 (ResolvedStyle.fontFamilySpec) を外した名前で比べる
@@ -82,8 +84,11 @@ function lineMetricsXsl(pl: PositionedLine, wm: WritingMode, block: ResolvedStyl
   const fs = block.fontSize;
   const sf = same?.primaryFont ?? same?.g?.font;
   const horiz = wm === 'horizontal-tb';
-  const nA = horiz ? (sf?.ascent !== undefined ? sf.ascent : (sf?.baselineRatio ?? DEFAULT_BASELINE_RATIO)) * fs : fs / 2;
-  const nB = horiz ? (sf?.descent !== undefined ? sf.descent : 1 - (sf?.baselineRatio ?? DEFAULT_BASELINE_RATIO)) * fs : fs / 2;
+  const nA0 = horiz ? (sf?.ascent !== undefined ? sf.ascent : (sf?.baselineRatio ?? DEFAULT_BASELINE_RATIO)) * fs : fs / 2;
+  const nB0 = horiz ? (sf?.descent !== undefined ? sf.descent : 1 - (sf?.baselineRatio ?? DEFAULT_BASELINE_RATIO)) * fs : fs / 2;
+  // ブロックの text-altitude・text-depth (§7.29.4・§7.29.5): 書体の上の高さ・下の深さに代える長さ (横書き)
+  const nA = horiz && block.textAltitude !== undefined ? block.textAltitude : nA0;
+  const nB = horiz && block.textDepth !== undefined ? block.textDepth : nB0;
   const hl = (lineHeightOf(block) - (nA + nB)) / 2;
   let rubyExtent = 0;
   for (const a of all) if (a.r) rubyExtent = Math.max(rubyExtent, a.r.roomExtent ?? a.r.rubyExtent);
