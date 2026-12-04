@@ -4,10 +4,10 @@
  *
  *  - WOFF 1.0 (W3C Recommendation 13 December 2012): 表ごとに zlib で圧縮してある (§5)。自前の zlib の展開 (psFilters) で戻す
  *  - WOFF2 (W3C Recommendation, 08 August 2024。https://www.w3.org/TR/2024/REC-WOFF2-20240808/ 、2026-11-09 取得): 表をまとめて Brotli で圧縮し (§5)、glyf・loca・hmtx は形を変えて縮めてある (§5)。
- *    Brotli の展開は fontkit (@pdf-lib/fontkit 1.1.1 の WOFF2Font) に任せ、変換した表 (glyf・loca §5.1〜5.3、hmtx §5.4) はここで元に戻す。
+ *    Brotli の展開は fontkit (WOFF2Font) に任せ、変換した表 (glyf・loca §5.1〜5.3、hmtx §5.4) はここで元に戻す。
  *    書体の集まり (flavor が ttcf。§4.2) は TTC にする (読み込みの側が、TTC の中の書体をそれぞれ取り出す)
  */
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { inflateBytes } from './psFilters';
 import { DEFLATE_MAX_RATIO, webFontSfntBudget } from './imageLimits';
 
@@ -238,7 +238,7 @@ function woff2ToSfnt(b: Uint8Array): ArrayBuffer {
 }
 
 /**
- * Brotli の展開 (RFC 7932)。fontkit (@pdf-lib/fontkit 1.1.1) の WOFF2 の読み込みが持つ展開を使う: 圧縮したデータを、表が 1 つだけの
+ * Brotli の展開 (RFC 7932)。fontkit の WOFF2 の読み込みが持つ展開 (Node は zlib、ブラウザーは brotli の包み) を使う: 圧縮したデータを、表が 1 つだけの
  * WOFF2 (変換なし・任意の名前の表) に包んで fontkit に読ませ、展開したデータを受け取る。size は展開した後の大きさ
  */
 function brotliDecompress(comp: Uint8Array, size: number): Uint8Array {

@@ -124,6 +124,11 @@ export interface Painter {
    * ここで中身の印の付いた内容を分け、t の構造の節を、親の中身の項目の間のこの所に置く。実装しない描画先には呼ばない
    */
   place?(t: PaintTag): void;
+  /**
+   * 行の領域 (LineArea) を描き始める (open が true) ・描き終える (false)。行は入れ子になる (ルビの字・行の中のブロックの箱の行)。
+   * PDF は、同じ行の中で、行内の箱の境をまたいで広げた字の並びに、元の字の並びを書き添える。実装しない描画先には呼ばない
+   */
+  line?(open: boolean): void;
 }
 
 /** タグ付き PDF の印 (Painter.tag) */
@@ -342,11 +347,13 @@ function childOrder(kids: Area[], phase: PaintPhase): { kids: Area[]; phases: Pa
 export function paintArea(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase = 'all', up?: TagCtx) {
   const first = openArea(a, ox, oy, p, phase, up);
   if (!first) return;
+  if (first.a.type === 'line') p.line?.(true);
   const stack: OpenBox[] = [first];
   while (stack.length) {
     const top = stack[stack.length - 1];
     if (top.i >= top.kids.length) {
       stack.pop();
+      if (top.a.type === 'line') p.line?.(false);
       closeArea(top, p);
       if (top.over && top.a.outline) {
         p.tag?.('decor');
@@ -358,7 +365,10 @@ export function paintArea(a: Area, ox: number, oy: number, p: Painter, phase: Pa
     }
     const k = top.i++;
     const child = openArea(top.kids[k], top.cx, top.cy, p, top.phases ? top.phases[k] : 'all', top.tc);
-    if (child) stack.push(child);
+    if (child) {
+      if (child.a.type === 'line') p.line?.(true);
+      stack.push(child);
+    }
   }
 }
 

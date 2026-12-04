@@ -22,7 +22,7 @@
  * 次の flushPdf で、辞書を作り直す (pdf-lib と同じ)。
  */
 import { PDFDocument, PDFFont, PDFHexString, PDFRef, PDFString, type PDFContext } from 'pdf-lib';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import type { FontManager } from './fontManager';
 import { cffGidToCid, cffTable, subsetCff } from './cff';
 import { msg } from './messages';
@@ -63,17 +63,14 @@ export interface FkFont {
 interface FkSubset {
   cff?: unknown;
   includeGlyph(g: FkGlyph | number): number;
-  encode(s: EncodeStreamLike): void;
-  encodeStream(): EncodeStreamLike;
+  encode(): Uint8Array;
 }
-
-type EncodeStreamLike = { on(ev: string, fn: (v: never) => void): EncodeStreamLike; end(): void };
 
 /** 差し替え済みの印 (原型に付ける。テストで同じ fontkit を複数回読み込んでも二重に包まない) */
 const PATCHED = Symbol.for('kumiori.pdfLibPatched');
 
 const fontkitChanged = (what: string) =>
-  new KumioriError('internal/patch-mismatch', msg(`@pdf-lib/fontkit の ${what} が見つかりません (fontkit のバージョンが変わり、pdfFont.ts の差し替えが合いません)`, `${what} of @pdf-lib/fontkit not found (the fontkit version has changed and the patches in pdfFont.ts no longer fit)`));
+  new KumioriError('internal/patch-mismatch', msg(`fontkit の ${what} が見つかりません (fontkit のバージョンが変わり、pdfFont.ts の差し替えが合いません)`, `${what} of fontkit not found (the fontkit version has changed and the patches in pdfFont.ts no longer fit)`));
 
 /** 字の符号の 16 進 (4 桁以上。大文字。pdf-lib の toHexStringOfMinLength と同じ) */
 const hex4 = (n: number) => n.toString(16).padStart(4, '0').toUpperCase();
@@ -141,8 +138,8 @@ export class PdfFont {
     this.isCff = this.subset ? !!this.subset.cff : !!(this.fk.cff || this.fk.directory?.tables?.['CFF ']);
     this.ref = pdf.context.nextRef();
     // ToUnicode の字: 互換用の合字の字 (組版で fi を U+FB01 に置き換えたもの) は、元の字の並びにする (ISO 32000-1 §9.10.3 の
-    // 1 つの符号から複数の字への対応)。字を取り出したとき・検索したときに「fi」になる。fontkit は字形を最初に作ったときの字で覚え、
-    // フォントの中の呼び出し (glyphForCodePoint など) も this.getGlyph を通るので、ここで差し替える
+    // 1 つの符号から複数の字への対応)。字を取り出したとき・検索したときに「fi」になる。フォントの中の呼び出し (glyphForCodePoint など) も
+    // this.getGlyph を通るので、ここで差し替える
     const getGlyph = this.fk.getGlyph.bind(this.fk);
     this.fk.getGlyph = (id: number, cps?: number[]) => getGlyph(id, cps && decomposeLigatures(cps));
     let list = docFonts.get(pdf);
@@ -157,15 +154,16 @@ export class PdfFont {
     if (this.subset) {
       for (const g of glyphs) {
         const id = this.subset.includeGlyph(g);
-        // 字形 0 (.notdef) は、部分フォントの番号 0 (W・ToUnicode に入れない)
-        if (id > 0) this.subsetGlyphs[id - 1] = g;
+        // 字形 0 (.notdef) は、部分フォントの番号 0 (W・ToUnicode に入れない)。ToUnicode の字は、その字形を最初に使ったときの空でない字
+        // (fontkit 3 は、同じ字形でも字ごとに別の物を返すので、字のある物を後の物で上書きしない。空白と ZWJ が同じ字形の書体で、空白が ZWJ にならない)
+        if (id > 0 && !hasText(this.subsetGlyphs[id - 1])) this.subsetGlyphs[id - 1] = g;
         this.subsetIds.set(g.id, id);
         hex += hex4(id);
       }
     } else if (this.isCff) {
       const map = this.cids();
       for (const g of glyphs) {
-        this.used.set(g.id, g);
+        if (!hasText(this.used.get(g.id))) this.used.set(g.id, g);
         hex += hex4l(map ? (map[g.id] ?? 0) : g.id);
       }
     } else for (const g of glyphs) hex += hex4(g.id);
@@ -199,8 +197,8 @@ export class PdfFont {
     let v = this.glyphCache.get(key);
     if (!v) {
       const cps = [...text].map((c) => c.codePointAt(0)!);
-      // ToUnicode の符号位置: 字と字形が同じ数なら 1 つずつ、違えば (合字など) 最初の字形に全部。fontkit は字形を番号で記憶し、
-      // 符号位置は最初に作ったときの値で固定されるので、空で作られた字形には後から分かった符号位置を入れる。合字の字は元の字の並びにする
+      // ToUnicode の符号位置: 字と字形が同じ数なら 1 つずつ、違えば (合字など) 最初の字形に全部。空の符号位置の字形には、
+      // 後から分かった符号位置を入れる。合字の字は元の字の並びにする。ToUnicode には、その字形を最初に使ったときの字を書く (encodeList)
       const glyphs = ids.map((id, k) => {
         const own = decomposeLigatures(ids.length === cps.length ? [cps[k]] : k === 0 ? cps : []);
         const g = this.fk.getGlyph(id, own);
@@ -414,6 +412,9 @@ function toUnicodeCmap(glyphs: FkGlyph[], code: (g: FkGlyph) => number): string 
   );
 }
 
+/** 字形の物が、ToUnicode に書く字を持つか */
+const hasText = (g: FkGlyph | undefined) => !!g?.codePoints?.length;
+
 /** 符号位置の UTF-16BE の 16 進 (BMP の外はサロゲートの対) */
 function utf16Hex(cp: number): string {
   if (cp >= 0 && cp <= 0xffff) return hex4(cp);
@@ -431,40 +432,21 @@ export function decomposeLigatures(cps: number[]): number[] {
 }
 
 /**
- * 部分フォントを書き出す。fontkit の encodeStream は、書き出し (encode) を次の周回 (nextTick) のコールバックの中で走らせるので、
- * 壊れたフォント (glyf・loca・head の位置が範囲の外など) で encode が投げると、その例外は、どの Promise にも届かず、プロセスの
- * uncaughtException になる。同じ流れ (EncodeStream) を自分で作り、encode を try の中で呼んで、例外は Promise の拒否にする
+ * 部分フォントを書き出す (fontkit 2.0 から、encode が部分フォントのバイト列を返す)。壊れたフォント (glyf・loca・head の位置が範囲の外など) で
+ * encode が投げた例外は、Promise の拒否にする (書き出しの全体は、呼ぶ側の埋め込みのエラーとして扱う)
  */
 function serializeSubset(subset: FkSubset): Promise<Uint8Array> {
-  if (typeof subset.encodeStream !== 'function' || typeof subset.encode !== 'function') throw fontkitChanged('Subset.encodeStream');
-  // 流れの型 (restructure の EncodeStream) は、fontkit の外からは見えないので、何も書かない encode で 1 つ作らせて、その型を取る
-  const Stream = subset.encodeStream.call({ encode() {} } as unknown as FkSubset).constructor as new () => EncodeStreamLike;
-  return new Promise<Uint8Array>((resolve, reject) => {
-    const parts: Uint8Array[] = [];
-    const s = new Stream();
-    s.on('data', ((bytes: Uint8Array) => void parts.push(bytes)) as never)
-      .on('end', (() => {
-        const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-        let at = 0;
-        for (const p of parts) {
-          out.set(p, at);
-          at += p.length;
-        }
-        resolve(out);
-      }) as never)
-      .on('error', ((err: unknown) => reject(err)) as never);
-    try {
-      subset.encode(s);
-      s.end();
-    } catch (e) {
-      reject(e);
-    }
-  });
+  if (typeof subset.encode !== 'function') throw fontkitChanged('Subset.encode');
+  try {
+    return Promise.resolve(subset.encode());
+  } catch (e) {
+    return Promise.reject(e);
+  }
 }
 
 /**
- * @pdf-lib/fontkit の TTF サブセットは、グリフデータを 4 バイト境界に揃えずに short 形式の loca を出力するため、
- * 奇数長のグリフ以降が全て化ける (Noto CJK 等で再現)。サブセット生成クラスの _addGlyph を差し替え、
+ * fontkit の TTF サブセット (3.0.0 でも同じ) は、グリフデータを 4 バイト境界に揃えずに、元のフォントの loca の形式 (short を含む) で
+ * 出力するため、short 形式では奇数長のグリフ以降が全て化ける (Noto CJK 等で再現。OpenType の 'loca' の表: short 形式の位置は 2 で割った値)。サブセット生成クラスの _addGlyph を差し替え、
  * 各グリフを 4 バイト境界にパディングして loca オフセットの整合を保つ。
  */
 export function patchFontkitSubset(font: FontManager) {
@@ -484,8 +466,7 @@ export function patchFontkitSubset(font: FontManager) {
     const last = this.glyf[this.glyf.length - 1];
     const pad = (4 - (last.length % 4)) % 4;
     if (pad) {
-      const B = last.constructor as unknown as { alloc?: (n: number) => Uint8Array; new (n: number): Uint8Array };
-      const padded = B.alloc ? B.alloc(last.length + pad) : new B(last.length + pad);
+      const padded = new Uint8Array(last.length + pad);
       padded.set(last, 0);
       this.glyf[this.glyf.length - 1] = padded;
       this.offset += pad;
@@ -529,24 +510,10 @@ function addGlyphOrEmpty(s: SubsetGlyphs, gid: number, orig: (this: SubsetGlyphs
     } catch {
       advance = 0;
     }
-    // 書き出しの流れ (restructure の EncodeStream) は、fontkit の中の Buffer の型だけを受けるので、fontkit の読みで長さ 0 のものを作る
-    const empty = emptyFontkitBuffer(s);
-    if (!empty) throw new KumioriError('internal/patch-mismatch', msg('fontkit のサブセットフォントの字形のデータの型が分かりません', 'unknown type of glyph data in the fontkit subset'));
+    const empty = new Uint8Array(0);
     s.glyf.push(empty);
     s.loca.offsets.push(s.offset);
     s.hmtx.metrics.push({ advance, bearing: 0 });
     return s.glyf.length - 1;
   }
-}
-
-/** fontkit の中の Buffer の型の、長さ 0 のもの (フォントの glyf の流れから読む。読めなければ、足した字形のデータの型から作る) */
-function emptyFontkitBuffer(s: SubsetGlyphs): Uint8Array | undefined {
-  try {
-    const b = s.font._getTableStream?.('glyf')?.readBuffer(0);
-    if (b) return b;
-  } catch {
-    // 下の代わりへ
-  }
-  const B = s.glyf[0]?.constructor as unknown as { alloc?: (n: number) => Uint8Array } | undefined;
-  return B?.alloc?.(0);
 }

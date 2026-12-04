@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { createSystemFonts, systemFontDirs } from '../src/node';
 import { classifyFontKind, kindRank } from '../src/fontKind';
 import { buildTestCollection, buildTestFont } from './sfntTestFont';

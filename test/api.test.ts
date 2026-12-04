@@ -15,7 +15,7 @@ import { ImageCache } from '../src/imageCache';
 import { elementOfImage, noteImageElement, releaseRenderCaches } from '../src/canvasRenderer';
 import { FONT_BYTES_PER_GLYPH, FontManager } from '../src/fontManager';
 import { __setMemoryRuntimeForTest, memoryRuntime } from '../src/memoryEstimate';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import type { SystemFontSource } from '../src/index';
 import { KumioriError, KumioriOptionError, isKumioriError } from '../src/errors';
 import { buildTestFont } from './sfntTestFont';
@@ -33,6 +33,8 @@ function typo1emArimo(): Uint8Array {
     const off = v.getUint32(at + 8);
     v.setInt16(off + 68, Math.round(2048 * 0.75));
     v.setInt16(off + 70, -Math.round(2048 * 0.25));
+    // fsSelection の USE_TYPO_METRICS (ビット 7) を外す (上の高さ・下の深さは hhea のまま。印があれば、fontkit 3 は typo の値を使う)
+    v.setUint16(off + 62, v.getUint16(off + 62) & ~0x80);
   }
   return buf;
 }

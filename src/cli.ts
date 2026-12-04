@@ -61,6 +61,7 @@
  *    X-1a・X-3 でもプロファイルが要る) を渡す
  *  - --tagged (既定) / --no-tagged: タグ付き PDF にする・しない (文書の構造・読む順・図の代わりの文・言語を PDF に入れ、背景・罫線・柱を飾り (Artifact) にする。
  *    HTML・XSL-FO の入力)。--tagged と書いたときは --pdfx x1a・x3 とは一緒に使えない。書かなければ、x1a・x3 ではタグを付けない
+ *  - --no-spacing-actual-text (実験的): 広げた字の間の空きに、元の字の並び (ActualText) を書き添えない (既定は書き添える。--spacing-actual-text)
  *  - --pdfua: PDF/UA-1 (ISO 14289-1) の印を付ける (--tagged を含む。XMP の pdfuaid・dc:title、DisplayDocTitle。字形の無い字は描かない。
  *    足りないもの (題・言語・図と数式の代わりの文・見出しの順) を警告に出す)。--document-lang <言語>: 入力に言語が無いときの文書の言語
  *  - --pdfa 2b|3b: 長期保存用の PDF/A-2b・PDF/A-3b の印を付ける (出力意図は sRGB。ファイルを開く動作 (Launch)・フォームの欄・字形の無い字は書かない。
@@ -176,6 +177,8 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     optionFiles?: string[];
     /** JPEG の解像度の上限 (dpi) */
     imageMaxDpi?: number;
+    /** 広げた字の間の空きに、元の字の並び (ActualText) を書き添えるか (--spacing-actual-text・--no-spacing-actual-text。書かなければ既定 (付ける)) */
+    spacingActualText?: boolean;
     /** PDF の作成日・更新日 (環境変数 SOURCE_DATE_EPOCH。main が sourceDateEpoch で読む) */
     date?: Date;
     /** 入稿用の PDF/X の版 (--pdfx x1a|x1a:2003|x3|x4) */
@@ -427,6 +430,8 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
       out.spotColors = readSpotColors(f);
       (out.optionFiles ??= []).push(path.resolve(f));
     }
+    else if (a === '--spacing-actual-text') out.spacingActualText = true;
+    else if (a === '--no-spacing-actual-text') out.spacingActualText = false;
     else if (a === '--image-max-dpi') {
       const v = value(k++);
       const n = Number(v);
@@ -506,7 +511,7 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
   out.format ??= outExt === 'svg' ? 'svg' : outExt === 'png' ? 'png' : 'pdf';
   if (out.format !== 'pdf') {
     // PDF の規格・PDF の書き方の指定は、SVG・PNG の出力には使えない
-    const pdfOnly = [out.pdfx && '--pdfx', out.pdfa && '--pdfa', out.pdfua && '--pdfua', out.outputProfile && '--output-profile', out.outputCondition !== undefined && '--output-condition', out.tagged && '--tagged', out.imageMaxDpi && '--image-max-dpi', out.lowMemory && '--low-memory', out.encrypt && '--encrypt・--user-password・--owner-password・--deny'].filter((x): x is string => !!x);
+    const pdfOnly = [out.pdfx && '--pdfx', out.pdfa && '--pdfa', out.pdfua && '--pdfua', out.outputProfile && '--output-profile', out.outputCondition !== undefined && '--output-condition', out.tagged && '--tagged', out.imageMaxDpi && '--image-max-dpi', out.spacingActualText !== undefined && (out.spacingActualText ? '--spacing-actual-text' : '--no-spacing-actual-text'), out.lowMemory && '--low-memory', out.encrypt && '--encrypt・--user-password・--owner-password・--deny'].filter((x): x is string => !!x);
     if (pdfOnly.length) throw new UsageError(msg(`${pdfOnly.join('・')} は PDF の出力にだけ使えます (--format ${out.format} とは一緒に使えません)`, `${pdfOnly.join(', ')} can only be used for PDF output (not with --format ${out.format})`));
   } else if (out.pages) throw new UsageError(msg('--pages は --format svg か png と一緒に使ってください (PDF は、すべてのページを書きます)', '--pages needs --format svg or png (PDF output always has all pages)'));
   // OS の書体のフォルダは入力のディレクトリの外なので、外のファイルを読まない指定とは一緒に使えない (黙ってどちらかを外さない)
@@ -865,6 +870,7 @@ async function convert(input: string, output: string, args: Args, text: string) 
   const pdfOptions: TypesetPdfOptions = {
     ...(args.lowMemory ? { lowMemory: true } : {}),
     ...(args.imageMaxDpi ? { imageMaxDpi: args.imageMaxDpi } : {}),
+    ...(args.spacingActualText === false ? { spacingActualText: false } : {}),
     ...(args.date ? { date: args.date } : {}),
     ...(args.pdfx
       ? {
@@ -1535,8 +1541,8 @@ export function sourceDateEpoch(env: Record<string, string | undefined>): Date |
 
 /** 使い方 (--help と、使い方の誤りのときに出す)。日本語 */
 export const USAGE_JA = [
-  '使い方: kumiori <HTML ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <用紙>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
-  '        kumiori <FO ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
+  '使い方: kumiori <HTML ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <用紙>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
+  '        kumiori <FO ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
   '        kumiori a.html b.fo … -o <出力先のディレクトリ>',
   '        kumiori - -o - [--base <dir>] < 入力 > 出力.pdf',
   '        kumiori --help | --version',
@@ -1568,6 +1574,8 @@ export const USAGE_JA = [
   '  --output-condition <名前>  印刷条件の名前 (既定は --output-profile の説明 (desc)、それも無ければ JC200103。ICC のレジストリに無い名前なら、x1a・x3 でも --output-profile が要る)',
   '  --tagged                  タグ付き PDF にする (既定。見出し・段落・リスト・図・リンク・表・脚注の構造、読む順、図の代替テキスト、言語を入れる。--pdfx x1a・x3 とは使えない。指定しなければ、x1a・x3 ではタグを付けない)',
   '  --no-tagged               タグを付けない (0.4 までの既定と同じ PDF)',
+  '  --spacing-actual-text     広げた字の間の空き (字間・両端揃え・和欧の間の空き・フォントの変わる所) に、元の字の並び (ActualText) を書き添える (既定) [実験的]',
+  '  --no-spacing-actual-text  書き添えない (PDF から字を取り出すと、空きに空白が入ることがある) [実験的]',
   '  --pdfua                   PDF/UA-1 の印を付ける (--tagged を含む。XMP の pdfuaid・DisplayDocTitle を書き、字形の無い文字を描画しない。タイトル・言語・図と数式の代替テキスト・見出しの順の足りないものを警告に出す)',
   '  --document-lang <言語>     文書の言語 (ja・en-US など。入力に言語が無いときだけ使う)',
   '  --pdfa 2b|3b              長期保存用の PDF/A-2b・PDF/A-3b の印を付ける (出力インテントは sRGB。ファイルを開く動作・フォームフィールドは書かない。2b は添付ファイルを埋め込まない。--pdfx と合わせるときは --output-profile が要る)',
@@ -1607,8 +1615,8 @@ export const USAGE_JA = [
 
 /** 使い方。英語 */
 export const USAGE_EN = [
-  'Usage: kumiori <HTML file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <size>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
-  '       kumiori <FO file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
+  'Usage: kumiori <HTML file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <size>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
+  '       kumiori <FO file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
   '       kumiori a.html b.fo … -o <output directory>',
   '       kumiori - -o - [--base <dir>] < input > output.pdf',
   '       kumiori --help | --version',
@@ -1640,6 +1648,8 @@ export const USAGE_EN = [
   '  --output-condition <name>  printing condition name (default: the description (desc) of --output-profile, or JC200103 without one; a name not in the ICC registry needs --output-profile even for x1a and x3)',
   '  --tagged                  write tagged PDF (the default; structure of headings, paragraphs, lists, figures, links, tables and footnotes, reading order, alternate text for figures, language; not with --pdfx x1a or x3; when not given, no tags are added for x1a and x3)',
   '  --no-tagged               do not add tags (the same PDF as the default up to 0.4)',
+  '  --spacing-actual-text     add the original text (ActualText) at widened gaps between characters (letter-spacing, justification, spacing between Japanese and Latin text, font changes) (the default) [experimental]',
+  '  --no-spacing-actual-text  do not add it (text extracted from the PDF may then have spaces at those gaps) [experimental]',
   '  --pdfua                   write PDF/UA-1 markers (implies --tagged; writes the XMP pdfuaid and DisplayDocTitle, does not draw characters with no glyph, and warns about a missing title, language, alternate text for figures and formulas, and heading order)',
   '  --document-lang <lang>    document language (such as ja or en-US; used only when the input has none)',
   '  --pdfa 2b|3b              write PDF/A-2b or PDF/A-3b markers for long-term archiving (sRGB output intent; Launch actions and form fields are not written; 2b does not embed attachments; combining with --pdfx needs --output-profile)',

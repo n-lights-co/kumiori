@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { brotliCompressSync, brotliDecompressSync, deflateSync } from 'node:zlib';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
 import { toSfnt, webFontKind } from '../src/webFont';
 import { addGeneratedChars, cssRefs, cssStringChars, documentChars, parseUnicodeRange, rebaseFontFaceUrls } from '../src/resources';

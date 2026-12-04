@@ -59,6 +59,8 @@ const E_ACUTE = 'e\u0301';
 /** 合成済みの字の無い並び (q + U+0301)。書体の位置合わせ (GPOS の mark) で組む */
 const Q_ACUTE = 'q\u0301';
 const KA_DAKUTEN = 'が';
+/** 書体が合成済みの字形も合字も持たない、基底の字 (長音記号。縦書きの字形がある) + 濁点 (U+3099)。字形は 2 つのまま、書体の位置合わせで組む */
+const CHOON_DAKUTEN = 'ー\u3099';
 const FAMILY_EMOJI = '👨‍👩‍👧';
 const THUMB = '👍🏽';
 const FLAG_JP = '🇯🇵';
@@ -100,7 +102,10 @@ describe('基底の字 + 結合文字は 1 つの字になり、1 つの書体�
     expect(g.map((e) => e.g.text)).toEqual([KA_DAKUTEN, 'き', KA_DAKUTEN]);
     expect(g.map((e) => e.x)).toEqual([0, 10, 20]);
     expect(g[0].g.fontFamily).toBe(FAMILY);
-    expect(g[0].g.glyphIds?.length).toBe(2);
+    // 書体が合成済みの字 (が U+304C) の字形を持つので、fontkit (3.0) が 1 つの字形に合成する (HarfBuzz の正規化と同じ)。字 (text) は元の並びのまま
+    expect(g[0].g.glyphIds?.length).toBe(1);
+    // 合成済みの字形の無い並びは、字形が 2 つ
+    expect(glyphsOf([`${CHOON_DAKUTEN}き`])[0].g.glyphIds?.length).toBe(2);
   });
   it('結合文字が 2 つ続いても 1 つの字 (a + U+0308 + U+0301。合成できる分 (ä) は合成済みの字にする)', () => {
     expect(texts('a\u0308\u0301b')).toEqual(['ä\u0301', 'b']);
@@ -178,9 +183,9 @@ describe('字の種類で決まる処理は、基底の字で決める (UAX #14 
     expect(v[3].y - v[2].y).toBeCloseTo(eWidth, 6);
   });
   it('縦書きの正立の字: 字形は縦書き用 (vert) のまま、結合文字の位置は横書きと同じ (書体の GPOS の vert のずらしを使わない)', () => {
-    const [{ g }] = glyphsOf([KA_DAKUTEN], {}, 'vertical-rl');
+    const [{ g }] = glyphsOf([CHOON_DAKUTEN], {}, 'vertical-rl');
     const f = fonts.get(FAMILY, 400);
-    const vert = f.fk.layout(KA_DAKUTEN, { vert: true } as never);
+    const vert = f.fk.layout(CHOON_DAKUTEN, { vert: true } as never);
     // この書体は、縦書きの機能で濁点を 1 字分ずらす (そのまま使うと、濁点が基底の字から離れる)
     expect(vert.positions[1].yOffset).not.toBe(0);
     expect(g.features).toEqual(['vert']);
@@ -310,7 +315,7 @@ describe('Canvas に描く字形 (クラスタ)', () => {
     expect(at[1][2] as number).toBeCloseTo(-pos[1].yOffset * k, 6);
   });
   it('縦書きの正立の字を輪郭で描くとき: 結合文字の位置は横書きと同じ (基底の字の送りの後ろ。縦書きの機能のずらしを使わない)', () => {
-    const calls = draw([KA_DAKUTEN], true, 'vertical-rl');
+    const calls = draw([CHOON_DAKUTEN], true, 'vertical-rl');
     const fills = calls.map((c, k) => (c[0] === 'fill' ? k : -1)).filter((k) => k >= 0);
     expect(fills.map((k) => calls[k - 2].slice(1))).toEqual([[0, -0], [10, -0]]);
   });

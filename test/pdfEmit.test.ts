@@ -95,7 +95,7 @@ const DOCS: Array<{ name: string; text: string; options: TypesetOptions; pdf?: R
 /** 色つきの書体 (Tinos の表を差し替えたもの): A を COLR の色の重ね、B を CBDT のビットマップ (PNG) にする */
 async function colorFonts() {
   const tinos = await defaultFontBuffer('Tinos-Regular.ttf');
-  const fk = (await import('@pdf-lib/fontkit')).default.create(new Uint8Array(tinos)) as unknown as { glyphForCodePoint(cp: number): { id: number } };
+  const fk = (await import('fontkit')).create(new Uint8Array(tinos)) as unknown as { glyphForCodePoint(cp: number): { id: number } };
   const gid = (ch: string) => fk.glyphForCodePoint(ch.codePointAt(0)!).id;
   const colr = withTables(tinos, { COLR: colr0([{ gid: gid('A'), layers: [[gid('B'), 0], [gid('C'), 1]] }]), CPAL: cpal([[[255, 0, 0, 255], [0, 128, 0, 255]]]) });
   const bitmap = withTables(tinos, cbdt(gid('B'), png(8, 8, 5, false), { ppem: 16, width: 8, height: 8, bearingX: 0, bearingY: 8, advance: 9 }));

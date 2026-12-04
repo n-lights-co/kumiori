@@ -1,5 +1,5 @@
 /**
- * pdfLibPatches — pdf-lib と @pdf-lib/fontkit の内部に手を入れる所を 1 か所に集めたもの。
+ * pdfLibPatches — pdf-lib の内部に手を入れる所を 1 か所に集めたもの。
  *
  * pdf-lib の版が上がると壊れうる差し替えは、すべてこのファイルにある:
  *  (1・2・4. フォントの埋め込みの差し替え (fontkit の TrueType の部分フォントの字形のそろえ・CFF の OpenType の CIDFontType0C の埋め込み・
@@ -12,9 +12,8 @@
  *  6. PDFPage の内容の流れ (getContentStream) の命令の並び (operators) をじかに読み書きする (pageOperators。描いた命令を Form XObject に移す)
  *  7. 描き終えたページの内容の流れ (PDFPage の contentStream・contentStreamRef) を、圧縮したバイト列の流れに置き換える (sealPageContents)
  *  8. PDFNumber.of: 絶対値が PDF の実数の最も小さい正規の値 (約 1.175e-38) より小さい数を 0 に、有限でない数・最も大きい値 (約 3.403e38) を超える数を抑える (patchSmallNumbers)
- * (fontkit の異体字の並びの字形の引き方 (CmapProcessor.getVariationSelector) の差し替えは、PDF を作らないときの組版・描画にも
- *  要るので、書体を読む fontManager.ts の patchFontkitVariationSelector にある。同じ理由で、CFF の字形の輪郭の読み
- *  (CFFGlyph の _getPath の hflex・hflex1 と、CFFFont の fdForGlyph の FDSelect の範囲) の差し替えは fontkitCffFlex.ts にある)
+ * (fontkit の差し替えは、PDF を作らないときの組版・描画にも要るので、fontkit を読む所の近くにある: 字の並べ方は fontkitShaping.ts、
+ *  CFF の字形の輪郭の読み (CFFGlyph の _getPath の hflex・hflex1・算術の命令・seac) は fontkitCffFlex.ts)
  *
  * 前提 (差し替えるメソッドの存在) は、このモジュールを読み込んだときに assertPdfLibInternals で確かめる。
  * 「差し替え済み」の印はモジュールの変数でなく、差し替えた原型 (prototype) 自体に付ける (テストで同じ pdf-lib を複数回読み込んでも二重に包まない)

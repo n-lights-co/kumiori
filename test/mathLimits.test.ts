@@ -4,7 +4,7 @@
  *  - 長い字の並び・多数の子・深い入れ子で、RangeError (引数の数・呼び出しの深さ) にならない
  */
 import { beforeAll, describe, expect, it } from 'vitest';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { DOMParser } from '@xmldom/xmldom';
 import { readMathFont, type FkFont, type MathFont } from '../src/mathFont';
 import { layoutMathML, type MNode } from '../src/mathLayout';

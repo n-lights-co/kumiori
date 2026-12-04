@@ -19,7 +19,7 @@ export default mergeConfig(
       // index: ブラウザでも Node でも使う入口、node: Node 用の部品 (書体のキャッシュ・file: の参照の読み込み)
       lib: { entry: { index: 'src/index.ts', node: 'src/node.ts' }, formats: ['es'], fileName: (_f, name) => `${name}.js` },
       rolldownOptions: {
-        external: [/^@pdf-lib\//, 'pdf-lib', 'linkedom', /^@xmldom\//, 'hyphen', /^hyphen\//, 'utif', 'pako', 'roughjs', /^roughjs\//, /^node:/],
+        external: [/^@pdf-lib\//, 'pdf-lib', 'fontkit', /^fontkit\//, 'linkedom', /^@xmldom\//, 'hyphen', /^hyphen\//, 'utif', 'pako', 'roughjs', /^roughjs\//, /^node:/],
       },
     },
   }),

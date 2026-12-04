@@ -217,6 +217,11 @@ export interface Type2Info {
   hflex?: boolean;
   /** endchar の 4 つの数で、2 つの字を重ねた (seac) */
   seac?: boolean;
+  /**
+   * 引数の順で結果の変わる算術・スタックの命令 (sub・div・put・ifelse・exch・index・roll) か、random を実行した
+   * (fontkit (3.0.0 でも) は、これらの引数の順を逆に読み、random は組むたびに違う値になる。fontkitCffFlex.ts が自前の輪郭にする)
+   */
+  arith?: boolean;
 }
 
 /** Type 2 の字形の命令を実行する (T2 第 3・4 章)。GID の字の輪郭と送り */
@@ -487,11 +492,13 @@ function runType2(cs: Uint8Array, f: CffFont, priv: CffPrivate, seacDepth: numbe
               break;
             }
             case 11: {
+              if (info) info.arith = true;
               const b2 = st.pop() ?? 0;
               st.push((st.pop() ?? 0) - b2);
               break;
             }
             case 12: {
+              if (info) info.arith = true;
               const b2 = st.pop() ?? 0;
               const a2 = st.pop() ?? 0;
               st.push(b2 ? a2 / b2 : 0);
@@ -501,6 +508,7 @@ function runType2(cs: Uint8Array, f: CffFont, priv: CffPrivate, seacDepth: numbe
               st.push(-(st.pop() ?? 0));
               break;
             case 23:
+              if (info) info.arith = true;
               rand ^= rand << 13;
               rand ^= rand >>> 17;
               rand ^= rand << 5;
@@ -519,6 +527,7 @@ function runType2(cs: Uint8Array, f: CffFont, priv: CffPrivate, seacDepth: numbe
               break;
             case 28: {
               // exch
+              if (info) info.arith = true;
               const b2 = st.pop() ?? 0;
               const a2 = st.pop() ?? 0;
               st.push(b2, a2);
@@ -526,12 +535,14 @@ function runType2(cs: Uint8Array, f: CffFont, priv: CffPrivate, seacDepth: numbe
             }
             case 29: {
               // index
+              if (info) info.arith = true;
               const k = st.pop() ?? 0;
               st.push(st[st.length - 1 - Math.max(0, k)] ?? 0);
               break;
             }
             case 30: {
               // roll
+              if (info) info.arith = true;
               const j = st.pop() ?? 0;
               const n = st.pop() ?? 0;
               if (n > 0 && n <= st.length) {
@@ -546,6 +557,7 @@ function runType2(cs: Uint8Array, f: CffFont, priv: CffPrivate, seacDepth: numbe
               break;
             case 20: {
               // put
+              if (info) info.arith = true;
               const k = st.pop() ?? 0;
               transient[k] = st.pop() ?? 0;
               break;
@@ -576,6 +588,7 @@ function runType2(cs: Uint8Array, f: CffFont, priv: CffPrivate, seacDepth: numbe
             }
             case 22: {
               // ifelse
+              if (info) info.arith = true;
               const v2 = st.pop() ?? 0;
               const v1 = st.pop() ?? 0;
               const s2 = st.pop() ?? 0;

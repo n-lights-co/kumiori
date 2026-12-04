@@ -119,7 +119,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 ## Options
 
 A "—" in the "Default" column means that the behavior is off unless the option is given. Options marked "repeatable" may be given several times.
-Options marked "(experimental)" (draw.io diagrams and plugins) may change in a minor version even after 1.0 (`[experimental]` in `--help`). The other options, the exit status, the environment variables and the `--diagnostics json` format keep compatibility from 1.0 ([API stability](library.md#api-stability-what-is-kept-across-versions)).
+Options marked "(experimental)" (draw.io diagrams, plugins, `--spacing-actual-text` and `--no-spacing-actual-text`) may change in a minor version even after 1.0 (`[experimental]` in `--help`). The other options, the exit status, the environment variables and the `--diagnostics json` format keep compatibility from 1.0 ([API stability](library.md#api-stability-what-is-kept-across-versions)).
 
 ### Basics
 
@@ -171,7 +171,7 @@ Options marked "(experimental)" (draw.io diagrams and plugins) may change in a m
   - What gets faster is laying out and writing the PDF; reading the document and the cascade are done for the whole document
   - A `--pages` range pointing after page N is an error, as a page the document does not have
 - SVG gets links (links on the pages and links inside SVG images) that pass the same rules as the PDF (`--link-schemes`, `--link-launch`, `--link-relative`; see [Links](#links)). A link to another page of the document becomes the file name that page is written to with `#id` added (`book-3.svg#id`, in the same directory; pages not chosen with `--pages` get that name too), and a link within the same page becomes `#id` (links to other pages are not written when writing to standard output). ⚠️ When the written SVG is shown with an HTML `img`, browsers do not let its links be followed (they can be followed when the SVG is opened directly or put straight into HTML)
-- PNG gets no links. SVG and PNG get no annotations or form fields. They cannot be combined with options that only apply to PDF (`--pdfx`, `--pdfa`, `--pdfua`, `--output-profile`, `--output-condition`, `--tagged`, `--image-max-dpi`, `--low-memory`, `--encrypt`, `--user-password`, `--owner-password`, `--deny`)
+- PNG gets no links. SVG and PNG get no annotations or form fields. They cannot be combined with options that only apply to PDF (`--pdfx`, `--pdfa`, `--pdfua`, `--output-profile`, `--output-condition`, `--tagged`, `--image-max-dpi`, `--spacing-actual-text`, `--no-spacing-actual-text`, `--low-memory`, `--encrypt`, `--user-password`, `--owner-password`, `--deny`)
 
 ### Style and compatibility
 
@@ -267,6 +267,8 @@ kumiori report.html -o report.pdf --user-password 'open-me' --owner-password 'ad
 | --- | --- | --- | --- |
 | `--tagged` | — | on (off for `--pdfx x1a` and `x3`) | write tagged PDF (document structure, reading order, alternate text for figures and language are added; backgrounds, borders and running heads become artifacts); not with `--pdfx x1a` or `x3` |
 | `--no-tagged` | — | — | do not add tags (the same PDF as the default up to 0.4) |
+| `--spacing-actual-text` | — | added | (experimental) add the original text (ActualText) at widened gaps between characters (the default) |
+| `--no-spacing-actual-text` | — | — | (experimental) do not add the original text (ActualText) at widened gaps between characters (letter-spacing, justification, even spacing of ruby, spacing between Japanese and Latin text, gaps where the font or the inline box changes); text extracted from the PDF may then have spaces at those gaps. ActualText needed to map glyphs to characters (scripts whose glyphs are reordered, right-to-left text, tate-chu-yoko, hyphens added by hyphenation) is still written |
 | `--pdfua` | — | — | write PDF/UA-1 (ISO 14289-1) markers (implies `--tagged`); not with `--no-tagged`, `--pdfx x1a` or `x3` |
 | `--document-lang` | language tag (`ja`, `en-US`) | — | document language when the input has none |
 

@@ -262,7 +262,7 @@ const INNER = [
   [/^(htmlparser2|domhandler|domutils|entities|linkedom|@xmldom|htmlParserStack|htmlPrepare|xhtml|linkedomModules|cssUrlScan|documentText)/, '解析'],
   [/^(cssCascade|cssSelector|cssText|cssColorFunctions|cssGradient|cssTransform|cssUnsupported|counterStyle)/, 'カスケード'],
   [/^(htmlImport|xslfoImport|foDom|foExpr|foContext|foPageMaster|structureBuilder|structure|inlineFlatten|textTransform|htmlPaged|htmlFrame)/, '読み込みの木作り'],
-  [/^(measurer|@pdf-lib\/fontkit|fontkitShaping|fontkitCffFlex|fontkitEmptyGlyph|ligature|fontManager|fontMapping|fontVariation|arabicMarks|hebrewMarks|orthographicSyllable)/, '字の測り'],
+  [/^(measurer|fontkit|restructure|dfa|unicode-trie|unicode-properties|fflate|brotli|ligature|fontManager|fontMapping|fontVariation|orthographicSyllable)/, '字の測り'],
   [/^(inlineLayout|lineBreak|hyphenation|hyphen|bidi|grapheme|textJustifyTrim|lineMetrics|unicodeData|warichu|jis)/, '行分け'],
   [/^(layoutEngine|pageFlow|footnotes|tableBorders|tableMarkers|gridTracks|pageNumber|indexCitation|lnode|geometry|units)/, 'ページ分け・ブロック'],
   [/^(areaResources|areaTree|paintEffect|paint)/, 'エリアツリー'],

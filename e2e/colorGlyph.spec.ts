@@ -8,7 +8,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { colr0, cpal, withTables } from '../test/colorFontBuilder';
 import { routeFontCache } from './fontCache';
 

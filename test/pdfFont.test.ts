@@ -5,7 +5,7 @@
  * 前と同じバイト列であることは、npm run compare:base の『CSSページ組版入門』の見本で確かめた)
  */
 import { beforeAll, describe, expect, it } from 'vitest';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { decomposeLigatures, embedPdfFonts, flushPdf, PdfFont } from '../src/pdfFont';
 import { defaultFontBuffer } from './helpers';
@@ -17,10 +17,42 @@ beforeAll(async () => {
 
 const TEXTS = ['日本語の本文。', 'Kumiori ffi', '数 123', '本文'];
 
+/**
+ * pdf-lib に渡す fontkit (3.0)。pdf-lib の部分フォントの埋め込み (CustomFontSubsetEmbedder) は、fontkit 1.x の流れの書き出し
+ * (subset.encodeStream) を呼ぶので、3.0 の encode の結果を 1 度に流す encodeStream を足す
+ */
+const fontkitForPdfLib = {
+  create(b: Uint8Array) {
+    const f = fontkit.create(b);
+    const createSubset = f.createSubset.bind(f);
+    return Object.assign(Object.create(f) as object, {
+      createSubset() {
+        const sub = createSubset();
+        return Object.assign(sub, {
+          encodeStream() {
+            const handlers: Record<string, (v?: Uint8Array) => void> = {};
+            const stream = {
+              on(ev: string, fn: (v?: Uint8Array) => void) {
+                handlers[ev] = fn;
+                return stream;
+              },
+            };
+            queueMicrotask(() => {
+              handlers.data?.(sub.encode());
+              handlers.end?.();
+            });
+            return stream;
+          },
+        });
+      },
+    });
+  },
+};
+
 /** pdf-lib の埋め込みで書いた PDF (前の書き方) */
 async function withPdfLib(subset: boolean, name?: string) {
   const pdf = await PDFDocument.create({ updateMetadata: false });
-  pdf.registerFontkit(fontkit);
+  pdf.registerFontkit(fontkitForPdfLib as never);
   const f = await pdf.embedFont(bytes, { subset, ...(name ? { customName: name } : {}) });
   // 前の Kumiori の差し替え (memoEncode) と同じく、ToUnicode の互換用の合字の字を元の字の並びにする
   const fk = (f as unknown as { embedder: { font: { getGlyph(id: number, cps?: number[]): unknown } } }).embedder.font;
@@ -88,5 +120,21 @@ describe('自前のフォントの埋め込み (pdfFont.ts)', () => {
     expect(f.glyphText(id)).toBe('本');
     expect(f.widthOfTextAtSize('本', 10)).toBeCloseTo(10, 6);
     expect(f.heightAtSize(10)).toBeGreaterThan(10);
+  }, 60_000);
+
+  it('ToUnicode の字は、その字形を最初に使ったときの空でない字 (同じ字形を別の字の並びで使っても、後の字で上書きしない)', async () => {
+    const pdf = await PDFDocument.create();
+    const f = new PdfFont(pdf, bytes, { subset: true, name: 'DAAAAA+NotoSansJP' });
+    const id = f.fk.glyphForCodePoint(0x672c).id;
+    const id2 = f.fk.glyphForCodePoint(0x6587).id;
+    // 字形の数と字の数が違うとき、2 つ目からの字形は空の字で使われる (合字・結合子音の後ろの字形など)
+    f.encodeGlyphs([id, id2], '本');
+    f.encodeGlyphs([id2], '文');
+    f.encodeGlyphs([id], 'X');
+    await flushPdf(pdf);
+    const ctx = pdf.context;
+    const cmap = new TextDecoder().decode(decodePDFRawStream(ctx.lookup(ctx.lookup(f.ref, PDFDict).get(PDFName.of('ToUnicode'))) as PDFRawStream).decode());
+    expect(cmap).toContain('<0001> <672C>');
+    expect(cmap).toContain('<0002> <6587>');
   }, 60_000);
 });

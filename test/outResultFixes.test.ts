@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { inflateSync } from 'node:zlib';
 import { DOMParser } from '@xmldom/xmldom';
 import { PDFDocument, PDFName, type PDFDict } from 'pdf-lib';

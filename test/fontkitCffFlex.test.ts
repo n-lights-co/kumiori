@@ -1,5 +1,5 @@
 /**
- * fontkit の CFF の字形の hflex・hflex1 の読みの直し (src/fontkitCffFlex.ts)。
+ * fontkit の CFF の字形の hflex・hflex1 と、算術・スタックの命令の読みの直し (src/fontkitCffFlex.ts)。
  *
  * 期待値は、The Type 2 Charstring Format (Adobe Technical Note #5177) §4.1 の hflex・hflex1 の定義 (条件 a・b) から決めた
  * (OpenType 仕様「CFF2 — Compact Font Format (CFF) Version 2」の「Flex mechanism operators」も同じ):
@@ -8,7 +8,7 @@
  * 書体のファイルはリポジトリに入れないので、hflex を使う CFF の書体は、ここでバイト列から組む。
  */
 import fs from 'node:fs';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { instantiateFont, readVariationInfo, staticCff2ToCff } from '../src/fontInstancer';
 import { FontManager } from '../src/fontManager';
@@ -52,6 +52,12 @@ const HFLEX = [12, 34];
 const FLEX = [12, 35];
 const HFLEX1 = [12, 36];
 const FLEX1 = [12, 37];
+const SUB = [12, 11];
+const DIV = [12, 12];
+const PUT = [12, 20];
+const GET = [12, 21];
+const IFELSE = [12, 22];
+const EXCH = [12, 28];
 
 /** hflex の引数 (どの字でも同じもの) */
 const HFLEX_ARGS = [10, 20, 5, 30, 40, -3, 50];
@@ -81,6 +87,11 @@ const GLYPHS: number[][] = [
     ENDCHAR,
   ],
   /* 8 hflex が 2 つ続く字 (2 つ目は、1 つ目の終点から始まる) */ [...nums(100, 200), RMOVETO, ...nums(...HFLEX_ARGS), ...HFLEX, ...nums(...HFLEX_ARGS), ...HFLEX, ENDCHAR],
+  /* 9 sub: 80 − 30 = 50 だけ右へ */ [...nums(100, 200), RMOVETO, ...nums(80, 30), ...SUB, ...nums(0), RLINETO, ENDCHAR],
+  /* 10 div: 100 ÷ 4 = 25 だけ右へ */ [...nums(100, 200), RMOVETO, ...nums(100, 4), ...DIV, ...nums(0), RLINETO, ENDCHAR],
+  /* 11 exch: (10, 20) を入れ替えて (20, 10) */ [...nums(100, 200), RMOVETO, ...nums(10, 20), ...EXCH, RLINETO, ENDCHAR],
+  /* 12 put・get: 値 30 を番号 2 に置いて読む → 右へ 30 */ [...nums(100, 200), RMOVETO, ...nums(30, 2), ...PUT, ...nums(2), ...GET, ...nums(0), RLINETO, ENDCHAR],
+  /* 13 ifelse: s1 = 40・s2 = 60、v1 = 1 ≤ v2 = 2 なので s1 → 右へ 40 */ [...nums(100, 200), RMOVETO, ...nums(40, 60, 1, 2), ...IFELSE, ...nums(0), RLINETO, ENDCHAR],
 ];
 const SUBRS: number[][] = [[...nums(...HFLEX_ARGS), ...HFLEX, RETURN]];
 
@@ -161,7 +172,15 @@ function makeOtf(cff = makeCff(), n = GLYPHS.length): Uint8Array {
 
 const open = (b: Uint8Array) => fontkit.create(b) as unknown as Fk;
 const commands = (fk: Fk, gid: number) => fk.getGlyph(gid).path.commands.map((c) => ({ command: c.command, args: [...c.args] }));
-const allCommands = (fk: Fk, count: number) => Array.from({ length: count }, (_, gid) => JSON.stringify(commands(fk, gid)));
+/** 全字の輪郭の命令の JSON (読めない字形は、例外の文) */
+const allCommands = (fk: Fk, count: number) =>
+  Array.from({ length: count }, (_, gid) => {
+    try {
+      return JSON.stringify(commands(fk, gid));
+    } catch (e) {
+      return `ERR ${(e as Error).message}`;
+    }
+  });
 const M = (...args: number[]) => ({ command: 'moveTo', args });
 const L = (...args: number[]) => ({ command: 'lineTo', args });
 const C = (...args: number[]) => ({ command: 'bezierCurveTo', args });
@@ -215,6 +234,16 @@ describe('fontkit の CFF の字形の hflex・hflex1 (fontkitCffFlex.ts)', () =
     expect(commands(fk, 2)).toEqual([M(100, 200), C(101, 202, 104, 206, 109, 206), C(115, 206, 122, 214, 131, 200), L(131, 100), Z]);
   });
 
+  it('算術・スタックの命令 (sub・div・exch・put・ifelse) は、#5177 §4.4〜4.6 の引数の順で読む (fontkit 3.0.0 の元の読みは逆の順)', () => {
+    expect(commands(fk, 9)).toEqual([M(100, 200), L(150, 200), Z]);
+    expect(commands(fk, 10)).toEqual([M(100, 200), L(125, 200), Z]);
+    expect(commands(fk, 11)).toEqual([M(100, 200), L(120, 210), Z]);
+    expect(commands(fk, 12)).toEqual([M(100, 200), L(130, 200), Z]);
+    expect(commands(fk, 13)).toEqual([M(100, 200), L(140, 200), Z]);
+    // 差し替える前の fontkit 3.0.0 は、算術の命令で例外になる (命令ごとの分かれ目が、前の分かれ目で宣言した変数を使う)
+    for (const gid of [9, 10, 12]) expect(before[gid], `GID ${gid}`).toMatch(/^ERR /);
+  });
+
   it('部分の命令 (subr) の中の hflex も直る', () => {
     expect(commands(fk, 6)).toEqual(commands(fk, 1));
   });
@@ -254,12 +283,12 @@ describe('fontkit の CFF の字形の hflex・hflex1 (fontkitCffFlex.ts)', () =
     expect(differ).toEqual([]);
   });
 
-  it('FDSelect (形式 3): 範囲の最初の字も、その範囲の FD の Private DICT (局所の部分の命令) で読む', () => {
+  it('FDSelect (形式 3): 範囲の最初の字も、その範囲の FD の Private DICT (局所の部分の命令) で読む (fontkit 3.0 は補い無しで正しい)', () => {
     // Adobe Technical Note #5176 §19 の表 29 (Range3 Format。OpenType 仕様「CFF2」の「Range3 record」も同じ): 範囲は、その first の字から、次の範囲の first の手前の字まで。
-    // 直す前の fontkit は、範囲の最初の字を、前の範囲の FD で読むことがある (二分探索が前の範囲に当たったとき。ここでは GID 4)
+    // fontkit 1.x は、範囲の最初の字を、前の範囲の FD で読むことがあった (二分探索が前の範囲に当たったとき。ここでは GID 4)
     const right = [M(100, 200), L(150, 200), Z];
     const up = [M(100, 200), L(100, 270), Z];
-    expect(cidBefore.map((s) => JSON.parse(s))).toEqual([[], right, up, up, up]);
+    expect(cidBefore.map((s) => JSON.parse(s))).toEqual([[], right, up, up, right]);
     const cid = open(cidOtf);
     expect(CID_FD.map((_, gid) => cid['CFF ']!.fdForGlyph(gid))).toEqual(CID_FD);
     expect([1, 2, 3, 4].map((gid) => commands(cid, gid))).toEqual([right, up, up, right]);

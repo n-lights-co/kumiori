@@ -21,9 +21,9 @@ beforeAll(async () => {
 function recorder(): { p: Painter; log: string[] } {
   const log: string[] = [];
   const p = new Proxy({} as Painter, {
-    // タグ付き PDF の印 (tag) は持たない (Canvas と同じ描画先)
+    // タグ付き PDF の印 (tag) と行の知らせ (line) は持たない (Canvas と同じ描画先)
     get: (_t, name) =>
-      name === "tag"
+      name === "tag" || name === "line"
         ? undefined
         : (...args: unknown[]) => {
             log.push(

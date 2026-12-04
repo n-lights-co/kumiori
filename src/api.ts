@@ -10,7 +10,7 @@
  * Node のコマンド (src/cli.ts) も、この関数で組む。
  */
 
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { estimateFontBytes, FontManager, FontPrepCache, type LoadedFont } from './fontManager';
 import { Measurer } from './measurer';
 import { LayoutEngine, SharedLineMemo, type LayoutControl, type PageEmitter, type SheetSource } from './layoutEngine';
@@ -35,7 +35,7 @@ import { importHtml, parsePageSize } from './htmlImport';
 import { importXslFo, type ImportOptions } from './xslfoImport';
 import { xmlParse } from './xmlParse';
 import { fetchReportedImages, mathOptionsFor, type MathOptions } from './documentResources';
-import { collectionFaces, faceShapeOf, normalizeFamily, splitFontFile, type FaceTables, type UserFont } from './fontLoader';
+import { collectionFaces, faceShapeOf, normalizeFamily, sameUserFace, splitFontFile, userFontShape, type FaceTables, type UserFont } from './fontLoader';
 import type { AreaTree, FontSpec, GlyphArea, LDocument, SheetArea, SystemFontMatch, SystemFontSource } from './types';
 import { clearAreaTree, estimateAreaTreeBytes, walkAreas, type AreaNode } from './areaTree';
 import { memoryRuntime } from './memoryEstimate';
@@ -720,6 +720,7 @@ function checkPdfOnlyOptions(pdf: TypesetPdfOptions): void {
       throw optionError(msg(`typesetToPdf では、${k} は PDF の設定 (3 つ目の引数) でなく、組む設定 (2 つ目の引数) に渡してください`, `pass ${k} to typesetToPdf in the typesetting options (the second argument), not in the PDF options (the third argument)`), `pdf.${k}`);
   }
   if (pdf.date !== undefined) pdfDocumentDate(pdf.date);
+  if (pdf.spacingActualText !== undefined && typeof pdf.spacingActualText !== 'boolean') throw optionError(msg('spacingActualText は真偽値にしてください', 'spacingActualText must be a boolean'), 'pdf.spacingActualText');
   checkPdfEncrypt(pdf, 'pdf.');
 }
 
@@ -822,6 +823,17 @@ export interface PdfOptions {
    * (PDF が小さくなるときだけ)。既定は指定なし (元の JPEG をそのまま埋め込む)
    */
   imageMaxDpi?: number;
+  /**
+   * 広げた字の間の空き (letter-spacing・両端揃え・ルビの均等割り・和欧の間の空き・フォントや行内の箱の変わる所の空き) に、元の字の並びを
+   * 置き換えの文字列 (ISO 32000-1 §14.9.4 の ActualText) として書き添えるか。既定 true (書き添える)。PDF から字を取り出す側 (コピー・検索・
+   * pdftotext など) は、字の間の広さから空白を推測するので、書き添えないと、空きに空白が入ることがある。書き添えた字の並びは、ビューアーによっては
+   * 1 字ずつ選べない (まとめて選ばれる)。false にしても、字形と字の対応のために要る ActualText (字形を並べ替える用字・右から左の文字・縦中横・
+   * 分綴のハイフン) は書く。ページの見た目は変わらない
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
+   */
+  spacingActualText?: boolean;
   /**
    * PDF の作成日・更新日 (Info の CreationDate・ModDate と XMP の日付) と、添付ファイルの更新日に書く日時。秒より下は切り捨てる。
    * 無ければ、PDF を書き出すときの時刻。同じバージョンの Kumiori で、同じ入力・同じフォント・同じ設定と同じ日時で組めば、同じバイトの PDF になる。
@@ -1635,12 +1647,18 @@ async function typesetDocumentBody(
     const cands: UserFont[] = [];
     for (const f of files.filter((x) => /\.(ttf|otf|ttc|otc|woff2?)$/i.test(x.name))) cands.push(...splitFontFile(rejoin(thisCall(), await f.arrayBuffer())));
     for (const u of cands) {
-      if (userFonts.some((x) => x.family === u.family && x.weight === u.weight && x.style === u.style)) continue;
-      // 斜体・斜めの書体は、同じファミリーの傾きの違う書体として登録する (font-style の指定で選ばれる。XSL 1.1 §7.9.7・CSS Fonts 4 §5.2)
-      rejoin(thisCall(), await fonts.registerBuffer(u.family, u.weight, u.buffer, false, undefined, u.style ? { style: u.style } : undefined));
+      if (userFonts.some((x) => sameUserFace(x, u))) continue;
+      // 斜体・斜めの書体と幅の違う書体は、同じファミリーの傾き・幅の違う書体として登録する (font-style・font-stretch の指定で選ばれる。
+      // XSL 1.1 §7.9.7・§7.9.5・CSS Fonts 4 §5.2: 幅 → 傾き → 太さの順)
+      const lf = rejoin(thisCall(), await fonts.registerBuffer(u.family, u.weight, u.buffer, false, undefined, userFontShape(u)));
       resourceLoaded();
       userFonts.push(u);
       fontNames.add('document', u.names, u.family);
+      if (u.alias) {
+        // その幅の書体だけを指す元の名前 (Arial Narrow)
+        fonts.addFamilyAlias(u.alias.family, lf);
+        fontNames.add('document', u.alias.names, u.alias.family);
+      }
     }
   }
   // FO の font-family は、files の書体 (document) を先に、次に fonts で足した書体 (installed) を探す。HTML は @font-face の書体 (face) の次に fonts の書体を探す (FontNameTable)

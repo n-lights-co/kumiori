@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { DEFAULT_FONTS, typeset, typesetFo, typesetHtml, walkAreaTree, type FontSpec, type GlyphArea, type HtmlDefaults } from '../src/index';
 import { createFontLoader } from '../src/nodeFonts';
 import { FontManager } from '../src/fontManager';

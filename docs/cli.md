@@ -119,7 +119,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 ## オプション一覧
 
 表の「既定」の「—」は、書かなければその働きをしないことです。「何度でも」と書いたものは、同じオプションを何度でも書けます。
-説明に「(実験的)」と書いたオプション (draw.io の図・プラグイン) は、1.0 の後も minor のバージョンで変わることがあります (`--help` では `[実験的]`)。ほかのオプション・終了ステータス・環境変数・`--diagnostics json` の形は、1.0 からは互換を保ちます ([API の安定性](library.md#api-の安定性-バージョンをまたいだ約束))。
+説明に「(実験的)」と書いたオプション (draw.io の図・プラグイン・`--spacing-actual-text`・`--no-spacing-actual-text`) は、1.0 の後も minor のバージョンで変わることがあります (`--help` では `[実験的]`)。ほかのオプション・終了ステータス・環境変数・`--diagnostics json` の形は、1.0 からは互換を保ちます ([API の安定性](library.md#api-の安定性-バージョンをまたいだ約束))。
 
 ### 基本
 
@@ -171,7 +171,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
   - 速くなるのは組版と PDF の書き出しの分で、文書の読み込みとカスケードは全体で行う
   - `--pages` が N より後ろのページを指すと、文書に無いページとしてエラーになる
 - SVG には、リンク (本文のリンクと SVG の画像の中のリンク) を、PDF と同じポリシー (`--link-schemes`・`--link-launch`・`--link-relative`。[リンク](#リンク)) に通して書く。文書の中の別のページへのリンクは、そのページを書くファイルの名前に `#id` を付けたもの (`book-3.svg#id`。同じディレクトリ。`--pages` で選ばなかったページも、その名前)、同じページへのリンクは `#id` (標準出力に書くときは、別のページへのリンクは書かない)。⚠️ 書き出した SVG を HTML の `img` で載せたときは、ブラウザーの規則でリンクは押せない (SVG をそのまま開くか、HTML に直に入れたときに押せる)
-- PNG には、リンクは書かない。SVG・PNG には、注釈・フォームフィールドは書かない。PDF だけの指定 (`--pdfx`・`--pdfa`・`--pdfua`・`--output-profile`・`--output-condition`・`--tagged`・`--image-max-dpi`・`--low-memory`・`--encrypt`・`--user-password`・`--owner-password`・`--deny`) とは一緒に使えない
+- PNG には、リンクは書かない。SVG・PNG には、注釈・フォームフィールドは書かない。PDF だけの指定 (`--pdfx`・`--pdfa`・`--pdfua`・`--output-profile`・`--output-condition`・`--tagged`・`--image-max-dpi`・`--spacing-actual-text`・`--no-spacing-actual-text`・`--low-memory`・`--encrypt`・`--user-password`・`--owner-password`・`--deny`) とは一緒に使えない
 
 ### スタイルと互換
 
@@ -267,6 +267,8 @@ kumiori report.html -o report.pdf --user-password 'open-me' --owner-password 'ad
 | --- | --- | --- | --- |
 | `--tagged` | — | 付ける (`--pdfx x1a`・`x3` では付けない) | タグ付き PDF にする (文書の構造・読む順・図の代替テキスト・言語を入れ、背景・罫線・柱を飾り (Artifact) にする)。`--pdfx x1a`・`x3` とは一緒に使えない |
 | `--no-tagged` | — | — | タグを付けない (0.4 までの既定と同じ PDF) |
+| `--spacing-actual-text` | — | 書き添える | (実験的) 広げた字の間の空きに、元の字の並び (ActualText) を書き添える (既定) |
+| `--no-spacing-actual-text` | — | — | (実験的) 広げた字の間の空き (字間・両端揃え・ルビの均等割り・和欧の間の空き・フォントや行内の箱の変わる所) に、元の字の並び (ActualText) を書き添えない。PDF から字を取り出すと、空きに空白が入ることがある。字形と字の対応のために要る ActualText (字形を並べ替える用字・右から左の文字・縦中横・分綴のハイフン) は書く |
 | `--pdfua` | — | — | PDF/UA-1 (ISO 14289-1) の印を付ける (`--tagged` を含む)。`--no-tagged`・`--pdfx x1a`・`x3` とは一緒に使えない |
 | `--document-lang` | 言語のタグ (`ja`・`en-US`) | — | 入力に言語が無いときの文書の言語 |
 

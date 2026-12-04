@@ -9,7 +9,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
-import fontkit from '@pdf-lib/fontkit';
+import * as fontkit from 'fontkit';
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib';
 import { instantiateFont, normalizeCoords, readVariationInfo, type VariationInfo } from '../src/fontInstancer';
 import { FontManager, matchWeightRange } from '../src/fontManager';

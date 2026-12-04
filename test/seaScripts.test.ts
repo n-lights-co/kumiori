@@ -4,7 +4,6 @@ import { doc, extraTestFont, fontBuffer, FAMILY } from './helpers';
 import { FontManager } from '../src/fontManager';
 import { Measurer } from '../src/measurer';
 import { LayoutEngine } from '../src/layoutEngine';
-import { reorderMyanmar } from '../src/fontkitShaping';
 import { clusterUnits, graphemeClusters } from '../src/grapheme';
 import type { Area, GlyphArea, WritingMode } from '../src/types';
 
@@ -145,14 +144,12 @@ describe('クメール文字: 書体の整形', () => {
 });
 
 describe('ミャンマー文字: 並べ替え・書体の整形・字の単位', () => {
-  it('音節の中の字を、書体に渡す順に並べ替える (Microsoft の Myanmar の整形の文書の Reordering characters の例)', () => {
-    const input = [0x1004, 0x103a, 0x1039, 0x1000, 0x1039, 0x1000, 0x103b, 0x103c, 0x103d, 0x1031, 0x1031, 0x102d, 0x102f, 0x1036, 0x102c, 0x1036];
-    const reordered = [0x1031, 0x1031, 0x103c, 0x1000, 0x1004, 0x103a, 0x1039, 0x1039, 0x1000, 0x103b, 0x103d, 0x102d, 0x1036, 0x102f, 0x102c, 0x1036];
-    expect([...reorderMyanmar(String.fromCharCode(...input))].map((c) => c.charCodeAt(0))).toEqual(reordered);
-    // ミャンマー文字でない字・基底の字の無い記号は、そのまま
-    expect(reorderMyanmar('abc ေ က')).toBe('abc ေ က');
+  it('音節の中の字を、書体に渡す順に並べ替える (fontkit 3.0 のミャンマー文字の整形。Microsoft の Myanmar の整形の文書の Reordering characters の例)', () => {
+    // 前に置く母音記号 2 つ・メディアルの RA を基底の字の前へ、キンジを基底の字の後ろへ (HarfBuzz の結果と同じ字形と位置)
+    const input = String.fromCharCode(0x1004, 0x103a, 0x1039, 0x1000, 0x1039, 0x1000, 0x103b, 0x103c, 0x103d, 0x1031, 0x1031, 0x102d, 0x102f, 0x1036, 0x102c, 0x1036);
+    expect(shaped(input, 'Myanmar')).toEqual(hb([372, 372, 197, 4, 189, 211, 364, 181, 210, 933, 368, 377], [0, 618, 1236, 1465, 2588, 2354, 2589, 3091, 2846, 3107, 3107, 3526]));
     // 音節ごと: 前に置く母音記号は、その音節の基底の字の前へ
-    expect(reorderMyanmar('နေကောင်း')).toBe('ေနေကာင်း');
+    expect(shaped('နေကောင်း', 'Myanmar')).toEqual(hb([372, 24, 372, 4, 368, 8, 381, 379], [0, 618, 1188, 1806, 2930, 3385, 4028, 4035]));
   });
   it('前に置く母音記号・メディアルの RA・キンジ・積み重ねの字形が、HarfBuzz と合う', () => {
     expect(shaped('မြန်မာ', 'Myanmar')).toEqual(hb([47, 29, 24, 381, 29, 368], [0, 229, 905, 1518, 1475, 2151]));

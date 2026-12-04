@@ -179,7 +179,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 
 ### PDF にする (toPdf)
 
-`result.toPdf({ title, pdfx, pdfa, imageMaxDpi, date, encrypt })` (型は `PdfOptions`)。
+`result.toPdf({ title, pdfx, pdfa, imageMaxDpi, spacingActualText, date, encrypt })` (型は `PdfOptions`)。
 
 | オプション | 中身 |
 | --- | --- |
@@ -187,6 +187,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `pdfx` | 入稿用の PDF/X の印 (下) |
 | `pdfa` | 長期保存用の PDF/A の印 (下) |
 | `imageMaxDpi` | JPEG の解像度の上限 |
+| `spacingActualText` | (実験的) 広げた字の間の空き (letter-spacing・両端揃え・ルビの均等割り・和欧の間の空き・フォントや行内の箱の変わる所の空き) に、元の字の並びを置き換えの文字列 (ActualText) として書き添えるか。既定 `true`。PDF から字を取り出す側 (コピー・検索・pdftotext など) は、字の間の広さから空白を推測するので、`false` にすると、空きに空白が入ることがある。書き添えた字の並びは、ビューアーによっては 1 字ずつ選べない (まとめて選ばれる)。`false` でも、字形と字の対応のために要る ActualText (字形を並べ替える用字・右から左の文字・縦中横・分綴のハイフン) は書く。ページの見た目は変わらない。コマンドでは `--no-spacing-actual-text` |
 | `date` | PDF の作成日・更新日 (Info と XMP) と、添付ファイルの更新日に書く日時 (`Date`。秒より下は切り捨てる)。無ければ PDF を書き出す時刻。同じバージョンの Kumiori で、同じ入力・同じフォント・同じ設定と同じ `date` で組めば、同じ環境 (Node のバージョン・ブラウザー) では同じバイトの PDF になる。`deflate` を渡さないとき、画像のストリームは環境の zlib (Node の zlib・ブラウザーの `CompressionStream`) で圧縮するので、環境をまたぐと、画像のある PDF のバイトが違いうる (見た目は同じ)。どこでも同じバイトにしたいときは、`deflate` に決まった関数 (pako の `deflate` など) を渡す。正しくない `Date` と 0〜9999 年の外は `KumioriOptionError` (`option` は `'date'`)。コマンドでは環境変数 `SOURCE_DATE_EPOCH` |
 | `encrypt` | PDF を暗号化する (AES-256。パスワードと権限。[下](#pdf-を暗号化する-encrypt))。PDF/X・PDF/A とは一緒に使えない |
 | `signal` | PDF の書き出しを止めるシグナル (組んだときのシグナルは引き継がない。[組版を止める・進捗](#組版を止める進捗-signalonprogress)) |
@@ -1199,9 +1200,10 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 | `Typesetter.measureText`・`Typesetter.breakLines`・`TextStyle`・`MeasuredText`・`MeasuredLine` | 文書を作らずに文字列を測る ([文書を作らずに文字列を測る](#文書を作らずに文字列を測る-measuretextbreaklines)) |
 | `SystemFontSource`・`SystemFontRequest`・`SystemFontMatch`・`SystemFontKind` | OS のフォントを探す受け口を自分で作るとき (`createSystemFonts()` を渡す使い方は安定) |
 | `RenderPageSvgOptions.pageHref` | ページの SVG の、別のページへのリンクの書き先 (リンクの書き方も) |
+| `PdfOptions.spacingActualText` | 広げた字の間の空きに、元の字の並び (ActualText) を書き添えるか ([PDF にする](#pdf-にする-topdf)) |
 | `AreaTree.structure`・`AreaStructure`・`StructNode`・`ArtifactKind` | タグ付き PDF の構造の木 |
 
-コマンドでは、`--no-drawio`・`--drawio-stencils`・`--drawio-stencils-url`・`--fetch-drawio-stencils`・`--plugin`・`--plugin-option` が実験的です。
+コマンドでは、`--no-drawio`・`--drawio-stencils`・`--drawio-stencils-url`・`--fetch-drawio-stencils`・`--plugin`・`--plugin-option`・`--spacing-actual-text`・`--no-spacing-actual-text` が実験的です。
 
 ### 約束の外のもの
 

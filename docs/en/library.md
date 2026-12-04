@@ -179,7 +179,7 @@ Pages are counted from 0.
 
 ### PDF (toPdf)
 
-`result.toPdf({ title, pdfx, pdfa, imageMaxDpi, date, encrypt })` (type `PdfOptions`).
+`result.toPdf({ title, pdfx, pdfa, imageMaxDpi, spacingActualText, date, encrypt })` (type `PdfOptions`).
 
 | Option | Contents |
 | --- | --- |
@@ -187,6 +187,7 @@ Pages are counted from 0.
 | `pdfx` | PDF/X marking for print submission (below) |
 | `pdfa` | PDF/A marking for long-term archiving (below) |
 | `imageMaxDpi` | The upper limit of JPEG resolution |
+| `spacingActualText` | (experimental) Whether to add the original text as replacement text (ActualText) at widened gaps between characters (letter-spacing, justification, even spacing of ruby, spacing between Japanese and Latin text, gaps where the font or the inline box changes). Default `true`. Programs that extract text from PDF (copying, searching, pdftotext and so on) guess spaces from the width of gaps between characters, so with `false` spaces may appear at those gaps. Some viewers cannot select the characters of such text one by one (they are selected together). Even with `false`, ActualText needed to map glyphs to characters (scripts whose glyphs are reordered, right-to-left text, tate-chu-yoko, hyphens added by hyphenation) is still written. The look of the pages does not change. On the command line, `--no-spacing-actual-text` |
 | `date` | The time written as the PDF creation and modification dates (Info and XMP) and as the modification date of attached files (a `Date`; anything below a second is dropped). Without it, the time the PDF is written. The same version of Kumiori gives the same PDF bytes for the same input, fonts, settings and `date` in the same environment (Node version, browser). Without `deflate`, image streams are compressed with the zlib of the environment (Node's zlib, the browser's `CompressionStream`), so across environments the bytes of PDFs with images can differ (they look the same). To get the same bytes everywhere, pass a fixed function to `deflate` (such as pako's `deflate`). An invalid `Date` or one outside the years 0 to 9999 is a `KumioriOptionError` (`option` is `'date'`). On the command line, the `SOURCE_DATE_EPOCH` environment variable |
 | `encrypt` | Encrypts the PDF (AES-256, with passwords and permissions; [below](#encrypting-the-pdf-encrypt)). Not with PDF/X or PDF/A |
 | `signal` | A signal to stop writing the PDF (the signal used for typesetting is not inherited; [Stopping and progress](#stopping-and-progress-signal-onprogress)) |
@@ -1197,9 +1198,10 @@ These may change incompatibly in a minor version even after 1.0. Such a change i
 | `Typesetter.measureText`, `Typesetter.breakLines`, `TextStyle`, `MeasuredText`, `MeasuredLine` | measuring text without a document ([Measuring text without a document](#measuring-text-without-a-document-measuretext-breaklines)) |
 | `SystemFontSource`, `SystemFontRequest`, `SystemFontMatch`, `SystemFontKind` | implementing your own finder for OS fonts (passing `createSystemFonts()` is stable) |
 | `RenderPageSvgOptions.pageHref` | where links to other pages go in page SVG (and how the links are written) |
+| `PdfOptions.spacingActualText` | whether to add the original text (ActualText) at widened gaps between characters ([PDF](#pdf-topdf)) |
 | `AreaTree.structure`, `AreaStructure`, `StructNode`, `ArtifactKind` | the structure tree for tagged PDF |
 
-In the command, `--no-drawio`, `--drawio-stencils`, `--drawio-stencils-url`, `--fetch-drawio-stencils`, `--plugin` and `--plugin-option` are experimental.
+In the command, `--no-drawio`, `--drawio-stencils`, `--drawio-stencils-url`, `--fetch-drawio-stencils`, `--plugin`, `--plugin-option`, `--spacing-actual-text` and `--no-spacing-actual-text` are experimental.
 
 ### Not promised
 

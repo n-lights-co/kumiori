@@ -9,7 +9,7 @@ import { SERIF, buildSampleDocument } from './sampleData';
 import { importXslFo, type ImportReport } from './xslfoImport';
 import { xmlParse } from './xmlParse';
 import type { AreaTree, LDocument } from './types';
-import { splitFontFile, type UserFont } from './fontLoader';
+import { sameUserFace, splitFontFile, userFontShape, type UserFont } from './fontLoader';
 import { clearUserFonts, loadUserFonts, saveUserFont } from './userFonts';
 import { decodeDocumentText } from './documentText';
 import { hyphenPositions, loadDocumentHyphenators } from './hyphenation';
@@ -442,12 +442,17 @@ const fontNames = new FontNameTable();
 const { mapFoFont, mapHtmlFont, htmlNormalLineHeight, loadFontFaces, usesMono } = createFontMapping(fonts, fontNames);
 
 async function registerUserFont(f: UserFont): Promise<boolean> {
-  if (userFonts.some((u) => u.family === f.family && u.weight === f.weight && u.style === f.style)) return false;
-  // 斜体・斜めの書体は、同じファミリーの傾きの違う書体として登録する (font-style の指定で選ばれる。CSS Fonts 4 §5.2)
-  await fonts.registerBuffer(f.family, f.weight, f.buffer, true, undefined, f.style ? { style: f.style } : undefined);
+  if (userFonts.some((u) => sameUserFace(u, f))) return false;
+  // 斜体・斜めの書体と幅の違う書体は、同じファミリーの傾き・幅の違う書体として登録する (font-style・font-stretch の指定で選ばれる。CSS Fonts 4 §5.2)
+  const lf = await fonts.registerBuffer(f.family, f.weight, f.buffer, true, undefined, userFontShape(f));
   userFonts.push(f);
   // FO の font-family 名 (和名・全角・空白の違いは吸収) から引けるようにする
   fontNames.add('document', f.names, f.family);
+  if (f.alias) {
+    // その幅の書体だけを指す元の名前 (Arial Narrow)
+    fonts.addFamilyAlias(f.alias.family, lf);
+    fontNames.add('document', f.alias.names, f.alias.family);
+  }
   return true;
 }
 

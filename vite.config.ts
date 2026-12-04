@@ -46,9 +46,9 @@ const PAKO1_USERS = /[\\/]node_modules[\\/](?:pdf-lib|@pdf-lib[\\/][^\\/]+|utif)
 const PAKO1_FROM = fileURLToPath(new URL('node_modules/pdf-lib/es/index.js', import.meta.url));
 
 /**
- * pdf-lib・@pdf-lib/fontkit・@pdf-lib/standard-fonts・@pdf-lib/upng・utif が読む pako (どれも ^1.0.11) を、1 つの写しにする。
+ * pdf-lib・@pdf-lib/standard-fonts・@pdf-lib/upng・utif が読む pako (どれも ^1.0.11) を、1 つの写しにする。
  * Kumiori の本体は pako 3 を使う (src/drawio/inflate.ts) ので、npm は直下に pako 3 を置き、pako 1 をそれぞれの下の node_modules に
- * 1 つずつ置く。そのまま 1 つのファイルにまとめると、同じ版の pako 1 が 5 つ入る (kumiori.js と chunks で 約 230KB 増える)。
+ * 1 つずつ置く。そのまま 1 つのファイルにまとめると、同じ版の pako 1 が 4 つ入る (kumiori.js と chunks で 約 230KB 増える)。
  * 寄せる先が pako の 1.x でなければ (置き方が違うときなど)、何もしない。依存を取り込むビルド (画面の dist/ とブラウザ向けの 1 ファイルの dist-browser/) に効く。
  * ライブラリ (dist-lib) とコマンド (dist-cli) は依存を取り込まない (pdf-lib などのファイルを読まない) ので、関わらない
  */
