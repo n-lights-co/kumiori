@@ -520,7 +520,9 @@ export function installFontStubs(I: Interp, G: Graphics) {
       const cidType = intOf(desc.get('CIDFontType'), -1);
       const dcff = cffOf(desc);
       if (dcff) {
-        // CFF の CIDFont (§5.8.1・CFF §18): CID → GID は文字集合、字の空間は FD の FontMatrix × 上の FontMatrix
+        // CFF の CIDFont (CFF §18・§19): CID → GID は文字集合、FD は FDSelect。字の空間の行列は、FD の FontMatrix を先に、Top DICT の
+        // FontMatrix を後に掛ける。#5176 は掛ける順を書いていないので、下の CIDFontType 0 (PLRM §5.11.3: FDArray の辞書の FontMatrix を先に、
+        // CIDFont の FontMatrix を後に) と同じ順にする。FD に FontMatrix が無ければ、Top DICT の FontMatrix だけ (cff2Instancer.ts が書く形)
         for (const cid of decodeCMap(cm, bytes)) {
           const gid = dcff.byCid.get(cid) ?? 0;
           const fdm = dcff.fdMatrices[dcff.fdSelect(gid)];

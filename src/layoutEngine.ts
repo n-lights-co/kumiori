@@ -8848,11 +8848,17 @@ class Flow {
       // 基準は、最も近い祖先の参照領域 (XSL 1.1 §7.6.1)。span の切り替わりで分かれた領域の中では、その領域の先頭から測る
       // (top は領域の先頭からの距離。下端までの高さは、領域が短いぶん短い)
       const off = node.areaOffset && this.wm === 'horizontal-tb' ? (this.host.areaOrigin?.() ?? 0) : 0;
+      // 段組の本文の段 (段の根の箱。colIndex のあるもの) の中では、left を、いまの段の始めの端から測る (LBlockContainer.areaColumn)
+      const offI = node.areaColumn && node.left != null && this.wm === 'horizontal-tb' && this.root.colIndex !== undefined ? this.root.i : 0;
       // 基準がページの領域の CSS の箱 (pageArea) は、このページの領域で置き直す
       if (node.pageArea) node = atPageArea(node, page);
       const src: LBlockContainer =
-        off > EPS && node.top != null
-          ? withRef(node, { ...node, top: node.top + off, ...(node.areaOffset === 'fill' && node.height != null ? { height: Math.max(node.height - off, 0) } : {}) })
+        (off > EPS && node.top != null) || offI > EPS
+          ? withRef(node, {
+              ...node,
+              ...(off > EPS && node.top != null ? { top: node.top + off, ...(node.areaOffset === 'fill' && node.height != null ? { height: Math.max(node.height - off, 0) } : {}) } : {}),
+              ...(offI > EPS ? { left: node.left! + offI } : {}),
+            })
           : node;
       if (this.pageStatic(node)) {
         this.placePageAbs(node, st, { y: this.cursor + this.pendingValue(), x: this.contentIOffset() });

@@ -183,6 +183,16 @@ describe('実体化: 静的な CFF の OpenType にする', () => {
     expect(top.find((e) => e.op === 1207)!.nums).toEqual([0.0005, 0, 0, 0.0005, 0, 0]);
     expect(fk(buf).unitsPerEm).toBe(2000);
   });
+  it('部品を開いて書き直した CharString が 65535 バイトを超える字形は、輪郭の無い字形にして知らせる (#5177 Appendix B の上限)', () => {
+    const long: Array<number | string> = [10, 10, 'rmoveto'];
+    for (let k = 0; k < 20000; k++) long.push(300, k % 2 ? 300 : -300, 'rlineto');
+    const buf = buildCff2Font({ glyphs: { 1: charString(...long) } });
+    const r = instantiateFont(buf, readVariationInfo(buf)!, readVariationInfo(buf)!.axes.map((a) => a.default));
+    expect(r.notes.some((n) => n.includes('65535'))).toBe(true);
+    expect(points(fk(r.buffer), 1)).toEqual([]);
+    // ほかの字形は、そのまま
+    expect(points(fk(r.buffer), 2).length).toBeGreaterThan(0);
+  });
   it('範囲の外の軸の値は、端の値と同じ実体になる', () => {
     expect(new Uint8Array(instance({ wght: 2000, wdth: 1 }))).toEqual(new Uint8Array(instance({ wght: 900, wdth: 50 })));
   });

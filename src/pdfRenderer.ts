@@ -545,6 +545,8 @@ interface TextSeg {
   inSpan?: boolean;
   /** 最後の字を置いた行の番号 (PdfPainter.line。行の外なら 0) */
   line?: number;
+  /** 元の字が空白の字だけの字形の、parts の中の位置 (flushSeg が、ひと続きの字の並びの端の空白の字を、置き換えの文字列の囲みの外に出す) */
+  ws?: Set<number>;
 }
 
 /** ためている字の並び (同じフォント・大きさ・色・疑似太字。1 つのテキストの区切り BT…ET に書く) */
@@ -1756,6 +1758,10 @@ class PdfPainter implements Painter {
   colorGlyphs?: PdfColorGlyphs;
 
   drawGlyph(g: GlyphArea, x: number, y: number) {
+    // 見えない書式の字 (ゼロ幅の空白・非接合子・接合子・語の結合子・BOM。Unicode の Default_Ignorable_Code_Point) だけの字形は書かない:
+    // 書体は空白の字形 (送りを 0 に戻して) で描くことが多く、字を取り出す側 (MuPDF) が空白として読み、「U+22C0」の字の間に空白が入った。
+    // 描いても何も見えない (Unicode 15.0 §5.21 の既定の無視できる字は、描かない)
+    if (INVISIBLE_ONLY.test(g.text) && !g.hyphen && g.breakSpace === undefined) return;
     this.syncTag();
     const want = this.tagWant;
     if (g.hyphen && this.tags && want && !want.art) {
@@ -1933,7 +1939,12 @@ class PdfPainter implements Painter {
       });
       const put = (list: typeof placed) => {
         // ActualText を付ける単位 (own) の字は、広げた字の並びの ActualText (flushSeg) に入れない (ActualText は入れ子にできない)
-        for (const at of list) this.placeGlyph(m, g.fontSize, font.encodeGlyphs([at.id], textOf(at.i)), at.u * k, at.v * k, x - g.x, y - g.y, own ? undefined : textOf(at.i));
+        for (const at of list) {
+          // 見えない書式の字 (ゼロ幅接合子など) の、送りの無い字形は書かない (drawGlyph の INVISIBLE_ONLY と同じ。書体の空白の字形のことが多く、
+          // 字を取り出す側 (MuPDF) が空白として読む: 「U‍+‍22C0」が「U + 22C0」になった)
+          if (!own && !(at.adv > 0) && INVISIBLE_ONLY.test(textOf(at.i))) continue;
+          this.placeGlyph(m, g.fontSize, font.encodeGlyphs([at.id], textOf(at.i)), at.u * k, at.v * k, x - g.x, y - g.y, own ? undefined : textOf(at.i));
+        }
       };
       if (own) {
         // 置き換えの文字列 (ISO 32000-1 §14.9.4 Replacement Text): 印の付いた内容 (/Span) の ActualText に、元の字の並びを UTF-16BE で書く。
@@ -2199,6 +2210,7 @@ class PdfPainter implements Painter {
             if (r.span) r.span.text += text;
             this.chain(s, ox, oy, text, wide, sameLine);
             s.line = this.curLine;
+            if (text && isWsText(text)) (s.ws ??= new Set()).add(s.parts.length);
             s.parts.push(`<${hex.asString()}>`);
             s.pen = t + (w * size) / 1000;
             return;
@@ -2209,7 +2221,7 @@ class PdfPainter implements Painter {
     // 囲み (joinAcross) の中の字の並びを、ここで続けられなければ、囲みを閉じる (囲みを始めた直後の最初の字は、囲みの中に置く)
     if (r.span && s) this.closeSpan(r);
     this.flushSeg(r);
-    r.seg = { a: m[0], b: m[1], c: m[2], d: m[3], x: px, y: py, size, parts: [`<${hex.asString()}>`], pen: w === undefined ? 0 : (w * size) / 1000, join: w !== undefined, chains: [{ at: 0, text }], ox, oy, st: { at: 0, t: 0, x: px, y: py, text, chains: 0 }, line: this.curLine, ...(r.span ? { inSpan: true } : {}) };
+    r.seg = { a: m[0], b: m[1], c: m[2], d: m[3], x: px, y: py, size, parts: [`<${hex.asString()}>`], pen: w === undefined ? 0 : (w * size) / 1000, join: w !== undefined, chains: [{ at: 0, text }], ox, oy, st: { at: 0, t: 0, x: px, y: py, text, chains: 0 }, line: this.curLine, ...(r.span ? { inSpan: true } : {}), ...(text && isWsText(text) ? { ws: new Set([0]) } : {}) };
   }
 
   /**
@@ -2270,11 +2282,33 @@ class PdfPainter implements Painter {
     // テキストの区切り (BT…ET) の中に置ける (§14.6.1)。字の位置 (TJ の字送りの調整) は変えない: 並びの切れ目で TJ を分けるだけで、
     // 切れ目の空きは、前の TJ の終わりの調整量になる。広げていない並びには付けない
     s.chains.forEach((c, i) => {
-      const parts = s.parts.slice(c.at, s.chains[i + 1]?.at);
+      const end = s.chains[i + 1]?.at ?? s.parts.length;
       const span = c.wide && c.text !== undefined;
-      if (span) r.ops.push(PDFOperator.of('BDC' as never, ['/Span', `<</ActualText <${utf16Hex(c.text!)}>>>`] as never));
-      show(parts, i === 0);
-      if (span) r.ops.push(PDFOperator.of('EMC' as never));
+      if (!span) {
+        show(s.parts.slice(c.at, end), i === 0);
+        return;
+      }
+      // 並びの端の空白の字 (字間を広げた行の、語の間の空白の字の後ろで、フォント・行内の箱が変わる所など) は、囲みの外に書く:
+      // 囲みの中に入れると、読む側は、置き換えの文字列の端の空白に加えて、囲みの外の空き (空白の字の後ろの字間) からも空白を推測し、
+      // 空白が 2 つになる。囲みの外の空白の字は、字形の ToUnicode のまま取り出され、続く空きから空白を足さない (語の間を広げた行と同じ)
+      const isWs = (k: number) => !!s.ws?.has(k);
+      const isGlyph = (k: number) => s.parts[k].startsWith('<');
+      let from = c.at;
+      while (from < end && (!isGlyph(from) || isWs(from))) from++;
+      let to = end;
+      while (to > from && (!isGlyph(to - 1) || isWs(to - 1))) to--;
+      let text = c.text!;
+      if (from > c.at) text = text.replace(/^\s+/, '');
+      if (to < end) text = text.replace(/\s+$/, '');
+      if (from >= to || !text) {
+        show(s.parts.slice(c.at, end), i === 0);
+        return;
+      }
+      if (from > c.at) show(s.parts.slice(c.at, from), i === 0);
+      r.ops.push(PDFOperator.of('BDC' as never, ['/Span', `<</ActualText <${utf16Hex(text)}>>>`] as never));
+      show(s.parts.slice(from, to), i === 0 && from === c.at);
+      r.ops.push(PDFOperator.of('EMC' as never));
+      if (to < end) show(s.parts.slice(to, end), false);
     });
   }
 
@@ -5803,6 +5837,12 @@ function errorText(e: unknown): string {
  * 毎回平らにし直すので、1 行の字の数の 2 乗の手間になっていた (pre の中のタブ 40 万個で 80 秒)。足した字で覚えておく (appendText)
  */
 const wsEnd = new WeakMap<object, boolean>();
+/** 見えない書式の字だけの字形 (drawGlyph が書かない。U+200B〜200D・U+2060・U+FEFF) */
+const INVISIBLE_ONLY = /^[\u200B-\u200D\u2060\uFEFF]+$/;
+/** 空白の字だけの字か (字形の位置を、置き換えの文字列の囲みの外に出す空白。flushSeg) */
+function isWsText(text: string): boolean {
+  return /^\s+$/.test(text);
+}
 function endsWs(o: { text?: string }): boolean {
   let v = wsEnd.get(o);
   if (v === undefined) wsEnd.set(o, (v = o.text !== undefined && /\s$/.test(o.text)));
