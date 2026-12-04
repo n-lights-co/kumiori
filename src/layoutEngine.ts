@@ -8301,7 +8301,7 @@ class Flow {
         this.host.warn(
           use
             ? withSource(diag('image/reference-not-found', msg(`画像 ${src} の use が指すファイル ${href} が見つからないか、SVG でないため、描画しません`, `file ${href} referenced by use in image ${src} is not found or is not SVG, so it is not drawn`), { src, href, count: 1 }), c)
-            : withSource(diag('image/reference-not-found', msg(`画像 ${src} の中の画像 ${href} が見つからないか、PNG・JPEG・GIF・BMP・WebP でないため、描画しません`, `image ${href} in image ${src} is not found or is not PNG, JPEG, GIF, BMP or WebP, so it is not drawn`), { src, href, count: 1 }), c),
+            : withSource(diag('image/reference-not-found', msg(`画像 ${src} の中の画像 ${href} が見つからないか、PNG・JPEG・GIF・BMP・WebP・SVG でないため、描画しません`, `image ${href} in image ${src} is not found or is not PNG, JPEG, GIF, BMP, WebP or SVG, so it is not drawn`), { src, href, count: 1 }), c),
         );
       }
       const rest = missing.length - SVG_MISSING_SHOWN;
@@ -22054,7 +22054,7 @@ const SVG_MISSING_SHOWN = 20;
 /** SVG の中で見つからない外の画像を調べた結果 (SVG の中身ごと。同じ SVG を何度置いても、1 度だけ調べる) */
 const svgMissingMemo = new WeakMap<Uint8Array, Array<{ href: string; use: boolean }>>();
 /**
- * SVG の image 要素の href のうち、data: でなく、SVG の場所を基準に引いた画像が PNG・JPEG でないもの (見つからないものも)と、
+ * SVG の image 要素の href のうち、data: でなく、SVG の場所を基準に引いた画像が PNG・JPEG・GIF・BMP・WebP・SVG でないもの (見つからないものも)と、
  * use 要素の href の外のファイルのうち、SVG でないもの (見つからないものも)。
  * PDF の書き出し (pdfRenderer.ts の embedImages) と同じ引き方で引く
  */
@@ -22076,7 +22076,7 @@ function svgMissingImages(src: string, bytes: Uint8Array, assets: AssetStore): A
     const a = assets.get(resolveRef(href, /^data:/i.test(src) ? undefined : src));
     // 中身を捨てた画像 (PDF に埋め込み済み。AssetStore.releaseImageBytes) は、読めた画像として扱う
     const read = !!a?.bytes || !!a?.released;
-    if (use ? !read || a!.mime !== 'image/svg+xml' : !read || !['image/png', 'image/jpeg', 'image/gif', 'image/bmp', 'image/webp'].includes(a!.mime)) out.push({ href, use });
+    if (use ? !read || a!.mime !== 'image/svg+xml' : !read || !['image/png', 'image/jpeg', 'image/gif', 'image/bmp', 'image/webp', 'image/svg+xml'].includes(a!.mime)) out.push({ href, use });
   }
   svgMissingMemo.set(bytes, out);
   return out;

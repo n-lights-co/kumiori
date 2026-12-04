@@ -55,14 +55,15 @@ const doc = (body: string, css = '') =>
 const html = async (body: string, css = '', style?: 'ah') => scan((await typesetHtml(doc(body, css), { loadFont: loadCachedFont, ...(style ? { style } : {}) })).areaTree);
 
 describe('line-break: auto (--style ah)', () => {
-  const body = '<p style="width: 100pt">あいうえこーろ</p><p style="width: 100pt">あいうえこゝろ</p><p style="width: 100pt">あいうえこょろ</p><p style="width: 100pt; line-break: normal">あいうえこーろ</p>';
-  it('--style ah: 小書きの仮名・長音記号・繰返し記号の前でも改行する。line-break: normal の指定は normal のまま', async () => {
+  const body =
+    '<p style="width: 100pt">あいうえこーろ</p><p style="width: 100pt">あいうえこゝろ</p><p style="width: 100pt">あいうえこょろ</p><p style="width: 100pt; line-break: normal">あいうえこーろ</p><p style="width: 100pt; line-break: normal">あいうえこゝろ</p>';
+  it('--style ah: 小書きの仮名・長音記号・繰返し記号の前でも改行する。line-break: normal の指定は normal のまま (長音記号の前は改行し、繰返し記号の前は改行しない。CSS Text 3 §5.2)', async () => {
     const t = (await html(body, '', 'ah')).lines.map((l) => l.text);
-    expect(t).toEqual(['あいうえこ', 'ーろ', 'あいうえこ', 'ゝろ', 'あいうえこ', 'ょろ', 'あいうえ', 'こーろ']);
+    expect(t).toEqual(['あいうえこ', 'ーろ', 'あいうえこ', 'ゝろ', 'あいうえこ', 'ょろ', 'あいうえこ', 'ーろ', 'あいうえ', 'こゝろ']);
   });
   it('ほかのスタイル: auto は normal (CSS Text 3 §5.2)。小書きの仮名・長音記号・繰返し記号の前で改行しない', async () => {
     const t = (await html(body)).lines.map((l) => l.text).filter((x) => !/^\d+$/.test(x));
-    expect(t).toEqual(['あいうえ', 'こーろ', 'あいうえ', 'こゝろ', 'あいうえ', 'こょろ', 'あいうえ', 'こーろ']);
+    expect(t).toEqual(['あいうえ', 'こーろ', 'あいうえ', 'こゝろ', 'あいうえ', 'こょろ', 'あいうえ', 'こーろ', 'あいうえ', 'こゝろ']);
   });
 });
 

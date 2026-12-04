@@ -744,6 +744,37 @@ describe('公開 API: typeset', () => {
     expect(got2).toEqual(['a:Cousine:400', 'b:Cousine:700']);
   });
 
+  it('TTC の中の書体は、使うまで取り出さない (遅延の登録)。使った書体だけをメモリに数え、組版の結果は 1 つずつのファイルを渡したときと同じ', async () => {
+    // 既定の書体に無いもの (既定の書体と同じ名前・太さの書体を渡すと、既定の書体と置き換わり、見積もりの差が見えない)
+    const names = ['Cousine-Regular.ttf', 'Cousine-Bold.ttf', 'NotoSansThai-Regular-v29.ttf', 'NotoSansHebrew-Regular-v50.ttf'];
+    const files = names.map((n) => fs.readFileSync(path.join(fontDir, n)));
+    const ttc = await createTypesetter({ loadFont, fonts: [{ name: 'four.ttc', data: makeTtc(files) }] });
+    const single = await createTypesetter({ loadFont, fonts: names.map((n, k) => ({ name: n, data: files[k] })) });
+    const none = (await createTypesetter({ loadFont })).memoryUsage().fonts;
+    // 4 つの書体を読んだ分 (1 つずつのファイルは、登録で読んで持つ)
+    const allFour = single.memoryUsage().fonts - none;
+    expect(allFour).toBeGreaterThan(files.reduce((a, b) => a + b.length, 0));
+    // 組む前: TTC の 4 つの書体は、まだ作っていないので数えない
+    expect(ttc.memoryUsage().fonts - none).toBe(0);
+    const html = '<p style="font-family: \'Noto Sans Thai\'">ภาษา 字</p>';
+    const glyphs = async (t: typeof ttc) => {
+      const r = await t.typeset(html, { kind: 'html' });
+      const got: string[] = [];
+      walkAreaTree(r.areaTree, (a) => {
+        if (a.type === 'glyph') got.push(`${(a as GlyphArea).text}:${(a as GlyphArea).fontFamily}:${(a as GlyphArea).fontWeight}:${(a as GlyphArea).x.toFixed(3)}`);
+      });
+      return got;
+    };
+    const g = await glyphs(ttc);
+    expect(g.some((x) => x.includes('Noto Sans Thai'))).toBe(true);
+    expect(g).toEqual(await glyphs(single));
+    // 組んだ後: 使った Noto Sans Thai だけを作った (字「字」の後備の書体を探しても、Cousine・Noto Sans Hebrew は作らない。
+    // Noto Sans Thai は、4 つの見積もりの約 8%)
+    const after = ttc.memoryUsage().fonts - none;
+    expect(after / allFour).toBeGreaterThan(0.05);
+    expect(after / allFour).toBeLessThan(0.12);
+  });
+
   it('font-family の並びの先頭の書体 (@font-face) に無い和字は、並びの後ろの読み込んだ書体で組む (CSS Fonts 4 §5)', async () => {
     const css = '@font-face { font-family: lat; src: url(Arimo-Regular.ttf) } @font-face { font-family: myjp; src: url(NotoSansJP-Regular.ttf) } p { font-family: lat, myjp }';
     const files = ['Arimo-Regular.ttf', 'NotoSansJP-Regular.ttf'].map((n) => ({ name: n, data: fs.readFileSync(path.join(fontDir, n)) }));

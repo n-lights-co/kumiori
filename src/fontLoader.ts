@@ -151,10 +151,22 @@ export const COLLECTION_MAX_BYTES = 1024 * 1024 * 1024;
  * 壊れたファイルは FontFileError (書体の中身の解釈はしない)
  */
 export function collectionFaces(buf: ArrayBuffer): ArrayBuffer[] {
+  const { sfnt, count } = checkedCollection(buf);
+  if (!isCollection(sfnt)) return [sfnt];
+  const faces: ArrayBuffer[] = [];
+  for (let i = 0; i < count; i++) faces.push(extractFromCollection(sfnt, i));
+  return faces;
+}
+
+/**
+ * ファイルを sfnt に戻し (WOFF・WOFF2)、書体の集まり (TTC) なら、取り出す書体の合計の大きさを上限 (limits.fontCollectionBytes) と
+ * 比べて確かめる (取り出さない)。書体の数を返す (集まりでなければ 1)。壊れたファイル・大きすぎる集まりは FontFileError
+ */
+export function checkedCollection(buf: ArrayBuffer): { sfnt: ArrayBuffer; count: number } {
   // WOFF・WOFF2 は、ふつうの書体のファイルに戻してから読む (webFont.ts)
   buf = toSfnt(buf);
   const n = countFonts(buf);
-  if (!isCollection(buf)) return [buf];
+  if (!isCollection(buf)) return { sfnt: buf, count: 1 };
   // 取り出す書体の合計の大きさに上限を置く。集まりの書体は表を共有でき (同じ glyf を指す書体が並ぶのがふつう)、取り出しは書体ごとに表を写すので、
   // 「書体の数 × 表の数 × 表の長さ」だけ使う。同じ場所を指す表を並べた 3KB の WOFF2 (戻した集まり) で、3GB を使えた
   // 合計は、取り出す前に、表の目録の長さから数える (取り出してから数えると、上限の誤りになるまでに、上限近くまでの写しを持った)
@@ -163,9 +175,7 @@ export function collectionFaces(buf: ArrayBuffer): ArrayBuffer[] {
     total += faceSize(buf, i);
     if (total > limits().fontCollectionBytes) throw new FontFileError(msg('TTC のフォントの合計が大きすぎます', 'the fonts in the TTC are too large in total'));
   }
-  const faces: ArrayBuffer[] = [];
-  for (let i = 0; i < n; i++) faces.push(extractFromCollection(buf, i));
-  return faces;
+  return { sfnt: buf, count: n };
 }
 
 /** ファイルから使える書体をすべて取り出す。読めない書体 (壊れたファイルを含む) は黙って飛ばす */

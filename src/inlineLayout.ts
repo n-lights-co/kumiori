@@ -425,8 +425,13 @@ function lineBreakOptionsOf(st: ResolvedStyle): LineBreakOptions {
   const strictness = lb === undefined ? 'strict' : lb === 'auto' ? 'normal' : lb;
   // アンテナハウス互換の HTML の line-break: auto: 小書きの仮名・長音記号・繰返し記号の前でも改行する (TextStyle.lineBreakAutoAh)
   const autoAh = lb === 'auto' && !!st.lineBreakAutoAh;
+  const cjk = /^(ja|zh)\b/i.test(st.language ?? '');
+  // line-break: normal (書いたもの) は、日本語・中国語の文で、小書きの仮名・長音記号 (Line_Break が CJ) の前で改行してよい
+  // (CSS Text 3 §5.2: strict だけが止め、normal・loose は許す。loose は lineBreak.ts で言語によらず許す)。
+  // 既定の auto は normal と同じに組むが、CJ の前は止めたままにする (§5.2 の auto は UA が決めてよい。line-break を書かない文書の組みを変えない)
+  const cjNormal = lb === 'normal' && cjk;
   // 斜線の後ろは、次の改行の機会まで 5 字未満なら改行しない (UAX #14 §5.1 SY の推奨。「and/or」「w/o」を分けない)
-  return { strictness, cjk: /^(ja|zh)\b/i.test(st.language ?? ''), looseLineStart: !!st.looseLineStart || autoAh, ...(autoAh ? { looseIterationMarks: true } : {}), ...(st.kinsoku ? { kinsoku: st.kinsoku } : {}), symbolBreakMinDistance: st.lineBreakWp ? 0 : 5, ...(st.lineBreakWp ? { noWordInitialHyphenRule: true } : {}) };
+  return { strictness, cjk, looseLineStart: !!st.looseLineStart || autoAh || cjNormal, ...(autoAh ? { looseIterationMarks: true } : {}), ...(st.kinsoku ? { kinsoku: st.kinsoku } : {}), symbolBreakMinDistance: st.lineBreakWp ? 0 : 5, ...(st.lineBreakWp ? { noWordInitialHyphenRule: true } : {}) };
 }
 
 /**

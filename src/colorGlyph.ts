@@ -1353,7 +1353,7 @@ export function presentationOf(unit: string): { want: 'emoji' | 'text'; explicit
  * 文字の表示なら色つきの表を持たない書体を先にする (CSS Fonts 4 §9.3 の注: 絵文字の表示を求められたとき、色つきの表を持たない書体を
  * 候補から外してよい)。候補に色つきの書体が無ければ、元の配列をそのまま返す (色つきの書体を読み込んでいない文書では、何も変わらない)
  */
-export function orderByPresentation<T extends { fk: unknown; buffer: ArrayBuffer }>(fonts: T[], unit: string): T[] {
+export function orderByPresentation<T extends { fk: unknown; buffer: ArrayBuffer; lazy?: { done: boolean; color: boolean } }>(fonts: T[], unit: string): T[] {
   const p = presentationOf(unit);
   if (!p || !fonts.some((f) => colorFontOf(f))) return fonts;
   const color = fonts.filter((f) => colorFontOf(f));
@@ -1368,7 +1368,9 @@ const memo = new WeakMap<object, ColorFont | null>();
  * 書体が色つきの表 (COLR + CPAL・CBDT + CBLC・sbix・SVG) を持てば、その読み手。持たなければ undefined。
  * 書体ごとに 1 度だけ表の一覧を見て、結果を覚える
  */
-export function colorFontOf(font: { fk: unknown; buffer: ArrayBuffer }): ColorFont | undefined {
+export function colorFontOf(font: { fk: unknown; buffer: ArrayBuffer; lazy?: { done: boolean; color: boolean } }): ColorFont | undefined {
+  // 遅延の登録で、まだ作っていない書体 (fontManager.ts の LoadedFont.lazy): 色つきの表が無ければ、作らずに答える
+  if (font.lazy && !font.lazy.done && !font.lazy.color) return undefined;
   const fk = font.fk as FkFont;
   let cf = memo.get(fk);
   if (cf === undefined) {
