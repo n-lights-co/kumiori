@@ -642,17 +642,41 @@ function paintScene(a: Area, ox: number, oy: number, p: Painter, up: TagCtx | un
     for (const k of (n as { children?: Area[] }).children ?? []) walk(k, cx + k.x, cy + k.y, tu, d + 1);
   };
   walk(a, ox + a.x, oy + a.y, up, 0);
-  list.sort((s, t) => s.n.scene3d!.z - t.n.scene3d!.z || s.k - t.k);
+  // 交わりで切り分けた面の部分 (scene3d.parts) があれば、その描く順 (BSP。design/preserve-3d-split.md)、無ければ面の中央の奥行きの順
+  const split = list.length > 0 && list.every((e) => e.n.scene3d!.parts);
+  const items = split
+    ? list.flatMap((e) => e.n.scene3d!.parts!.map((pt) => ({ ...e, k: pt.k, poly: pt.poly })))
+    : list.sort((s, t) => s.n.scene3d!.z - t.n.scene3d!.z || s.k - t.k).map((e) => ({ ...e, poly: undefined as number[] | undefined }));
+  if (split) items.sort((s, t) => s.k - t.k);
   for (const e of list) sceneSkip.add(e.n);
   try {
-    for (const e of list) {
+    for (const e of items) {
       const s = e.n.scene3d!;
       if (s.hidden) continue;
+      // 切り分けた部分: 箱の中の多角形を、面の射影で写した先で切り抜いて描く
+      let clipped = false;
+      if (e.poly && e.poly.length >= 6) {
+        const h = s.h;
+        const path: PathSeg[] = [];
+        let ok = true;
+        for (let i = 0; i < e.poly.length; i += 2) {
+          const u = e.poly[i];
+          const v = e.poly[i + 1];
+          const w = h[6] * u + h[7] * v + h[8];
+          if (!(w > 1e-9)) ok = false;
+          path.push({ op: i === 0 ? 'M' : 'L', x: e.X + (h[0] * u + h[1] * v + h[2]) / w, y: e.Y + (h[3] * u + h[4] * v + h[5]) / w });
+        }
+        if (!ok) continue;
+        path.push({ op: 'Z' });
+        p.clipPath(path);
+        clipped = true;
+      }
       const { scene3d: _s, sceneRoot: _r, projective: _p, transform: _t, ...rest } = e.n;
       const aff = affineOfH(s.h);
       const copy = { ...rest, x: e.X, y: e.Y, ...(aff ? (Math.abs(aff[0] - 1) + Math.abs(aff[1]) + Math.abs(aff[2]) + Math.abs(aff[3] - 1) + Math.abs(aff[4]) + Math.abs(aff[5]) > 1e-12 ? { transform: aff } : {}) : { projective: s.h }) } as Area;
       // 根の箱は、親のタグの文脈で描く (中の箱は、その箱の親の文脈)
       paintArea(copy, 0, 0, p, 'all', e.n === a ? up : e.up);
+      if (clipped) p.restore();
     }
   } finally {
     for (const e of list) sceneSkip.delete(e.n);

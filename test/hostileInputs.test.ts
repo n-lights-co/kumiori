@@ -222,13 +222,20 @@ describe('直した悪い入力', () => {
   }, 300_000);
   // HTM-180 (直した形の種): ページをまたぐ段組の中の、ページ (外の段) をまたぐ段組 (段組の入れ子の深さ 2)。中の段組は、外の段組の続く段の高さで
   // 組むので、外の段組の釣り合わせの試し組みのたびに組み直す (design/nested-multicol.md)。段落 300 個で、入れ子の無い段組の 0.6〜1 秒に対して、
-  // 罫線・padding の無いもので 4 秒、あるもので 5 秒ほど (比 5〜7)。深さの上限で抑えるので、深さとともに 2 乗では増えない
-  it('ページをまたぐ段組の中の段組 (深さ 2) も、入れ子の無い段組の数倍で組む (HTM-180)', async () => {
-    const body = '<p>multi column text</p>'.repeat(300);
+  // 罫線・padding の無いもので 4 秒、あるもので 5 秒ほど (比 5〜7)。深さの上限で抑えるので、深さとともに 2 乗では増えない。
+  // 前は、入れ子の無い段組との時間の比 (上限 12) で見ていたが、比が前 (直した後の main) でも 10.9〜12.6 に揺れて、ci:local で落ちたので、
+  // 同じ形の文書の、段落の数の伸び方で見る (HTM-202 と同じ形。CPU の取り合いは両方に掛かる)
+  it('ページをまたぐ段組の中の段組 (深さ 2) の手間は、段落の数にほぼ比例する (HTM-180)', async () => {
     for (const css of ['.m { columns: 2 } p { margin: 0 }', '.m { columns: 2; padding: 4px 0; border-top: 1px solid } p { margin: 0 }']) {
-      await expectRatio(12, () => html(H(`<div class="m"><div class="m">${body}</div></div>`, css)), () => html(H(`<div class="m">${body}</div>`, css)), { label: '段組の入れ子' });
+      await expectGrowth(8, (n) => html(H(`<div class="m"><div class="m">${'<p>multi column text</p>'.repeat(n)}</div></div>`, css)), 150, { label: '段組の入れ子の段落の数' });
     }
   }, 600_000);
+  // 段組と絶対配置の入れ子 (D-167 で直した): 位置を指定しない段組の中の、外を基準にする絶対配置の箱を、段の釣り合わせの試し組みのたびに組むと、
+  // 入れ子の段ごとに組む流れが約 20 倍になった (段 16 で 53,347 → 直した後 143)。試し組みでも集めて捨てる直しで、手間は深さにほぼ比例する
+  it('絶対配置の箱と段組を入れ子にした文書の手間は、入れ子の深さにほぼ比例する', async () => {
+    const lvl = '<div style="position:absolute"><div style="column-count:2">';
+    await expectGrowth(8, (d) => html(H(`<div style="position:relative">${lvl.repeat(d)}x${'</div></div>'.repeat(d)}</div>`)), 2, { label: '絶対配置と段組の入れ子の深さ' });
+  }, 300_000);
   // NF-35 (直した形の種): keep の強さの比べ方。同じ整数の強さの keep-with-next の長い並び (新しいページにも入らない) は、緩める状態を二分で探す
   // (1 つずつ緩めると、並びの長さの 2 乗の試し組みになる。直す途中の形で 300 個が 30 秒)。always の並びの数倍で組む
   it('同じ整数の強さの keep-with-next の長い並びも、always の並びの数倍で組む (NF-35)', async () => {
@@ -358,6 +365,16 @@ describe('回り込みの形・配置・はみ出しの悪い入力 (0.9.0 の�
   it('透視の箱の多い文書の手間は、箱の数にほぼ比例する', async () => {
     const one = '<div style="perspective:200px;margin:2px"><div style="height:20px;transform:rotateX(30deg);background:#36c">a</div></div>';
     await expectGrowth(8, async (n) => (await html(H(one.repeat(n)))).toPdf(), 100, { label: '透視の箱の数' });
+  }, 300_000);
+  // 交わる面の多い 3D の文脈: BSP 木で切った面は、面の数の 16 倍 (limits.sceneSplits) までに抑え、超えたら切らずに奥行きの順に戻す。
+  // 手間は面の数にほぼ比例する
+  it('交わる面の多い 3D の文脈の手間は、面の数にほぼ比例する', async () => {
+    const face = (k: number) => `<div style="position:absolute;inset:0;background:#36c;transform:rotateY(${(k * 37) % 180}deg) rotateX(${(k * 23) % 90}deg)"></div>`;
+    await expectGrowth(8, async (n) => (await html(H(`<div style="perspective:500px"><div style="position:relative;width:150px;height:150px;transform-style:preserve-3d">${Array.from({ length: n }, (_, k) => face(k)).join('')}</div></div>`))).toPdf(), 40, { label: '交わる面の数' });
+  }, 300_000);
+  // 自分の行の多い subgrid (列だけの subgrid の、subgrid でない軸の行): 親の配置の後に 1 度だけ組み直すので、手間は項目の数にほぼ比例する
+  it('自分の行の多い subgrid の手間は、項目の数にほぼ比例する', async () => {
+    await expectGrowth(8, (n) => html(H(`<div style="display:grid;grid-template-columns:1fr 1fr"><div style="display:grid;grid-column:1 / 3;grid-template-columns:subgrid;grid-template-rows:repeat(${n / 2}, auto)">${'<div>x</div>'.repeat(n)}</div></div>`)), 100, { label: '自分の行の項目の数' });
   }, 300_000);
   // 自分の列の多い subgrid (行だけの subgrid の、subgrid でない軸の列): 自分の列を組と幅ごとに 1 度だけ決めるので、手間は項目の数にほぼ比例する
   it('自分の列の多い subgrid の手間は、項目の数にほぼ比例する', async () => {

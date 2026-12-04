@@ -78,6 +78,39 @@ describe('transform-style: preserve-3d と backface-visibility', () => {
     walkAreaTree(r.areaTree, (a) => void ((a as Area).sceneRoot && (scene = true)));
     expect(scene).toBe(false);
   });
+  it('交わる面は、交わりで切り分けて奥行きの順に描く (PNG・PDF・SVG。切った部分は切り抜き)', async () => {
+    const html = doc(
+      '<div style="perspective:600px;margin:20px;width:160px"><div style="position:relative;width:160px;height:160px;transform-style:preserve-3d;transform:rotateX(15deg) rotateY(35deg)"><div style="position:absolute;inset:0;background:#00b000"></div><div style="position:absolute;inset:0;background:#e0b000;transform:rotateY(70deg)"></div></div></div>',
+      '@page { size: 300px 220px }',
+    );
+    const r = await typeset(html, { kind: 'html', loadFont: loadCachedFont });
+    expect(r.warnings).toEqual([]);
+    let cut = 0;
+    let parts = 0;
+    walkAreaTree(r.areaTree, (a) => {
+      const ps = (a as Area).scene3d?.parts;
+      if (ps?.some((p) => p.poly)) cut++;
+      parts += ps?.length ?? 0;
+    });
+    // 後に入れた面 (rotateY(70deg)) が、根の面 (変換の無い緑の面を含む) の平面で 2 つに切られる (部分は 1 + 2)
+    expect(cut).toBe(1);
+    expect(parts).toBe(3);
+    const svg = await r.renderPageToSvg(0);
+    expect((svg.match(/<clipPath/g) ?? []).length).toBeGreaterThanOrEqual(2);
+    const pdf = Buffer.from(await r.toPdf()).toString('latin1');
+    expect(pdf.length).toBeGreaterThan(1000);
+    const { PNG } = await import('pngjs');
+    const img = PNG.sync.read(Buffer.from(await r.renderPageToPng(0, { dpi: 96 })));
+    let green = 0;
+    let yellow = 0;
+    for (let i = 0; i < img.data.length; i += 4) {
+      const [R, G, B] = [img.data[i], img.data[i + 1], img.data[i + 2]];
+      if (G > 150 && R < 60 && B < 60) green++;
+      if (R > 180 && G > 150 && B < 60) yellow++;
+    }
+    expect(green).toBeGreaterThan(2000);
+    expect(yellow).toBeGreaterThan(1000);
+  });
   it('@supports: transform-style と backface-visibility', () => {
     expect(supportsCssDeclaration('transform-style', 'preserve-3d')).toBe(true);
     expect(supportsCssDeclaration('backface-visibility', 'hidden')).toBe(true);

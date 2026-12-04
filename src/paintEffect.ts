@@ -14,6 +14,7 @@
  *    不透明度は要素の全体に掛かり、字の重なりは濃くならない)
  * 効果を持つ節が 1 つも無い文書では、何もしない (Area Tree をたどらない)
  */
+import { limits, noteLimitReached } from './limits';
 import { isIdentity, mul, type Matrix } from './matrix';
 import { sourceRef } from './sourceRef';
 import type { Area, InlineArea, PaintEffect, SheetArea, TransformLength } from './types';
@@ -551,7 +552,92 @@ export function applyPaintEffects(sheets: readonly SheetArea[], entries: readonl
     }
   }
   if (pending.size || sceneNeedP.size) for (const r of roots) perspectiveOf(r.a, r.root, pending, sceneNeedP, sceneP, backHidden);
-  for (const [r] of sceneRoots) sceneOf(r, sceneRoots, sceneP.get(r), m4Of, in3dAreas, backHidden);
+  for (const [r] of sceneRoots) sceneOf(r, sceneRoots, sceneP.get(r), m4Of, in3dAreas, backHidden, sceneEye.get(r));
+}
+
+/** 文脈の根の箱 → 視点 (perspective のある文脈。sceneOf の切り分け) */
+const sceneEye = new WeakMap<Area, [number, number, number]>();
+
+
+type V3 = [number, number, number];
+/** 面の多角形の頂点: 3D の点 (根の 3D の空間) と、箱の中の 2D の座標 */
+type SplitVert = { p: V3; u: number; v: number };
+type SplitPoly = { e: number; pts: SplitVert[]; n: V3; d: number };
+
+/**
+ * 3D の文脈の面を、BSP 木で、交わりで切り分けて、視点から遠い順に並べる (CSS Transforms 2 §6.2。design/preserve-3d-split.md)。
+ * polys は面の箱の矩形を写した凸多角形。eye は視点 (無ければ z の正の向きの無限遠)。返すのは、描く順の (面の番号、箱の中の多角形。切られなければ undefined)。
+ * 切った面が上限を超えたら undefined (案 A の順に戻す)
+ */
+function splitScene(polys: SplitPoly[], eye: V3 | undefined, max: number): Array<{ e: number; poly?: number[] }> | undefined {
+  type Node = { n: V3; d: number; on: SplitPoly[]; front?: Node; back?: Node };
+  let count = polys.length;
+  const EPS = 1e-6;
+  const side = (n: V3, d: number, p: V3) => n[0] * p[0] + n[1] * p[1] + n[2] * p[2] + d;
+  const scale = (n: V3) => Math.hypot(n[0], n[1], n[2]) || 1;
+  /** 面 q を平面 (n, d) で分ける: 前・後ろ・同じ平面 (0) */
+  const split = (q: SplitPoly, n: V3, d: number): { f?: SplitPoly; b?: SplitPoly; on?: true } => {
+    const tol = EPS * scale(n) * Math.max(1, ...q.pts.map((x) => Math.abs(x.p[0]) + Math.abs(x.p[1]) + Math.abs(x.p[2])));
+    const s = q.pts.map((x) => side(n, d, x.p));
+    const pos = s.some((v) => v > tol);
+    const neg = s.some((v) => v < -tol);
+    if (!pos && !neg) return { on: true };
+    if (!neg) return { f: q };
+    if (!pos) return { b: q };
+    const f: SplitVert[] = [];
+    const b: SplitVert[] = [];
+    for (let i = 0; i < q.pts.length; i++) {
+      const a = q.pts[i];
+      const c = q.pts[(i + 1) % q.pts.length];
+      const sa = s[i];
+      const sc = s[(i + 1) % q.pts.length];
+      if (sa >= -tol) f.push(a);
+      if (sa <= tol) b.push(a);
+      if ((sa > tol && sc < -tol) || (sa < -tol && sc > tol)) {
+        const t = sa / (sa - sc);
+        const m: SplitVert = { p: [a.p[0] + (c.p[0] - a.p[0]) * t, a.p[1] + (c.p[1] - a.p[1]) * t, a.p[2] + (c.p[2] - a.p[2]) * t], u: a.u + (c.u - a.u) * t, v: a.v + (c.v - a.v) * t };
+        f.push(m);
+        b.push(m);
+      }
+    }
+    count++;
+    return { f: { ...q, pts: f }, b: { ...q, pts: b } };
+  };
+  let root: Node | undefined;
+  for (const q0 of polys) {
+    // 木に入れる (くり返しで。分けた片は、それぞれ下の子へ)
+    const work: Array<{ q: SplitPoly; at: Node | undefined; set: (x: Node) => void }> = [{ q: q0, at: root, set: (x) => (root = x) }];
+    while (work.length) {
+      const { q, at, set } = work.pop()!;
+      if (!at) {
+        set({ n: q.n, d: q.d, on: [q] });
+        continue;
+      }
+      const r = split(q, at.n, at.d);
+      if (r.on) at.on.push(q);
+      if (r.f) work.push({ q: r.f, at: at.front, set: (x) => (at.front = x) });
+      if (r.b) work.push({ q: r.b, at: at.back, set: (x) => (at.back = x) });
+      if (count > max) return undefined;
+    }
+  }
+  const out: Array<{ e: number; poly?: number[] }> = [];
+  const whole = new Set<SplitPoly>(polys);
+  // 遠い側の子、節の面、近い側の子の順 (くり返しで)
+  const stack: Array<Node | SplitPoly[]> = root ? [root] : [];
+  while (stack.length) {
+    const x = stack.pop()!;
+    if (Array.isArray(x)) {
+      for (const q of x) out.push({ e: q.e, ...(whole.has(q) ? {} : { poly: q.pts.flatMap((t) => [t.u, t.v]) }) });
+      continue;
+    }
+    const s = eye ? side(x.n, x.d, eye) : x.n[2];
+    const near = s >= 0 ? x.front : x.back;
+    const far = s >= 0 ? x.back : x.front;
+    if (near) stack.push(near);
+    stack.push([...x.on].sort((a, b) => a.e - b.e));
+    if (far) stack.push(far);
+  }
+  return out;
 }
 
 /** 4 × 4 の行列 m の、3 × 3 の小行列 (行 rs・列 cs) の行列式 */
@@ -575,7 +661,7 @@ function backFacing(m: Mat4): boolean {
  * したもの) を前に掛ける。箱ごとに、その箱の左上を原点にした射影・中央の奥行き・裏向き (backface-visibility: hidden) を Area.scene3d に、
  * 根の箱に Area.sceneRoot を書く (描画は、奥行きの遠い順に箱ごとに描く。交わる面は切り分けない)。中の変換の箱が無ければ何もしない
  */
-function sceneOf(root: Area, roots: ReadonlyMap<Area, unknown>, P: Mat4 | undefined, m4Of: ReadonlyMap<Area, Mat4>, in3d: ReadonlySet<Area>, backHidden: ReadonlySet<Area>) {
+function sceneOf(root: Area, roots: ReadonlyMap<Area, unknown>, P: Mat4 | undefined, m4Of: ReadonlyMap<Area, Mat4>, in3d: ReadonlySet<Area>, backHidden: ReadonlySet<Area>, eye?: V3) {
   const I: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const entries: Array<{ a: Area; acc: Mat4; x: number; y: number }> = [{ a: root, acc: m4Of.get(root) ?? I, x: 0, y: 0 }];
   const stack: Array<{ a: Area; x: number; y: number; acc: Mat4; depth: number }> = [];
@@ -599,6 +685,39 @@ function sceneOf(root: Area, roots: ReadonlyMap<Area, unknown>, P: Mat4 | undefi
     } else push(a, x, y, acc, depth);
   }
   if (entries.length < 2) return;
+  // 交わる面の切り分け (BSP): 面の行列がどれもアフィンのときだけ (透視の成分のある面は、3D の比と箱の中の比が合わない)
+  let order: Array<{ e: number; poly?: number[] }> | undefined;
+  if (entries.every((e) => Math.abs(e.acc[12]) < 1e-12 && Math.abs(e.acc[13]) < 1e-12 && Math.abs(e.acc[14]) < 1e-12 && Math.abs(e.acc[15] - 1) < 1e-12)) {
+    const at = (m: Mat4, x: number, y: number): V3 => [m[0] * x + m[1] * y + m[3], m[4] * x + m[5] * y + m[7], m[8] * x + m[9] * y + m[11]];
+    const polys: SplitPoly[] = [];
+    entries.forEach((e, i) => {
+      const w = e.a.width;
+      const h = e.a.height;
+      const pts: SplitVert[] = [
+        { p: at(e.acc, e.x, e.y), u: 0, v: 0 },
+        { p: at(e.acc, e.x + w, e.y), u: w, v: 0 },
+        { p: at(e.acc, e.x + w, e.y + h), u: w, v: h },
+        { p: at(e.acc, e.x, e.y + h), u: 0, v: h },
+      ];
+      const a = pts[0].p;
+      const b = pts[1].p;
+      const c = pts[3].p;
+      const u: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const v: V3 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+      const n: V3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      if (Math.hypot(n[0], n[1], n[2]) > 1e-9) polys.push({ e: i, pts, n, d: -(n[0] * a[0] + n[1] * a[1] + n[2] * a[2]) });
+    });
+    if (polys.length === entries.length) {
+      order = splitScene(polys, eye, Math.min(16 * polys.length, limits().sceneSplits));
+      if (!order) noteLimitReached('sceneSplits');
+    }
+  }
+  const partsOf = new Map<number, Array<{ k: number; poly?: number[] }>>();
+  order?.forEach((o, k) => (partsOf.get(o.e) ?? partsOf.set(o.e, []).get(o.e)!).push({ k, ...(o.poly ? { poly: o.poly.map((v) => +v.toFixed(4)) } : {}) }));
+  entries.forEach((e, i) => {
+    const parts = partsOf.get(i);
+    (e as { parts?: Array<{ k: number; poly?: number[] }> }).parts = parts;
+  });
   for (const e of entries) {
     const full = P ? mul4(P, e.acc) : e.acc;
     const h = projectOf(mul4(translate4(-e.x, -e.y), mul4(full, translate4(e.x, e.y)))).map((v) => (Math.abs(v) < 1e-12 ? 0 : v));
@@ -608,7 +727,8 @@ function sceneOf(root: Area, roots: ReadonlyMap<Area, unknown>, P: Mat4 | undefi
     const w = e.acc[12] * cx + e.acc[13] * cy + e.acc[15];
     const z = (e.acc[8] * cx + e.acc[9] * cy + e.acc[11]) / (Math.abs(w) > 1e-12 ? w : 1);
     const hidden = backHidden.has(e.a) && backFacing(full);
-    e.a.scene3d = { h, z, ...(hidden ? { hidden: true as const } : {}) };
+    const parts = (e as { parts?: Array<{ k: number; poly?: number[] }> }).parts;
+    e.a.scene3d = { h, z, ...(hidden ? { hidden: true as const } : {}), ...(parts ? { parts } : {}) };
     delete e.a.projective;
     delete e.a.transform;
   }
@@ -659,6 +779,8 @@ function perspectiveOf(
     if (sceneNeedP?.get(a) === pr) {
       sceneNeedP.delete(a);
       sceneP!.set(a, mul4(mul4(translate4(ox - x, oy - y), perspective4(pr.d)), translate4(x - ox, y - oy)));
+      // 視点 (根の箱の左上を原点にした 3D の点。perspective-origin の点から perspective の距離だけ手前): 交わる面の切り分けの前後
+      sceneEye.set(a, [ox - x, oy - y, pr.d]);
     }
     const p = pending.get(a);
     if (p && p.root === pr) {

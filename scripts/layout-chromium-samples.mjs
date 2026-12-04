@@ -479,4 +479,22 @@ SAMPLES.push(
     name: 'subgrid: 行だけの subgrid の、自分の列 (auto の列と、暗黙の列)',
     body: '<div style="display:grid;grid-template-columns:auto 1fr;width:300px;background:#c0c0c0"><div style="background:#c000c0;height:10px">ab</div><div style="grid-column:1 / 3;display:grid;grid-template-rows:subgrid;grid-template-columns:auto auto;justify-content:start;background:#c0c000"><div style="background:#c00000">abc</div><div style="background:#00c000">defgh</div><div style="background:#0000c0">ij</div></div></div>',
   },
+  {
+    name: 'subgrid: 列だけの subgrid の、自分の行 (2 つ以上。列は親の列、行は subgrid の中で積む)',
+    body: '<div style="display:grid;grid-template-columns:60px 1fr 80px;column-gap:6px;width:300px;background:#c0c0c0"><div style="background:#0000c0;height:20px"></div><div style="grid-column:1 / 4;display:grid;grid-template-columns:subgrid;grid-template-rows:auto 30px auto;row-gap:4px;padding:3px 5px;background:#c0c000"><div style="background:#c00000;height:15px"></div><div style="grid-column:2 / 4;background:#00c000"></div><div style="grid-row:3;grid-column:3;background:#00c0c0;height:12px"></div><div style="grid-row:2;background:#c000c0"></div></div></div>',
+  },
+  {
+    name: 'grid: 縦書きの grid の中の、直交する (横書きの) 項目を、行の向きに伸ばす',
+    body: '<div style="writing-mode:vertical-rl;display:grid;grid-template-columns:40px 50px 30px;grid-template-rows:60px 80px;height:200px;background:#c0c0c0"><div style="background:#0000c0"></div><div style="grid-column:1 / 4;grid-row:2;writing-mode:horizontal-tb;background:#c0c000"></div><div style="grid-column:2;grid-row:1;writing-mode:horizontal-tb;background:#c00000">ab</div></div>',
+  },
+  {
+    name: 'subgrid: 親より狭い subgrid の row-gap (伸ばす中身の無い項目は、負の余白の分だけ高くなる)',
+    body: '<div style="display:grid;grid-template-columns:repeat(4, 60px);grid-template-rows:30px 30px;column-gap:10px;row-gap:8px;width:300px;background:#c0c0c0"><div style="grid-column:1 / 4;grid-row:1 / 3;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;column-gap:4px;row-gap:0;background:#c0c000"><div style="background:#c00000"></div><div style="background:#00c000"></div><div style="background:#0000c0"></div><div style="background:#00c0c0"></div><div style="background:#c000c0"></div><div style="background:#c0c0c1"></div></div><div style="background:#800000"></div></div>',
+  },
+  { name: '縦書きの rtl のブロックの、inline の大きさの決まった子は、行の始め (下) に寄せる (CSS 2.1 §10.3.3)', body: '<div style="writing-mode:vertical-lr;direction:rtl;width:120px;height:100px;background:#c0c0c0"><div style="width:30px;height:40px;background:#0000c0"></div><div style="width:20px;background:#c00000">ab</div></div>' },
+  { name: 'sideways-lr のブロックの子の寄せと、絶対配置の箱の静的な位置 (行の始めは下。CSS Writing Modes 4 §3.2)', body: '<div style="writing-mode:sideways-lr;width:120px;height:100px;background:#c0c0c0"><div style="width:30px;height:40px;background:#0000c0"></div><div style="width:20px;background:#c00000">ab</div><div style="position:relative;width:20px;height:30px;background:#00c000"><div style="position:absolute;width:5px;height:5px;background:#c0c000"></div></div></div>' },
+  {
+    name: 'subgrid: 自分の行・自分の列の線で指定した、subgrid の中の絶対配置の箱',
+    body: '<div style="display:grid;grid-template-columns:60px 1fr 80px;column-gap:6px;width:300px;background:#c0c0c0"><div style="grid-column:1 / 4;position:relative;display:grid;grid-template-columns:subgrid;grid-template-rows:20px 30px;padding:3px;background:#c0c000"><div style="background:#c00000"></div><div style="position:absolute;grid-column:2;grid-row:2;inset:2px;background:#00c000"></div></div></div><div style="display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto auto;width:300px;background:#c0c0c1"><div style="grid-row:span 2;position:relative;display:grid;grid-template-rows:subgrid;grid-template-columns:40px 1fr 30px;column-gap:4px;padding:3px;background:#c0c001"><div style="height:20px;background:#c00001"></div><div style="grid-row:span 2;height:30px;background:#00c001"></div><div style="position:absolute;grid-column:2 / 3;grid-row:1;top:0;bottom:0;left:2px;right:2px;background:#0000c1"></div><div style="position:absolute;grid-column:3;top:5px;width:5px;height:5px;background:#c000c1"></div></div></div>',
+  },
 );

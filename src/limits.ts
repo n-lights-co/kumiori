@@ -171,6 +171,8 @@ export interface KumioriLimits {
   mathGlyphs?: number;
   /** グリッドの列の並びを展開した数 (repeat())。上げ下げできる */
   gridTracks?: number;
+  /** 3D の文脈の交わる面を切り分けた面の数 (既定 4096。面の数の 16 倍とこの値の小さい方。超えた文脈は切り分けずに描く) */
+  sceneSplits?: number;
   // SVG
   /** SVG の use で広げた要素の数。上げ下げできる */
   svgElements?: number;
@@ -280,6 +282,7 @@ export const LIMIT_DEFS = {
   leaderRepeats: { def: 20_000, kind: 'size', ja: '1 つのリーダーに並べる文字の数', en: 'characters repeated in one leader' },
   mathGlyphs: { def: 20_000, kind: 'size', ja: '1 つの数式の文字の数', en: 'glyphs in one formula' },
   gridTracks: { def: 10_000, kind: 'size', ja: 'グリッドの列の並びを展開した数 (repeat())', en: 'grid tracks after expanding repeat()' },
+  sceneSplits: { def: 4096, kind: 'size', ja: '3D の文脈 (transform-style: preserve-3d) の交わる面を切り分けた面の数 (面の数の 16 倍とこの値の小さい方。超えた文脈は、切り分けずに面の中央の奥行きの順に描く)', en: 'planes after splitting intersecting planes of a 3D rendering context (transform-style: preserve-3d); the smaller of 16 times the number of planes and this value (a context beyond it is drawn by the depth of plane centers without splitting)' },
   // SVG
   svgElements: { def: 500_000, kind: 'size', ja: 'SVG の use で広げた要素の数', en: 'SVG elements expanded by use' },
   svgPathSegments: { def: 5_000_000, kind: 'size', ja: 'SVG の広げたパスの区間の数の絶対の上限 (ファイルの大きさによる制約は変えない)', en: 'absolute limit on expanded SVG path segments (the limit by file size is unchanged)' },
