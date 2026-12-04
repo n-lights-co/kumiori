@@ -109,6 +109,8 @@ The tables below list all the options. Their types and the finer rules are in th
 | `maxPages` | How many pages to lay out from the start (an integer of 1 or more; the whole document by default; [Laying out only the first pages](#laying-out-only-the-first-pages-maxpages)) | `--max-pages` |
 | `explainBreaks` | (Experimental) collect explanations of page breaks (`areaTree.pageBreaks`; [Explaining page breaks and inspecting the typesetting](#explaining-page-breaks-and-inspecting-the-typesetting-explainbreaks-inspect)) | `--explain-breaks` |
 | `inspect` | (Experimental) make a typesetting inspection (`inspection`; `true` or `{ kinds }`) | `--inspect` |
+| `hyphenationExceptions` | (Experimental) hyphenation exception words: a language (`en`, `en-GB`, `de` and so on) → words with hyphens at the break points (`{ en: ['ta-ble', 'present'] }`; a word without hyphens is not broken). Matched case-insensitively, looking up the language tag of the text and then dropping subtags from the end. Used before the patterns, together with the words of the XSL-FO `axf:hyphenation-info` (the document's entry wins for the same word) | `--hyphenation-exceptions` |
+| `fontAliases` | (Experimental) a font-name substitution table: a name in the document's `font-family` (CSS and XSL-FO) → the font name to use instead (a given font, a default font or a generic family). Names are matched ignoring case and spaces; substitution is done once (not chained) | `--font-alias` |
 
 ### Style and fonts
 
@@ -183,17 +185,19 @@ Pages are counted from 0.
 
 ### PDF (toPdf)
 
-`result.toPdf({ title, pdfx, pdfa, imageMaxDpi, spacingActualText, date, encrypt })` (type `PdfOptions`).
+`result.toPdf({ title, pdfx, pdfa, imageMaxDpi, spacingActualText, date, encrypt, viewer, pages })` (type `PdfOptions`).
 
 | Option | Contents |
 | --- | --- |
 | `title` | The PDF title |
 | `pdfx` | PDF/X marking for print submission (below) |
 | `pdfa` | PDF/A marking for long-term archiving (below) |
-| `imageMaxDpi` | The upper limit of JPEG resolution |
+| `imageMaxDpi` | The upper limit of the resolution of raster images (dpi). Images finer than this relative to the size they are placed at are downscaled and re-encoded (only when the PDF gets smaller): JPEG as JPEG, other raster images (PNG, GIF, TIFF, WebP, BMP and so on) losslessly |
 | `spacingActualText` | (experimental) Whether to add the original text as replacement text (ActualText) at widened gaps between characters (letter-spacing, justification, even spacing of ruby, spacing between Japanese and Latin text, gaps where the font or the inline box changes). Default `true`. Programs that extract text from PDF (copying, searching, pdftotext and so on) guess spaces from the width of gaps between characters, so with `false` spaces may appear at those gaps. Some viewers cannot select the characters of such text one by one (they are selected together). Even with `false`, ActualText needed to map glyphs to characters (scripts whose glyphs are reordered, right-to-left text, tate-chu-yoko, hyphens added by hyphenation) is still written. The look of the pages does not change. On the command line, `--no-spacing-actual-text` |
 | `date` | The time written as the PDF creation and modification dates (Info and XMP) and as the modification date of attached files (a `Date`; anything below a second is dropped). Without it, the time the PDF is written. The same version of Kumiori gives the same PDF bytes for the same input, fonts, settings and `date` in the same environment (Node version, browser). Without `deflate`, image streams are compressed with the zlib of the environment (Node's zlib, the browser's `CompressionStream`), so across environments the bytes of PDFs with images can differ (they look the same). To get the same bytes everywhere, pass a fixed function to `deflate` (such as pako's `deflate`). An invalid `Date` or one outside the years 0 to 9999 is a `KumioriOptionError` (`option` is `'date'`). On the command line, the `SOURCE_DATE_EPOCH` environment variable |
 | `encrypt` | Encrypts the PDF (AES-256, with passwords and permissions; [below](#encrypting-the-pdf-encrypt)). Not with PDF/X or PDF/A |
+| `viewer` | (Experimental) display and printing settings when the PDF is opened (`PdfViewerSettings`): `pageLayout` (`SinglePage`, `OneColumn`, `TwoColumnLeft`, `TwoColumnRight`, `TwoPageLeft`, `TwoPageRight`), `pageMode` (the panel: `UseNone`, `UseOutlines`, `UseThumbs`, `FullScreen`, `UseOC`, `UseAttachments`), `openAction` (the page shown `{ page }`, or a standard named action `{ named: 'FirstPage' \| 'LastPage' \| 'NextPage' \| 'PrevPage' }`), `hideToolbar`, `hideMenubar`, `hideWindowUI`, `fitWindow`, `centerWindow`, `displayDocTitle`, `duplex` (the default duplex printing: `Simplex`, `DuplexFlipLongEdge`, `DuplexFlipShortEdge`). Layered field by field over the settings in the document (`pagelayout` and so on of the XSL-FO `axf:document-info`). PDF/X does not get `openAction`. A page out of range is not written (warning `pdf/open-action-page`). On the command line: `--page-layout`, `--page-mode`, `--duplex`, `--open-page` |
+| `pages` | (Experimental) the pages to write to the PDF (1-based page numbers, such as `[1, 2, 3, 7]`). Pages not chosen are not written; links and bookmarks to them lose their destination. Page labels keep the original page numbers. Not with a tagged PDF or PDF/UA (without `tagged`, the PDF is written untagged). Numbers beyond the page count are ignored; an error if none is in the document. On the command line: `--pages` |
 | `signal` | A signal to stop writing the PDF (the signal used for typesetting is not inherited; [Stopping and progress](#stopping-and-progress-signal-onprogress)) |
 | `onProgress` | Progress of writing the PDF (`phase` is `pdf`) |
 
@@ -1264,8 +1268,12 @@ These may change incompatibly in a minor version even after 1.0. Such a change i
 | `AreaTree.structure`, `AreaStructure`, `StructNode`, `ArtifactKind` | the structure tree for tagged PDF |
 | `TypesetOptions.explainBreaks`, `AreaTree.pageBreaks`, `PageBreakInfo`, `PageBreakRule` | page break explanations ([Explaining page breaks and inspecting the typesetting](#explaining-page-breaks-and-inspecting-the-typesetting-explainbreaks-inspect)) |
 | `TypesetOptions.inspect`, `TypesetResult.inspection`, `TypesetInspection`, `TypesetIssue`, `TypesetIssueKind` | the typesetting inspection (same section) |
+| `TypesetOptions.hyphenationExceptions` | hyphenation exception words |
+| `TypesetOptions.fontAliases` | the font name replacement table |
+| `PdfOptions.viewer`, `PdfViewerSettings` | how the PDF is displayed and printed when opened ([PDF](#pdf-topdf)) |
+| `PdfOptions.pages` | the pages to write to the PDF (same section) |
 
-In the command, `--perspective-dpi`, `--no-drawio`, `--drawio-stencils`, `--drawio-stencils-url`, `--fetch-drawio-stencils`, `--plugin`, `--plugin-option`, `--spacing-actual-text`, `--no-spacing-actual-text`, `--explain-breaks` and `--inspect` are experimental.
+In the command, `--perspective-dpi`, `--no-drawio`, `--drawio-stencils`, `--drawio-stencils-url`, `--fetch-drawio-stencils`, `--plugin`, `--plugin-option`, `--spacing-actual-text`, `--no-spacing-actual-text`, `--explain-breaks`, `--inspect`, `--font-alias`, `--hyphenation-exceptions`, `--page-layout`, `--page-mode`, `--duplex` and `--open-page` are experimental.
 
 ### Not promised
 

@@ -1578,16 +1578,21 @@ class RasterPainter implements Painter {
     const k = g.fontSize / f.unitsPerEm;
     const polys: number[][] = [];
     const bold: number[][] = [];
+    const strokeLines: number[][] = [];
+    const st = g.textStroke && g.textStroke.width > 0 ? g.textStroke : undefined;
     for (const gl of areaGlyphs(g, f)) {
       const gm = mul(m, [k, 0, 0, -k, gl.u * k, -gl.v * k]);
-      const segs: PathSeg[] | undefined = g.fakeBold ? [] : undefined;
+      const segs: PathSeg[] | undefined = g.fakeBold || st ? [] : undefined;
       this.glyphPolys(this.glyphCommands(f, gl.id), gm, polys, segs);
       // 疑似太字: 輪郭を、字の大きさの FAKE_BOLD 倍の太さでなぞる (Canvas・PDF と同じ)
-      if (segs?.length) flattenSegs(strokeOutline(segs, IDENTITY, FAKE_BOLD * f.unitsPerEm, 0, 0, { array: [], offset: 0 }, 10), gm, bold);
+      if (segs?.length && g.fakeBold && !st) flattenSegs(strokeOutline(segs, IDENTITY, FAKE_BOLD * f.unitsPerEm, 0, 0, { array: [], offset: 0 }, 10), gm, bold);
+      // 縁取り (GlyphArea.textStroke): 輪郭を、指定の幅 (書体の単位に直す) でなぞり、線の色で塗る。継ぎ目は丸
+      if (segs?.length && st) flattenSegs(strokeOutline(segs, IDENTITY, st.width / k, 0, 1, { array: [], offset: 0 }, 10), gm, strokeLines);
     }
     const paint = { solid: rgbaOf(g.color) };
     this.fillCov(this.cov(polys, false), paint);
     if (bold.length) this.fillCov(this.cov(bold, false), paint);
+    if (strokeLines.length) this.fillCov(this.cov(strokeLines, false), { solid: rgbaOf(st!.color) });
   }
 
   /** 色つきの字形 (colorGlyphCanvas.ts の drawColorGlyphArea と同じ命令の並び)。m は字の描く原点の座標 → 画素の座標 */

@@ -67,6 +67,13 @@ export interface Ctx {
   wordSpacing?: number;
   /** 受け継いだ glyph-orientation-vertical (§7.29.3) を写した字の向き。auto (mixed) に戻すかどうかを決めるのに使う */
   textOrientation?: 'mixed' | 'upright' | 'sideways';
+  /**
+   * 圏点 (アンテナハウスの拡張 axf:text-emphasis-*。継承される)。mark は付ける記号、after は after の側 (行の並ぶ向きの後ろの側) に付ける、
+   * skip は付けない字の種類 (axf:text-emphasis-skip)、scale は親文字の文字の大きさに対する記号の大きさの比、color は記号の色
+   */
+  emphasis?: { mark: string; after: boolean; skip: string; scale?: number; color?: string };
+  /** 自動の縦中横 (アンテナハウスの拡張 axf:text-combine-horizontal の digits・alpha・alphanumeric。継承される): 種類ごとの最大の字数 */
+  tcy?: { digits?: number; alpha?: number; alnum?: number };
   /** visibility が hidden・collapse (継承される。§7.30.17)。字の色を transparent にし、背景・罫線を描かない。color は見えるときの色のまま持つ */
   hidden?: boolean;
   /** text-transform (継承される。§7.17.6)。none は省略 */

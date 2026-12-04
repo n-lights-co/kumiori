@@ -326,14 +326,15 @@ export function paintSheet(sheet: SheetArea, p: Painter, opts: { guides?: boolea
   if (rb?.backgroundColor) p.fillRect(rb.box.x, rb.box.y, rb.box.width, rb.box.height, rb.backgroundColor);
   if (rb?.backgroundImage) paintBackgroundImage({ ...sheet, width: rb.box.width, height: rb.box.height, border: {}, padding: { top: 0, right: 0, bottom: 0, left: 0 }, backgroundImage: rb.backgroundImage } as unknown as Area, rb.box.x, rb.box.y, p);
   // 2) 内容は塗り足し領域までで裁ち落とす (トンボ領域には描かない)
-  p.clipRect(snapToEdge(sheet.bleedBox));
+  // 仕上がりの外を表示する指定 (axf:crop-area-visibility="visible") では、切らない
+  if (!sheet.cropAreaVisible) p.clipRect(snapToEdge(sheet.bleedBox));
   paintArea(sheet.page, 0, 0, p);
   p.restore();
   edgeSnap = undefined;
   fixedBox = undefined;
   p.tag?.('decor');
   // 3) トンボ
-  if (sheet.trimMarks) for (const l of trimMarkLines(sheet)) p.strokeLine(l, sheet.trimMarkLineWidth ?? TRIM_MARK_WIDTH);
+  if (sheet.trimMarks) for (const l of trimMarkLines(sheet)) p.strokeLine(l, sheet.trimMarkLineWidth ?? TRIM_MARK_WIDTH, ...(sheet.trimMarkColor ? [sheet.trimMarkColor] : []));
   if (opts.guides) {
     const t = sheet.trimBox;
     const b = sheet.bleedBox;
@@ -1150,13 +1151,18 @@ function paintDiagonals(a: Area, x0: number, y0: number, p: Painter) {
  */
 export function trimMarkLines(sheet: SheetArea): Line[] {
   const t = sheet.trimBox;
-  const bleed = sheet.bleed;
   const MM = 72 / 25.4;
+  // 辺ごとの塗り足しの幅 (axf:bleed-top など)。塗り足しの無い辺は、トンボを仕上がりから trimMarkZeroMargin だけ離す (axf:printer-marks-zero-margin)
+  const B = sheet.bleedSides ?? { top: sheet.bleed, right: sheet.bleed, bottom: sheet.bleed, left: sheet.bleed };
+  const z = (v: number) => (v > 0 ? v : (sheet.trimMarkZeroMargin ?? 0));
+  const bx = (sx: number) => z(sx < 0 ? B.left : B.right);
+  const by = (sy: number) => z(sy < 0 ? B.top : B.bottom);
   // 塗り足しの端から紙の端までの長さ (辺ごと)
   const M = sheet.trimMarkMargins ?? { top: sheet.trimMarkMargin, right: sheet.trimMarkMargin, bottom: sheet.trimMarkMargin, left: sheet.trimMarkMargin };
-  // 外へ伸ばす長さ: 10mm (紙の端まで)
-  const Lx = (sx: number) => Math.min(10 * MM, sx < 0 ? M.left : M.right);
-  const Ly = (sy: number) => Math.min(10 * MM, sy < 0 ? M.top : M.bottom);
+  // 外へ伸ばす長さ: 10mm (axf:printer-marks-line-length で変えられる。紙の端まで)
+  const len = sheet.trimMarkLength ?? 10 * MM;
+  const Lx = (sx: number) => Math.min(len, sx < 0 ? M.left : M.right);
+  const Ly = (sy: number) => Math.min(len, sy < 0 ? M.top : M.bottom);
   const lines: Line[] = [];
   if (sheet.cornerMarks !== false) {
     const corners: [number, number, number, number][] = [
@@ -1166,10 +1172,10 @@ export function trimMarkLines(sheet: SheetArea): Line[] {
       [t.x + t.width, t.y + t.height, 1, 1],
     ];
     for (const [cx, cy, sx, sy] of corners) {
-      const x0 = cx + sx * bleed;
-      const x1 = cx + sx * (bleed + Lx(sx));
-      const y0 = cy + sy * bleed;
-      const y1 = cy + sy * (bleed + Ly(sy));
+      const x0 = cx + sx * bx(sx);
+      const x1 = cx + sx * (bx(sx) + Lx(sx));
+      const y0 = cy + sy * by(sy);
+      const y1 = cy + sy * (by(sy) + Ly(sy));
       // 水平線: 仕上がり線 (塗り足しの端まで) / 塗り足し線 (仕上がりの位置まで伸ばして、仕上がりの縦線とつなぐ)
       lines.push({ x1: x0, y1: cy, x2: x1, y2: cy });
       lines.push({ x1: cx, y1: y0, x2: x1, y2: y0 });
@@ -1179,25 +1185,25 @@ export function trimMarkLines(sheet: SheetArea): Line[] {
     }
   }
   if (sheet.centerMarks === false) return lines;
-  // センタートンボ: 十字の棒は塗り足しの幅だけ外 (塗り足しが無ければ 3mm)、長さ 20mm (紙の中に収める)
-  const barOff = bleed > 0 ? bleed : 3 * MM;
+  // センタートンボ: 十字の棒は塗り足しの幅だけ外 (塗り足しが無ければ 3mm。塗り足しの無い辺のマージンを指定したときは、その位置)、長さ 20mm (紙の中に収める)
+  const barOff = (raw: number) => (raw > 0 ? raw : sheet.trimMarkZeroMargin !== undefined ? 0 : 3 * MM);
   const half = 10 * MM;
   const mx = t.x + t.width / 2;
   const my = t.y + t.height / 2;
   // 上下
   for (const sy of [-1, 1]) {
     const L = Ly(sy);
-    const yEdge = sy < 0 ? t.y - bleed : t.y + t.height + bleed;
+    const yEdge = sy < 0 ? t.y - by(sy) : t.y + t.height + by(sy);
     lines.push({ x1: mx, y1: yEdge, x2: mx, y2: yEdge + sy * L });
-    const yb = yEdge + sy * Math.min(barOff, L);
+    const yb = yEdge + sy * Math.min(barOff(sy < 0 ? B.top : B.bottom), L);
     lines.push({ x1: mx - half, y1: yb, x2: mx + half, y2: yb });
   }
   // 左右
   for (const sx of [-1, 1]) {
     const L = Lx(sx);
-    const xEdge = sx < 0 ? t.x - bleed : t.x + t.width + bleed;
+    const xEdge = sx < 0 ? t.x - bx(sx) : t.x + t.width + bx(sx);
     lines.push({ x1: xEdge, y1: my, x2: xEdge + sx * L, y2: my });
-    const xb = xEdge + sx * Math.min(barOff, L);
+    const xb = xEdge + sx * Math.min(barOff(sx < 0 ? B.left : B.right), L);
     lines.push({ x1: xb, y1: my - half, x2: xb, y2: my + half });
   }
   return lines;

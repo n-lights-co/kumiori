@@ -1,12 +1,32 @@
 /**
- * 色指定のパース。#rgb / #rrggbb / rgb() / cmyk(c,m,y,k) (0-1 or 0-100%) / gray(g) (0 が黒、1 が白) / spot(濃度,c,m,y,k,名前)。
+ * 色指定のパース。#rgb / #rrggbb / rgb() / cmyk(c,m,y,k) (0-1 or 0-100%) / gray(g) (0 が黒、1 が白) / spot(濃度,c,m,y,k,名前) / icc(…) (IccColor)。
  * spot は特色 (PDF の Separation)。c,m,y,k は濃度 100% のときの代わりの CMYK、名前は encodeURIComponent したもの。
  * 特色の CMYK は、濃度を掛けた値 (Separation の濃度の変換を線形にしたものと同じ) で、spot に元の値を持つ。
  * 名前の後ろに ,#rrggbb があれば、作成者が書いた代わりの RGB (spot(濃度,c,m,y,k,名前,#rrggbb)。名前の # は %23 になるので紛れない)
  */
 export type ParsedColor =
-  | { mode: 'rgb'; r: number; g: number; b: number; /** 不透明度 (0〜1。#rrggbbaa・#rgba・rgba() の透明度。省略は不透明) */ a?: number }
+  | { mode: 'rgb'; r: number; g: number; b: number; /** 不透明度 (0〜1。#rrggbbaa・#rgba・rgba() の透明度。省略は不透明) */ a?: number; /** ICC プロファイルの色 (r・g・b は代わりの sRGB) */ icc?: IccColor }
   | { mode: 'cmyk'; c: number; m: number; y: number; k: number; spot?: SpotColor; gray?: boolean };
+
+/**
+ * ICC プロファイルで指定した色 (XSL-FO の fo:color-profile と rgb-icc()。XSL 1.1 §6.4.4・§5.10.2)。色の文字列は
+ * icc(プロファイルの src,色の移し方,#rrggbb,成分…) (src は encodeURIComponent したもの。#rrggbb は代わりの sRGB)。
+ * PDF は、プロファイルを読めれば ICCBased の色空間 (ISO 32000-1 §8.6.5.5) で成分を書き、読めなければ代わりの sRGB で描く。画面・SVG・PNG は代わりの sRGB
+ */
+export interface IccColor {
+  /** プロファイルの src (fo:color-profile の src。AssetStore のファイルの鍵) */
+  src: string;
+  /** 色の移し方 (rendering-intent。XSL 1.1 §7.18.3。auto は書かない) */
+  intent: 'auto' | 'perceptual' | 'relative-colorimetric' | 'saturation' | 'absolute-colorimetric';
+  /** プロファイルの色空間の成分 (0〜1) */
+  comps: number[];
+}
+
+/** ICC プロファイルの色の文字列 (IccColor の形)。rgb は代わりの sRGB (0〜255) */
+export function iccColor(src: string, intent: IccColor['intent'], rgb: [number, number, number], comps: number[]): string {
+  const hex = rgb.map((x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, '0')).join('');
+  return `icc(${encodeURIComponent(src).replace(/[()]/g, (ch) => (ch === '(' ? '%28' : '%29'))},${intent},#${hex},${comps.map((x) => +x.toFixed(5)).join(',')})`;
+}
 
 /** 特色 (PDF の Separation 色空間) */
 export interface SpotColor {
@@ -89,6 +109,18 @@ export function parseColor(input: string): ParsedColor {
     const [r, g, b] = parts.map((v) => parseFloat(v) / 255);
     const a = parts.length > 3 ? (/%\s*$/.test(parts[3]) ? parseFloat(parts[3]) / 100 : parseFloat(parts[3])) : undefined;
     return { mode: 'rgb', r, g, b, ...(a !== undefined && Number.isFinite(a) && a < 1 ? { a: Math.max(0, a) } : {}) };
+  }
+  m = /^icc\(([^)]+)\)$/i.exec(s);
+  if (m) {
+    const [src, intent, hex, ...comps] = m[1].split(',');
+    const n = /^#[0-9a-f]{6}$/i.test(hex ?? '') ? parseInt(hex.slice(1), 16) : 0;
+    let file = src;
+    try {
+      file = decodeURIComponent(src);
+    } catch {
+      /* 不正な % の並びは、そのまま */
+    }
+    return { mode: 'rgb', r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255, icc: { src: file, intent: intent as IccColor['intent'], comps: comps.map((x) => Math.min(1, Math.max(0, Number(x) || 0))) } };
   }
   m = /^spot\(([^)]+)\)$/i.exec(s);
   if (m) {

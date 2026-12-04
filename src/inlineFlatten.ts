@@ -1029,6 +1029,10 @@ function flattenInlineElement(c: LInline, cx: FlattenCtx): void {
   const { st, m, state, bg, wm, out } = cx;
   const runStyle = runStyleOf;
   let s2 = resolveStyle(st, { ...c, writingMode: undefined });
+  // 基線の表 (XSL 1.1 §7.14.5): 決め直す inline は、子へ伝える表を書く (字の大きさは、この inline のもの)
+  const xa = c.baselineAlign;
+  const parentTable = st.baselineTable ?? { dom: 'alphabetic' as const, st };
+  if (xa?.dominant || (xa && c.baselineShift)) s2 = { ...s2, baselineTable: { dom: xa.dominant && xa.dominant !== 'reset-size' ? xa.dominant : parentTable.dom, st: s2 } };
   state.run++;
   // 行を分ける改行 (行頭では無視する): 改行の atom にする
   if (c.softBreak) {
@@ -1173,6 +1177,14 @@ function flattenInlineElement(c: LInline, cx: FlattenCtx): void {
     kids.push({ kind: 'box', idMark: true, first: '\uFFFC', last: '\uFFFC', advance: 0, isSpace: false, runId: ++state.run, st: s2, glue: true, src: c.id, box: { node: newNode('block', wm, { isize: 0, bsize: 0 }), adv: 0, cross: 0, above: 0, below: 0 } });
   // keep-together.within-line: inline の中では改行しない (2 つ目以降の atom の前で改行させない)
   if (c.noBreak) for (let q = 1; q < kids.length; q++) kids[q].glue = true;
+  // alignment-baseline・alignment-adjust (XSL 1.1 §7.14.1・§7.14.2): この inline のそろえる点を、親の表の基線にそろえる (横書きの行だけ)
+  if (xa && wm === 'horizontal-tb') {
+    const own = s2.baselineTable ?? parentTable;
+    const target = xa.alignment ?? parentTable.dom;
+    const point = typeof xa.adjust === 'number' ? baselinePosition(own.dom, own.st, m, wm) - xa.adjust : baselinePosition(xa.adjust ?? target, own.st, m, wm);
+    const d = baselinePosition(target, parentTable.st, m, wm) - point;
+    if (Math.abs(d) > 1e-9) shiftAtoms(kids, d);
+  }
   if (c.baselineShift) shiftAtoms(kids, c.baselineShift === 'super' ? st.fontSize * 0.35 : c.baselineShift === 'sub' ? -st.fontSize * 0.2 : c.baselineShift);
   // vertical-align のキーワード (CSS 2.1 §10.8.1)。縦書きの行は、まだ扱わない (画像の top・bottom と同じ。基線にそろえる)
   else if (c.verticalAlign && wm === 'horizontal-tb') alignKeyword(c.verticalAlign, kids, st, s2, m, wm);
@@ -1258,6 +1270,37 @@ function contentAreas(kids: Atom[]): Set<InlineContentArea> {
 }
 
 /** inline の中身を d だけ上げる (負なら下げる): 字と、行内の箱 (画像・数式など。枠の始まり・終わりの空きは除く) と、内容の領域 */
+/**
+ * 基線の位置 (pt。書式 st の alphabetic の基線から上が正)。書体の基線の表 (BASE) は読まず、CSS Inline 3 の付録 A.2 のとおり、最初に使える書体の
+ * em の箱の上下 (baselineRatio) から作る: text-before-edge・before-edge は上端、text-after-edge・after-edge・ideographic は下端、central はその中ほど、
+ * middle は x の高さ (OS/2 の sxHeight。無ければ 0.5em) の半分、mathematical は middle と同じ、hanging は 0.6em
+ */
+function baselinePosition(name: import('./types').BaselineName, st: ResolvedStyle, m: Measurer, wm: WritingMode): number {
+  if (name === 'alphabetic') return 0;
+  const f = m.glyph(primaryChar(st), runStyleOf(st), wm).font;
+  const br = fontBaselineRatio(st, m, wm) ?? f.baselineRatio;
+  const fs = st.fontSize;
+  const asc = br * fs;
+  const desc = (1 - br) * fs;
+  switch (name) {
+    case 'text-before-edge':
+    case 'before-edge':
+      return asc;
+    case 'text-after-edge':
+    case 'after-edge':
+    case 'ideographic':
+      return -desc;
+    case 'central':
+      return (asc - desc) / 2;
+    case 'hanging':
+      return 0.6 * fs;
+    default: {
+      const xh = (f.fk as { xHeight?: number }).xHeight;
+      return ((xh && xh > 0 ? xh / f.unitsPerEm : 0.5) * fs) / 2;
+    }
+  }
+}
+
 function shiftAtoms(kids: Atom[], d: number): void {
   for (const a of kids) if (a.kind === 'glyph' || (a.kind === 'box' && !a.frameOpen && !a.frameClose)) a.shift = (a.shift ?? 0) + d;
   for (const ar of contentAreas(kids)) ar.shift += d;

@@ -5,7 +5,8 @@
  *    説明書の表を直したら、ここも同じに直す
  *  - 未対応の値: 対応しているプロパティのうち、特定の値だけ読まないもの (16 章の 2 つ目の表のうち、値で見分けられるもの)
  *  - 知らないプロパティ: Kumiori のカスケード (cssCascade の PROPS と一括指定) にも、自前で読む宣言 (htmlPaged の isPagedDecl) にも
- *    無い名前。綴りの誤りか未対応。カスタム プロパティ (--*) と、接頭辞付き (-webkit-* など) は数えない
+ *    無い名前。綴りの誤りか未対応。カスタム プロパティ (--*) と、接頭辞付き (-webkit-* など) は数えない。アンテナハウスの拡張 (-ah-*) は、
+ *    Kumiori が読まない名前を数える (どのスタイルでも読む拡張なので、黙って捨てない)
  *  - 読めない値: 知っているプロパティの宣言のうち、カスケードが読めない値として捨てるもの (display: foo・color: notacolor など。
  *    CSS 2.1 §4.2 で宣言ごと無視する)。値の誤りか、Kumiori が読まない値。数え方は valueVerdict
  * 結果は typeset の warnings に 1 行ずつ出す (ブラウザの画面の「変換レポート」と同じ数え方)
@@ -243,8 +244,10 @@ function count(rep: UnsupportedCssReport, prop: string, value: string, svg = fal
       return;
     }
   }
-  // 接頭辞付き (-webkit-・-moz-・-ms-・-o-・-ah-・-kumiori-) は数えない (ブラウザ向けの指定か、自前で読む拡張)
-  if (p.startsWith('-')) return;
+  // 接頭辞付き (-webkit-・-moz-・-ms-・-o-・-kumiori-) は数えない (ブラウザ向けの指定か、自前で読む拡張)。
+  // ただし、アンテナハウスの拡張 (-ah-) は、どのスタイルでも読む拡張 (CLAUDE.md の「仕様の根拠」) なので、Kumiori が読まない名前を
+  // XSL-FO の axf: の未対応の属性と同じく、知らないプロパティとして数える (下の isKnownCssProperty・isPagedDecl に無い名前)
+  if (p.startsWith('-') && !p.startsWith('-ah-')) return;
   if (isKnownCssProperty(p, v) || isPagedDecl(p, v)) return;
   if (SUPPORTED_ONLY_VALUES[p]?.includes(v.trim().toLowerCase())) return;
   rep.unknown[p] = (rep.unknown[p] ?? 0) + 1;

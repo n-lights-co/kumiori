@@ -96,6 +96,7 @@ export type DiagnosticCode =
   | 'layout/not-converged'
   | 'layout/max-pages-reached'
   | 'layout/beyond-max-pages'
+  | 'layout/region-flow-missing'
   | 'limit/measure-nesting'
   | 'limit/table-row-span'
   | 'limit/table-columns'
@@ -106,10 +107,12 @@ export type DiagnosticCode =
   | 'pdf/svg-links-capped'
   | 'pdf/foreign-object-approximated'
   | 'pdf/form-field-failed'
+  | 'pdf/color-profile-unavailable'
   | 'pdf/color-glyph-image'
   | 'pdf/color-glyph-svg'
   | 'pdf/color-glyph-plus'
   | 'pdf/invalid-object-dropped'
+  | 'pdf/open-action-page'
   | 'png/image-not-drawn'
   | 'png/image-limit'
   | 'png/raster-budget'
@@ -234,6 +237,7 @@ const DIAGNOSTIC_TABLE: Record<DiagnosticCode, DiagnosticSeverity> = {
   'layout/not-converged': 'warning',
   'layout/max-pages-reached': 'info',
   'layout/beyond-max-pages': 'warning',
+  'layout/region-flow-missing': 'error',
   'limit/measure-nesting': 'warning',
   'limit/table-row-span': 'warning',
   'limit/table-columns': 'warning',
@@ -245,10 +249,12 @@ const DIAGNOSTIC_TABLE: Record<DiagnosticCode, DiagnosticSeverity> = {
   'pdf/svg-links-capped': 'warning',
   'pdf/foreign-object-approximated': 'warning',
   'pdf/form-field-failed': 'warning',
+  'pdf/color-profile-unavailable': 'warning',
   'pdf/color-glyph-image': 'error',
   'pdf/color-glyph-svg': 'warning',
   'pdf/color-glyph-plus': 'warning',
   'pdf/invalid-object-dropped': 'warning',
+  'pdf/open-action-page': 'warning',
   'png/image-not-drawn': 'error',
   'png/image-limit': 'error',
   'png/raster-budget': 'error',

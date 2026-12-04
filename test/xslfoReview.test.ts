@@ -264,7 +264,8 @@ describe('読み込みの報告 (no 26)', () => {
       `<fo:flow flow-name="xsl-region-body"><fo:block>a</fo:block></fo:flow><fo:flow flow-name="other"><fo:block>b</fo:block></fo:flow></fo:page-sequence></fo:root>`;
     const r = imp(xml);
     // fo:folio-prefix・fo:folio-suffix は、ページ番号の前後に付けるものとして読む (§6.6.13・§6.6.14) ので、数えない
-    expect(r.report.unsupported).toEqual({ 'fo:flow-map': 1, 'fo:color-profile': 1, 'fo:title': 1, 'flow:other': 1 });
+    // 引かれない fo:flow-map は、使われないだけなので数えない (§6.4.22)。fo:color-profile は rgb-icc() のために読む (§6.4.4)
+    expect(r.report.unsupported).toEqual({ 'fo:title': 1, 'flow:other': 1 });
     // fo:declarations の子の axf:document-info (拡張の置き場所) は読む
     expect(r.document.title).toBe('T');
   });

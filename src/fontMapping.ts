@@ -513,7 +513,8 @@ export class FontNameTable {
 }
 
 /** XSL-FO の font-family (と、HTML で @font-face に当たらない名前) を引く登録元の順 */
-const DOCUMENT_SOURCES: readonly FontNameSource[] = ['document', 'installed'];
+// face は、XSL-FO の axf:font-face (api.ts の importFo が loadFontFaces で登録する。HTML では、ここで引く前に face を引いている)
+const DOCUMENT_SOURCES: readonly FontNameSource[] = ['document', 'face', 'installed'];
 /** HTML の @font-face の書体を引く登録元の順 */
 const FACE_SOURCES: readonly FontNameSource[] = ['face', 'installed'];
 
@@ -596,10 +597,17 @@ export async function faceFileWeights(css: string | ParsedCss, files: FontFile[]
 export function createFontMapping(
   fonts: FontManager,
   table: FontNameTable = new FontNameTable(),
-  /** canvas: @font-face の書体をブラウザの document.fonts にも登録するか (画面の canvas の描画に使う。公開 API は書体の輪郭から描くので false) */
-  opts: { canvas?: boolean } = {},
+  /**
+   * canvas: @font-face の書体をブラウザの document.fonts にも登録するか (画面の canvas の描画に使う。公開 API は書体の輪郭から描くので false)。
+   * aliases: フォント名の置き換え表 (TypesetOptions.fontAliases): 文書の font-family に書いた名前 → 代わりに使うフォントの名前
+   */
+  opts: { canvas?: boolean; aliases?: Readonly<Record<string, string>> } = {},
 ) {
   const canvas = opts.canvas ?? true;
+  // フォント名の置き換え: 名前は大文字・小文字・空白の違いを問わずに当て (normalizeFamily)、置き換えた名前で、ふつうの名前と同じに書体を選ぶ
+  // (総称のファミリー (serif など)・既定のフォントの名前・渡したフォントの名前のどれでもよい)。置き換えは 1 段だけ (置き換えた先の名前をまた置き換えない)
+  const aliasMap = new Map(Object.entries(opts.aliases ?? {}).filter(([k, v]) => k.trim() && v.trim()).map(([k, v]) => [normalizeFamily(k), v.trim()] as const));
+  const rewrite = (names: string[]) => (aliasMap.size ? names.map((n) => aliasMap.get(normalizeFamily(n)) ?? n) : names);
   const userFamilyFor = (n: string) => table.familyFor(n, DOCUMENT_SOURCES);
   /** 明朝系・ゴシック系の欧文の書体 (setupDefaultFonts の Tinos・Arimo。CLI の --generic-font で変えられる) */
   const serifLatin = () => fonts.latinFallbackOf(SERIF) ?? 'Tinos';
@@ -968,5 +976,12 @@ export function createFontMapping(
     return alias;
   }
 
-  return { mapFont, mapFoFont, mapHtmlFont, htmlNormalLineHeight, loadFontFaces, usesMono: () => monoUsed };
+  return {
+    mapFont: (names: string[], bold: boolean, monoCjk?: string) => mapFont(rewrite(names), bold, monoCjk),
+    mapFoFont: (names: string[], bold: boolean, lang?: string, explicit = false) => mapFoFont(rewrite(names), bold, lang, explicit),
+    mapHtmlFont: (names: string[], bold: boolean, lang?: string) => mapHtmlFont(rewrite(names), bold, lang),
+    htmlNormalLineHeight: (names: string[], bold: boolean, o?: { defaultFonts?: boolean }) => htmlNormalLineHeight(rewrite(names), bold, o),
+    loadFontFaces,
+    usesMono: () => monoUsed,
+  };
 }

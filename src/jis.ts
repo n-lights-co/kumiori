@@ -206,3 +206,18 @@ export function isFullwidthForm(ch: string): boolean {
   return cp >= 0xff01 && cp <= 0xff5e;
 }
 
+/**
+ * 利用者が足す・外す禁則の文字の 4 つの名前 (アンテナハウスの拡張。XSL-FO は axf:、CSS は -ah- を前に付ける) を読む。get は名前から値を引く。
+ * 値は字の並び (空白は無視する)。CSS の値は引用符で囲んでもよい
+ */
+export function kinsokuOf(get: (name: string) => string | undefined, prefix: string): import('./types').TextStyle['kinsoku'] {
+  const names = { noStart: 'append-non-starter-characters', allowStart: 'except-non-starter-characters', noEnd: 'append-non-end-of-line-characters', allowEnd: 'except-non-end-of-line-characters' } as const;
+  let out: NonNullable<import('./types').TextStyle['kinsoku']> | undefined;
+  for (const [k, n] of Object.entries(names) as Array<[keyof typeof names, string]>) {
+    const v = get(prefix + n);
+    if (v === undefined) continue;
+    const t = v.trim();
+    (out ??= {})[k] = (/^(["']).*\1$/s.test(t) ? t.slice(1, -1) : t).replace(/\s+/g, '');
+  }
+  return out;
+}

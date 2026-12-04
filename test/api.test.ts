@@ -9,7 +9,7 @@ import { deflateRawSync } from 'node:zlib';
 import { PDFDocument } from 'pdf-lib';
 import { childrenOf, estimateAreaTreeBytes } from '../src/areaTree';
 import { encodeJpeg } from '../src/jpeg';
-import { encodePngStored } from '../src/pixels';
+import { encodePng, encodePngStored } from '../src/pixels';
 import { DEFAULT_FONTS, createTypesetter, typeset, typesetFo, typesetHtml, walkAreaTree, serializeAreaTree, parseAreaTree, type FontSpec, type GlyphArea } from '../src/index';
 import { AssetStore } from '../src/assets';
 import { ImageCache } from '../src/imageCache';
@@ -595,6 +595,25 @@ describe('公開 API: typeset', () => {
     const small = await r.toPdf({ imageMaxDpi: 150 });
     expect(full.length).toBeGreaterThan(jpg.length);
     expect(small.length).toBeLessThan(full.length - jpg.length / 2);
+  });
+
+  it('toPdf の imageMaxDpi: JPEG 以外のラスター画像 (PNG) も、細かすぎれば縮めて可逆のまま PDF を小さくする', async () => {
+    const w = 1200, h = 800;
+    const rgba = new Uint8Array(w * h * 4);
+    // 縮めると平均になって圧縮が効く、細かい縞と雑音の画像 (元のままだと deflate が効きにくい)
+    let seed = 1;
+    for (let i = 0; i < w * h; i++) {
+      seed = (seed * 1103515245 + 12345) >>> 0;
+      rgba.set([(i % 2) * 255, (seed >>> 16) & 0xff, 128, 255], 4 * i);
+    }
+    const png = await encodePng({ width: w, height: h, rgba });
+    const r = await typesetHtml('<img src="p.png" style="width: 1in">', { loadFont, files: [{ name: 'p.png', data: png }] });
+    const full = await r.toPdf();
+    const small = await r.toPdf({ imageMaxDpi: 150 });
+    expect(small.length).toBeLessThan(full.length / 4);
+    // 置かれる大きさに対して細かくない画像は、縮めない (同じ PDF)
+    const coarse = await r.toPdf({ imageMaxDpi: 5000 });
+    expect(coarse.length).toBe(full.length);
   });
 
   it('toPdf の pdfx: RGB の色・画像を CMYK にして書く (灰色は K だけの CMYK)', async () => {

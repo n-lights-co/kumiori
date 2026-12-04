@@ -1137,6 +1137,19 @@ export const AH_ALIASES: Record<string, { prop: string; value: (v: string) => st
   // float の拡張の値 (top・bottom・inside・outside・center・alternate・multicol など。下の isPagedDecl) を、-ah-float でも読む。
   // 接頭辞の付いた名前なので、どのスタイルでも読む (接頭辞の無い float に書いた拡張の値は、互換の指定のときだけ。compatOnlyValue)
   '-ah-float': { prop: 'float', value: (v) => v.trim().toLowerCase() },
+  // 利用者が足す・外す禁則の文字 (アンテナハウスの拡張。XSL-FO の axf: の同じ名前と同じ。継承する。htmlImport の textStyle・jis.ts の kinsokuOf)
+  '-ah-append-non-starter-characters': { prop: 'append-non-starter-characters', value: (v) => v },
+  '-ah-except-non-starter-characters': { prop: 'except-non-starter-characters', value: (v) => v },
+  '-ah-append-non-end-of-line-characters': { prop: 'append-non-end-of-line-characters', value: (v) => v },
+  '-ah-except-non-end-of-line-characters': { prop: 'except-non-end-of-line-characters', value: (v) => v },
+  // 縁取り (アンテナハウスの拡張 -ah-text-stroke・-width・-color と、Compat Standard §5.5〜§5.7 の -webkit-text-stroke・-width・-color。
+  // どれも継承する。接頭辞の付いた名前なので、どのスタイルでも読む。htmlImport の textStrokeOf)
+  '-ah-text-stroke': { prop: 'text-stroke', value: (v) => v.trim() },
+  '-ah-text-stroke-width': { prop: 'text-stroke-width', value: (v) => v.trim() },
+  '-ah-text-stroke-color': { prop: 'text-stroke-color', value: (v) => v.trim() },
+  '-webkit-text-stroke': { prop: 'text-stroke', value: (v) => v.trim() },
+  '-webkit-text-stroke-width': { prop: 'text-stroke-width', value: (v) => v.trim() },
+  '-webkit-text-stroke-color': { prop: 'text-stroke-color', value: (v) => v.trim() },
 };
 
 /** float の値のうち、CSS の値 (CSS 2.1 §9.5.1 の left・right・none、Logical 1 §2.1 の inline-start・inline-end、GCPM 3 §2.4 の footnote) */

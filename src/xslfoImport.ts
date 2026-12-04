@@ -41,6 +41,8 @@ import type {
   LinkTarget,
   BackgroundImage,
   BorderSide,
+  BorderPrecedence,
+  BaselineName,
   LBookmark,
   EdgesInput,
   LBlock,
@@ -49,6 +51,7 @@ import type {
   LBlockLevel,
   LDocument,
   LFloat,
+  LFlow,
   LFootnote,
   LImage,
   LIndexEntry,
@@ -65,6 +68,8 @@ import type {
   LRetrieveMarker,
   LRetrieveTableMarker,
   LRuby,
+  RubyAlign,
+  TextDecorationStyle,
   LTable,
   LTableCell,
   LTableColumn,
@@ -79,8 +84,9 @@ import type {
 } from './types';
 import { PT_PER_MM } from './units';
 import { withGrouping } from './pageNumber';
+import { SCALE_CITATION_KEY } from './types';
 import { MAX_COUNTER_LENGTH } from './counterStyle';
-import { isColorName, spotColor, toCss } from './color';
+import { iccColor, isColorName, spotColor, toCss, type IccColor } from './color';
 import { backgroundPdfSrc, normalizeSrc } from './assets';
 import { gradientSvg, isCssGradient } from './cssGradient';
 import { normBorder } from './geometry';
@@ -88,6 +94,8 @@ import type { FkFont, MathFont } from './mathFont';
 import { layoutMathML, type MNode } from './mathLayout';
 import { isAntennaCompat, type FoCompat } from './compat';
 import { pushAll } from './arrayLoop';
+import { graphemeClusters } from './grapheme';
+import { kinsokuOf } from './jis';
 import { firstLetterOf, stripDoctype } from './linearText';
 import { KumioriInputError, KumioriLimitError } from './errors';
 import { diag, type Diagnostic, type DiagnosticSource } from './diagnostics';
@@ -209,6 +217,8 @@ export interface ImportReport {
   images: string[];
   /** 添付ファイルの注釈が参照するファイル (axf:annotation-file-attachment。data: の URI は除く) */
   files?: string[];
+  /** rgb-icc() が使う、fo:color-profile の ICC プロファイルのファイル (src。PDF の ICCBased の色空間にする) */
+  colorProfiles?: string[];
   /** リンクにしなかった、文書の外への飛び先 (ImportOptions の links で通さないもの)。理由の見出しごとの件数 */
   droppedLinks?: DroppedLinks;
   /** 読み込みの診断 (タグ付き PDF の構造の木を作るときに上限に当たったことなど) */
@@ -632,6 +642,8 @@ class Importer {
     // 未使用の fo:page-sequence-master: どの fo:page-sequence からも参照されないので中身を読まないが、捨てたのではない
     // (未対応の要素として報告しない)
     for (const m of this.allSeqMasters) if (!this.usedSeqMasters.has(m)) this.skipped.add(m);
+    // 未使用の fo:flow-map も同じ (どの page-sequence の flow-map-reference も引かない)
+    for (const m of this.flowMaps.values()) if (!this.usedFlowMaps.has(m)) this.skipped.add(m);
     const own = (el: XEl) => this.isFo(el) || el.nodeName.startsWith('axf:');
     const qn = (el: XEl) => (this.isFo(el) ? `fo:${this.name(el)}` : el.nodeName);
     // 自分か子孫が読まれた要素 (後ろから前へたどって、親へ伝える)
@@ -990,7 +1002,7 @@ class Importer {
    *  - hyphenation-ladder-count (§7.16.2): 続けて分綴する行の数の上限 (no-limit か、1 以上の整数に丸めた数)
    *  - hyphenation-keep (§7.16.1): auto だけ。column・page (分綴した語の前後を同じ段・ページに置く) は読まず、未対応として報告する
    */
-  private hyphenLimits(el: XEl, parent: HyphenLimits | undefined): HyphenLimits | undefined {
+  private hyphenLimits(el: XEl, parent: HyphenLimits | undefined, fs = 12): HyphenLimits | undefined {
     // 親から受け継いだ組が無ければ、流儀の初期値 (仕様モードは行末の字 U+2010) に重ねる
     const o: HyphenLimits = { ...(parent ?? (this.spec ? SPEC_HYPHEN_LIMITS : undefined)) };
     let set = false;
@@ -1027,6 +1039,53 @@ class Importer {
     }
     const keep = this.attrInh(el, 'hyphenation-keep');
     if (keep && keep !== 'auto') this.miss(`hyphenation-keep:${keep}`);
+    // アンテナハウスの拡張 (製品の公開の説明 ahf-ext.html のハイフネーションの拡張の節。どれも継承される。どのモードでも読む):
+    //  - axf:hyphenation-zone: none | <length> | <percentage> (包含ブロックの幅に対する割合)。語の終わりから行末までの空きがこれ以下なら、
+    //    次の語を分けない。CSS Text 4 §6.3.3 の hyphenate-limit-zone と同じ受け皿 (zone・zoneRatio)。0 以下は無効
+    //  - axf:hyphenation-minimum-character-count: 分ける語の最小の字数 (1 以上の整数)。hyphenate-limit-chars の 1 つ目と同じ受け皿 (minWord)
+    //  - axf:hyphenate-caps-word: true | false (すべて大文字の語を分けない) | false-all (最初の字が大文字の語を分けない)
+    //  - axf:hyphenate-hyphenated-word: true | false (ハイフンでつないだ語を分けない)
+    const zone = this.attrInh(el, 'axf:hyphenation-zone')?.trim();
+    if (zone !== undefined) {
+      if (zone === 'none') {
+        delete o.zone;
+        delete o.zoneRatio;
+        set = true;
+      } else if (/%$/.test(zone) && parseFloat(zone) > 0) {
+        delete o.zone;
+        o.zoneRatio = parseFloat(zone) / 100;
+        set = true;
+      } else {
+        const v = this.len(zone, fs);
+        if (v !== undefined && v > 0) {
+          delete o.zoneRatio;
+          o.zone = v;
+          set = true;
+        } else this.miss(`axf:hyphenation-zone="${zone.slice(0, 20)}"`);
+      }
+    }
+    const minc = this.attrInh(el, 'axf:hyphenation-minimum-character-count')?.trim();
+    if (minc !== undefined) {
+      const n = parseFloat(minc);
+      if (Number.isFinite(n) && n >= 1) {
+        o.minWord = Math.round(n);
+        set = true;
+      } else this.miss(`axf:hyphenation-minimum-character-count="${minc.slice(0, 20)}"`);
+    }
+    const caps = this.attrInh(el, 'axf:hyphenate-caps-word')?.trim();
+    if (caps !== undefined) {
+      if (caps === 'true') delete o.noCapsWords;
+      else if (caps === 'false' || caps === 'false-all') o.noCapsWords = caps === 'false' ? 'all-caps' : 'capitalized';
+      else this.miss(`axf:hyphenate-caps-word="${caps.slice(0, 20)}"`);
+      set = true;
+    }
+    const hw = this.attrInh(el, 'axf:hyphenate-hyphenated-word')?.trim();
+    if (hw !== undefined) {
+      if (hw === 'true') delete o.noHyphenatedWords;
+      else if (hw === 'false') o.noHyphenatedWords = true;
+      else this.miss(`axf:hyphenate-hyphenated-word="${hw.slice(0, 20)}"`);
+      set = true;
+    }
     return set ? o : undefined;
   }
 
@@ -1269,6 +1328,173 @@ class Importer {
    * 詰め込みの性質 (axf:overflow-condense・-limit-font-size・-limit-line-height。どれも継承される) の、この要素での値 (ctx.condense)。
    * 書いていなければ親の値 (axf:overflow-condense の none は受け継がない)。字の大きさの下限は、書いた要素の字の大きさ fs で長さにして受け継ぐ
    */
+  /**
+   * 圏点の性質 (アンテナハウスの拡張 axf:text-emphasis-style・-position・-skip・-font-size・-color。どれも継承される。どのモードでも読む)。
+   * 中身は製品の公開の説明 (AH Formatter のオンラインマニュアル「拡張仕様」の圏点の節、2026-11-29 取得) に合わせる:
+   *  - style は CSS Text Decoration 3 §3.1 と同じ値 (filled・open と dot・circle・double-circle・triangle・sesame、または文字列)。形を書かなければ、
+   *    横書きは circle、縦書きは sesame。文字列は最初の書記素クラスタだけを使う (HTML の text-emphasis-style と同じ。長い文字列を字ごとに
+   *    付けて、組む字の数を膨らませない)
+   *  - position は before (初期値)・after。行の並ぶ向きの前・後ろの側
+   *  - skip の初期値は spaces (空白だけを除く。CSS の初期値 spaces punctuation と違う)。punctuation・symbols・narrow (幅の広くない字) も読む
+   *  - font-size は、数なら親文字の文字の大きさに対する比 (初期値 0.5)、長さ・パーセント値ならその大きさ
+   * axf:text-emphasis-offset・-font-family・-font-style・-font-weight・-font-stretch は読まず、未対応の属性として数える
+   */
+  private emphasisInherited(el: XEl, ctx: Ctx, wm: WritingMode, fs: number): Ctx['emphasis'] {
+    const get = (k: string) => this.attrInh(el, `axf:text-emphasis-${k}`)?.trim();
+    const [style, pos, skip, size, color] = ['style', 'position', 'skip', 'font-size', 'color'].map(get);
+    if (style === undefined && pos === undefined && skip === undefined && size === undefined && color === undefined) return ctx.emphasis;
+    const e = { ...(ctx.emphasis ?? { mark: '', after: false, skip: 'spaces' }) };
+    if (style !== undefined) {
+      const v = style.toLowerCase();
+      if (v === 'none') e.mark = '';
+      else if (/^["']/.test(style)) e.mark = graphemeClusters(style.slice(1, -1))[0] ?? '';
+      else {
+        const shapes: Record<string, [string, string]> = { dot: ['•', '◦'], circle: ['●', '○'], 'double-circle': ['◉', '◎'], triangle: ['▲', '△'], sesame: ['﹅', '﹆'] };
+        const ws = v.split(/\s+/);
+        const shape = ws.find((w) => w in shapes);
+        const fill = ws.find((w) => w === 'filled' || w === 'open');
+        if (ws.some((w) => !(w in shapes) && w !== 'filled' && w !== 'open') || ws.length > 2) this.miss(`axf:text-emphasis-style="${style.slice(0, 30)}"`);
+        else e.mark = shapes[shape ?? (wm === 'horizontal-tb' ? 'circle' : 'sesame')][fill === 'open' ? 1 : 0];
+      }
+    }
+    if (pos !== undefined) {
+      if (pos === 'before' || pos === 'after') e.after = pos === 'after';
+      else this.miss(`axf:text-emphasis-position="${pos.slice(0, 20)}"`);
+    }
+    if (skip !== undefined) {
+      const ws = skip.toLowerCase().split(/\s+/);
+      if (skip === 'none' || ws.every((w) => /^(spaces|punctuation|symbols|narrow)$/.test(w))) e.skip = skip.toLowerCase();
+      else this.miss(`axf:text-emphasis-skip="${skip.slice(0, 30)}"`);
+    }
+    if (size !== undefined) {
+      const num = /^[+]?(\d+\.?\d*|\.\d+)$/.test(size) ? parseFloat(size) : undefined;
+      const len = num === undefined ? this.len(size, fs) : undefined;
+      const ratio = num ?? (len !== undefined && fs > 0 ? len / fs : undefined);
+      if (ratio !== undefined && ratio > 0) e.scale = ratio;
+      else this.miss(`axf:text-emphasis-font-size="${size.slice(0, 20)}"`);
+    }
+    if (color !== undefined) {
+      const c = /^currentcolor$/i.test(color) ? undefined : this.color(color);
+      if (c) e.color = c;
+      else if (!/^currentcolor$/i.test(color)) this.miss(`axf:text-emphasis-color="${color.slice(0, 20)}"`);
+      else delete e.color;
+    }
+    return e;
+  }
+
+  /**
+   * 自動の縦中横 (アンテナハウスの拡張 axf:text-combine-horizontal。継承される。どのモードでも読む。製品の公開の説明の縦中横の節に合わせる):
+   * digits N・alpha N・alphanumeric N は、N 字以下の数字・英字・英数字の続きを縦中横にする (縦書きのときだけ)。none は止める。
+   * all (要素の中身の全体) は inlineElement が扱う (継承しない)。emoji は読まずに報告する
+   */
+  private tcyInherited(el: XEl, parent: Ctx['tcy']): Ctx['tcy'] {
+    const v = this.attrInh(el, 'axf:text-combine-horizontal')?.trim().toLowerCase();
+    if (v === undefined || v === 'all') return parent;
+    if (v === 'none') return undefined;
+    const out: NonNullable<Ctx['tcy']> = {};
+    const re = /(digits|alpha|alphanumeric)(?:\s+(\d+))?|emoji/g;
+    if (v.replace(re, '').trim()) {
+      this.miss(`axf:text-combine-horizontal="${v.slice(0, 30)}"`);
+      return parent;
+    }
+    for (const m of v.matchAll(re)) {
+      if (m[0] === 'emoji') {
+        this.miss('axf:text-combine-horizontal="emoji"');
+        continue;
+      }
+      // 字数を省いたときは 2 (CSS Writing Modes の text-combine-upright: digits の省略と同じ)
+      const n = Math.min(parseInt(m[2] ?? '2', 10), 4);
+      if (m[1] === 'digits') out.digits = n;
+      else if (m[1] === 'alpha') out.alpha = n;
+      else out.alnum = n;
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+
+  /**
+   * 文字列に、自動の縦中横 (ctx.tcy。縦書きのときだけ) と圏点 (ctx.emphasis) を当てる。圏点は、HTML の text-emphasis と同じく、字ごとのルビにする
+   * (CSS Text Decoration 3 §3.4: 字ごとに、記号をルビの注釈として付けたのと同じに置く)
+   */
+  private textDecor(kids: LInlineLevel[], ctx: Ctx, el: XEl): LInlineLevel[] {
+    const em = ctx.emphasis?.mark ? ctx.emphasis : undefined;
+    const tcy = ctx.wm !== 'horizontal-tb' ? ctx.tcy : undefined;
+    if (!em && !tcy) return kids;
+    const out: LInlineLevel[] = [];
+    const skipRe = em
+      ? new RegExp(
+          [
+            /\bspaces\b/.test(em.skip) ? '\\s' : '',
+            /\bpunctuation\b/.test(em.skip) ? '\\p{P}' : '',
+            /\bsymbols\b/.test(em.skip) ? '\\p{S}' : '',
+            // 幅の広くない字: 東アジアの幅の広い字 (UAX #11 の W・F のおもな範囲) のほか
+            /\bnarrow\b/.test(em.skip) ? '[^\\u1100-\\u115F\\u2E80-\\uA4CF\\uAC00-\\uD7A3\\uF900-\\uFAFF\\uFE30-\\uFE4F\\uFF00-\\uFF60\\uFFE0-\\uFFE6\\u{20000}-\\u{3FFFD}]' : '',
+          ]
+            .filter(Boolean)
+            .join('|') || '(?!)',
+          'u',
+        )
+      : undefined;
+    const marks: LRuby[] = [];
+    const pushText = (t: string) => {
+      if (!em) return void out.push(t);
+      let buf = '';
+      for (const ch of graphemeClusters(t)) {
+        if (skipRe!.test(ch)) {
+          buf += ch;
+          continue;
+        }
+        if (buf) out.push(buf);
+        buf = '';
+        const r: LRuby = em.after ? { type: 'ruby', baseText: ch, rubyText: '', rubyTextUnder: em.mark } : { type: 'ruby', baseText: ch, rubyText: em.mark };
+        if (em.color) {
+          if (em.after) r.rubyColorUnder = em.color;
+          else r.rubyColor = em.color;
+        }
+        if (em.scale !== undefined && Math.abs(em.scale - 0.5) > 1e-6) r.rubyScale = em.scale;
+        marks.push(r);
+        out.push(r);
+      }
+      if (buf) out.push(buf);
+    };
+    for (const k of kids) {
+      if (typeof k !== 'string') {
+        out.push(k);
+        continue;
+      }
+      if (!tcy) {
+        pushText(k);
+        continue;
+      }
+      // 縦中横にする英数字の続き (前後が英数字でない所で切る)
+      let last = 0;
+      for (const m of k.matchAll(/[0-9A-Za-z]+/g)) {
+        const run = m[0];
+        const parts: Array<{ s: string; tcy: boolean }> = [];
+        if (tcy.alnum && run.length <= tcy.alnum) parts.push({ s: run, tcy: true });
+        else
+          for (const p of run.match(/[0-9]+|[A-Za-z]+/g) ?? []) {
+            const lim = /^[0-9]/.test(p) ? tcy.digits : tcy.alpha;
+            // 数字と英字の境目で切った続きは、隣が英数字なので縦中横にしない (英数字の続きの全体を見る alphanumeric の指定だけが当たる)
+            parts.push({ s: p, tcy: !!lim && p.length <= lim && p.length === run.length });
+          }
+        if (!parts.some((p) => p.tcy)) continue;
+        pushText(k.slice(last, m.index));
+        for (const p of parts) {
+          if (p.tcy) out.push({ type: 'tate-chu-yoko', text: p.s, fit: true });
+          else pushText(p.s);
+        }
+        last = m.index! + run.length;
+      }
+      pushText(k.slice(last));
+    }
+    // タグ付き PDF: 圏点の親文字は、まわりの構造の字のまま、記号は飾り (Artifact)
+    if (this.sb && marks.length) {
+      const parent = this.sb.st(el);
+      for (const r of marks) this.sb.ruby(r, parent, 0, true);
+    }
+    return out.filter((x) => x !== '');
+  }
+
   private condenseInherited(el: XEl, parent: Ctx['condense'], fs: number): Ctx['condense'] {
     let out = parent?.methods === 'none' ? { ...parent, methods: undefined } : parent;
     const m = this.attrInh(el, 'axf:overflow-condense');
@@ -1375,6 +1601,20 @@ class Importer {
     const icc = /^rgb-icc\(([^)]*)\)$/i.exec(s);
     if (icc) {
       const p = icc[1].split(',').map((x) => x.trim());
+      // fo:color-profile で宣言したプロファイルの名前 (XSL 1.1 §5.10.2・§6.4.4): 成分をそのプロファイルの色空間の値として、PDF で ICCBased の色空間に書く。
+      // プロファイルが使えなければ、始めの 3 つの sRGB の値で描く (§6.4.4)。成分の数がプロファイルの色空間と合うかは、PDF を書くときに確かめる
+      const prof = p.length >= 5 ? this.colorProfiles.get(p[3]) : undefined;
+      const fallback = rgbOf(p);
+      if (prof && fallback) {
+        const comps = p.slice(4).map(Number);
+        if (comps.every((x) => Number.isFinite(x))) {
+          if (!prof.used) {
+            prof.used = true;
+            if (!prof.src.startsWith('data:')) (this.report.colorProfiles ??= []).push(prof.src);
+          }
+          return iccColor(prof.src, prof.intent, fallback, comps);
+        }
+      }
       if (/^#?cmyk$/i.test(p[3] ?? '') && p.length >= 8) return `cmyk(${p.slice(4, 8).join(',')})`;
       // 特色 (アンテナハウスの #Separation): 使う人が渡した特色の値があれば、特色にする
       if (/^#separation$/i.test(p[3] ?? '') && p.length >= 5) {
@@ -1827,6 +2067,11 @@ class Importer {
   private indexListSeen = false;
   /** fo:folio-prefix・fo:folio-suffix を持つ fo:page-sequence → 番号 (LPageSequence.folioKey)。索引のページ番号が前後の字を引いたものだけ */
   private folioKeys = new Map<XEl, number>();
+  /** layout-master-set の fo:flow-map (flow-map-name → 要素。XSL 1.1 §6.4.21) */
+  private flowMaps = new Map<string, XEl>();
+  private usedFlowMaps = new Set<XEl>();
+  /** いま読む page-sequence の fo:flow-map が、fo:static-content を割り当てた領域の名前 (flowAssignments。無ければ flow-name と同じ名前の領域) */
+  private staticRegions?: Map<XEl, string>;
   /** fo:page-sequence → 読んだ結果 */
   private seqNodes = new Map<XEl, LPageSequence>();
 
@@ -1956,8 +2201,30 @@ class Importer {
     }
   }
 
+  /** fo:declarations の fo:color-profile (XSL 1.1 §6.4.4): color-profile-name (§7.18.2) → src (§7.30.16) と rendering-intent (§7.18.3) */
+  private colorProfiles = new Map<string, { src: string; intent: IccColor['intent']; used?: boolean }>();
+  private readColorProfiles(root: XEl) {
+    for (const d of this.els(root).filter((c) => this.isFo(c) && this.name(c) === 'declarations'))
+      for (const c of this.els(d)) {
+        if (!this.isFo(c) || this.name(c) !== 'color-profile') continue;
+        const name = this.attr(c, 'color-profile-name');
+        const raw = this.attr(c, 'src')?.trim();
+        const src = raw ? normalizeSrc(raw) : '';
+        const ri = this.attr(c, 'rendering-intent') ?? 'auto';
+        const intent = (['auto', 'perceptual', 'relative-colorimetric', 'saturation', 'absolute-colorimetric'] as const).find((v) => v === ri);
+        if (!intent) this.miss(`rendering-intent="${ri.slice(0, 30)}"`);
+        if (!name || !src) {
+          this.note(msg('fo:color-profile に color-profile-name か src が無いので、使いません', 'an fo:color-profile without color-profile-name or src is not used'));
+          continue;
+        }
+        if (!this.colorProfiles.has(name)) this.colorProfiles.set(name, { src, intent: intent ?? 'auto' });
+      }
+  }
+
   convert(root: XEl): LDocument {
     const doc: LDocument = { type: 'document', sequences: [], spaceResolution: 'xsl' };
+    // 色のプロファイルは、ページマスターの色 (領域の背景など) より先に読む
+    this.readColorProfiles(root);
     this.indexParents(root);
     if (this.opts.tagged) this.startStructure(root);
     if (this.hasChangeBars) this.prepareChangeBars(root);
@@ -1973,7 +2240,9 @@ class Importer {
         seqMasters.set(this.attr(m, 'master-name') ?? '', m);
         this.allSeqMasters.push(m);
       }
-      // fo:flow-map など、読まない子は読み込みの報告に数える
+      // fo:flow-map (XSL 1.1 §6.4.22): 流れと領域の割り当て。page-sequence の flow-map-reference が引く (pageSequence の flowAssignments)
+      else if (n === 'flow-map' && this.isFo(m)) this.flowMaps.set(this.attr(m, 'flow-map-name') ?? '', m);
+      // ほかの読まない子は、読み込みの報告に数える
       else this.missElement(m);
     }
     this.readPunctuationSpacing(root);
@@ -1993,12 +2262,21 @@ class Importer {
         (doc.info ??= {}).title = value;
         if (value) doc.title = value;
       } else if (key === 'author' || key === 'subject' || key === 'keywords') (doc.info ??= {})[key] = value;
+      else if (key) this.viewerInfo(key, value.trim(), doc);
     };
     const sequencesOf = (el: XEl): XEl[] => this.els(el).flatMap((c) => (this.name(c) === 'page-sequence-wrapper' ? sequencesOf(c) : [c]));
     this.indexFolios(sequencesOf(root).filter((c) => this.name(c) === 'page-sequence'));
     for (const c of sequencesOf(root)) {
       const n = this.name(c);
       if (n === 'page-sequence') {
+        // 両面印刷 (アンテナハウスの拡張 axf:printer-duplex。製品の説明: 1 は片面、2 は裏面を左右に開く両面、3 は上下に開く両面。プリンターへの
+        // 出力の指定なので、PDF の印刷の既定 (ViewerPreferences の Duplex) にする。最初に書いた page-sequence の値)
+        const dup = this.attr(c, 'axf:printer-duplex')?.trim();
+        if (dup !== undefined && !doc.info?.viewer?.duplex) {
+          const d = dup === '1' ? 'Simplex' : dup === '2' ? 'DuplexFlipLongEdge' : dup === '3' ? 'DuplexFlipShortEdge' : undefined;
+          if (d) ((doc.info ??= {}).viewer ??= {}).duplex = d;
+          else this.miss(`axf:printer-duplex="${dup.slice(0, 20)}"`);
+        }
         const seq = this.pageSequence(c, masters, seqMasters, root);
         if (seq) {
           doc.sequences.push(seq);
@@ -2008,11 +2286,16 @@ class Importer {
         /* 上で読んだ */
       } else if (n === 'declarations') {
         // fo:declarations の子: axf:document-info (置き場所は fo:declarations の子) と、約物のアキ (readPunctuationSpacing が読む)。
-        // fo:color-profile などの読まない子は、読み込みの報告に数える
+        // ほかの読まない子は、読み込みの報告に数える
         for (const d of this.els(c)) {
           const dn = this.name(d);
           if (dn === 'document-info' && !this.isFo(d)) docInfo(d);
           else if (!this.isFo(d) && PUNCT_SPACING_ELEMENTS.has(dn)) continue;
+          // fo:color-profile は readColorProfiles が読んだ
+          else if (this.isFo(d) && dn === 'color-profile') continue;
+          else if (!this.isFo(d) && d.nodeName.split(':').pop() === 'hyphenation-info') this.hyphenationInfo(d, doc);
+          // axf:font-face: 文書を読む前に、api.ts の importFo が文字列から拾って読み込む (compat.ts の foFontFaceCss)。ここでは属性を読んだ印だけ付ける
+          else if (!this.isFo(d) && d.nodeName.split(':').pop() === 'font-face') for (const k of ['src', 'font-family', 'font-style', 'font-weight', 'font-stretch', 'unicode-range', 'size-adjust']) this.attr(d, k);
           else this.missElement(d);
         }
       } else if (n === 'document-info') {
@@ -2193,30 +2476,57 @@ class Importer {
       baseStyle.lineNumber = { fontSize: this.defaultFontSize, ...rootStyle.style.lineNumber, ...style.style.lineNumber };
 
     const statics = this.els(ps).filter((e) => this.name(e) === 'static-content');
-    // fo:flow は、flow-name と同じ名前の領域へ流す (XSL 1.1 §6.4.1.4: flow-map-reference が無ければ、flow-name と同じ region-name の領域。
-    // region-body の既定の名前は xsl-region-body)。本文の領域 (使うページマスターのどれかの region-body) と名前の合う fo:flow を本文へ流す。
-    // 合うものが無いときは、仕様ではどの領域にも流れないが、flow-name を省いた・間違えた文書を空にしないよう、最初の fo:flow を本文へ流して
-    // 注意に出す (§7.27.5: 名前が空のときは誤りを報告し、処理は続けてよい)。本文でない領域 (region-before など) へ流す fo:flow は未対応
-    const flowEls = this.els(ps).filter((e) => this.name(e) === 'flow');
+    // fo:flow を領域へ割り当てる (XSL 1.1 §6.4.1.4・§6.4.22〜§6.4.27): page-sequence の flow-map-reference (§7.27.19) が
+    // fo:flow-map を引けば、その fo:flow-assignment の並び。引かなければ、暗黙の割り当て (各 fo:flow を、flow-name と同じ region-name の領域へ)。
+    // 1 つの割り当ての流れの並び (fo:flow-source-list) は、つないで 1 つの流れにする (§6.4.24)。本文 (使うページマスターのどれかの region-body)
+    // へ割り当てた流れは本文へ、本文でない領域 (region-before など) へ割り当てた流れは、その領域で本文と別にページを送って組む
+    // (LPageSequence.regionFlows)。領域の並び (fo:flow-target-list) が 2 つ以上のとき (領域をつないで流す) は未対応で、最初の領域へ流す。
+    // 本文へ割り当てた流れが無ければ、仕様ではどの領域にも流れないが、flow-name を省いた・間違えた文書を空にしないよう、
+    // 最初の fo:flow を本文へ流して注意に出す (§7.27.5: 名前が空のときは誤りを報告し、処理は続けてよい)
+    const flowEls = this.els(ps).filter((e) => this.name(e) === 'flow' && this.isFo(e));
     const usedMasters = [def, ...alts.map((a) => a.info)];
-    const flowEl = flowEls.find((e) => usedMasters.some((i) => i.bodyName === e.getAttribute?.('flow-name'))) ?? flowEls[0];
     this.askedNames.add('flow-name');
-    if (flowEl) {
-      this.markAsked(flowEl, 'flow-name');
-      const fname = flowEl.getAttribute?.('flow-name') ?? undefined;
-      if (!fname) this.note(msg('fo:flow に flow-name が無いので、本文の領域へ流しました', 'fo:flow has no flow-name; its content was flowed into the body region'));
-      else if (usedMasters.some((i) => i.bodyName === fname)) {
-        // 本文の領域と名前が合う: 注意は要らない
-      } else if (usedMasters.some((i) => i.regionRects.has(fname)))
-        this.note(msg(`fo:flow を本文でない領域 "${fname}" へ流すことには未対応なので、本文の領域へ流しました`, `flowing an fo:flow into the non-body region "${fname}" is not supported; its content was flowed into the body region`));
-      else this.note(msg(`flow-name "${fname}" に合う領域が無いので、本文の領域へ流しました`, `no region matches flow-name "${fname}"; its content was flowed into the body region`));
+    for (const e of flowEls) this.markAsked(e, 'flow-name');
+    const assignments = this.flowAssignments(ps, flowEls);
+    const isBody = (name: string) => usedMasters.some((i) => i.bodyName === name);
+    // 本文でない領域へ流せるのは、使うページマスターのすべてに、その名前の大きさのある領域があるとき
+    const isRegion = (name: string) => !isBody(name) && usedMasters.every((i) => { const r = i.regionRects.get(name); return !!r && r.w > 0 && r.h > 0; });
+    const bodyFlows: XEl[] = [];
+    const regionAssigned: Array<{ region: string; flows: XEl[] }> = [];
+    for (const a of assignments) {
+      if (!a.flows.length) continue;
+      const target = a.targets.find(isBody) ?? a.targets.find(isRegion);
+      if (a.targets.length > 1) this.note(msg(`fo:flow-target-list の 2 つ以上の領域をつないで流すことには未対応なので、${target ? `"${target}"` : '最初の領域'} だけへ流しました`, `chaining several regions in fo:flow-target-list is not supported; the flow was placed only in ${target ? `"${target}"` : 'the first region'}`));
+      if (target === undefined) {
+        // 本文へ割り当てた流れが無いときだけ、本文へ流す (下の bodyFlows が空のとき)
+        a.fallback = true;
+        continue;
+      }
+      if (isBody(target)) bodyFlows.push(...a.flows);
+      else {
+        const prev = regionAssigned.find((r) => r.region === target);
+        if (prev) prev.flows.push(...a.flows);
+        else regionAssigned.push({ region: target, flows: [...a.flows] });
+      }
     }
-    // 読まずに捨てる子 (fo:title・2 つ目からの fo:flow など) は、読み込みの報告に数える。
+    if (!bodyFlows.length) {
+      const fb = assignments.find((a) => a.fallback && a.flows.length);
+      if (fb) {
+        bodyFlows.push(...fb.flows);
+        const t = fb.targets[0] ?? '';
+        if (usedMasters.some((i) => i.regionRects.has(t))) this.note(msg(`領域 "${t}" が、使うページマスターのどれかに無い (大きさが 0) ので、流れを本文の領域へ流しました`, `the region "${t}" is missing (or has no size) in one of the page masters used; the flow was placed in the body region`));
+        else if (t) this.note(msg(`flow-name "${t}" に合う領域が無いので、本文の領域へ流しました`, `no region matches flow-name "${t}"; its content was flowed into the body region`));
+        else this.note(msg('fo:flow に flow-name が無いので、本文の領域へ流しました', 'fo:flow has no flow-name; its content was flowed into the body region'));
+      }
+    }
+    const flowEl = bodyFlows[0];
+    const assigned = new Set<XEl>([...bodyFlows, ...regionAssigned.flatMap((r) => r.flows)]);
+    // 読まずに捨てる子 (fo:title・どの領域にも割り当てなかった fo:flow など) は、読み込みの報告に数える。
     // 約物のアキの宣言 (readPunctuationSpacing が読む) は除く。fo:folio-prefix・fo:folio-suffix (最初の 1 つずつ) は、ページ番号の所で読む (withFolio)
     const folio = this.folioEls(ps);
     for (const e of this.els(ps)) {
       const en = this.name(e);
-      if (en === 'static-content' || e === flowEl || e === folio.prefix || e === folio.suffix) continue;
+      if (en === 'static-content' || assigned.has(e) || e === folio.prefix || e === folio.suffix) continue;
       if (!this.isFo(e) && PUNCT_SPACING_ELEMENTS.has(en)) continue;
       this.missElement(e, en === 'flow' && this.isFo(e) ? `flow:${this.attr(e, 'flow-name') ?? ''}` : undefined);
     }
@@ -2225,8 +2535,9 @@ class Importer {
     for (const info of [def, ...alts.map((a) => a.info)]) for (const k of info.regionRects.keys()) known.add(k);
     let sepEl: XEl | undefined;
     let bfSepEl: XEl | undefined;
+    const regionOf = (sc: XEl) => this.staticRegions?.get(sc) ?? this.attr(sc, 'flow-name') ?? '';
     for (const sc of statics) {
-      const fname = this.attr(sc, 'flow-name') ?? '';
+      const fname = regionOf(sc);
       if (fname === 'xsl-footnote-separator') sepEl = sc;
       else if (fname === 'xsl-before-float-separator') bfSepEl = sc;
       else if (!known.has(fname)) this.missElement(sc, `static-content:${fname}`);
@@ -2270,7 +2581,7 @@ class Importer {
       // 領域の背景も、罫線 (互換モードだけ) の内側までに塗る (§4.9.4)
       for (const c of out) this.clipBackground(c);
       for (const sc of statics) {
-        const fname = this.attr(sc, 'flow-name') ?? '';
+        const fname = regionOf(sc);
         const r = info.regionRects.get(fname);
         if (!r) continue;
         if (r.w <= 0 || r.h <= 0) continue;
@@ -2302,6 +2613,16 @@ class Importer {
     const seqRo = psRo && (/^-?\d+$/.test(psRo) || psRo === 'inherit') ? this.refOrientation(ps) : undefined;
     // ページの背景画像 (アンテナハウス拡張: page-sequence の axf:background-image など)
     const seqBg = this.backgroundImage(ps, ctx, 'axf:');
+    // 本文でない領域へ流す流れの領域の矩形を、ページマスターに書く (PageMaster.regions。組版の側が、その領域を本文の代わりにしたページで組む)
+    const withRegions = (m: PageMaster, info: MasterInfo): PageMaster => {
+      if (!regionAssigned.length) return m;
+      const regions: NonNullable<PageMaster['regions']> = {};
+      for (const ra of regionAssigned) {
+        const r = info.regionRects.get(ra.region)!;
+        regions[ra.region] = { x: r.x / PT_PER_MM, y: r.y / PT_PER_MM, width: r.w / PT_PER_MM, height: r.h / PT_PER_MM };
+      }
+      return { ...m, regions };
+    };
     const rotated = (m0: PageMaster): PageMaster => {
       // fo:simple-page-master に背景の画像があれば (互換モード)、そちらを使う (アンテナハウスの「背景の拡張」の説明: simple-page-master に
       // 背景の指定があれば、page-sequence への背景の指定は使わない)
@@ -2318,18 +2639,18 @@ class Importer {
       discardLeadingSpace: true,
       ...baseStyle,
       ...(style.style.writingMode ? { writingMode: style.style.writingMode } : {}),
-      master: rotated(def.master),
+      master: withRegions(rotated(def.master), def),
       staticContent: staticFor(def),
       flow: { type: 'flow', writingMode: wm, children: [] },
     };
     if (alts.length) {
-      seq.masterAlternatives = alts.map((a) => ({ when: a.when, master: rotated(a.info.master), staticContent: staticFor(a.info) }));
+      seq.masterAlternatives = alts.map((a) => ({ when: a.when, master: withRegions(rotated(a.info.master), a.info), staticContent: staticFor(a.info) }));
     }
     if (seqItems.length) {
       seq.masterSequence = seqItems.map((it) => ({
         kind: it.kind,
         ...(it.maxRepeats !== undefined ? { maxRepeats: it.maxRepeats } : {}),
-        masters: it.entries.map((e) => ({ when: e.when, master: rotated(e.info.master), staticContent: staticFor(e.info) })),
+        masters: it.entries.map((e) => ({ when: e.when, master: withRegions(rotated(e.info.master), e.info), staticContent: staticFor(e.info) })),
       }));
     }
     const sepBodyW = def.pageW - (def.master.margins.left + def.master.margins.right) * PT_PER_MM;
@@ -2442,7 +2763,14 @@ class Importer {
       const bodyH = def.pageH - (def.master.margins.top + def.master.margins.bottom) * PT_PER_MM;
       const bodyIpd = (wm === 'horizontal-tb') !== turned ? bodyW : bodyH;
       const colW = cols && cols.count > 1 && wm === 'horizontal-tb' ? Math.max(0, (bodyW - (cols.gap ?? 12 / PT_PER_MM) * PT_PER_MM * (cols.count - 1)) / cols.count) : bodyIpd;
-      const flowKids = this.children(flowEl, { ...fst.ctx, wm, width: colW, cbW: colW, ...(colW !== bodyIpd ? { spanW: bodyW } : {}) }) as LBlockLevel[];
+      // 本文へ割り当てた流れが 2 つ以上なら、つないで 1 つの流れにする (§6.4.24)。2 つ目からの流れの継承される性質は、その流れの中身にだけ効かせる
+      const flowKids = bodyFlows.flatMap((f, k) => {
+        const c = k === 0 ? fst : this.textStyle(f, ctx);
+        const kids = this.children(f, { ...c.ctx, wm, width: colW, cbW: colW, ...(colW !== bodyIpd ? { spanW: bodyW } : {}) }) as LBlockLevel[];
+        if (k === 0 || (!Object.keys(c.style).length && !f.getAttribute?.('id'))) return kids;
+        const wrap: LBlock = { type: 'block', ...this.idOf(f), ...c.style, children: kids };
+        return [wrap];
+      });
       // 入れ子のブロックの span="all" を効かせるのは互換モードだけ (仕様では fo:flow の直下のブロックにだけ効く。§7.21.4 の Note)
       seq.flow.children = this.spec ? flowKids : this.hoistSpans(flowKids, wm);
       // span="all" のブロックと、そうでないブロックは、別の span-reference-area に入る (§6.4.14)。段組の本文では、組む側がいつも領域を分ける。
@@ -2455,8 +2783,78 @@ class Importer {
         seq.writingFlip = sf;
         if (sf.pairs) seq.flow.children = pairText(seq.flow.children) as LBlockLevel[];
       }
-    } else this.note(msg('fo:flow がありません', 'there is no fo:flow'));
+    } else if (!regionAssigned.length) this.note(msg('fo:flow がありません', 'there is no fo:flow'));
+    // 本文でない領域へ割り当てた流れ: 領域の大きさ・書字方向で組む (組版の側が、本文と別にページを送る。LPageSequence.regionFlows)
+    for (const ra of regionAssigned) {
+      const r = def.regionRects.get(ra.region)!;
+      const rwm = r.wm ?? seqWm ?? 'horizontal-tb';
+      if (r.ro) this.note(msg(`reference-orientation を指定した領域 "${ra.region}" へ流す流れは、回さずに組みました`, `the flow into the region "${ra.region}", which has a reference-orientation, was laid out without rotation`));
+      const iw = rwm === 'horizontal-tb' ? r.w : r.h;
+      const rctx: Ctx = { ...ctx, wm: rwm, refOrigin: { x: r.x, y: r.y }, refSize: { w: r.w, h: r.h }, width: iw, cbW: iw, cbH: r.h };
+      const fst = this.textStyle(ra.flows[0], rctx);
+      const children = ra.flows.flatMap((f, k) => {
+        const c = k === 0 ? fst : this.textStyle(f, rctx);
+        const kids = this.children(f, { ...c.ctx, wm: rwm, width: iw, cbW: iw }) as LBlockLevel[];
+        if (k === 0 || (!Object.keys(c.style).length && !f.getAttribute?.('id'))) return kids;
+        const wrap: LBlock = { type: 'block', ...this.idOf(f), ...c.style, children: kids };
+        return [wrap];
+      });
+      const flow: LFlow = { type: 'flow', ...this.idOf(ra.flows[0]), ...fst.style, writingMode: rwm, children };
+      (seq.regionFlows ??= []).push({ region: ra.region, flow });
+    }
     return seq;
+  }
+
+  /**
+   * page-sequence の流れの割り当て (XSL 1.1 §6.4.1.4)。flow-map-reference (§7.27.19) が fo:flow-map (§6.4.22。flow-map-name は §7.27.18) を引けば、
+   * その fo:flow-assignment (§6.4.23) ごとに、fo:flow-source-list (§6.4.24) の fo:flow-name-specifier (§6.4.25。flow-name-reference は §7.27.20) が
+   * 名指す fo:flow の並びと、fo:flow-target-list (§6.4.26) の fo:region-name-specifier (§6.4.27。region-name-reference は §7.27.21) の領域の名前の並び。
+   * 引かなければ (または引く名前の fo:flow-map が無ければ)、暗黙の割り当て: 各 fo:flow を、flow-name と同じ名前の領域へ
+   */
+  private flowAssignments(ps: XEl, flowEls: XEl[]): Array<{ flows: XEl[]; targets: string[]; fallback?: boolean }> {
+    this.staticRegions = undefined;
+    const implicit = () => flowEls.map((e) => ({ flows: [e], targets: [e.getAttribute?.('flow-name') ?? ''] }));
+    const ref = this.attr(ps, 'flow-map-reference');
+    if (ref === undefined) return implicit();
+    const map = this.flowMaps.get(ref);
+    if (!map) {
+      this.note(msg(`flow-map-reference "${ref}" に合う fo:flow-map が無いので、各 fo:flow を、flow-name と同じ名前の領域へ流しました`, `no fo:flow-map matches flow-map-reference "${ref}"; each fo:flow was placed in the region of the same name as its flow-name`));
+      return implicit();
+    }
+    this.usedFlowMaps.add(map);
+    // 流れの並びは、fo:flow か fo:static-content (§6.4.24: どちらか一方だけの並び)
+    const byName = new Map<string, XEl>();
+    for (const e of [...flowEls, ...this.els(ps).filter((c) => this.isFo(c) && this.name(c) === 'static-content')]) {
+      this.markAsked(e, 'flow-name');
+      const n = e.getAttribute?.('flow-name') ?? '';
+      if (!byName.has(n)) byName.set(n, e);
+    }
+    const out: Array<{ flows: XEl[]; targets: string[] }> = [];
+    const used = new Set<XEl>();
+    const kids = (el: XEl, n: string) => this.els(el).filter((c) => this.isFo(c) && this.name(c) === n);
+    for (const fa of kids(map, 'flow-assignment')) {
+      const flows: XEl[] = [];
+      for (const sl of kids(fa, 'flow-source-list'))
+        for (const sp of kids(sl, 'flow-name-specifier')) {
+          const n = this.attr(sp, 'flow-name-reference') ?? '';
+          const f = byName.get(n);
+          // 同じ流れを 2 つの割り当てに書いたときは、最初の割り当てにだけ入れる (流れの中身を 2 度組まない)
+          if (f && !used.has(f)) {
+            used.add(f);
+            flows.push(f);
+          } else if (!f) this.note(msg(`fo:flow-name-specifier の flow-name-reference "${n}" に合う fo:flow がありません`, `no fo:flow matches flow-name-reference "${n}" of fo:flow-name-specifier`));
+        }
+      const targets: string[] = [];
+      for (const tl of kids(fa, 'flow-target-list')) for (const rp of kids(tl, 'region-name-specifier')) targets.push(this.attr(rp, 'region-name-reference') ?? '');
+      // fo:static-content の並び: 柱などを、割り当てた領域 (最初の領域) に置く。fo:flow と混ぜた並びは誤り (§6.4.24) で、fo:flow だけを使う
+      const statics = flows.filter((f) => this.name(f) === 'static-content');
+      if (statics.length) {
+        if (statics.length < flows.length) this.note(msg('fo:flow-source-list に fo:flow と fo:static-content を混ぜることはできないので、fo:static-content を割り当てませんでした', 'fo:flow-source-list cannot mix fo:flow and fo:static-content; the fo:static-content was not assigned'));
+        else for (const f of statics) (this.staticRegions ??= new Map()).set(f, targets[0] ?? '');
+        out.push({ flows: flows.filter((f) => this.name(f) !== 'static-content'), targets });
+      } else out.push({ flows, targets });
+    }
+    return out;
   }
 
   // ───────────────────────── スタイル ─────────────────────────
@@ -2594,6 +2992,10 @@ class Importer {
     // last-line-end-indent (§7.16.3。継承される。百分率は、いちばん近い祖先のブロックの領域の行の向きの寸法に対する値)
     const lle = this.len(this.attrInh(el, 'last-line-end-indent'), fs, this.cbW(ctx));
     if (lle !== undefined) s.lastLineEndIndent = lle;
+    // intrusion-displace (§7.19.3。継承される): 回り込みが食い込んだときの、行とブロックのずらし方
+    const idp = this.attrInh(el, 'intrusion-displace')?.trim();
+    if (idp === 'auto' || idp === 'none' || idp === 'line' || idp === 'indent' || idp === 'block') s.intrusionDisplace = idp;
+    else if (idp !== undefined) this.miss(`intrusion-displace="${idp.slice(0, 20)}"`);
     const lsAttr = this.attr(el, 'letter-spacing') ?? this.attr(el, 'letter-spacing.optimum');
     const ls = this.len(lsAttr, fs);
     if (ls !== undefined) {
@@ -2625,6 +3027,11 @@ class Importer {
     // axf:line-break: strict は小書き仮名・長音記号も行頭禁則にする。normal は行頭に置いてよい
     const lb = this.attr(el, 'axf:line-break');
     if (lb === 'strict' || lb === 'normal') s.looseLineStart = lb === 'normal';
+    // 利用者が足す・外す禁則の文字 (アンテナハウスの拡張。製品の公開の説明 ahf-ext.html の axf:append-non-starter-characters・
+    // axf:append-non-end-of-line-characters・axf:except-non-starter-characters・axf:except-non-end-of-line-characters。継承される。
+    // 値は字の並びで、空白は無視する)。接頭辞の付いた拡張なので、どのモードでも読む
+    const kinsoku = kinsokuOf((k) => this.attrInh(el, k), 'axf:');
+    if (kinsoku) s.kinsoku = kinsoku;
     // axf:punctuation-spacing: 約物を詰めたときの間隔 (<length>。% は字の大きさに対して)。字の大きさに対する比で持つ
     const psp = this.attr(el, 'axf:punctuation-spacing');
     if (psp) {
@@ -2682,7 +3089,7 @@ class Importer {
       if (langBase && !langBase.includes('-')) s.language = country ? `${langBase}-${country}` : langBase;
     }
     // 分綴の特性 (§7.10.5〜§7.10.7・§7.16.1・§7.16.2)。CSS の hyphenate-character・hyphenate-limit-* と同じ受け皿 (hyphenLimits) に写す
-    const hyph = this.hyphenLimits(el, ctx.hyph);
+    const hyph = this.hyphenLimits(el, ctx.hyph, fs);
     if (hyph) s.hyphenLimits = hyph;
     const lss = this.attr(el, 'line-stacking-strategy');
     if (lss === 'line-height' || lss === 'max-height' || lss === 'font-height') s.lineStackingStrategy = lss;
@@ -2770,8 +3177,9 @@ class Importer {
         else if (t === 'none') Object.assign(d, { underline: false, overline: false, lineThrough: false });
         else if (t !== 'blink' && t !== 'no-blink' && t !== 'inherit') this.miss(`text-decoration:${t}`);
       }
+      this.decorationLineStyle(el, d, fs, ctx);
       if (Object.keys(d).length) s.textDecoration = d;
-    }
+    } else for (const k of ['axf:text-line-color', 'axf:text-line-style', 'axf:text-line-width']) if (this.attr(el, k) !== undefined) this.miss(msg(`${k} (text-decoration の無い要素)`, `${k} (element without text-decoration)`));
     // text-transform: 大文字・小文字の変換 (継承される)
     let textTransform = ctx.textTransform;
     const ttAttr = this.attrInh(el, 'text-transform');
@@ -2813,6 +3221,54 @@ class Importer {
         textOrientation = to;
       }
     }
+    // axf:text-orientation (アンテナハウスの拡張。製品の説明: CSS Writing Modes の text-orientation と同じ値で、継承される。どのモードでも読む):
+    // mixed・upright・sideways (sideways-rl も同じ)。none・auto は mixed とみなす (製品の説明: auto は mixed、none は mixed に近い旧版の動き)。
+    // glyph-orientation-vertical と両方あれば、こちらを使う
+    const ato = this.attrInh(el, 'axf:text-orientation')?.trim().toLowerCase();
+    if (ato !== undefined) {
+      const to = ato === 'upright' ? ('upright' as const) : ato === 'sideways' || ato === 'sideways-rl' ? ('sideways' as const) : /^(mixed|none|auto)$/.test(ato) ? ('mixed' as const) : undefined;
+      if (!to) this.miss(`axf:text-orientation="${ato.slice(0, 20)}"`);
+      else {
+        if (to !== (ctx.textOrientation ?? 'mixed')) s.textOrientation = to;
+        else delete s.textOrientation;
+        textOrientation = to === 'mixed' && !ctx.textOrientation ? undefined : to;
+      }
+    }
+    // 縁取り (アンテナハウスの拡張 axf:text-stroke・-width・-color。製品の公開の説明: 一括の名前は <length> <color>? | <color>、初期値は 0pt・
+    // transparent。どれも継承される。どのモードでも読む)。個別の名前が一括の名前に勝つ。幅が 0 以下か、色が透明なら線なし (null)
+    const tsShort = this.attrInh(el, 'axf:text-stroke')?.trim();
+    const tsW = this.attrInh(el, 'axf:text-stroke-width')?.trim();
+    const tsC = this.attrInh(el, 'axf:text-stroke-color')?.trim();
+    if (tsShort !== undefined || tsW !== undefined || tsC !== undefined) {
+      const prev = this.strokeOf.get(this.parents.get(el) ?? el);
+      let w = prev?.width ?? 0;
+      let c = prev?.color;
+      if (tsShort !== undefined) {
+        const parts = tsShort.split(/\s+(?![^(]*\))/);
+        const l = this.len(parts[0], fs);
+        if (l !== undefined) {
+          w = l;
+          c = parts[1] !== undefined ? this.color(parts.slice(1).join(' ')) : undefined;
+        } else c = this.color(tsShort);
+        if (l === undefined && c === undefined) this.miss(`axf:text-stroke="${tsShort.slice(0, 30)}"`);
+      }
+      if (tsW !== undefined) {
+        const l = this.len(tsW, fs);
+        if (l !== undefined) w = l;
+        else this.miss(`axf:text-stroke-width="${tsW.slice(0, 20)}"`);
+      }
+      if (tsC !== undefined) {
+        c = this.color(tsC);
+        if (c === undefined && tsC !== 'transparent') this.miss(`axf:text-stroke-color="${tsC.slice(0, 20)}"`);
+      }
+      const v = w > 0 && c && c !== 'transparent' ? { width: w, color: c } : null;
+      this.strokeOf.set(el, { width: w, color: c });
+      s.textStroke = v;
+    } else {
+      const p = this.parents.get(el);
+      const inh = p ? this.strokeOf.get(p) : undefined;
+      if (inh) this.strokeOf.set(el, inh);
+    }
     // glyph-orientation-horizontal (§7.29.2): 横書きの字の向き。0deg (初期値) のほかは、組版に受け皿が無いので、読まずに報告する
     const goh = this.attrInh(el, 'glyph-orientation-horizontal');
     if (goh !== undefined && this.angle90(goh) !== 0) this.miss(`glyph-orientation-horizontal:${goh.slice(0, 20)}`);
@@ -2853,12 +3309,33 @@ class Importer {
     // 詰め込みの性質 (アンテナハウスの拡張の axf:overflow-condense・-limit-*。継承される。どのモードでも読む)
     const condense = this.condenseInherited(el, ctx.condense, fs);
     if (condense !== ctx.condense) out.ctx.condense = condense;
+    // 圏点と自動の縦中横 (アンテナハウスの拡張 axf:text-emphasis-*・axf:text-combine-horizontal。継承される。どのモードでも読む)
+    const emphasis = this.emphasisInherited(el, ctx, wm, fs);
+    if (emphasis !== ctx.emphasis) out.ctx.emphasis = emphasis;
+    const tcy = this.tcyInherited(el, ctx.tcy);
+    if (tcy !== ctx.tcy) out.ctx.tcy = tcy;
     // axf:overflow-condense="none" を書いた要素 (行内の要素にも書ける。受け継がない): その要素とその中身を、外の容器の詰め込みから除く
     // (アンテナハウスの説明 ahf-ext.html の axf:overflow-condense の none。layoutEngine の scaleFonts・scaleLineHeights が飛ばす)
     if (condense?.methods === 'none' && this.attrInh(el, 'axf:overflow-condense') !== undefined) s.condenseNone = true;
     // lh の単位の基準 (この要素の行の高さ)。lh は XSL 1.1 §5.9.13 に無い単位 (CSS Values 4 §6.1.1。アンテナハウスが読む) なので、
     // 互換モードだけ (len が使う。children を抜けると親の値に戻る)
     this.lenLh = this.spec ? undefined : this.lineHeightOf(out.ctx);
+    return out;
+  }
+
+  /**
+   * 表の罫線の優先順位 (border-before-precedence・border-after-precedence・border-start-precedence・border-end-precedence。XSL 1.1 §7.28.1・§7.28.2・
+   * §7.28.4・§7.28.6。継承しない)。force はどの整数よりも高い (Number.MAX_SAFE_INTEGER)。書いた辺だけを、物理の辺で返す
+   */
+  private borderPrecedence(el: XEl, wm: WritingMode, rtl?: boolean): BorderPrecedence | undefined {
+    let out: BorderPrecedence | undefined;
+    for (const rel of ['before', 'after', 'start', 'end'] as const) {
+      const v = this.attrInh(el, `border-${rel}-precedence`)?.trim();
+      if (v === undefined) continue;
+      const n = v === 'force' ? Number.MAX_SAFE_INTEGER : /^[+-]?\d+$/.test(v) ? Math.max(-Number.MAX_SAFE_INTEGER + 1, Math.min(Number.MAX_SAFE_INTEGER - 1, parseInt(v, 10))) : undefined;
+      if (n === undefined) this.miss(`border-${rel}-precedence="${v.slice(0, 20)}"`);
+      else (out ??= {})[this.phys(rel, wm, rtl)] = n;
+    }
     return out;
   }
 
@@ -3334,8 +3811,8 @@ class Importer {
   /**
    * clear (§7.19.1): その側の先の fo:float (side-float) の下まで下げる。left は start、right は end と読む
    * (仕様は、left を clear="start"、right を clear="end" と同じに扱うと決めている)。
-   * 組版が受けられるのは fo:block の start・end・both だけ。inside・outside (ページの偶奇で側が決まる) と、ほかの要素
-   * (fo:float・fo:table・fo:block-container・fo:list-block など。supported = false) の clear は、読まずに報告する
+   * 組版が受けられるのは fo:block・fo:table・fo:list-block の start・end・both だけ。inside・outside (ページの偶奇で側が決まる) と、ほかの要素
+   * (fo:float・fo:block-container・fo:table-and-caption など。supported = false) の clear は、読まずに報告する
    */
   private clearOf(n: XEl, supported = true): LBlock['clear'] | undefined {
     const v = this.attr(n, 'clear');
@@ -3582,7 +4059,7 @@ class Importer {
         // 変更バー: この文字の所で効いているものが、親の要素の始まりと違えば (親の中で始まった・終わった)、その並びを付けた inline に包む
         const cb = this.barsAt ? (this.barsAt.get(n) ?? NO_BARS) : undefined;
         if (t && cb && cb !== (this.barsAt!.get(el) ?? NO_BARS) && !isXmlSpaceOnly(t)) {
-          const kids = this.smallCapsOf(ctx.ws.treatment !== 'preserve' ? this.punctuationSpacing(t, ctx) : [t], ctx);
+          const kids = this.smallCapsOf(this.textDecor(ctx.ws.treatment !== 'preserve' ? this.punctuationSpacing(t, ctx) : [t], ctx, el), ctx);
           items.push({ v: { type: 'inline', changeBars: cb, children: kids } as LInline, block: false });
         } else if (t) items.push({ v: t, block: false });
       } else if (n.nodeType === 1) {
@@ -3618,8 +4095,8 @@ class Importer {
         // ブロックの隣の、空白だけの文字列は消す (XML の空白だけ。改行しない空白 U+00A0 などは中身として残す)。
         // inline と inline の間の空白は、子にブロックがあっても語の間の空白として残す (§7.16.8・§7.16.12)
         if (hasBlock && isXmlSpaceOnly(t) && (!prev || prev.block || !next || next.block)) t = '';
-        if (t) pushAll(out, this.smallCapsOf(this.punctuationSpacing(t, ctx), ctx));
-      } else if (typeof it.v === 'string') pushAll(out, this.smallCapsOf([it.v], ctx));
+        if (t) pushAll(out, this.smallCapsOf(this.textDecor(this.punctuationSpacing(t, ctx), ctx, el), ctx));
+      } else if (typeof it.v === 'string') pushAll(out, this.smallCapsOf(this.textDecor([it.v], ctx, el), ctx));
       else out.push(it.v);
     });
     // 行の先頭・末尾の空白だけを消す (§7.16.8)。inline の中の空白は、inline の端でも残し、
@@ -3767,6 +4244,16 @@ class Importer {
   private inlineElement(n: XEl, ctx: Ctx, tag: string): Array<{ v: LBlockLevel | LInlineLevel; block: boolean }> {
     const one = (v: LBlockLevel | LInlineLevel, block: boolean) => [{ v, block }];
     const { style, ctx: c2 } = this.textStyle(n, ctx);
+    // axf:text-combine-horizontal="all" (アンテナハウスの拡張。製品の説明: 字だけから成る要素の全体を縦中横にする。縦書きのときだけ):
+    // 中身が字だけなら、その全体を 1 つの縦中横にする (CSS の text-combine-upright: all と同じ受け皿。1em に収める)
+    if (this.attr(n, 'axf:text-combine-horizontal')?.trim().toLowerCase() === 'all' && c2.wm !== 'horizontal-tb' && tag !== 'basic-link' && this.els(n).length === 0) {
+      const text = (n.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (text) {
+        const tcy: LInlineLevel = { type: 'tate-chu-yoko', text, fit: true };
+        const id = this.idOf(n);
+        return one(Object.keys(style).length || Object.keys(id).length ? ({ type: 'inline', ...id, ...style, children: [tcy] } as LInline) : tcy, false);
+      }
+    }
     const kids = this.children(n, c2, false);
     const blockish = kids.some((k) => typeof k !== 'string' && ['block', 'table', 'block-container', 'float'].includes((k as { type: string }).type));
     const link = tag === 'basic-link' ? this.linkOf(n) : undefined;
@@ -3831,7 +4318,40 @@ class Importer {
       if (v !== undefined) inl.baselineShift = v;
       else this.miss('baseline-shift');
     }
+    const ba = this.baselineAlign(n, c2);
+    if (ba) inl.baselineAlign = ba;
     return one(inl, false);
+  }
+
+  /**
+   * 行内の要素の基線の揃え (alignment-baseline・alignment-adjust・dominant-baseline。XSL 1.1 §7.14.1・§7.14.2・§7.14.5。どれも継承しない)。
+   * 組版は横書きの行で使う (LInline.baselineAlign)。auto・baseline・use-script・no-change は、書かないのと同じ (use-script は、script を読まないので
+   * auto と同じ)。alignment-adjust の百分率は、この要素の line-height に対する値
+   */
+  private baselineAlign(n: XEl, c2: Ctx): LInline['baselineAlign'] {
+    const names = new Set(['alphabetic', 'ideographic', 'hanging', 'mathematical', 'central', 'middle', 'text-before-edge', 'text-after-edge', 'before-edge', 'after-edge']);
+    const out: NonNullable<LInline['baselineAlign']> = {};
+    const ab = this.attrInh(n, 'alignment-baseline')?.trim();
+    if (ab !== undefined && ab !== 'auto' && ab !== 'baseline') {
+      if (names.has(ab)) out.alignment = ab as BaselineName;
+      else this.miss(`alignment-baseline="${ab.slice(0, 20)}"`);
+    }
+    const aa = this.attrInh(n, 'alignment-adjust')?.trim();
+    if (aa !== undefined && aa !== 'auto') {
+      if (aa === 'baseline') out.adjust = 0;
+      else if (names.has(aa)) out.adjust = aa as BaselineName;
+      else {
+        const v = this.len(aa, c2.fontSize, this.lineHeightOf(c2));
+        if (v !== undefined) out.adjust = v;
+        else this.miss(`alignment-adjust="${aa.slice(0, 20)}"`);
+      }
+    }
+    const db = this.attrInh(n, 'dominant-baseline')?.trim();
+    if (db !== undefined && db !== 'auto' && db !== 'no-change' && db !== 'use-script') {
+      if (db === 'reset-size' || (names.has(db) && db !== 'before-edge' && db !== 'after-edge')) out.dominant = db as BaselineName | 'reset-size';
+      else this.miss(`dominant-baseline="${db.slice(0, 20)}"`);
+    }
+    return Object.keys(out).length ? out : undefined;
   }
 
   private element0(n: XEl, ctx: Ctx): Array<{ v: LBlockLevel | LInlineLevel; block: boolean }> {
@@ -3853,6 +4373,7 @@ class Importer {
       return kids.map((v) => ({ v, block: typeof v !== 'string' && ['block', 'table', 'block-container', 'float'].includes((v as { type: string }).type) }));
     }
     if (axf === 'form-field') return [{ v: this.formField(n, ctx), block: false }];
+    if (axf === 'ruby') return this.axfRuby(n, ctx);
     if (!this.isFo(n)) {
       this.missElement(n, `${n.nodeName}`);
       return [];
@@ -3949,6 +4470,9 @@ class Importer {
           const parts = cit.physical ? undefined : this.withFolio(cit, cit.last ? cited?.last : cited?.first, c2);
           return one(Object.keys(style).length || parts ? ({ type: 'inline', ...style, children: parts ?? [cit] } as LInline) : cit, false);
         }
+      case 'scaling-value-citation':
+        // 入れ子の深い文書を小さいスタックで組めるように、要素ごとの読みは別の関数にする (この関数の呼び出しの枠を大きくしない)
+        return one(this.scalingValueCitation(n, ctx), false);
       case 'external-graphic':
       case 'instream-foreign-object': {
         // 数式 (MathML) は、行内の要素 (上付き・下付き・分数の箱など) に組み替えて、本文と同じ書体で組む
@@ -4032,11 +4556,13 @@ class Importer {
         this.clearOf(n, false);
         return this.tableAndCaption(n, ctx);
       case 'table':
-        this.clearOf(n, false);
-        return one(this.table(n, ctx), true);
-      case 'list-block':
-        this.clearOf(n, false);
-        return one(this.listBlock(n, ctx), true);
+      case 'list-block': {
+        // clear (§7.19.1): 表とリストも、その側の fo:float の下まで下げる (組版の表の clear。LTable.clear)
+        const clr = this.clearOf(n);
+        const t = tag === 'table' ? this.table(n, ctx) : this.listBlock(n, ctx);
+        if (clr) t.clear = clr;
+        return one(t, true);
+      }
       case 'multi-switch': {
         // fo:multi-switch は、見えている fo:multi-case のエリアだけを返す (XSL 1.1 §6.9.3)。最初に見えているのは、
         // starting-state が show (初期値。§7.23.10) の最初の fo:multi-case。無ければ何も返さない。
@@ -4352,6 +4878,282 @@ class Importer {
     return an;
   }
 
+  /**
+   * アンテナハウスの拡張のルビ (axf:ruby・axf:ruby-base・axf:ruby-text)。接頭辞の付いた拡張なので、どのモードでも読む (CLAUDE.md の「仕様の根拠」)。
+   * 中身は、製品の公開の説明 (AH Formatter のオンラインマニュアル「ルビ拡張」ahf-ruby.html、2026-11-29 取得) に合わせる:
+   *  - axf:ruby の中は、axf:ruby-base と axf:ruby-text の組の並び。N 番目の ruby-text が N 番目の ruby-base の注釈。組 (ルビコンテナー) の中では
+   *    行を分けず、組と組の間では分けてよい
+   *  - 組が 1 つならグループルビ (親文字の全体に注釈を配る)。2 つ以上なら熟語ルビ (組ごとに置き、はみ出せば隣の親文字に掛ける)。
+   *    熟語ルビは、HTML の ruby-merge: auto と同じ受け皿 (LRuby.jukugo。JLREQ §3.3.7・付録 F) に渡す
+   *  - 親文字の中に axf:ruby を 1 つだけ入れた形は、両側のルビ (内のルビと外のルビ)。外の注釈を 2 段目 (rubyTextUnder) にする
+   * 読む性質 (継承される。axf:ruby か祖先の値): axf:ruby-position (before・over・right は前の側、after・under・left は後ろの側。製品の説明の
+   * とおり、over・right を before と、under・left を after と同じに読む)、axf:ruby-align (CSS Ruby 1 §4.3 の値に写す)、axf:ruby-font-size
+   * (数は親文字の文字の大きさに対する比で、初期値 0.5。長さ・パーセント値も読む)、axf:ruby-color、axf:ruby-overhang (textStyle が読む)。
+   * ほかの axf:ruby-* (間隔・掛ける量の上限・小書きの仮名・注釈のフォント・詰め) は読まず、未対応の属性として名前で数える
+   */
+  private axfRuby(n: XEl, ctx: Ctx): Array<{ v: LBlockLevel | LInlineLevel; block: boolean }> {
+    const { style, ctx: c2 } = this.textStyle(n, ctx);
+    const collapse = (s: string) =>
+      s
+        .replace(/\s+/g, ' ')
+        .trim()
+        // 和字の間の空白は詰める。欧文の語の間の空白は 1 つ残す (inlineContainer の読み替えと同じ)
+        .replace(/ (?=[^\x21-\x7e])|(?<=[^\x21-\x7e]) /g, '');
+    // 継承される axf:ruby-* (製品の説明の Inherited: yes): axf:ruby から祖先へたどって、最初に書いた値
+    // 祖先の値も尋ねる (内側の値で上書きされた祖先の値を、読まなかった属性として数えない)
+    const inh = (k: string): string | undefined => {
+      let found: string | undefined;
+      for (let el: XEl | undefined = n; el; el = this.parents.get(el)) {
+        const v = this.attrInh(el, k);
+        if (v !== undefined && found === undefined) found = v.trim();
+      }
+      return found;
+    };
+    const isAxf = (e: XEl, local: string) => e.nodeName === `axf:${local}`;
+    const kids = this.els(n);
+    const bases = kids.filter((e) => isAxf(e, 'ruby-base'));
+    const texts = kids.filter((e) => isAxf(e, 'ruby-text'));
+    // 親文字・ルビの要素は読んだ要素として印を付ける (属性は持たないので、書かれていれば未対応の属性として数える: reportUnreadAttributes)
+    const seen = (e: XEl) => this.markAsked(e, e.nodeName);
+    for (const e of kids) if (isAxf(e, 'ruby-base') || isAxf(e, 'ruby-text')) seen(e);
+    for (const e of kids) if (!isAxf(e, 'ruby-base') && !isAxf(e, 'ruby-text')) this.missElement(e, msg(`${e.nodeName} (axf:ruby の中)`, `${e.nodeName} (in axf:ruby)`));
+    if (!bases.length) {
+      this.miss(msg('axf:ruby (axf:ruby-base が無い)', 'axf:ruby (no axf:ruby-base)'));
+      return [];
+    }
+    const pos = inh('axf:ruby-position')?.toLowerCase();
+    const posUnder = (v: string | undefined) => !!v && /\b(after|under|left)\b/.test(v);
+    if (pos && !/^(before|after|over|under|right|left)(\s+(over|under|right|left))?$/.test(pos)) this.miss(`axf:ruby-position="${pos.slice(0, 30)}"`);
+    // axf:ruby-align: auto (処理系の既定) | [space-between | space-around] || [center | start | end | start-if-vertical]。
+    // 受け皿は CSS Ruby 1 §4.3 の 4 つ。space-* に添えた語 (注釈が 1 文字のときの中付き・肩付き) と end は受けられないので、報告して近い値にする
+    const alignRaw = inh('axf:ruby-align')?.toLowerCase();
+    let align: RubyAlign | undefined;
+    if (alignRaw && alignRaw !== 'auto') {
+      const ws = alignRaw.split(/\s+/);
+      const vertical = c2.wm !== 'horizontal-tb';
+      const space = ws.find((w) => w === 'space-between' || w === 'space-around');
+      const side = ws.find((w) => w !== space);
+      if (space) align = space as RubyAlign;
+      else if (side === 'center' || side === 'start') align = side;
+      else if (side === 'start-if-vertical') align = vertical ? 'start' : 'center';
+      // 受けられない: end、語の数の誤り、space-* に添えた center 以外 (注釈が 1 文字のときの肩付き。字の間を空けて配る)
+      const exact = ws.length === 1 || (ws.length === 2 && !!space && side === 'center');
+      if (!align || ws.length > 2 || !exact) this.miss(`axf:ruby-align="${alignRaw.slice(0, 30)}"`);
+    }
+    // axf:ruby-font-size (初期値 0.5): 数は親文字の文字の大きさに対する比、長さ・パーセント値はその大きさ (パーセント値は親文字の文字の大きさに対する割合)
+    let scale: number | undefined;
+    const fsRaw = inh('axf:ruby-font-size');
+    if (fsRaw !== undefined) {
+      const num = /^[+]?(\d+\.?\d*|\.\d+)$/.test(fsRaw) ? parseFloat(fsRaw) : undefined;
+      const len = num === undefined ? this.len(fsRaw, c2.fontSize) : undefined;
+      const ratio = num ?? (len !== undefined && c2.fontSize > 0 ? len / c2.fontSize : undefined);
+      if (ratio !== undefined && ratio > 0) scale = ratio;
+      else this.miss(`axf:ruby-font-size="${fsRaw.slice(0, 20)}"`);
+    }
+    const colRaw = inh('axf:ruby-color');
+    const rubyColor = colRaw ? this.color(colRaw) : undefined;
+    if (colRaw && !rubyColor) this.miss(`axf:ruby-color="${colRaw.slice(0, 20)}"`);
+    const out: LRuby[] = [];
+    const jukugo = bases.length > 1 ? ++this.rubyJukugoSeq : undefined;
+    bases.forEach((b, k) => {
+      const t = texts[k];
+      let baseText = collapse(b.textContent ?? '');
+      let inner: LRuby | undefined;
+      // 親文字の中の axf:ruby (両側のルビ): 中のルビの組が 1 つで、ほかに字が無いときだけ読む
+      const nested = this.els(b).filter((e) => isAxf(e, 'ruby'));
+      if (nested.length === 1 && this.els(b).length === 1 && !(b.textContent ?? '').replace(nested[0].textContent ?? '', '').trim()) {
+        const ib = this.els(nested[0]).filter((e) => isAxf(e, 'ruby-base'));
+        const it = this.els(nested[0]).filter((e) => isAxf(e, 'ruby-text'));
+        if (ib.length === 1 && it.length === 1 && !this.els(ib[0]).length) {
+          [nested[0], ib[0], it[0]].forEach(seen);
+          baseText = collapse(ib[0].textContent ?? '');
+          const ipos = this.attrInh(nested[0], 'axf:ruby-position')?.trim().toLowerCase() ?? pos;
+          inner = { type: 'ruby', baseText, rubyText: collapse(it[0].textContent ?? '') };
+          if (posUnder(ipos)) inner.rubyPosition = 'under';
+        }
+      }
+      if (this.els(b).length && !inner) this.miss(msg('axf:ruby-base (中に要素がある。字だけを親文字にした)', 'axf:ruby-base (contains elements; only its text is used as the base)'));
+      if (t && this.els(t).length) this.miss(msg('axf:ruby-text (中に要素がある。字だけをルビにした)', 'axf:ruby-text (contains elements; only its text is used)'));
+      const rt = t ? collapse(t.textContent ?? '') : '';
+      if (!baseText) return;
+      let r: LRuby;
+      if (inner) {
+        // 外のルビは、中のルビの逆の側なら 2 段目。同じ側なら、中のルビの外に重ねる (rubySameSide)
+        r = { ...inner };
+        if (rt) {
+          r.rubyTextUnder = rt;
+          if (posUnder(pos) === (inner.rubyPosition === 'under')) r.rubySameSide = true;
+        }
+      } else {
+        r = { type: 'ruby', baseText, rubyText: rt };
+        if (posUnder(pos)) r.rubyPosition = 'under';
+      }
+      if (scale !== undefined && Math.abs(scale - 0.5) > 1e-6) r.rubyScale = scale;
+      if (rubyColor) {
+        r.rubyColor = rubyColor;
+        if (r.rubyTextUnder) r.rubyColorUnder = rubyColor;
+      }
+      if (align) r.rubyAlign = align;
+      if (jukugo) r.jukugo = jukugo;
+      this.report.counts.rubies++;
+      out.push(r);
+    });
+    if (texts.length > bases.length) this.miss(msg('axf:ruby-text (対応する axf:ruby-base が無い)', 'axf:ruby-text (no matching axf:ruby-base)'));
+    // タグ付き PDF: 親文字とルビの組ごとに Ruby (RB・RT。ISO 32000-1 §14.8.4.3.5)
+    if (this.sb) {
+      const parent = this.sb.st(n);
+      const base = this.foOrder.get(n) ?? 0;
+      out.forEach((r, k) => this.sb!.ruby(r, parent, base + (k + 1) * 1e-3));
+    }
+    if (!out.length) return [];
+    const id = this.idOf(n);
+    // axf:ruby の字の書式 (色・フォントなど) は、親文字と、色を書かなかったルビに当たる
+    if (!Object.keys(style).length && !Object.keys(id).length) return out.map((v) => ({ v, block: false }));
+    return [{ v: { type: 'inline', ...id, ...style, children: out } as LInlineLevel, block: false }];
+  }
+  /**
+   * ハイフネーションの例外の語 (アンテナハウスの拡張 axf:hyphenation-info。fo:declarations の子)。製品の公開の説明 (ahf-ext.html の
+   * axf:hyphenation-info と、ahf-hyp.html の例外辞書の節。2026-11-29 取得) に合わせる: language (必須) の言語の語を、子の exceptions
+   * (例外辞書の名前空間の要素) の字に、空白で区切って書く。語の中の - と hyphen の要素が分け目。読んだ語は文書の hyphenationExceptions に足し、
+   * 組版が規則より先に引く (TypesetOptions.hyphenationExceptions と同じ)。後に書いた同じ語が前を上書きする。
+   * 読まないもの (報告する): src (外の例外辞書のファイル)、hyphen の pre・no・post (分けたときに綴りの変わる語。分け目としては読む)、
+   * hyphen-char・hyphen-min・non-eol-words
+   */
+  private hyphenationInfo(el: XEl, doc: LDocument) {
+    const lang = this.attr(el, 'language')?.trim();
+    if (this.attr(el, 'src') !== undefined) this.miss(msg('axf:hyphenation-info の src (外の例外辞書)', 'axf:hyphenation-info src (external exception dictionary)'));
+    if (!lang) {
+      this.miss(msg('axf:hyphenation-info (language が無い)', 'axf:hyphenation-info (no language)'));
+      return;
+    }
+    const words: string[] = [];
+    for (const c of this.els(el)) {
+      if (c.nodeName.split(':').pop() !== 'exceptions') {
+        this.missElement(c, msg(`${c.nodeName} (axf:hyphenation-info の中)`, `${c.nodeName} (in axf:hyphenation-info)`));
+        continue;
+      }
+      let text = '';
+      for (const n of Array.from(c.childNodes)) {
+        if (n.nodeType === 3 || n.nodeType === 4) text += n.textContent ?? '';
+        else if (n.nodeType === 1 && n.nodeName.split(':').pop() === 'hyphen') {
+          const he = n as XEl;
+          if (['pre', 'no', 'post'].some((k) => he.getAttribute?.(k))) this.miss(msg('axf:hyphenation-info の hyphen の pre・no・post (綴りの変わる分け方。分け目としてだけ読む)', 'axf:hyphenation-info hyphen pre/no/post (spelling changes; read only as a break point)'));
+          text += '-';
+        } else if (n.nodeType === 1) this.missElement(n as XEl, msg(`${n.nodeName} (exceptions の中)`, `${n.nodeName} (in exceptions)`));
+      }
+      pushAll(words, text.split(/\s+/).filter(Boolean));
+    }
+    if (!words.length) return;
+    doc.hyphenationExceptions ??= {};
+    pushAll((doc.hyphenationExceptions[lang] ??= []), words);
+  }
+
+  /**
+   * 飾り線の見た目 (アンテナハウスの拡張。製品の公開の説明 ahf-ext.html の axf:text-line-color・-style・-width・axf:text-underline-position・
+   * axf:vertical-underline-side。どのモードでも読む): text-decoration を書いた要素の線 (d で引く線) に当てる (-line-* は継承されない)。
+   * CSS Text Decoration の text-decoration-color・-style・-thickness・text-underline-position と同じ受け皿に渡す。
+   *  - -style は <border-style> のうち solid・double・dotted・dashed・wave (wavy と同じ)。ほかの線種は報告して実線
+   *  - -width は auto (字の大きさから決める) か <border-width> (thin・medium・thick と長さ)
+   *  - axf:text-underline-position (継承される) は auto と after-edge (字面の下端の下。CSS の under) を読み、ほかの値 (before-edge・
+   *    alphabetic と、ずらす量) は報告する
+   *  - axf:vertical-underline-side (継承される) は、縦書きの下線を引く側 (left・right、depend-on-language は日本語・韓国語なら右、ほかは左。auto は既定)
+   */
+  private decorationLineStyle(el: XEl, d: NonNullable<TextStyle['textDecoration']>, fs: number, ctx: Ctx) {
+    const lines = (['underline', 'overline', 'lineThrough'] as const).filter((k) => d[k]);
+    const col = this.attr(el, 'axf:text-line-color')?.trim();
+    if (col !== undefined) {
+      const c = this.color(col);
+      if (c) d.colors = Object.fromEntries(lines.map((k) => [k, c]));
+      else this.miss(`axf:text-line-color="${col.slice(0, 20)}"`);
+    }
+    const sty = this.attr(el, 'axf:text-line-style')?.trim().toLowerCase();
+    if (sty !== undefined) {
+      const v = sty === 'wave' || sty === 'wavy' ? 'wavy' : sty;
+      if (/^(solid|double|dotted|dashed|wavy)$/.test(v)) d.styles = Object.fromEntries(lines.map((k) => [k, v as TextDecorationStyle]));
+      else this.miss(`axf:text-line-style="${sty.slice(0, 20)}"`);
+    }
+    const wid = this.attr(el, 'axf:text-line-width')?.trim().toLowerCase();
+    if (wid !== undefined && wid !== 'auto') {
+      const kw: Record<string, number> = { thin: 0.5, medium: 1, thick: 2 };
+      const v = kw[wid] ?? this.len(wid, fs);
+      if (v !== undefined && v > 0) d.thickness = Object.fromEntries(lines.map((k) => [k, v]));
+      else this.miss(`axf:text-line-width="${wid.slice(0, 20)}"`);
+    }
+    if (!d.underline) return;
+    const pos = this.attrInhAncestors(el, 'axf:text-underline-position')?.trim().toLowerCase();
+    const side = this.attrInhAncestors(el, 'axf:vertical-underline-side')?.trim().toLowerCase();
+    const up: NonNullable<NonNullable<TextStyle['textDecoration']>['underlinePosition']> = {};
+    if (pos !== undefined && pos !== 'auto') {
+      if (pos === 'after-edge') up.under = true;
+      else this.miss(`axf:text-underline-position="${pos.slice(0, 30)}"`);
+    }
+    // vertical-underline-side は、text-underline-position が auto のときだけ効く (製品の説明)
+    if (side !== undefined && side !== 'auto' && (pos === undefined || pos === 'auto')) {
+      const lang = (ctx.lang ?? '').toLowerCase();
+      const v = side === 'depend-on-language' ? (/^(ja|jpn|ko|kor)\b/.test(lang) ? 'right' : 'left') : side;
+      if (v === 'left' || v === 'right') up.side = v;
+      else this.miss(`axf:vertical-underline-side="${side.slice(0, 30)}"`);
+    }
+    if (Object.keys(up).length) d.underlinePosition = up;
+  }
+
+  /** 継承される属性の値: 要素から祖先へたどって最初に書いた値 (祖先の値も尋ねる: 内側の値で上書きされた祖先の値を、読まなかった属性として数えない) */
+  private attrInhAncestors(n: XEl, k: string): string | undefined {
+    let found: string | undefined;
+    for (let el: XEl | undefined = n; el; el = this.parents.get(el)) {
+      const v = this.attrInh(el, k);
+      if (v !== undefined && found === undefined) found = v;
+    }
+    return found;
+  }
+
+  /**
+   * axf:document-info の PDF の開き方の名前 (製品の公開の説明 ahf-ext.html の axf:document-info の表。2026-11-29 取得) を、文書の info.viewer
+   * (PdfViewerSettings) に読む: pagemode・pagelayout (PDF の名前のまま)、hidetoolbar・hidemenubar・hidewindowui・fitwindow・centerwindow・
+   * displaydoctitle (true・false)、openaction (#Named= の決まった名前 FirstPage・LastPage・NextPage・PrevPage と、ページの番号)。
+   * openaction のほかの値 (Print などのビューアーの名前・JavaScript・要素の id) は書かずに報告する (PDF にスクリプトを書かない。
+   * 名前の動作は ISO 32000-2 §12.6.4.11 の 4 つだけ)。知らない名前は報告する
+   */
+  private viewerInfo(key: string, value: string, doc: LDocument) {
+    const v = ((doc.info ??= {}).viewer ??= {});
+    const k = key.toLowerCase();
+    const bool = (name: 'hideToolbar' | 'hideMenubar' | 'hideWindowUI' | 'fitWindow' | 'centerWindow' | 'displayDocTitle') => {
+      if (value === 'true' || value === 'false') v[name] = value === 'true';
+      else this.miss(`axf:document-info name="${k}" value="${value.slice(0, 20)}"`);
+    };
+    const layouts = ['SinglePage', 'OneColumn', 'TwoColumnLeft', 'TwoColumnRight', 'TwoPageLeft', 'TwoPageRight'] as const;
+    const modes = ['UseNone', 'UseOutlines', 'UseThumbs', 'FullScreen', 'UseOC', 'UseAttachments'] as const;
+    if (k === 'pagelayout') {
+      const f = layouts.find((x) => x.toLowerCase() === value.toLowerCase());
+      if (f) v.pageLayout = f;
+      else this.miss(`axf:document-info name="pagelayout" value="${value.slice(0, 20)}"`);
+    } else if (k === 'pagemode') {
+      const f = modes.find((x) => x.toLowerCase() === value.toLowerCase());
+      if (f) v.pageMode = f;
+      else this.miss(`axf:document-info name="pagemode" value="${value.slice(0, 20)}"`);
+    } else if (k === 'hidetoolbar') bool('hideToolbar');
+    else if (k === 'hidemenubar') bool('hideMenubar');
+    else if (k === 'hidewindowui') bool('hideWindowUI');
+    else if (k === 'fitwindow') bool('fitWindow');
+    else if (k === 'centerwindow') bool('centerWindow');
+    else if (k === 'displaydoctitle') bool('displayDocTitle');
+    else if (k === 'openaction') {
+      const named = /^#named=(\w+)$/i.exec(value);
+      const page = /^#?(\d+)$/.exec(value);
+      const n = named && ['FirstPage', 'LastPage', 'NextPage', 'PrevPage'].find((x) => x.toLowerCase() === named[1].toLowerCase());
+      if (n) v.openAction = { named: n as 'FirstPage' };
+      else if (page && parseInt(page[1], 10) >= 1) v.openAction = { page: parseInt(page[1], 10) };
+      else this.miss(msg(`axf:document-info name="openaction" (${value.slice(0, 30)})`, `axf:document-info name="openaction" (${value.slice(0, 30)})`));
+    } else this.miss(`axf:document-info name="${k.slice(0, 30)}"`);
+    if (!Object.keys(v).length) delete doc.info!.viewer;
+  }
+
+  /** 要素ごとの縁取りの値 (axf:text-stroke の幅と色。個別の名前を祖先の値に重ねるために持つ。textStyle が埋める) */
+  private strokeOf = new WeakMap<XEl, { width: number; color: string | undefined }>();
+
+  /** axf:ruby の熟語ルビの通し番号 (LRuby.jukugo) */
+  private rubyJukugoSeq = 0;
+
   private inlineContainer(n: XEl, ctx: Ctx): Array<{ v: LBlockLevel | LInlineLevel; block: boolean }> {
     const blocks = this.els(n).filter((e) => this.isFo(e) && this.name(e) === 'block');
     // 空白は詰める。ただし欧文の語の間の空白 (前後がどちらも ASCII の字) は 1 つ残す (「Full Ruby」)
@@ -4395,6 +5197,32 @@ class Importer {
     // (部分縦書き。baseline-shift は使わない)
     else if (!ab && !this.spec && (ro === 90 || ro === 270) && ctx.wm === 'horizontal-tb') ic.alignmentBaseline = 'central';
     return [{ v: ic, block: false }];
+  }
+
+  /**
+   * fo:scaling-value-citation (XSL 1.1 §6.6.15): ref-id の fo:external-graphic に当てた倍率 (scale-option の向き。§7.30.14) に
+   * intrinsic-scale-value (§7.30.9) を掛けた整数のパーセントを、format・grouping-separator・grouping-size (§7.26.1〜§7.26.3) の書式で出す。
+   * scale-option と intrinsic-scale-value は継承される。倍率は組版が決める (SCALE_CITATION_KEY)
+   */
+  private scalingValueCitation(n: XEl, ctx: Ctx): LInlineLevel {
+    const opt = this.inheritedAttr(n, 'scale-option');
+    if (opt !== undefined && opt !== 'width' && opt !== 'height') this.miss(`scale-option="${opt.slice(0, 20)}"`);
+    const isv = this.inheritedAttr(n, 'intrinsic-scale-value');
+    const isvN = isv !== undefined && /^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(isv.trim()) ? parseFloat(isv) / 100 : undefined;
+    if (isv !== undefined && isvN === undefined) this.miss(`intrinsic-scale-value="${isv.slice(0, 20)}"`);
+    let fmt = this.attr(n, 'format');
+    if (fmt && fmt.length > MAX_COUNTER_LENGTH && [...fmt].length > MAX_COUNTER_LENGTH) {
+      this.miss(msg(`format (${MAX_COUNTER_LENGTH} 字より長い書式)`, `format (a format longer than ${MAX_COUNTER_LENGTH} characters)`));
+      fmt = undefined;
+    }
+    this.markAsked(n, 'grouping-separator');
+    const gSep = n.getAttribute?.('grouping-separator') ?? undefined;
+    const gSize = Number(this.attr(n, 'grouping-size'));
+    if (gSep !== undefined && [...gSep].length === 1 && Number.isInteger(gSize) && gSize >= 1) fmt = withGrouping(fmt && fmt !== '1' ? fmt : undefined, gSep, gSize);
+    const ref = this.attr(n, 'ref-id') ?? '';
+    const cit: LPageNumberCitation = { type: 'page-number-citation', refId: `${SCALE_CITATION_KEY}${opt === 'height' ? 'height' : 'width'}\u0000${isvN ?? 1}\u0000${ref}`, format: fmt ?? '1' };
+    const { style } = this.textStyle(n, ctx);
+    return Object.keys(style).length ? ({ type: 'inline', ...style, children: [cit] } as LInline) : cit;
   }
 
   // ── 画像 ──
@@ -4481,6 +5309,29 @@ class Importer {
     if (lw || lh) img.fitLimit = { ...(lw ? { w: lw } : {}), ...(lh ? { h: lh } : {}) };
     if (cwScale !== undefined) img.widthScale = cwScale;
     if (chScale !== undefined) img.heightScale = chScale;
+    // 枠に合わせるときに使ってよい倍率 (allowed-width-scale・allowed-height-scale。§7.15.1・§7.15.2。継承される。初期値 any): 
+    // 枠に合わせる (content-* が scale-to-fit・scale-down-to-fit・scale-up-to-fit) ときだけ、組版が倍率を並びの値にする
+    if (fitW || fitH) {
+      const allowed = (k: 'allowed-width-scale' | 'allowed-height-scale') => {
+        const v = this.inheritedAttr(n, k)?.trim();
+        if (!v) return undefined;
+        const toks = v.split(/\s+/);
+        const values: number[] = [];
+        let any = false;
+        for (const t of toks) {
+          if (t === 'any') any = true;
+          else if (/^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(t) && parseFloat(t) > 0) values.push(parseFloat(t) / 100);
+          else {
+            this.miss(`${k}="${v.slice(0, 30)}"`);
+            return undefined;
+          }
+        }
+        return values.length ? { values, any } : undefined;
+      };
+      const aw = allowed('allowed-width-scale');
+      const ah = allowed('allowed-height-scale');
+      if (aw || ah) img.allowedScale = { ...(aw ? { width: aw } : {}), ...(ah ? { height: ah } : {}) };
+    }
     if (this.attr(n, 'scaling') === 'non-uniform') img.scaling = 'non-uniform';
     // 罫線・余白・背景色 (寸法は上で扱った)
     const box = this.boxStyle(n, ctx, ctx) as { border?: LImage['border']; padding?: LImage['padding']; backgroundColor?: string };
@@ -5218,14 +6069,15 @@ class Importer {
       } else if (pv) width = pv.pt;
       else if (/%$/.test(cw)) width = tw && !pctAsRatio ? ((parseFloat(cw) / 100) * tw) : (`${parseFloat(cw)}*` as `${number}*`);
       else width = this.len(cw, c2.fontSize, tw);
-      // 列の罫線 (collapse の表でだけ使う。§6.7.4)
+      // 列の罫線 (collapse の表でだけ使う。§6.7.4) と、その優先順位 (collapse-with-precedence の表でだけ使う)
       const colBorder = this.border(c, c2);
+      const colPrec = this.borderPrecedence(c, c2.wm, c2.rtl);
       // column-number があればその位置に置く (飛ばした列は幅の指定の無い列)
       const num = this.colInt(this.attr(c, 'column-number'), 'column-number');
       let at = num > 0 ? num - 1 : columns.length;
       for (let k = 0; k < rep; k++, at++) {
         while (columns.length < at) columns.push({ type: 'table-column' });
-        columns[at] = { type: 'table-column', ...(width !== undefined ? { width } : {}), ...(extra ? { widthExtra: extra } : {}), ...(colBorder ? { border: colBorder } : {}) };
+        columns[at] = { type: 'table-column', ...(width !== undefined ? { width } : {}), ...(extra ? { widthExtra: extra } : {}), ...(colBorder ? { border: colBorder } : {}), ...(colPrec ? { borderPrecedence: colPrec } : {}) };
       }
     }
     const tbl: LTable = { type: 'table', ...this.idOf(n), ...style, ...(box as object), columns, body: { type: 'table-body', rows: [] } };
@@ -5242,6 +6094,10 @@ class Importer {
     }
     // border-collapse の初期値は collapse (§7.28.3。継承する性質なので、祖先の値を受け継ぐ: table の separateTable)
     tbl.borderCollapse = this.separateTable ? 'separate' : 'collapse';
+    // collapse-with-precedence (§7.28.3): 罫線を重ね、線分ごとに優先順位のいちばん高い罫線を選ぶ (tableBorders.ts)
+    if (tbl.borderCollapse === 'collapse' && this.inheritedAttr(n, 'border-collapse') === 'collapse-with-precedence') tbl.collapsePrecedence = true;
+    const tblPrec = this.borderPrecedence(n, c2.wm, c2.rtl);
+    if (tblPrec) tbl.borderPrecedence = tblPrec;
     // 罫線を分ける表のセルの間隔 (border-separation §7.28.5。一括指定 border-spacing は「inline 方向 block 方向」の順)
     if (tbl.borderCollapse === 'separate') {
       const fsT = c2.fontSize;
@@ -5309,7 +6165,8 @@ class Importer {
       // 重ね合わせは組むときに、セル・行・列・表の罫線と合わせて決める
       if (tbl.borderCollapse === 'collapse') {
         const gb = this.boxStyle(e, gc, c2, false).border as BorderInput | undefined;
-        if (gb) out.forEach((r, k) => (r.group = { border: gb, first: k === 0, last: k === out.length - 1 }));
+        const gp = this.borderPrecedence(e, c2.wm, c2.rtl);
+        if (gb) out.forEach((r, k) => (r.group = { border: gb, first: k === 0, last: k === out.length - 1, ...(gp ? { precedence: gp } : {}) }));
       }
       return out;
     };
@@ -5398,6 +6255,8 @@ class Importer {
     // 行の罫線は、罫線を重ねる表 (collapse) でだけ使われる (§6.7.9)。使うかどうかは組むときに決まる
     const rb = this.border(r, c2);
     if (rb) row.border = rb;
+    const rp = this.borderPrecedence(r, c2.wm, c2.rtl);
+    if (rp) row.borderPrecedence = rp;
     // 行の高さ (height / block-progression-dimension): 互換モードは最小の高さとして扱う (中身が多ければ広がる)
     const fs = c2.fontSize;
     // block 方向の寸法: 横書きは height、縦書きは width (どちらも block-progression-dimension と同じ)
@@ -5489,6 +6348,8 @@ class Importer {
     const cellKids: Array<LBlockLevel | LInlineLevel> = si || ei ? [{ type: 'block', margin: { [sP]: si, [eP]: ei }, children: inner }] : inner;
     const cell: LTableCell = { type: 'table-cell', ...this.idOf(c), ...style, children: cellKids as LTableCell['children'] };
     if (box.padding) cell.padding = box.padding;
+    const cp = this.borderPrecedence(c, c2.wm, c2.rtl);
+    if (cp) cell.borderPrecedence = cp;
     // empty-cells="hide" (継承される。罫線を分ける表で): 中身の無いセルは、罫線と背景を描かない (§7.28.10・CSS2 §17.6.1.1)
     const ec = this.attr(c, 'empty-cells') ?? this.emptyCells;
     const hide = ec === 'hide' && this.separateTable && isEmptyContent(cell.children);

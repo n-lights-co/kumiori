@@ -119,7 +119,7 @@ kumiori book.html -o book.pdf --diagnostics json --fail-on warning
 ## Options
 
 A "—" in the "Default" column means that the behavior is off unless the option is given. Options marked "repeatable" may be given several times.
-Options marked "(experimental)" (draw.io diagrams, plugins, `--spacing-actual-text`, `--no-spacing-actual-text` and `--perspective-dpi`) may change in a minor version even after 1.0 (`[experimental]` in `--help`). The other options, the exit status, the environment variables and the `--diagnostics json` format keep compatibility from 1.0 ([API stability](library.md#api-stability-what-is-kept-across-versions)).
+Options marked "(experimental)" (draw.io diagrams, plugins, `--spacing-actual-text`, `--no-spacing-actual-text`, `--perspective-dpi`, `--font-alias`, `--hyphenation-exceptions`, `--page-layout`, `--page-mode`, `--duplex` and `--open-page`) may change in a minor version even after 1.0 (`[experimental]` in `--help`). The other options, the exit status, the environment variables and the `--diagnostics json` format keep compatibility from 1.0 ([API stability](library.md#api-stability-what-is-kept-across-versions)).
 
 ### Basics
 
@@ -154,7 +154,7 @@ Options marked "(experimental)" (draw.io diagrams, plugins, `--spacing-actual-te
 | Option | Argument / type | Default | Description |
 | --- | --- | --- | --- |
 | `--format` | `pdf` \| `svg` \| `png` | `pdf` (`svg` or `png` when `-o` ends with `.svg` or `.png`, unless `-o` is a directory) | the output format; `svg` and `png` write each page |
-| `--pages` | range (`1-3,5,7-`) | all pages | pages to write as SVG or PNG (1-based); only with `--format svg` or `png` |
+| `--pages` | range (`1-3,5,7-`) | all pages | pages to write (1-based). In a PDF, links and bookmarks to pages that are not written lose their destination, and page labels keep the original page numbers. Not with `--tagged` or `--pdfua`; the PDF is not tagged. Ranges not in the document are reported as warnings (the PDF is written with the pages that exist) |
 | `--dpi` | number (above 0, up to 2400) | `96` | the PNG resolution (pixels per inch); only with `--format png` |
 | `--max-pages` | integer of 1 or more | all pages | stop after laying out the first N pages (previewing long documents); works for PDF, SVG and PNG |
 
@@ -171,7 +171,7 @@ Options marked "(experimental)" (draw.io diagrams, plugins, `--spacing-actual-te
   - What gets faster is laying out and writing the PDF; reading the document and the cascade are done for the whole document
   - A `--pages` range pointing after page N is an error, as a page the document does not have
 - SVG gets links (links on the pages and links inside SVG images) that pass the same rules as the PDF (`--link-schemes`, `--link-launch`, `--link-relative`; see [Links](#links)). A link to another page of the document becomes the file name that page is written to with `#id` added (`book-3.svg#id`, in the same directory; pages not chosen with `--pages` get that name too), and a link within the same page becomes `#id` (links to other pages are not written when writing to standard output). ⚠️ When the written SVG is shown with an HTML `img`, browsers do not let its links be followed (they can be followed when the SVG is opened directly or put straight into HTML)
-- PNG gets no links. SVG and PNG get no annotations or form fields. They cannot be combined with options that only apply to PDF (`--pdfx`, `--pdfa`, `--pdfua`, `--output-profile`, `--output-condition`, `--tagged`, `--image-max-dpi`, `--spacing-actual-text`, `--no-spacing-actual-text`, `--low-memory`, `--encrypt`, `--user-password`, `--owner-password`, `--deny`)
+- PNG gets no links. SVG and PNG get no annotations or form fields. They cannot be combined with options that only apply to PDF (`--pdfx`, `--pdfa`, `--pdfua`, `--output-profile`, `--output-condition`, `--tagged`, `--image-max-dpi`, `--spacing-actual-text`, `--no-spacing-actual-text`, `--low-memory`, `--encrypt`, `--user-password`, `--owner-password`, `--deny`, `--date`, `--page-layout`, `--page-mode`, `--duplex`, `--open-page`)
 
 ### Style and compatibility
 
@@ -194,6 +194,7 @@ Options marked "(experimental)" (draw.io diagrams, plugins, `--spacing-actual-te
 | --- | --- | --- | --- |
 | `--font` | font file (TTF, OTF, TTC, WOFF, WOFF2) | — | adds a font (repeatable), used from `font-family` like a font installed on the system |
 | `--generic-font` | `<generic>=<family>` | Latin: Tinos, Arimo, Cousine; Japanese: Noto Serif JP, Noto Sans JP | the font used for a generic font family (repeatable) |
+| `--font-alias` | `<name>=<family>` | — | (experimental) replace a `font-family` name in the document with another font name (a given font, a default font or a generic family); names are matched ignoring case and spaces (repeatable; the library's `fontAliases`) |
 | `--font-dir` | directory | — | directory of the default fonts (otherwise the cache, then Google Fonts) |
 | `--font-cache` | directory | the environment variable `KUMIORI_FONT_CACHE`, or else the OS cache | directory where the default fonts fetched from Google Fonts are saved and reused |
 | `--no-font-cache` | — | — | neither reads nor writes the font cache (fetches from Google Fonts every time) |
@@ -214,7 +215,7 @@ Options marked "(experimental)" (draw.io diagrams, plugins, `--spacing-actual-te
 | --- | --- | --- | --- |
 | `--print` | — | — | add trim marks and 3mm bleed |
 | `--spot-colors` | JSON file | — (painted with the alternate RGB) | spot color names and the alternate CMYK at 100% tint |
-| `--image-max-dpi` | number (1 or more, written with digits and a decimal point, such as `300` or `150.5`) | left as is | JPEG photos finer than this relative to the size they are placed at are downscaled to this resolution and re-encoded (makes the PDF smaller) |
+| `--image-max-dpi` | number (1 or more, written with digits and a decimal point, such as `300` or `150.5`) | left as is | raster images finer than this relative to the size they are placed at are downscaled to this resolution and re-encoded (makes the PDF smaller; JPEG as JPEG, other images losslessly) |
 | `--perspective-dpi` | number (greater than 0, at most 2400) | 300 | (experimental) the resolution at which boxes with perspective transforms are drawn as images; for PNG, the larger of this and `--dpi` |
 | `--pdfx` | `x1a` \| `x1a:2003` \| `x3` \| `x4` | — | write PDF/X-1a:2001, PDF/X-1a:2003, PDF/X-3:2003 or PDF/X-4 markers for print submission. ⚠️ Links, annotations and form fields on the pages are not written |
 | `--output-profile` | ICC file | — | output CMYK ICC profile; required with `--pdfx x4` |
@@ -236,6 +237,11 @@ Options marked "(experimental)" (draw.io diagrams, plugins, `--spacing-actual-te
 | Option | Argument / type | Default | Description |
 | --- | --- | --- | --- |
 | `--pdfa` | `2b` \| `3b` | — | write PDF/A-2b or PDF/A-3b markers for long-term archiving |
+| `--date` | ISO 8601 date or date-time (`2026-11-29`, `2026-11-29T12:34:56+09:00`) | the time of typesetting | the PDF creation and modification date; UTC when no offset is given; takes precedence over `SOURCE_DATE_EPOCH` (the library's `PdfOptions.date`) |
+| `--page-layout` | `SinglePage` \| `OneColumn` \| `TwoColumnLeft` \| `TwoColumnRight` \| `TwoPageLeft` \| `TwoPageRight` | — | (experimental) page layout when the PDF is opened (the library's `viewer.pageLayout`) |
+| `--page-mode` | `UseNone` \| `UseOutlines` \| `UseThumbs` \| `FullScreen` \| `UseOC` \| `UseAttachments` | `UseOutlines` when there are bookmarks | (experimental) panel shown when the PDF is opened (the library's `viewer.pageMode`) |
+| `--duplex` | `simplex` \| `long-edge` \| `short-edge` | — | (experimental) default duplex printing of the PDF (single-sided, flip on the long edge, flip on the short edge; the library's `viewer.duplex`) |
+| `--open-page` | integer (1 or more) | — | (experimental) page shown when the PDF is opened (the library's `viewer.openAction`; not written for PDF/X) |
 
 - PDF/A-2b and PDF/A-3b are the levels of ISO 19005-2 and -3 that preserve the appearance. The output intent is sRGB (an ICC profile that Kumiori builds), and the version and level are written in the XMP metadata. Transparency is written as is. CMYK colors and spot color alternates are converted to RGB (CMYK JPEGs cannot be used)
 - Launch actions, form fields and characters with no glyph are not written, with a warning, and annotations get the Print flag and an appearance. Attachments are embedded with 3b (MIME type, `AFRelationship`, `AF` in the catalog); with 2b they are not embedded and become text annotations
@@ -272,6 +278,7 @@ kumiori report.html -o report.pdf --user-password 'open-me' --owner-password 'ad
 | `--no-spacing-actual-text` | — | — | (experimental) do not add the original text (ActualText) at widened gaps between characters (letter-spacing, justification, even spacing of ruby, spacing between Japanese and Latin text, gaps where the font or the inline box changes); text extracted from the PDF may then have spaces at those gaps. ActualText needed to map glyphs to characters (scripts whose glyphs are reordered, right-to-left text, tate-chu-yoko, hyphens added by hyphenation) is still written |
 | `--pdfua` | — | — | write PDF/UA-1 (ISO 14289-1) markers (implies `--tagged`); not with `--no-tagged`, `--pdfx x1a` or `x3` |
 | `--document-lang` | language tag (`ja`, `en-US`) | — | document language when the input has none |
+| `--hyphenation-exceptions` | `<lang>=<file>` | — | (experimental) hyphenation exception words: a file of words with hyphens at the break points (`ta-ble`; a word without hyphens is not broken), separated by spaces or newlines. For an Antenna House exception dictionary XML, the words in its `exceptions` element are read (repeatable; the library's `hyphenationExceptions`) |
 
 - `--tagged` (the default) and `--no-tagged`: write tagged PDF (ISO 32000-1 §14.8). Tags are added by default from 0.5.0. The typesetting result (positions of text, lines and images) does not change
   - Structure types of HTML elements: the headings `h1` to `h6` and `role="heading"` to H1 to H6, `p` to P, `ul`, `ol` and `li` to L and LI with their label (Lbl) and body (LBody), `img`, `svg` and an `object` shown as an image to Figure, `figcaption` to Caption, `a` to Link, `section`, `article`, `div` and so on to Sect, Art and Div, `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th` and `td` to Table, Caption, THead, TBody, TFoot, TR, TH and TD, and `float: footnote` footnotes to Note. The structure tree is ordered in document order (the reading order)
