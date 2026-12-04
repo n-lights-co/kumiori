@@ -1,4 +1,5 @@
 import os from 'node:os';
+import path from 'node:path';
 import { defineConfig } from '@playwright/test';
 import { chromiumLaunchOptions } from './scripts/chromium.mjs';
 
@@ -16,7 +17,15 @@ export default defineConfig({
   fullyParallel: true,
   workers: Math.max(1, Math.min(os.availableParallelism(), Math.floor(os.totalmem() / (1.5 * 2 ** 30)))),
   reporter: [['list']],
-  use: { baseURL: 'http://127.0.0.1:5174', headless: true, launchOptions: chromiumLaunchOptions() },
+  // Chromium は、字の形のヒンティング (fontconfig の設定) が効くと、字の送りと位置を整数のピクセルにそろえる。そうなると、字の幅・字の描画を
+  // Kumiori と比べる試験 (e2e/loclChromium.spec.ts・e2e/canvasScripts.spec.ts など) が、機械のフォントの設定で変わる
+  // (GitHub の ubuntu-latest では、Range の幅が 9.3px でなく 9px になった)。ヒンティングを止める fontconfig の設定 (e2e/fontconfig.conf) を渡し、
+  // どの機械でも字の送りを小数のまま比べる (Chromium の --font-render-hinting=none は、Headless Shell では効かなかった)
+  use: {
+    baseURL: 'http://127.0.0.1:5174',
+    headless: true,
+    launchOptions: { ...chromiumLaunchOptions(), env: { ...process.env, FONTCONFIG_FILE: path.resolve(import.meta.dirname, 'e2e/fontconfig.conf') } },
+  },
   webServer: {
     command: 'npx vite --host 127.0.0.1 --port 5174 --strictPort',
     url: 'http://127.0.0.1:5174',
