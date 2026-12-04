@@ -138,3 +138,26 @@ SAMPLES.push(
   { name: 'flex-wrap: 幅の決まらない inline-block の中 (max-width)', body: `<div style="width:300px"><span style="display:inline-block;max-width:150px"><div style="display:flex;flex-wrap:wrap">${FC.slice(0, 5).map((c) => fi(c, 60)).join('')}</div></span></div>` },
   { name: 'flex-wrap: 絶対配置の箱 (幅の指定なし) の中', body: `<div style="position:relative;width:200px;height:100px"><div style="position:absolute;left:0;top:0;right:30px"><div style="display:flex;flex-wrap:wrap">${FC.slice(0, 5).map((c) => fi(c, 60)).join('')}</div></div></div>` },
 );
+
+// 段組の段の中の、罫線・padding のある段組 (入れ子): 中の段組は、外の段をまたいで分かれ、外の段ごとに段を釣り合わせる (CSS Multi-column 1 §8.1・
+// CSS Fragmentation 3 §5.4。外の段組は高さを決め、column-fill: auto で順に埋める)。行ごとに色を変えて、行の位置を比べる
+const mcColor = (k) => `#${(0x40 + ((k * 37) % 160)).toString(16)}${(0x30 + ((k * 71) % 190)).toString(16)}${(0x20 + ((k * 53) % 200)).toString(16)}`;
+const mcLines = (from, n) => Array.from({ length: n }, (_, k) => `<div style="background:${mcColor(from + k)}">${from + k}</div>`).join('');
+SAMPLES.push(
+  {
+    name: '段組の入れ子: 罫線・padding のある中の段組が、外の段をまたいで分かれる',
+    body: `<div style="columns:2;column-gap:20px;height:240px;column-fill:auto">${mcLines(0, 2)}<div style="columns:2;column-gap:10px;padding:6px 0;border-top:2px solid;border-bottom:2px solid">${mcLines(2, 34)}</div>${mcLines(36, 2)}</div>`,
+  },
+  {
+    name: '段組の入れ子: 罫線・padding のある外の段組の中の、padding のある段組',
+    body: `<div style="columns:2;column-gap:20px;height:260px;column-fill:auto;padding:4px 0;border:3px solid">${mcLines(50, 3)}<div style="columns:3;column-gap:6px;padding:8px 0">${mcLines(53, 45)}</div></div>`,
+  },
+);
+
+// 段組の中の break-inside: avoid-page は、段の区切りを避けない (CSS Fragmentation 3 §3.2: avoid-page はページの区切りだけを避ける)。
+// avoid は避ける (段の境目にかかるブロックを次の段へ送る)
+SAMPLES.push(
+  { name: '段組の中の break-inside: avoid-page は、段を区切る', body: `<div style="columns:2;column-gap:20px">${mcLines(100, 7)}<div style="break-inside:avoid-page">${mcLines(107, 6)}</div>${mcLines(113, 9)}</div>` },
+  { name: '段組の中の break-inside: avoid は、段を区切らない', body: `<div style="columns:2;column-gap:20px">${mcLines(130, 7)}<div style="break-inside:avoid">${mcLines(137, 6)}</div>${mcLines(143, 9)}</div>` },
+  { name: '段組の中の break-after: avoid-page は、段を区切る', body: `<div style="columns:2;column-gap:20px">${mcLines(160, 10)}<div style="break-after:avoid-page;background:#103070">h</div>${mcLines(171, 10)}</div>` },
+);

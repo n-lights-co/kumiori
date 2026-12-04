@@ -154,3 +154,10 @@ SAMPLES.push({
     box('position:absolute;left:220px;top:30px;width:120px;height:100px;transform:translateX(0)', box('width:120px;height:100px;background:linear-gradient(#00a000,#e0a000) 0 0 / 60px 60px no-repeat fixed')) +
     box('position:absolute;left:0;top:0;width:30px;height:30px;background:linear-gradient(#000,#888) 0 0 / 60px 60px no-repeat fixed'),
 });
+// 段をまたぐブロックの影 (box-decoration-break: slice。既定): 断片をつないだ仮の箱の影を描いてから、切れ目で切り分ける (CSS Backgrounds 3 §7.2・
+// CSS Fragmentation 3 §5.4)。1 段目は下の切れ目で、2 段目は上の切れ目で、影を切る
+SAMPLES.push({
+  name: '段をまたぐブロックの影 (slice)',
+  h: 140,
+  body: box('columns:2;column-gap:40px;column-fill:auto;height:100px;width:360px;margin:10px', box('height:160px;background:#c0d0e0;box-shadow:10px 10px 0 #e00000')),
+});

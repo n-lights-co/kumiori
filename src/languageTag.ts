@@ -98,3 +98,53 @@ export function parseLanguageTag(tag: string): LanguageTagParts | undefined {
   }
   return out;
 }
+
+/**
+ * 言語 (ISO 639-1 の 2 字・639-2/3 の 3 字の符号) → OpenType の言語系のタグ (OpenType 1.9 の「Language System Tags」の登録の表)。
+ * 書体の GSUB・GPOS の言語系 (LangSysRecord) を選び、その言語の字形 (locl など) で組むのに使う (CSS Fonts 4 §6.2: 内容の言語が分かれば、
+ * その言語から OpenType の言語系を決めて、字形を選び・置くのに使う)。よく使う言語と、書体が言語ごとの字形を持ちやすい言語だけを書く
+ * (無い言語は、書体の既定の言語系 (DFLT・dflt) で組む。これまでと同じ)
+ */
+const OPENTYPE_LANGUAGE: Record<string, string> = {
+  ja: 'JAN', ko: 'KOR', en: 'ENG', fr: 'FRA', de: 'DEU', es: 'ESP', it: 'ITA', pt: 'PTG', nl: 'NLD', ru: 'RUS', uk: 'UKR', be: 'BEL', bg: 'BGR',
+  mk: 'MKD', sr: 'SRB', hr: 'HRV', bs: 'BOS', sl: 'SLV', pl: 'PLK', cs: 'CSY', sk: 'SKY', hu: 'HUN', ro: 'ROM', mo: 'MOL', el: 'ELL', tr: 'TRK',
+  az: 'AZE', crh: 'CRT', kk: 'KAZ', tt: 'TAT', ky: 'KIR', ba: 'BSH', cv: 'CHU', uz: 'UZB', tk: 'TKM', tg: 'TAJ', mn: 'MNG', ca: 'CAT', gl: 'GAL',
+  eu: 'EUQ', sv: 'SVE', da: 'DAN', no: 'NOR', nb: 'NOR', nn: 'NYN', fi: 'FIN', et: 'ETI', lv: 'LVI', lt: 'LTH', is: 'ISL', ga: 'IRI', gd: 'GAE',
+  cy: 'WEL', mt: 'MTS', sq: 'SQI', hy: 'HYE', ka: 'KAT', he: 'IWR', yi: 'JII', ar: 'ARA', fa: 'FAR', ur: 'URD', ps: 'PAS', sd: 'SND', ku: 'KUR',
+  ug: 'UYG', ks: 'KSH', hi: 'HIN', mr: 'MAR', ne: 'NEP', sa: 'SAN', kok: 'KOK', bn: 'BEN', as: 'ASM', pa: 'PAN', gu: 'GUJ', or: 'ORI', ta: 'TAM',
+  te: 'TEL', kn: 'KAN', ml: 'MAL', si: 'SNH', th: 'THA', lo: 'LAO', km: 'KHM', my: 'BRM', bo: 'TIB', dz: 'DZN', vi: 'VIT', id: 'IND', ms: 'MLY',
+  tl: 'PIL', fil: 'PIL', jv: 'JAV', su: 'SUN', am: 'AMH', ti: 'TGY', sw: 'SWK', yo: 'YBA', ha: 'HAU', ig: 'IBO', zu: 'ZUL', xh: 'XHS', af: 'AFK',
+  la: 'LAT', eo: 'NTO', iu: 'INU', chr: 'CHR', haw: 'HAW', mi: 'MRI', sm: 'SMO', to: 'TGN', ln: 'LIN', wo: 'WLF', ff: 'FUL', sme: 'NSM', se: 'NSM',
+};
+
+const otLanguageMemo = new Map<string, readonly string[]>();
+
+/**
+ * 言語のタグ (BCP 47。XSL-FO の 3 字の符号でもよい) から、書体の言語系のタグの候補を、先に試す順に返す (無ければ空)。
+ * 中国語は、文字 (Hans・Hant) と地域で分ける: 繁体字の香港 (HK)・マカオ (MO) は ZHH (マカオは ZHTM を先に)、ほかの繁体字 (TW など・Hant) は ZHT、
+ * 簡体字・地域の無い中国語は ZHS (OpenType の登録の表の ZHS・ZHT・ZHH・ZHTM。HarfBuzz の言語のタグの写し方と同じ選び方)。
+ * 広東語 (yue) は ZHH。タグの形の合わないもの・"none" は空
+ */
+export function openTypeLanguages(tag: string | undefined): readonly string[] {
+  if (!tag) return [];
+  let hit = otLanguageMemo.get(tag);
+  if (hit) return hit;
+  const p = parseLanguageTag(tag);
+  let out: string[] = [];
+  if (p && p.language !== 'none' && p.language !== 'und') {
+    if (p.language === 'zh' || p.language === 'yue') {
+      const region = p.region?.toLowerCase();
+      if (p.script === 'hans') out = ['ZHS'];
+      else if (p.language === 'yue' || region === 'hk') out = ['ZHH', 'ZHT'];
+      else if (region === 'mo') out = ['ZHTM', 'ZHH', 'ZHT'];
+      else if (p.script === 'hant' || region === 'tw') out = ['ZHT'];
+      else out = ['ZHS'];
+    } else {
+      const t = OPENTYPE_LANGUAGE[p.language];
+      if (t) out = [t];
+    }
+  }
+  if (otLanguageMemo.size > 1000) otLanguageMemo.clear();
+  otLanguageMemo.set(tag, out);
+  return out;
+}

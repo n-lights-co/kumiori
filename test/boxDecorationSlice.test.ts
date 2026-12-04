@@ -71,3 +71,35 @@ describe('回り込みの横の行で分かれた行内の要素の断片', () =
     }
   });
 });
+
+describe('ページで分かれたブロックの影 (box-shadow。CSS Backgrounds 3 §7.2)', () => {
+  // 右へ 20px・下へ 20px ずらした赤い影 (ぼかし無し)。箱は 300px で、2 ページに分かれる
+  const html = (css: string) => page('<div class="s"></div>', `div.s{width:100px;height:300px;margin-top:50px;box-shadow:20px 20px 0 red;${css}}`);
+  /** ページ i の、影の帯 (箱の右から 10px の所) の赤さ (赤から緑を引いた値) */
+  const redAt = async (r: Awaited<ReturnType<typeof typesetHtml>>, i: number, y: number) => {
+    const png = PNG.sync.read(Buffer.from(await r.renderPageToPng(i, { dpi: 96 })));
+    const k = (y * png.width + 110) * 4;
+    return png.data[k] - png.data[k + 1];
+  };
+  it('slice: 断片をつないだ箱の影を、断片の切れ目で切る (2 ページ目の初めも、1 ページ目から続く影)', async () => {
+    const r = await typesetHtml(html(''), { loadFont: loadCachedFont });
+    const shadowed: A[] = [];
+    walkAreaTree(r.areaTree, (a) => {
+      if ((a as unknown as { boxShadow?: unknown }).boxShadow) shadowed.push(a as unknown as A);
+    });
+    expect(shadowed).toHaveLength(2);
+    expect(shadowed.every((a) => a.slice)).toBe(true);
+    // 1 ページ目: 影は箱の上端から 20px 下で始まり、ページの終わりまで続く
+    expect(await redAt(r, 0, 60)).toBeLessThan(30);
+    expect(await redAt(r, 0, 198)).toBeGreaterThan(150);
+    // 2 ページ目: 初めから影がある (つないだ箱の影の続き)。箱の終わり (150px) の 20px 下まで
+    expect(await redAt(r, 1, 5)).toBeGreaterThan(150);
+    expect(await redAt(r, 1, 165)).toBeGreaterThan(150);
+    expect(await redAt(r, 1, 175)).toBeLessThan(30);
+  });
+  it('clone: 断片ごとに影を描く (2 ページ目の影は、断片の上端から 20px 下で始まる)', async () => {
+    const r = await typesetHtml(html('box-decoration-break:clone'), { loadFont: loadCachedFont });
+    expect(await redAt(r, 1, 5)).toBeLessThan(30);
+    expect(await redAt(r, 1, 25)).toBeGreaterThan(150);
+  });
+});

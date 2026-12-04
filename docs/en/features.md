@@ -44,8 +44,8 @@ It is described in section 9.2 of the HTML and CSS volume and section 4.6 of the
 
 About fonts:
 
-- Fonts for Arabic, Thai, Devanagari, Hangul, Simplified and Traditional Chinese, color emoji and other scripts are not among the default fonts; pass them with `--font` or `fonts`.
-- Many Chinese characters are also in the default Japanese fonts (Noto Serif JP, Noto Sans JP), but in Japanese glyph shapes, and many characters used only in Simplified Chinese are missing. For Chinese text, pass a Chinese font.
+- Fonts for Arabic, Thai, Devanagari, color emoji and other scripts are not among the default fonts; pass them with `--font` or `fonts`.
+- Chinese and Korean text with no font specified (or only a generic family) is typeset in the regional font (SC, TC, HK or KR of Noto Serif and Noto Sans), fetched as needed, when it has a language (`lang` or `xml:lang`) ([`docs/en/fonts.md`](fonts.md)). Chinese text without a language is typeset in the Japanese glyph shapes of the Japanese fonts, and Hangul cannot be typeset as the Japanese fonts lack it.
 - Monochrome emoji can be set with the default Noto Emoji.
 - Color emoji fonts are typeset in color.
 - Hebrew, Greek, Cyrillic and Vietnamese letters can be set with the default Latin fonts.

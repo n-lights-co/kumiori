@@ -48,11 +48,12 @@ export type { SnapshotOptions, DocumentSnapshot } from './snapshot';
 export { DRAWIO_MIME, isDrawio, createDrawioStencilRegistry } from './drawio/index';
 export type { DrawioOptions, DrawioFile, DrawioFileData, DrawioStencilFetcher, DrawioStencilRegistry } from './drawio/index';
 
-import { EMOJI_SPEC, FONT_SPECS, LATIN_ITALIC_SPECS, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC } from './fontMapping';
+import { EMOJI_SPEC, FONT_SPECS, LATIN_ITALIC_SPECS, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, REGIONAL_FONT_SPECS, SYMBOL_SPEC } from './fontMapping';
 import type { FontSpec } from './types';
 /**
  * 既定で使うフォント (TypesetOptions.loadFont に渡される spec)。base は毎回使う本文のフォント、ほかは文書に必要なときだけ読む
- * (math: MathML、mono: 等幅の指定、italic: 斜体の文字 (mono の斜体は、等幅の指定もあるとき)、symbol: 本文のフォントに無い記号、emoji: 記号のフォントにも無い絵文字)
+ * (math: MathML、mono: 等幅の指定、italic: 斜体の文字 (mono の斜体は、等幅の指定もあるとき)、symbol: 本文のフォントに無い記号、emoji: 記号のフォントにも無い絵文字、
+ * regional: フォントを指定していない (総称だけの) 中国語・韓国語の文字)
  */
 export const DEFAULT_FONTS: {
   /** 本文のフォント (和文と欧文。毎回使う) */
@@ -67,6 +68,12 @@ export const DEFAULT_FONTS: {
   symbol: FontSpec;
   /** 記号のフォントにも無い絵文字のフォント */
   emoji: FontSpec;
+  /**
+   * 地域のフォント (Noto Serif・Noto Sans の SC・TC・HK・KR の Regular と Bold)。フォントを指定していない (総称だけを指定した) 文字のうち、
+   * 言語 (lang・xml:lang) が中国語・韓国語の文字を、和文のフォントの代わりに、その地域のフォントで組む。その言語の文字があるときだけ、使う太さと
+   * 明朝・ゴシックの分を読む。読めなければ、和文のフォントで組む
+   */
+  regional: readonly FontSpec[];
 } = {
   base: [...FONT_SPECS, ...LATIN_SPECS],
   math: MATH_SPEC,
@@ -74,6 +81,7 @@ export const DEFAULT_FONTS: {
   italic: [...LATIN_ITALIC_SPECS, ...MONO_ITALIC_SPECS],
   symbol: SYMBOL_SPEC,
   emoji: EMOJI_SPEC,
+  regional: Object.values(REGIONAL_FONT_SPECS).flatMap((r) => [...r.serif, ...r.sans]),
 };
 
 // Area Tree (組んだ結果) をたどる・読み書きする

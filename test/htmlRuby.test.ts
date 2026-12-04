@@ -248,21 +248,63 @@ describe('HTML: ルビの配置 (CSS Ruby 1 §4・§5.1)', () => {
       const [r] = rubiesOf('<p><ruby style="ruby-merge: merge; ruby-align: center"><rb>無</rb><rb>常</rb><rt style="ruby-align: start">む</rt><rt>じょう</rt></ruby></p>');
       expect(r).toMatchObject({ baseText: '無常', rubyText: 'むじょう', rubyAlign: 'center' });
     });
-    it('auto は熟語ルビ (JLREQ §3.3): 注釈がどれも親文字の幅に収まれば親文字ごと、どれかがはみ出せば区切りの全体の 1 組', () => {
-      // じょう (3 字 × 5pt) は、常 (10pt) より長い
-      expect(pairs('ruby-merge: auto')).toEqual(['無常:むじょう']);
-      const fit = rubiesOf('<p><ruby style="ruby-merge: auto"><rb>漢</rb><rb>字</rb><rt>かん</rt><rt>じ</rt></ruby></p>').map((r) => `${r.baseText}:${r.rubyText}`);
-      expect(fit).toEqual(['漢:かん', '字:じ']);
-      // 継承する。2 段の片方がまとまれば、もう片方もまとめる
+    it('auto は熟語ルビ (JLREQ §3.3.7): 1 段のルビは、親文字ごとの組に同じ熟語の印を付ける。2 段の片方がはみ出せば、区切りの全体の 1 組', () => {
+      const rs = rubiesOf(body('ruby-merge: auto'));
+      expect(rs.map((r) => `${r.baseText}:${r.rubyText}`)).toEqual(['無:む', '常:じょう']);
+      expect(rs[0].jukugo).toBeDefined();
+      expect(rs[1].jukugo).toBe(rs[0].jukugo);
+      expect(rubiesOf(body('')).every((r) => r.jukugo === undefined)).toBe(true);
+      // 継承する。2 段の片方がまとまれば、もう片方もまとめる (付録 F は 1 段のルビの決まり)
       const two = rubiesOf('<p style="ruby-merge: auto"><ruby><rb>無</rb><rb>常</rb><rtc><rt>む</rt><rt>じょう</rt></rtc><rtc><rt>mu</rt><rt>jo</rt></rtc></ruby></p>');
       expect(two.map((r) => `${r.baseText}:${r.rubyText}:${r.rubyTextUnder}`)).toEqual(['無常:むじょう:mujo']);
     });
-    it('rb を使わない書き方 (親文字と rt を交互に並べたもの) も、merge・auto でまとめる', () => {
+    it('rb を使わない書き方 (親文字と rt を交互に並べたもの) も、merge はまとめ、auto は熟語の印を付ける', () => {
       const of = (st: string) => rubiesOf(`<p><ruby style="${st}">無<rt>む</rt>常<rt>じょう</rt></ruby></p>`).map((r) => `${r.baseText}:${r.rubyText}`);
       expect(of('')).toEqual(['無:む', '常:じょう']);
       expect(of('ruby-merge: merge')).toEqual(['無常:むじょう']);
-      expect(of('ruby-merge: auto')).toEqual(['無常:むじょう']);
-      expect(rubiesOf('<p><ruby style="ruby-merge: auto">漢<rt>かん</rt>字<rt>じ</rt></ruby></p>').map((r) => `${r.baseText}:${r.rubyText}`)).toEqual(['漢:かん', '字:じ']);
+      expect(of('ruby-merge: auto')).toEqual(['無:む', '常:じょう']);
+      const rs = rubiesOf('<p><ruby style="ruby-merge: auto">漢<rt>かん</rt>字<rt>じ</rt></ruby></p>');
+      expect(rs.map((r) => r.jukugo)).toEqual([rs[0].jukugo, rs[0].jukugo]);
+    });
+    describe('熟語ルビの置き方 (JLREQ 付録 F の「熟語ルビの配置方法の原則その 2」。親文字 10pt・ルビ 5pt)', () => {
+      /** 熟語の親文字ごとの、親文字の左端とルビの字の左端 (段落の行の始まりから。pt) */
+      const place = (html: string) => {
+        const rs = laid(html);
+        const x0 = rs[0].base[0].x;
+        const at = (v: number) => +(v - x0).toFixed(2) + 0;
+        return rs.map((r) => ({ base: at(r.base[0].x), ruby: r.ruby.map((g) => at(g.x)) }));
+      };
+      const ruby = (pairs: string, st = '') => `<p style="ruby-merge: auto; ${st}">漢<ruby>${pairs}</ruby>漢</p>`;
+      it('どのルビも親文字に収まれば、モノルビと同じ (ルビは親文字の中央)', () => {
+        expect(place(ruby('小<rt>こ</rt>鳥<rt>とり</rt>'))).toEqual([
+          { base: 0, ruby: [2.5] },
+          { base: 10, ruby: [10, 15] },
+        ]);
+      });
+      it('はみ出すルビは、同じ熟語のほかの親文字に、ルビ文字の全角まで掛ける。後ろの親文字に掛けられなければ前の親文字に掛ける (哺乳類)', () => {
+        // にゅう (15pt) は、後ろの「類」がるい (10pt) で埋まっているので、前の「哺」に 5pt 掛ける。ほ は「哺」の前半へ寄る
+        expect(place(ruby('哺<rt>ほ</rt>乳<rt>にゅう</rt>類<rt>るい</rt>'))).toEqual([
+          { base: 0, ruby: [0] },
+          { base: 10, ruby: [5, 10, 15] },
+          { base: 20, ruby: [20, 25] },
+        ]);
+      });
+      it('熟語の中で収まらず、前後が漢字なら、ルビが 2 字を超える親文字の前後を、収まるだけ空ける (居候: 候の前後を四分アキ)', () => {
+        const p = place(ruby('居<rt>い</rt>候<rt>そうろう</rt>'));
+        expect(p).toEqual([
+          { base: 0, ruby: [0] },
+          { base: 12.5, ruby: [5, 10, 15, 20] },
+        ]);
+        // 後ろの漢字は、候の後ろの四分アキの後
+        const rs = laid(ruby('居<rt>い</rt>候<rt>そうろう</rt>'));
+        expect(rs[1].x + rs[1].width - (rs[1].base[0].x + 10)).toBeCloseTo(2.5, 3);
+      });
+      it('ruby-overhang: auto なら、熟語の後ろの仮名に、ルビ文字の全角まで掛ける (空けない)', () => {
+        expect(place(`<p style="ruby-merge: auto; ruby-overhang: auto">漢<ruby>居<rt>い</rt>候<rt>そうろう</rt></ruby>あ</p>`)).toEqual([
+          { base: 0, ruby: [0] },
+          { base: 10, ruby: [5, 10, 15, 20] },
+        ]);
+      });
     });
     it('@supports と未対応の値の報告: auto も対応した値', () => {
       expect(['(ruby-position: under)', '(ruby-align: center)', '(ruby-overhang: auto)', '(ruby-merge: merge)', '(ruby-merge: auto)'].map((c) => matchSupports(c))).toEqual([true, true, true, true, true]);

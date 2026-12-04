@@ -1243,6 +1243,12 @@ export interface LBlock extends BaseNode, BoxStyle {
    * XSL 1.1 §7.20.3〜§7.20.5)。段組のページでは、段の区切りを許す (ページの区切りだけを避ける)。無ければ同じ段に置く (within-column)
    */
   keepPageOnly?: { together?: true; next?: true; previous?: true };
+  /**
+   * keep の強さ (XSL-FO の仕様どおりのモードで、keep-together・keep-with-next・keep-with-previous に 1 以上の整数を書いたとき。XSL 1.1 §7.20.3〜§7.20.5:
+   * 整数は強さで、大きいほど強く、always はどの整数より強い)。書いていない成分の keep (always) は無い (どの整数より強い)。
+   * 全部を満たせないときは、弱い keep から破る (§4.8)
+   */
+  keepStrength?: { together?: number; next?: number; previous?: number };
   /** 回り込み (float) の下へ回り込ませず、指定側の float が終わるまで下げる */
   clear?: 'start' | 'end' | 'both';
   /**
@@ -1468,6 +1474,11 @@ export interface LRuby extends BaseNode {
    * 無ければ親文字と同じ機能
    */
   rubyFeatures?: string[];
+  /**
+   * 熟語ルビ (HTML の ruby-merge: auto。CSS Ruby 1 §4.2・JLREQ §3.3.7) の、同じ熟語の親文字ごとの組に付ける番号 (同じ熟語の組は同じ番号で、続けて並ぶ)。
+   * 組版は、同じ番号の組を、JLREQ 付録 F の決まり (「熟語ルビの配置方法の原則その 2」) で置く
+   */
+  jukugo?: number;
   /**
    * タグ付き PDF: 親文字 (base) とルビ (text。2 段目も) の、中身の無い入力の節。組版は、その通し番号 (sourceRef) を、親文字の字とルビの字に
    * 付ける (読み込みが、それぞれに RB・RT の構造の節か、圏点なら飾りの番号を付ける。structureBuilder.ts の ruby)
@@ -2368,6 +2379,11 @@ export interface LTableRow extends BaseNode {
    * 入らなくても分けずにはみ出させる: アンテナハウス互換の always と、アンテナハウス互換のスタイルの HTML の break-inside: avoid)
    */
   keepTogetherYields?: boolean;
+  /**
+   * keepTogether が、同じページに置けばよい指定 (XSL-FO の keep-together.within-page だけの指定・CSS の break-inside: avoid-page。
+   * XSL 1.1 §7.20.3・CSS Fragmentation 3 §3.2)。段組のページで、ページの残りの段に収まるなら、段の区切りで行を分けてよい
+   */
+  keepPageOnly?: boolean;
   /**
    * 行の前に、罫線を分ける表のセルの縦の間隔 (border-spacing) を空けない。CSS の empty-cells: hide で、どのセルも見える中身を持たない行
    * (高さ 0 の行) の印: そういう行の縦の間隔は片側だけ (CSS 2.1 §17.6.1.1)

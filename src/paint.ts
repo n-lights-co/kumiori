@@ -554,37 +554,11 @@ function openArea(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase
   const shape = radiusShape(rad, a.width, a.height);
   // 影 (axf:box-shadow): 箱の形をずらしたもの。箱の内側には出さない (背景が透明でも、影は箱の外だけに見える)
   // CSS の box-shadow: 広がり (spread) だけ太らせ、ぼかし (blur。σ = blur / 2) は 0・0.5σ・σ・1.5σ・2σ 太らせた半透明の形の重ねで表す
-  // (縁で約半分、2σ でほぼ 0 の濃さ)。複数なら、後のものから描く (先のものが上)
-  for (const sh of box && a.boxShadow ? [a.boxShadow].flat().reverse() : []) {
-    if (sh.inset) continue; // 内側の影は背景の上に描く (下)
-    {
-      const std = (sh.blur ?? 0) / 2;
-      const spread = sh.spread ?? 0;
-      const op = sh.opacity ?? 1;
-      const grows = std > 0 ? [2, 1.5, 1, 0.5, 0].map((k) => k * std) : [0];
-      const cum = std > 0 ? [0.03, 0.08, 0.17, 0.32, 0.6].map((c) => c * op) : [op];
-      grows.forEach((g, k) => {
-        const e = spread + g;
-        const alpha = 1 - (1 - cum[k]) / (1 - (k ? cum[k - 1] : 0));
-        if (a.width + 2 * e <= 0 || a.height + 2 * e <= 0) return;
-        // 角丸の無い箱の広がりは角を丸めない (CSS と同じ)。ぼかしの層は太らせた分だけ丸める
-        const round = rad ? -e : -g;
-        // 箱の内側には出さない。背景があれば隠れるので、くり抜かない (くり抜きの縁と箱の縁が重なって、細い線に見えるのを避ける)
-        const outer = shape(x + sh.dx - e, y + sh.dy - e, a.width + 2 * e, a.height + 2 * e, round);
-        if (a.backgroundColor && !/^#[0-9a-f]{8}$/i.test(a.backgroundColor)) p.fillPath(outer, sh.color, false, alpha);
-        else {
-          // 箱の外だけに塗る (CSS Backgrounds 3 §6.1: 外側の影は、箱の境界の箱の内側では切り取る): 影と箱を囲む矩形から箱を抜いた形で切り抜く
-          const bx = Math.min(x, x + sh.dx - e) - 1;
-          const by = Math.min(y, y + sh.dy - e) - 1;
-          const bw = Math.max(x + a.width, x + sh.dx + a.width + e) + 1 - bx;
-          const bh = Math.max(y + a.height, y + sh.dy + a.height + e) + 1 - by;
-          p.clipPath([...roundRectPath(bx, by, bw, bh, 0, 0), ...shape(x, y, a.width, a.height)], true);
-          p.fillPath(outer, sh.color, false, alpha);
-          p.restore();
-        }
-      });
-    }
-  }
+  // (縁で約半分、2σ でほぼ 0 の濃さ)。複数なら、後のものから描く (先のものが上) (paintOuterShadows)。
+  // 断片をつないだ箱 (box-decoration-break: slice の断片。Area.slice) は、つないだ箱の影を描いて、この断片の分で切り分ける
+  // (CSS Backgrounds 3 §7.2・CSS Fragmentation 3 §5.4。shadowSlice)
+  if (box && a.boxShadow && a.slice) shadowSlice(a, x, y, p, (w, wx, wy) => paintOuterShadows(w, wx, wy, p, radiusShape(w.borderRadius, w.width, w.height), w.borderRadius));
+  else if (box && a.boxShadow) paintOuterShadows(a, x, y, p, shape, rad);
   // 半透明の背景 (#rrggbbaa): 下の色と重ねて塗る
   const bgA = a.backgroundColor && /^#[0-9a-f]{8}$/i.test(a.backgroundColor) ? parseInt(a.backgroundColor.slice(7), 16) / 255 : undefined;
   // 字の形で切り抜く背景 (background-clip: text。CSS Backgrounds 4 §2.1): 箱とその子孫の字 (行内の要素の枠の箱は、同じ番号 textClip の
@@ -633,31 +607,13 @@ function openArea(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase
   // 内側の影 (box-shadow: inset。CSS Backgrounds 3 §6.1): 背景の上・中身の下に、padding の箱の内側だけに描く。
   // 影の形 = padding の箱を dx・dy だけずらし、広がり (spread) とぼかしの層の分だけ縮めた矩形。その外側 (padding の箱との間) を塗る。
   // ぼかしは外側の影と同じく、0・0.5σ・σ・1.5σ・2σ 縮めた層の重ねで表す (縁がいちばん濃い)
-  if (box && a.boxShadow) {
-    const pbx = x + bl;
-    const pby = y + bt;
-    const pbw = Math.max(a.width - bl - br, 0);
-    const pbh = Math.max(a.height - bt - bb, 0);
-    for (const sh of [a.boxShadow].flat().reverse()) {
-      if (!sh.inset || pbw <= 0 || pbh <= 0) continue;
-      const std = (sh.blur ?? 0) / 2;
-      const spread = sh.spread ?? 0;
-      const op = sh.opacity ?? 1;
-      const grows = std > 0 ? [2, 1.5, 1, 0.5, 0].map((k) => k * std) : [0];
-      const cum = std > 0 ? [0.03, 0.08, 0.17, 0.32, 0.6].map((c) => c * op) : [op];
-      const padBox = shape(pbx, pby, pbw, pbh, bt);
-      p.clipPath(padBox);
-      grows.forEach((g, k) => {
-        const e = spread + g;
-        const alpha = 1 - (1 - cum[k]) / (1 - (k ? cum[k - 1] : 0));
-        const iw = pbw - 2 * e;
-        const ih = pbh - 2 * e;
-        if (iw <= 0 || ih <= 0) p.fillPath(padBox, sh.color, false, alpha);
-        else p.fillPath([...padBox, ...shape(pbx + sh.dx + e, pby + sh.dy + e, iw, ih, bt + e)], sh.color, true, alpha);
-      });
-      p.restore();
-    }
-  }
+  if (box && a.boxShadow && a.slice) {
+    // 断片をつないだ箱 (slice) は、つないだ箱の padding の箱に描いて、この断片の箱で切り分ける (CSS Backgrounds 3 §7.2)
+    p.clipRect({ x, y, width: a.width, height: a.height });
+    const w = sliceWhole(a);
+    paintInsetShadows(w, x + a.slice.x, y + a.slice.y, p, radiusShape(w.borderRadius, w.width, w.height));
+    p.restore();
+  } else if (box && a.boxShadow) paintInsetShadows(a, x, y, p, shape);
   // 子の原点 = border + padding の内側 (content-box 左上)
   const cx = x + bl + a.padding.left;
   const cy = y + bt + a.padding.top;
@@ -1405,6 +1361,93 @@ function paintBorderImage(a: Area, x: number, y: number, p: Painter) {
     const ky = kLeft || kRight || 1;
     edge(sL, st, mw, mh, ax + wl, ay + wt, iw, ih, mw * kx, mh * ky, rx, ry);
   }
+}
+
+/** 内側の影 (box-shadow: inset) を、箱 a (左上 x・y、形 shape) の padding の箱の内側に描く */
+function paintInsetShadows(a: Area, x: number, y: number, p: Painter, shape: ReturnType<typeof radiusShape>): void {
+  const bt = a.border.top?.width ?? 0;
+  const br = a.border.right?.width ?? 0;
+  const bb = a.border.bottom?.width ?? 0;
+  const bl = a.border.left?.width ?? 0;
+  const pbx = x + bl;
+  const pby = y + bt;
+  const pbw = Math.max(a.width - bl - br, 0);
+  const pbh = Math.max(a.height - bt - bb, 0);
+  if (!a.boxShadow) return;
+  for (const sh of [a.boxShadow].flat().reverse()) {
+    if (!sh.inset || pbw <= 0 || pbh <= 0) continue;
+    const std = (sh.blur ?? 0) / 2;
+    const spread = sh.spread ?? 0;
+    const op = sh.opacity ?? 1;
+    const grows = std > 0 ? [2, 1.5, 1, 0.5, 0].map((k) => k * std) : [0];
+    const cum = std > 0 ? [0.03, 0.08, 0.17, 0.32, 0.6].map((c) => c * op) : [op];
+    const padBox = shape(pbx, pby, pbw, pbh, bt);
+    p.clipPath(padBox);
+    grows.forEach((g, k) => {
+      const e = spread + g;
+      const alpha = 1 - (1 - cum[k]) / (1 - (k ? cum[k - 1] : 0));
+      const iw = pbw - 2 * e;
+      const ih = pbh - 2 * e;
+      if (iw <= 0 || ih <= 0) p.fillPath(padBox, sh.color, false, alpha);
+      else p.fillPath([...padBox, ...shape(pbx + sh.dx + e, pby + sh.dy + e, iw, ih, bt + e)], sh.color, true, alpha);
+    });
+    p.restore();
+  }
+}
+
+/** 外側の影 (box-shadow。inset でないもの) を、箱 a (左上 x・y、形 shape、角丸 rad) に描く */
+function paintOuterShadows(a: Area, x: number, y: number, p: Painter, shape: ReturnType<typeof radiusShape>, rad: Area['borderRadius']): void {
+  for (const sh of a.boxShadow ? [a.boxShadow].flat().reverse() : []) {
+    if (sh.inset) continue; // 内側の影は背景の上に描く (下)
+    {
+      const std = (sh.blur ?? 0) / 2;
+      const spread = sh.spread ?? 0;
+      const op = sh.opacity ?? 1;
+      const grows = std > 0 ? [2, 1.5, 1, 0.5, 0].map((k) => k * std) : [0];
+      const cum = std > 0 ? [0.03, 0.08, 0.17, 0.32, 0.6].map((c) => c * op) : [op];
+      grows.forEach((g, k) => {
+        const e = spread + g;
+        const alpha = 1 - (1 - cum[k]) / (1 - (k ? cum[k - 1] : 0));
+        if (a.width + 2 * e <= 0 || a.height + 2 * e <= 0) return;
+        // 角丸の無い箱の広がりは角を丸めない (CSS と同じ)。ぼかしの層は太らせた分だけ丸める
+        const round = rad ? -e : -g;
+        // 箱の内側には出さない。背景があれば隠れるので、くり抜かない (くり抜きの縁と箱の縁が重なって、細い線に見えるのを避ける)
+        const outer = shape(x + sh.dx - e, y + sh.dy - e, a.width + 2 * e, a.height + 2 * e, round);
+        if (a.backgroundColor && !/^#[0-9a-f]{8}$/i.test(a.backgroundColor)) p.fillPath(outer, sh.color, false, alpha);
+        else {
+          // 箱の外だけに塗る (CSS Backgrounds 3 §6.1: 外側の影は、箱の境界の箱の内側では切り取る): 影と箱を囲む矩形から箱を抜いた形で切り抜く
+          const bx = Math.min(x, x + sh.dx - e) - 1;
+          const by = Math.min(y, y + sh.dy - e) - 1;
+          const bw = Math.max(x + a.width, x + sh.dx + a.width + e) + 1 - bx;
+          const bh = Math.max(y + a.height, y + sh.dy + a.height + e) + 1 - by;
+          p.clipPath([...roundRectPath(bx, by, bw, bh, 0, 0), ...shape(x, y, a.width, a.height)], true);
+          p.fillPath(outer, sh.color, false, alpha);
+          p.restore();
+        }
+      });
+    }
+  }
+}
+
+/**
+ * 断片 a (左上 x・y) の影を、断片をつないだ箱 (a.slice) の影の、この断片の分として描く (CSS Backgrounds 3 §7.2: box-decoration-break: slice の
+ * 箱の影は、分かれる前の箱に描いた影を、断片ごとに切り分けたもの)。切り分ける所は、断片の切れ目の側 (つないだ箱がその向きに続く側) だけ。
+ * ほかの側は、影が箱の外に出る分 (ずらし・広がり・ぼかし) を含めて描く。draw は、つないだ箱の領域と左上を受けて影を描く
+ */
+function shadowSlice(a: Area, x: number, y: number, p: Painter, draw: (whole: Area, x: number, y: number) => void): void {
+  const s = a.slice!;
+  const reach = [a.boxShadow!].flat().reduce((m, sh) => Math.max(m, Math.abs(sh.dx) + Math.abs(sh.dy) + Math.abs(sh.spread ?? 0) + 2 * (sh.blur ?? 0)), 0) + 1;
+  const cutL = s.x < -1e-6;
+  const cutT = s.y < -1e-6;
+  const cutR = s.x + s.width > a.width + 1e-6;
+  const cutB = s.y + s.height > a.height + 1e-6;
+  const x0 = cutL ? x : x - reach;
+  const y0 = cutT ? y : y - reach;
+  const x1 = cutR ? x + a.width : x + a.width + reach;
+  const y1 = cutB ? y + a.height : y + a.height + reach;
+  p.clipRect({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+  draw(sliceWhole(a), x + s.x, y + s.y);
+  p.restore();
 }
 
 /** 断片をつないだ仮の箱 (Area.slice) を、描くための領域にする (大きさと罫線を仮の箱のものにする) */

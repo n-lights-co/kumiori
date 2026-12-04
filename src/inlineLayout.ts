@@ -154,6 +154,15 @@ export interface Atom {
   /** ルビのはみ出し: 前 (ovL)・後ろ (ovR) の字に掛けた長さ。advance からは差し引き済み (行頭・行末では掛けない) */
   ovL?: number;
   ovR?: number;
+  /**
+   * 韓国語の中点 (U+00B7。KLREQ の中点類 cl-07) を、和文の中点類と同じに、字面を中央に置いた全角の字幅にした字 (adjustJapaneseSpacing の
+   * widenKoreanMiddleDot)。約物の詰め・行の調整では中点類として扱う
+   */
+  koDot?: true;
+  /** 熟語ルビ (LRuby.jukugo) の、同じ熟語の組の番号 */
+  jukugo?: number;
+  /** 熟語ルビの組のルビの字を、ベタ組で置き始める位置 (ルビの箱 (r.advance) の始まりから。placeJukugo が決める) */
+  rubyAt?: number;
   /** advance の末尾に足した和欧間アキ。行末に来たら捨てる (行末の字の後ろにアキを残さない) */
   trail?: number;
   /** CSS の text-autospace で、この字と次の字の間に入れたアキ (trail に含む)。placeAutospaceBidi が見た目の境目に置き直す */
@@ -569,8 +578,19 @@ function makeLine(items: Atom[], last: boolean, indent: number): RawLine {
  * kernAh: アンテナハウス互換。字の組を詰めるのは、同じ inline の中の字どうしだけ (要素の境目では詰めない)
  */
 export function adjustJapaneseSpacing(atoms: Atom[], kern?: (a: Atom, b: Atom) => number, kernAh = false) {
+  for (const a of atoms) widenKoreanMiddleDot(a);
   for (let k = 0; k < atoms.length; k++) {
     const a = atoms[k];
+    // 熟語ルビ: 同じ熟語の組の並びをまとめて置く (JLREQ 付録 F)
+    if (a.kind === 'ruby' && a.r && a.jukugo !== undefined && a.st.direction !== 'rtl') {
+      let e = k + 1;
+      while (e < atoms.length && atoms[e].kind === 'ruby' && atoms[e].jukugo === a.jukugo && atoms[e].r) e++;
+      if (e - k > 1) {
+        placeJukugo(atoms.slice(k, e), sameWarichuText(a, atoms[k - 1]) ? atoms[k - 1] : undefined, sameWarichuText(a, atoms[e]) ? atoms[e] : undefined);
+        k = e - 1;
+        continue;
+      }
+    }
     // 割注の括弧・中身の字と、その外の字の間は詰めない (割注の括弧と前後の字の間はベタ。JLREQ §3.4.2)
     if (a.kind === 'ruby' && a.r && a.st.rubyOverhang && a.st.direction !== 'rtl') rubyOverhang(a, sameWarichuText(a, atoms[k - 1]) ? atoms[k - 1] : undefined, sameWarichuText(a, atoms[k + 1]) ? atoms[k + 1] : undefined);
     // axf:punctuation-trim="all":
@@ -821,6 +841,7 @@ function inkSpan(g: GlyphMetrics): [number, number] | undefined {
  */
 type PunctKind = 'open' | 'close' | 'middle' | 'none';
 function punctKind(a: Atom, ch: string): PunctKind {
+  if (a.koDot) return 'middle';
   if (isOpeningPunct(ch)) return 'open';
   const dflt: PunctKind = isClosingPunct(ch) ? 'close' : isMiddlePunct(ch) ? 'middle' : 'none';
   const dot = DOT_PUNCT.has(ch);
@@ -840,7 +861,24 @@ const middleAt = (a: Atom, ch: string) => punctKind(a, ch) === 'middle';
 /** 約物でない字 (空白・枠の端は除く) */
 function isPlainChar(a: Atom, ch: string): boolean {
   if (a.kind !== 'glyph' || a.isSpace || a.frameOpen || a.frameClose) return false;
-  return !!ch && !isClosingPunct(ch) && !isOpeningPunct(ch) && !isMiddlePunct(ch);
+  return !!ch && !a.koDot && !isClosingPunct(ch) && !isOpeningPunct(ch) && !isMiddlePunct(ch);
+}
+
+/**
+ * 韓国語の中点 (가운뎃점 U+00B7): KLREQ (W3C の Requirements for Hangul Text Layout and Typography) は、中点類 (cl-07) の前後に四分のアキを置く。
+ * lang が ko の文の U+00B7 を、和文の中点類 (・。JLREQ の cl-05) と同じに、字面を中央に置いた全角の字幅にし、前後の四分のアキを
+ * 行頭・行末・括弧の隣で詰める。KLREQ の cl-07 の半角の : ; は、韓国語でも後ろに空白を置いて欧文と同じに使うことが多いので変えない
+ * (全角の ： ； は、字形の墨の位置で中点類になる: punctKind)。横書きの字だけ (縦書きの字形の向きは書体による)
+ */
+function widenKoreanMiddleDot(a: Atom) {
+  if (a.koDot || a.kind !== 'glyph' || a.first !== '\u00b7' || a.last !== '\u00b7' || a.cluster || a.g?.vertical || !/^ko(-|$)/i.test(a.st.language ?? '')) return;
+  const fs = a.st.fontSize;
+  const ls = (a.lsLead ?? 0) + (a.lsTrail ?? 0);
+  const w = a.advance - ls;
+  if (w >= fs * 0.9) return;
+  a.dx = (a.dx ?? 0) + (fs - w) / 2;
+  a.advance = fs + ls;
+  a.koDot = true;
 }
 
 /** ルビが掛けられる字 (仮名と約物。漢字・欧文には掛けない) */
@@ -880,6 +918,79 @@ function rubyOverhang(a: Atom, prev: Atom | undefined, next: Atom | undefined) {
   a.ovL = ovL;
   a.ovR = ovR;
   a.advance -= ovL + ovR;
+}
+
+/**
+ * 熟語ルビの組の並び g (同じ熟語の親文字ごとの組。JLREQ §3.3.7) を、JLREQ 付録 F の「熟語ルビの配置方法の原則その 2」で置く
+ * (縦組の肩付きの説明を、行の進む向きに読み替える)。
+ *  - どのルビも親文字に収まれば、親文字ごと (モノルビと同じ。ルビは親文字の中央)。
+ *  - 親文字より長いルビは、まず同じ熟語のほかの親文字に、ルビ文字の大きさで全角まで掛ける。後ろの親文字に掛けることを優先し、
+ *    掛けられなければ前の親文字に掛ける (ルビどうしは重ねない)。
+ *  - それで収まらなければ、熟語の前・後ろの字に掛ける (後ろを優先)。掛けてよい字と量は、モノルビのはみ出しと同じ (ruby-overhang の指定のとき。
+ *    仮名・約物に、ルビ文字の全角かその字の半分まで。rubyOverhang)。
+ *  - それでも収まらなければ、ルビが 2 字を超える親文字 (ルビが親文字より長い親文字) の前後を空ける。空きの合計は、収まるのに要るだけ
+ *    とし、その親文字のルビの長さに応じて配り、親文字の前と後ろに半分ずつ空ける。
+ * 結果は、組ごとのルビの箱 (r の写しの advance)、前後の字に掛けた長さ (ovL・ovR)、ルビの字を置き始める位置 (rubyAt)、
+ * 親文字の前後の空き (advance に足し、親文字は中央に置く)
+ */
+function placeJukugo(g: Atom[], prev: Atom | undefined, next: Atom | undefined): void {
+  const n = g.length;
+  const w = g.map((a) => a.r!.baseAdvance);
+  const rr = g.map((a) => a.r!.rubyAdvance);
+  if (rr.every((r, i) => r <= w[i] + EPS)) return;
+  const E = g.map((a) => a.r!.rubySize);
+  const ovOK = !!g[0].st.rubyOverhang;
+  const ob = ovOK && overhangable(prev, prev?.last) ? Math.min(E[0], prev!.advance / 2) : 0;
+  const oa = ovOK && overhangable(next, next?.first) ? Math.min(E[n - 1], next!.advance / 2) : 0;
+  const long = rr.map((r, i) => r > w[i] + EPS);
+  const longSum = rr.reduce((a, r, i) => a + (long[i] ? r : 0), 0);
+  /** 親文字の前後の空きの合計 S で置く。置けなければ undefined */
+  const place = (S: number): { B: number[]; W: number[]; x: number[] } | undefined => {
+    const W = w.map((x, i) => x + (long[i] ? (S * rr[i]) / longSum : 0));
+    const B: number[] = [];
+    let b = 0;
+    for (const x of W) {
+      B.push(b);
+      b += x;
+    }
+    const lower = B.map((v, i) => v - (i > 0 ? E[i] : ob));
+    const upper = B.map((v, i) => v + W[i] + (i < n - 1 ? E[i] : oa));
+    // 置きたい位置: 収まるルビは親文字の中央、はみ出すルビは親文字の始まり (はみ出しは後ろの親文字へ)
+    const x = rr.map((r, i) => (r <= W[i] + EPS ? B[i] + (W[i] - r) / 2 : B[i]));
+    for (let i = 0; i < n; i++) x[i] = Math.max(x[i], lower[i], i > 0 ? x[i - 1] + rr[i - 1] : -Infinity);
+    for (let i = n - 1; i >= 0; i--) x[i] = Math.min(x[i], upper[i] - rr[i], i < n - 1 ? x[i + 1] - rr[i] : Infinity);
+    for (let i = 0; i < n; i++) if (x[i] < lower[i] - EPS || (i > 0 && x[i] < x[i - 1] + rr[i - 1] - EPS)) return undefined;
+    return { B, W, x };
+  };
+  let res = place(0);
+  if (!res) {
+    // 空きの合計を、置けるいちばん小さい値に (2 分探し。はみ出しの合計だけ空ければ、どのルビも自分の親文字に収まる)
+    let lo = 0;
+    let hi = rr.reduce((a, r, i) => a + Math.max(0, r - w[i]), 0) + EPS;
+    for (let it = 0; it < 40; it++) {
+      const mid = (lo + hi) / 2;
+      if (place(mid)) hi = mid;
+      else lo = mid;
+    }
+    res = place(hi);
+  }
+  if (!res) return;
+  const { B, W, x } = res;
+  g.forEach((a, i) => {
+    const x0 = Math.min(B[i], x[i]);
+    const end = Math.max(B[i] + W[i], x[i] + rr[i]);
+    a.r = { ...a.r!, advance: end - x0 };
+    const ovL = B[i] - x0;
+    const ovR = end - (B[i] + W[i]);
+    if (ovL > EPS) a.ovL = ovL;
+    else delete a.ovL;
+    if (ovR > EPS) a.ovR = ovR;
+    else delete a.ovR;
+    a.advance = W[i];
+    a.rubyAt = x[i] - x0;
+    // 空けた親文字は、空きの中央に置く
+    if (W[i] > w[i] + EPS) a.rubyAligns = [a.rubyAligns?.[0], a.rubyAligns?.[1], 'center'];
+  });
 }
 
 /** 行頭の全角の始め括弧類の前の二分アキを詰める量 (punctuationTrimStart。全角の字面のときだけ) */
@@ -2298,6 +2409,8 @@ function capWordStretch(items: Atom[], gaps: number[]): number[] {
 
 function stretchable(a: Atom, b: Atom): boolean {
   if (a.isSpace) return true;
+  // 同じ熟語の熟語ルビの親文字の間は、行の調整で空けない (JLREQ §3.3.7)
+  if (a.jukugo !== undefined && a.jukugo === b.jukugo) return false;
   // 欧文どうしの間は、分割できても (ハイフン・スラッシュの後ろなど) 広げない。CSS Text 3 §7.1: 欧文の両端揃えで広げるのは
   // 語の区切り (空白) だけ。字間を広げるのは、和字 (漢字・仮名・ハングルと和文の約物) の前後
   if (!isCjkJustify(a.last) && !isCjkJustify(b.first)) return false;
@@ -2305,7 +2418,7 @@ function stretchable(a: Atom, b: Atom): boolean {
   // 分離禁止の字の並び (…… ‥‥ ―― —— の同じ字の間。JLREQ §3.1.10) は空けない
   if (a.st.justifyPunctuationAh) return !(a.last === b.first && INSEPARABLE_REPEAT.has(a.last));
   // JLREQ §3.1.11: 括弧類・句読点・中点類・区切り約物・ハイフン類・和字間隔 (全角の空白) の前後は、行の調整で字間を空けない
-  if (noExpandPunct(a.last) || noExpandPunct(b.first)) return false;
+  if (noExpandPunct(a.last) || noExpandPunct(b.first) || a.koDot || b.koDot) return false;
   return canBreakAtoms(a, b);
 }
 
@@ -2644,6 +2757,16 @@ const isRubyJustifyChar = (ch: string): boolean => /^[\p{Script=Han}\p{Script=Hi
  *  - space-around: space-between の空ける所に、もう 1 つ分を足し、その半分ずつを前後に付ける
  * 中身が箱より長いとき (余りが無いとき) は、どの値でも詰めて置く
  */
+/** 字を start からベタ組で並べた位置 */
+function solidOffsets(glyphs: GlyphMetrics[], start: number): number[] {
+  let x = start;
+  return glyphs.map((g) => {
+    const v = x;
+    x += g.advance;
+    return v;
+  });
+}
+
 function rubyOffsets(glyphs: GlyphMetrics[], total: number, align: RubyAlign | undefined): number[] {
   const advances = glyphs.map((g) => g.advance);
   if (!align) return distribute(advances, total);
@@ -2910,7 +3033,8 @@ export function buildLineNode(
           if (a.rubyRefs?.base !== undefined) gn.ref = a.rubyRefs.base;
           rn.children.push(gn);
         });
-        const rubyOff = rubyOffsets(r.rubyGlyphs, r.advance, a.rubyAligns?.[0]);
+        // 熟語ルビの組 (placeJukugo) は、決めた位置からベタ組
+        const rubyOff = a.rubyAt !== undefined ? solidOffsets(r.rubyGlyphs, a.rubyAt) : rubyOffsets(r.rubyGlyphs, r.advance, a.rubyAligns?.[0]);
         r.rubyGlyphs.forEach((g, idx) => {
           const gn = glyphNode(g, rubyGlyphStyle(a, g), wm, g.ch, r.rubySize, a.rubyColors?.[0] ?? a.st.color);
           gn.i = rubyOff[idx];

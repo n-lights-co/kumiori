@@ -9,7 +9,7 @@ import { decodePDFRawStream, PDFArray, PDFDict, PDFName, PDFRawStream, type PDFD
 import { FontManager } from '../src/fontManager';
 import { Measurer } from '../src/measurer';
 import { LayoutEngine } from '../src/layoutEngine';
-import { FONT_SPECS, LATIN_SPECS, MONO_SPECS } from '../src/fontMapping';
+import { FONT_SPECS, LATIN_SPECS, MONO_SPECS, REGIONAL_FONT_SPECS } from '../src/fontMapping';
 import type { FontSpec, Area, LBlockLevel, LDocument, PageMaster, WritingMode, LPageSequence } from '../src/types';
 
 const FONT_URL = 'https://fonts.gstatic.com/s/notoserifjp/v34/xn71YHs72GKoTvER4Gn3b5eMRtWGkp6o7MjQ2bwxOubA.ttf';
@@ -90,7 +90,7 @@ export async function fontBuffer(): Promise<ArrayBuffer> {
  * 置き場に無ければ配信元から取得して置く (cachedFont)
  */
 export async function defaultFontBuffer(name: string): Promise<ArrayBuffer> {
-  const spec = [...FONT_SPECS, ...LATIN_SPECS, ...MONO_SPECS].find((s) => s.urls.some((u) => !/^https:/.test(u) && path.basename(u) === name));
+  const spec = [...FONT_SPECS, ...LATIN_SPECS, ...MONO_SPECS, ...Object.values(REGIONAL_FONT_SPECS).flatMap((r) => [...r.serif, ...r.sans])].find((s) => s.urls.some((u) => !/^https:/.test(u) && path.basename(u) === name));
   const url = spec?.urls.find((u) => /^https:/.test(u));
   if (!url) throw new Error(`not a default font: ${name}`);
   return toArrayBuffer(fs.readFileSync(await cachedFont(name, url)));
@@ -169,6 +169,9 @@ export const EXTRA_TEST_FONTS = {
   'NotoSansMyanmar-Regular-v27.ttf': 'https://fonts.gstatic.com/s/notosansmyanmar/v27/AlZU_y1ZtY3ymOryg38hOCSdOnFq0FP9_gnYM_ME0QeqLzz8-kqmtY3KLEbEGTOZltU.ttf',
   'NotoSerifTibetan-Regular-v24.ttf': 'https://fonts.gstatic.com/s/notoseriftibetan/v24/gokGH7nwAEdtF9N45n0Vaz7O-pk0wsvxHeDXMfqguoCmIrYcPS4.ttf',
   'NotoSansMongolian-Regular-v23.ttf': 'https://fonts.gstatic.com/s/notosansmongolian/v23/VdGCAYADGIwE0EopZx8xQfHlgEAMsrToxLs.ttf',
+  // 汎 CJK の書体 (test/localizedForms.test.ts): 1 つの書体に日本・中国 (簡体字・繁体字・香港)・韓国の字形を持ち、地域別の字形 (GSUB の locl) で
+  // 選ぶ Noto Sans CJK SC (配布元のリポジトリの、版のタグ Sans2.004 の言語別の OTF。SIL Open Font License 1.1。約 16MB)
+  'NotoSansCJKsc-Regular-2.004.otf': 'https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf',
   // 語をアイコンにする合字の書体 (test/iconLigatures.test.ts): Material Icons (Google。Apache-2.0)。配布元のリポジトリの、版のタグの付いたファイル。
   // 3.0.1 は名前の合字を liga (標準の合字) に、4.0.0 は rlig (必須の合字) に入れている
   'MaterialIcons-Regular-3.0.1.ttf': 'https://raw.githubusercontent.com/google/material-design-icons/3.0.1/iconfont/MaterialIcons-Regular.ttf',

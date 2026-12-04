@@ -1363,6 +1363,11 @@ export class FontManager {
     this.stacks.set(alias, { base, latin, ...(opts.first ? { first: true } : {}), ...(opts.symbol ? { symbol: opts.symbol } : {}), ...(opts.list ? { list: [...opts.list] } : {}) });
   }
 
+  /** defineStack で決めた組の定義 (組でない名前は undefined) */
+  stackOf(alias: string): Readonly<{ base: string; latin?: string; first?: boolean; symbol?: string; list?: readonly string[] }> | undefined {
+    return this.stacks.get(alias);
+  }
+
   /** その名前の書体 (読み込み済みのファミリ、または defineStack の別名) があるか */
   has(family0: string): boolean {
     const family = splitVariation(family0)[0];

@@ -3173,6 +3173,24 @@ class Importer {
     if (o.keepWithNext && pageOnly('keep-with-next')) po.next = true;
     if (o.keepWithPrevious && pageOnly('keep-with-previous')) po.previous = true;
     if (po.together || po.next || po.previous) o.keepPageOnly = po;
+    // keep の強さ (仕様どおりのモード。§7.20.3〜§7.20.5: 整数は強さで、always はどの整数より強い。成分ごとの値のうち、いちばん強いもの)。
+    // 全部を満たせないときに、弱い keep から破るのに使う (§4.8。Flow.keepWithNextBreak・keepTogetherCheck)。互換モードは、強さを比べない (従来どおり)
+    if (this.spec) {
+      const strength = (k: string) => {
+        const vals = keepVals(k);
+        if (vals.some((v) => v === 'always')) return undefined;
+        const ints = vals.filter((v) => keepInt(v)).map((v) => parseInt(v!, 10));
+        return ints.length ? Math.max(...ints) : undefined;
+      };
+      const ks: NonNullable<LBlock['keepStrength']> = {};
+      const t = o.keepTogether ? strength('keep-together') : undefined;
+      const nx = o.keepWithNext ? strength('keep-with-next') : undefined;
+      const pv = o.keepWithPrevious ? strength('keep-with-previous') : undefined;
+      if (t !== undefined) ks.together = t;
+      if (nx !== undefined) ks.next = nx;
+      if (pv !== undefined) ks.previous = pv;
+      if (t !== undefined || nx !== undefined || pv !== undefined) o.keepStrength = ks;
+    }
     // overflow (§7.21.2): hidden・scroll・error-if-overflow は、印刷では切り抜きと同じ
     const ov = this.attr(el, 'overflow');
     if (ov === 'hidden' || ov === 'scroll' || ov === 'error-if-overflow') o.overflow = 'hidden';
@@ -3331,6 +3349,9 @@ class Importer {
     if (!this.keepOf(el, 'keep-together', ['page', 'column', ''])) return;
     row.keepTogether = true;
     if (this.spec || !['page', 'column', ''].some((w) => this.attr(el, w ? `keep-together.within-${w}` : 'keep-together') === 'always')) row.keepTogetherYields = true;
+    // within-page だけの指定 (within-column の成分も、成分を書かない形も保たない): 段組のページでは、同じページの段に分けてよい
+    // (§7.20.3: within-page は同じページの領域に置く。§4.8: 段の区切りは within-page の keep を破らない。ブロックの keepPageOnly と同じ)
+    if (this.keepOf(el, 'keep-together', ['page']) && !this.keepOf(el, 'keep-together', ['column', ''])) row.keepPageOnly = true;
   }
 
   private keepOf(el: XEl, k: string, which: Array<'page' | 'column' | 'line' | ''> = ['page', 'column', '']): boolean {

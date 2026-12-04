@@ -72,7 +72,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `walkAreaTree(tree, fn)` | 組んだ結果 (Area Tree) をたどる ([`docs/area-tree.md`](area-tree.md)) |
 | `snapshotDocument(document, options)` | ブラウザーの画面で、JS が組み上げた後の文書を、`typeset` に渡せる形にする ([下](#js-が組み上げたページを組む-snapshotdocument)) |
 | `isKumioriError(e)` | Kumiori の投げたエラーかを見分ける ([エラーと診断](#エラーと診断)) |
-| `DEFAULT_FONTS` | 既定で使うフォントの一覧。`{ base, math, mono, italic, symbol, emoji }` で、`base` (本文の和文と欧文。毎回使う)・`mono` (等幅)・`italic` (欧文と等幅の斜体。斜体の文字があるときだけ読む) は `FontSpec` の配列、`math` (数式)・`symbol` (本文のフォントに無い記号)・`emoji` (記号のフォントにも無い絵文字) は 1 つの `FontSpec`。`FontSpec` は `{ family, weight?, style?, urls }` (`style` は斜体の `'italic'`) で、`loadFont` に渡される `spec` と同じ |
+| `DEFAULT_FONTS` | 既定で使うフォントの一覧。`{ base, math, mono, italic, symbol, emoji, regional }` で、`base` (本文の和文と欧文。毎回使う)・`mono` (等幅)・`italic` (欧文と等幅の斜体。斜体の文字があるときだけ読む)・`regional` (中国語・韓国語の地域のフォント。フォントを指定していない中国語・韓国語の文字があるときだけ、使う分を読む) は `FontSpec` の配列、`math` (数式)・`symbol` (本文のフォントに無い記号)・`emoji` (記号のフォントにも無い絵文字) は 1 つの `FontSpec`。`FontSpec` は `{ family, weight?, style?, urls }` (`style` は斜体の `'italic'`) で、`loadFont` に渡される `spec` と同じ |
 
 ほかに出すもの:
 
@@ -389,7 +389,7 @@ if (used() > budget) typesetter.releaseCaches();
   目次などの前向きのページ番号の参照のある文書は、再組版の 2 回目からの回で、そのページまでの本文の引いた参照の値がその回の参照先と同じで、参照先もそのページまでにあれば、確定したページとして描画します (0.9.0 から)。
   最後のページ (`page-number-citation-last`)・物理的なページ番号・総ページ数・索引の並びを引いたページから後ろと、柱が総ページ数を引くページから後ろは、組み終えてから描画します。
   段組の page-sequence と、最後のページのマスターのある page-sequence は、page-sequence を組み終えた所で描画します。
-  ページをまたぐボックスのうち、組み終えたときに断片を書き換えるもの (中の絶対配置のボックスの基準のボックス・`position: relative` でずらすボックスと、`box-decoration-break: slice` (初期値) で背景の画像・グラデーションか罫線の画像を持つボックス。回り込みの横の行で分かれる、背景の画像・グラデーションか罫線の画像を持つ行内のボックスのある段落も) は、そのボックス (段落) を組み終えるまで、そのページから後ろを描画するのを待ちます (断片をつないだ全体の大きさで描画するため)。それ以外の文書は、ページを組むたびに描画します。
+  ページをまたぐボックスのうち、組み終えたときに断片を書き換えるもの (中の絶対配置のボックスの基準のボックス・`position: relative` でずらすボックスと、`box-decoration-break: slice` (初期値) で背景の画像・グラデーションか罫線の画像か影 (`box-shadow`) を持つボックス。回り込みの横の行で分かれる、背景の画像・グラデーションか罫線の画像を持つ行内のボックスのある段落も) は、そのボックス (段落) を組み終えるまで、そのページから後ろを描画するのを待ちます (断片をつないだ全体の大きさで描画するため)。それ以外の文書は、ページを組むたびに描画します。
   画像は、組む前に PDF に入れる形に用意しておき (PNG の展開と圧縮・PDF の画像の読み込みと確認など。文書が参照する画像だけ)、初めて使うページを描画する直前に PDF に入れます。
   置く大きさ・置いた所の言語で中身が変わる画像 (`imageMaxDpi` で縮める JPEG・ブラウザーで PNG に直してから入れる GIF・BMP・WebP・TIFF・filter をピクセルで計算する SVG・`systemLanguage` のある SVG) は、
   文書の全部の置き方を見てから作るので、それを初めて使うページから後ろは、組み終えてから描画します。ビットマップの色つきの字形 (CBDT・sbix など) のある字のページから後ろも、組み終えてから描画します (使う字形は、組み終えるまで分からないため)。
@@ -1239,7 +1239,7 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 | エラーと診断 | エラーの型 (`KumioriError` とその下の型)・`ERROR_CODES`・`DIAGNOSTIC_CODES` の名前・診断の形 (`code`・`severity`・`message`・`args`・`source`・`count`) と `args` の名前 ([`docs/diagnostics.md`](diagnostics.md) の「約束」)。診断の重大度は minor のバージョンで変えることがあります (変えたら、変更履歴に名前を書きます) |
 | Area Tree | たどる・読み書きする関数 (`walkAreaTree`・`walkAreas`・`childrenOf`・`documentNodes`・`serializeAreaTree`・`parseAreaTree`)・`AreaTreeFormatError` と、木の主な形: `AreaTree.sheets` のシートとページの並び、領域の種類 (`type`)・位置と大きさ (`x`・`y`・`width`・`height`)・子の持ち方 (`childrenOf` でたどれる子)、`GlyphArea` の文字 (`text`)。ほかのフィールドは `AREA_TREE_SCHEMA_VERSION` で示します (下) |
 | `kumiori/node` | `createFontLoader`・`createFileResolver`・`createSystemFonts`・`defaultFontCacheDir`・`systemFontDirs`・`looksLikeFont`・`FontLoaderOptions`・`SystemFontOptions` |
-| `DEFAULT_FONTS` | 形 (`base`・`math`・`mono`・`italic`・`symbol`・`emoji` と、`FontSpec` のフィールド)。どのフォントを使うかは変わりうる |
+| `DEFAULT_FONTS` | 形 (`base`・`math`・`mono`・`italic`・`symbol`・`emoji`・`regional` と、`FontSpec` のフィールド)。どのフォントを使うかは変わりうる |
 | パッケージ | `exports` の 3 つの入口 (`kumiori`・`kumiori/node`・`kumiori/browser`)、ES モジュールであること、コマンドの名前 `kumiori` |
 | コマンド | 「(実験的)」の付かないオプション、終了ステータス、環境変数 (`KUMIORI_LANG`・`KUMIORI_FONT_CACHE`・`SOURCE_DATE_EPOCH`)、`--diagnostics json` の 1 行の JSON のキー、出力のファイルの名前の決め方 ([`docs/cli.md`](cli.md)) |
 | 動く Node | 下限を上げるのは、Node の保守が終わった版を外すときだけです。そのときは minor のバージョンでも出し、変更履歴に「**互換が変わる**」と書きます |

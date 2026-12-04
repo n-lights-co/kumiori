@@ -16,7 +16,7 @@ import { messageLang, msg } from './messages';
 import { cssBaselineRatio, type LoadedFont } from './fontManager';
 import { gradientSvg } from './cssGradient';
 import { AREA_TREE_SCHEMA_VERSION, walkAreas, type AreaNode } from './areaTree';
-import { copySourceRef, documentNodes, gridCopies, indexDocument, sourceRef, sourceRefEnd, nodeSource } from './sourceRef';
+import { copySourceRef, documentNodes, gridCopies, indexDocument, sourceRef, sourceRefEnd, nodeSource, tagNodeSource } from './sourceRef';
 import { areaStructure } from './structure';
 import { applyPaintEffects, collectPaintEffects, PAINT_EFFECT_MARK, PAINT_REF_MARK, paintEffectState, type PaintEffectEntry } from './paintEffect';
 import type { PaintEffect } from './types';
@@ -131,6 +131,7 @@ import {
 import { atomAboveBelow } from './lineMetrics';
 import { kernablePair, kernScript, lastBaseOfUnit } from './orthographicSyllable';
 import { fontFeaturesBetweenUnits } from './inlineFlatten';
+import { CONTEXT_MARK, CONTEXT_SEP } from './fontkitShaping';
 import { mm } from './units';
 import type { AssetStore } from './assets';
 import { resolveRef } from './resources';
@@ -742,6 +743,45 @@ function footInset(fo: FootnoteOptions, wm: WritingMode): { margin?: LBlock['mar
   const ins = fo.inset;
   if (!ins?.start && !ins?.end) return {};
   return { margin: toPhysicalEdges({ bs: 0, be: 0, is: ins.start ?? 0, ie: ins.end ?? 0 }, wm) };
+}
+
+/** 段組のコンテナの、箱の性質 (外のブロックへ移すもの。splitBoxedColumns) */
+const BOXED_COLUMN_OUTER_KEYS = [
+  'margin', 'padding', 'border', 'backgroundColor', 'backgroundImage', 'borderImage', 'backgroundClip', 'borderRadius', 'boxShadow', 'diagonalBorder',
+  'reverseDiagonalBorder', 'spaceBeforePrecedence', 'spaceAfterPrecedence', 'retainSpaceBefore', 'retainSpaceAfter', 'width', 'height', 'estimatedSize',
+  'percent', 'autoMargins', 'overflow', 'boxSizing', 'aspectRatio', 'maxBlockSize', 'minInlineSize', 'maxInlineSize', 'inlineSizing', 'minBlockSize',
+  'edgeRetain', 'decorationSlice', 'id', 'link', 'annotation', 'paintEffect', 'keepTogether', 'keepTogetherYields', 'keepWithNext', 'keepWithPrevious',
+  'keepPageOnly', 'keepStrength', 'keepOverflow', 'breakBefore', 'breakAfter', 'span', 'clear', 'rotation', 'blockAlign', 'layer', 'top', 'left', 'right',
+  'bottom', 'absolutePosition',
+] as const;
+/** 段組だけのもの (外のブロックに残さないもの) */
+const BOXED_COLUMN_INNER_KEYS = ['columns', 'children', 'baselineGrid', 'baselineGridStack', 'cbPercent'] as const;
+const boxedColumnsMemo = new WeakMap<LBlockContainer, LBlock>();
+
+/**
+ * block 方向の罫線・padding のある段組のコンテナを、罫線・padding・背景などの箱の性質を持つブロック (外) と、その中の、箱の性質を持たない
+ * 段組のコンテナ (内) に分ける (layoutBlockContainer)。外のブロックは参照領域 (XSL 1.1 §6.5.3。ブロックのコンテナと同じ) で、入力の節の
+ * 番号を引き継ぐ (タグ付き PDF の構造・改ページの説明は、元のコンテナを指す)。内の段組は、元の節の番号を持たない (外のブロックの中身)。
+ * 同じコンテナからは同じ物を返す (試し組みの覚え (memoMeasure) は、子の並びの物で引く)
+ */
+function splitBoxedColumns(node: LBlockContainer, xsl: boolean, leadingEdge: number, trailingEdge: number): LBlock {
+  let outer = boxedColumnsMemo.get(node);
+  if (outer) return outer;
+  const inner = { ...node } as Record<string, unknown>;
+  for (const k of BOXED_COLUMN_OUTER_KEYS) delete inner[k];
+  // 外のブロックの終わりの罫線・padding (切れ目に残さない分)。段組の最後の段の行は、その分を残して組む (layoutColumnsPaged)
+  inner.boxedInner = true;
+  // 警告 (段組に内容が収まらないなど) の入力の場所は、元のコンテナーのもの (入力の節の番号は付けない: 外のブロックの中身)
+  const src = nodeSource(node);
+  if (src) tagNodeSource(inner, src);
+  if (trailingEdge > 0) inner.trailingEdge = trailingEdge;
+  // 外のブロックの頭の罫線・padding。段組を次のページへ送るかを決めるとき、次のページの頭に開き直す外のブロックの分を数える
+  if (leadingEdge > 0) inner.leadingEdge = leadingEdge;
+  const o = { ...node } as Record<string, unknown>;
+  for (const k of BOXED_COLUMN_INNER_KEYS) delete o[k];
+  outer = withRef(node, { ...o, type: 'block', refLines: true, ...(xsl ? { refArea: true } : {}), children: [inner as unknown as LBlockContainer] } as unknown as LBlock);
+  boxedColumnsMemo.set(node, outer);
+  return outer;
 }
 
 function describeBox(node: BoxStyle & { id?: string; link?: LinkTarget; annotation?: Annotation }, wm: WritingMode): BoxDesc {
@@ -1620,6 +1660,11 @@ interface PageHost {
    * XSL-FO の keep-*.within-page だけの指定 (LBlock.keepPageOnly) が、段の区切りを許すかを決めるのに使う
    */
   columnsLeft?(): number;
+  /**
+   * k 個先の段の block 方向の上限 (段組の段の流れだけ。1 は次の段)。段の中の段組 (入れ子) が、続く段の行を置く外の段の高さを知るのに使う
+   * (layoutColumnsPaged)。無ければ、次のページ (nextLimit) と同じとみなす
+   */
+  limitAhead?(k: number): number;
 }
 
 /** 改ページ (改段) を決めた規則と、規則を持つ入力の節の番号 (PageHost.explain。AreaTree.pageBreaks の元) */
@@ -2255,6 +2300,8 @@ class Flow {
   private pageHasContent = false;
   /** いま置くブロックが、前のブロックとつなげる指定 (前の keep-with-next・自分の keep-with-previous) を持つか (layoutChildren が決める) */
   private chainedToPrev = false;
+  /** chainedToPrev のつながりの強さ (XSL-FO の keep の整数の強さ。LBlock.keepStrength。always は Infinity) */
+  private chainedStrength = Infinity;
   /** ページ (段) を改めるたびに増やす番号 (同じページの上か、を見分ける) */
   private pageSerial = 0;
   /** keepOverflow のブロックを、改ページせずに置く (holdKeepTogether が立てる。keepTogetherCheck は改ページしない) */
@@ -3348,6 +3395,13 @@ class Flow {
     return this.discardLeading && this.pendForce === null ? Math.max(keep(retained()), this.pendMin) + this.pendSpill : this.pendingValue();
   }
 
+  /** まだ開いていない箱 (Frame) の、頭の罫線・padding の和 (最初の中身を置くとき、flush が開いて進める分) */
+  private unopenedStart(): number {
+    let s = 0;
+    for (const f of this.stack) if (!f.opened) s += f.desc.bpStart;
+    return s;
+  }
+
   /** 保留マージンを確定し、未オープン Frame を開く */
   private flush() {
     const v = this.flushValue();
@@ -4123,7 +4177,13 @@ class Flow {
         // 見出しだけがページの末尾に残る。親の値は、親を組む直前に、この同じ欄に入れてある)
         {
           const prev = ci > 0 ? children[ci - 1] : undefined;
-          const own = (!!prev && typeof prev !== 'string' && !!(prev as { keepWithNext?: boolean }).keepWithNext) || !!(c as { keepWithPrevious?: boolean }).keepWithPrevious;
+          const pk = !!prev && typeof prev !== 'string' && !!(prev as { keepWithNext?: boolean }).keepWithNext;
+          const ck = !!(c as { keepWithPrevious?: boolean }).keepWithPrevious;
+          const own = pk || ck;
+          const ownStrength = Math.max(pk ? ((prev as { keepStrength?: LBlock['keepStrength'] }).keepStrength?.next ?? Infinity) : -Infinity, ck ? ((c as { keepStrength?: LBlock['keepStrength'] }).keepStrength?.previous ?? Infinity) : -Infinity);
+          if (ci === 0) {
+            if (own) this.chainedStrength = this.chainedToPrev ? Math.max(this.chainedStrength, ownStrength) : ownStrength;
+          } else this.chainedStrength = own ? ownStrength : Infinity;
           this.chainedToPrev = ci === 0 ? this.chainedToPrev || own : own;
         }
         // 置く所の前の印 (ブロックを組むのは、呼ぶ側の placeChild の所)
@@ -4275,19 +4335,36 @@ class Flow {
       const b = blockAt(k + 1);
       return (!!a.keepWithNext && !(colFree && po(a)?.next)) || (!!b?.keepWithPrevious && !(colFree && po(b)?.previous));
     };
-    if (!linked(i) || (i > 0 && linked(i - 1))) return false; // 並びの先頭だけが調べる
-    let end = i;
-    while (linked(end)) end++;
-    let next = children[end];
-    // 次が inline (字・画像など) なら、続く inline をまとめた無名のブロックを次のブロックとみなす
-    // (keep-with-next の見出しと後ろの画像を同じ段に置く)
-    if (next !== undefined && isInlineChild(next)) {
-      let k = end;
-      while (k < children.length && isInlineChild(children[k])) k++;
-      next = { type: 'block', children: children.slice(end, k) } as LBlock;
-    }
-    if (typeof next === 'string' || !next || (next.type !== 'block' && next.type !== 'table' && next.type !== 'block-container')) return false;
-    if ((next.type === 'block' || next.type === 'block-container') && next.breakBefore) return false;
+    // 並びの次のブロック (e 番目。inline なら、続く inline をまとめた無名のブロック)。keep を確かめるものが無ければ undefined
+    const nextOf = (e: number): LBlock | LTable | LBlockContainer | undefined => {
+      let next = children[e];
+      // 次が inline (字・画像など) なら、続く inline をまとめた無名のブロックを次のブロックとみなす
+      // (keep-with-next の見出しと後ろの画像を同じ段に置く)
+      if (next !== undefined && isInlineChild(next)) {
+        let k = e;
+        while (k < children.length && isInlineChild(children[k])) k++;
+        next = { type: 'block', children: children.slice(e, k) } as LBlock;
+      }
+      if (typeof next === 'string' || !next || (next.type !== 'block' && next.type !== 'table' && next.type !== 'block-container')) return undefined;
+      if ((next.type === 'block' || next.type === 'block-container') && next.breakBefore) return undefined;
+      return next;
+    };
+    // keep の強さ (XSL 1.1 §7.20.3〜§7.20.5: 整数は強さで、always はどの整数より強い。LBlock.keepStrength。書いていなければ always)。
+    // k 番目と k + 1 番目の間のつながりの強さは、k 番目の keep-with-next と k + 1 番目の keep-with-previous の強いほう
+    const strengthOf = (b: LBlock | LTable | LBlockContainer | undefined, w: 'together' | 'next' | 'previous') => (b as { keepStrength?: LBlock['keepStrength'] } | undefined)?.keepStrength?.[w] ?? Infinity;
+    const linkStrength = (k: number) => {
+      const a = blockAt(k);
+      const b = blockAt(k + 1);
+      const sa = a?.keepWithNext && !(colFree && po(a)?.next) ? strengthOf(a, 'next') : -Infinity;
+      const sb = b?.keepWithPrevious && !(colFree && po(b)?.previous) ? strengthOf(b, 'previous') : -Infinity;
+      return Math.max(sa, sb);
+    };
+    /** h 番目から始まる並びの、つながりの切れる所 (つながりの無い最初のブロックの番号) */
+    const rawEnd = (h: number) => {
+      let e = h;
+      while (linked(e)) e++;
+      return e;
+    };
     const reserve = this.stack.reduce((a, f) => a + f.desc.bpEnd, 0);
     const pageLimit = this.nextLimit;
     const host: FlowHost = { ...this.host, warn: () => {} };
@@ -4296,7 +4373,8 @@ class Flow {
     const boxCount = (n: LNode): number =>
       n.kind === 'line' || n.kind === 'image' ? 1 : n.children.length ? n.children.reduce((a, c) => a + boxCount(c), 0) : n.kind !== 'region-body' && n.bsize > EPS ? 1 : 0;
     /** 最初のページに limit0 だけ使えるとして、並びの末尾と次のブロックの先頭が同じページに載るか */
-    const kept = (limit0: number, seed = false): boolean => {
+    const kept = (limit0: number, seed: boolean, h: number, end: number, looseTogether: boolean): boolean => {
+      const next = nextOf(end)!;
       if (limit0 <= 0) return false;
       const roots: LNode[] = [newNode('region-body', this.wm, { isize: this.contentI() })];
       const trial = new Flow(host, {
@@ -4345,17 +4423,18 @@ class Flow {
       };
       let before = roots.map(lineCount);
       const beforeBoxes = roots.map(boxCount);
-      trial.layoutBlockLevel(children[i] as LBlockLevel, ps);
+      trial.layoutBlockLevel(children[h] as LBlockLevel, ps);
       let startPage = firstGrown(before);
       if (startPage < 0) {
         // 並びの先頭に行が無ければ、箱で数える
         count = boxCount;
         startPage = firstGrown(beforeBoxes);
       }
-      for (let k = i + 1; k < end; k++) trial.layoutBlockLevel(children[k] as LBlockLevel, ps);
+      for (let k = h + 1; k < end; k++) trial.layoutBlockLevel(children[k] as LBlockLevel, ps);
       before = roots.map(count);
-      // 次のブロックが keep-together なら、分けずに置くので、全体が同じページに入るかで決める (試し組みでは分けて置く)
-      const together = (next as { keepTogether?: boolean }).keepTogether;
+      // 次のブロックが keep-together なら、分けずに置くので、全体が同じページに入るかで決める (試し組みでは分けて置く)。
+      // looseTogether: その keep-together を緩めた (並びと一緒には満たせず、つながりより弱い。§4.8。relaxedEnd・keepTogetherCheck)
+      const together = (next as { keepTogether?: boolean }).keepTogether && !looseTogether;
       // 見るのは「次のブロックの最初の行がどのページに載るか」だけなので、最初の行が置かれた時点で試し組みを打ち切る
       // (次が長い表でも、表全体を組まない。keep-together のときは、先頭と別のページに行が載った時点で打ち切る)
       let result: boolean | undefined;
@@ -4390,10 +4469,83 @@ class Flow {
     // i から end まで。次のブロックは end から決まる)・最初のページと次のページの上限・箱の幅・行グリッド・引き継ぐ保留中の余白
     const g0 = this.currentGrid();
     const seedState = (): Array<string | number> => [g0 ? this.cursor : 0, this.pendPos, this.pendNeg, this.pendAny ?? 'n', this.pendPrec, this.pendForce ?? 'n', this.pendMin, this.pendAdjust, this.pendSpill];
-    const keptM = (limit0: number, seed = false) =>
-      this.memoMeasure('keep', children, ps, [i, end, limit0, seed, pageLimit, reserve, this.contentI(), this.wm, JSON.stringify(g0 ?? null), ...(seed ? seedState() : [])], this.foot, () => kept(limit0, seed));
-    if (keptM(here, true)) return false;
-    const brk = keptM(Math.max(pageLimit - reserve, 1)); // 新しいページなら一緒に入る場合だけ、改ページする
+    const keptM = (limit0: number, seed: boolean, h: number, e: number, loose = false) =>
+      this.memoMeasure('keep', children, ps, [h, e, limit0, seed, loose, pageLimit, reserve, this.contentI(), this.wm, JSON.stringify(g0 ?? null), ...(seed ? seedState() : [])], this.foot, () => kept(limit0, seed, h, e, loose));
+    const fresh = Math.max(pageLimit - reserve, 1);
+    /**
+     * h 番目から始まる並びのうち、守るつながりの切れる所。並びの全体が新しいページ (段) に入らなければ、いちばん弱い整数の強さのつながり
+     * (同じ強さなら後ろのもの) から破り、新しいページに入るまで並びを短くする (XSL 1.1 §4.8: 全部の keep を満たせないときは、弱い keep から緩める)。
+     * 新しいページの高さだけで決まるので、どの位置で調べても同じ (並びの途中の子でも、同じ切れ目を求め直せる)。always だけの並びは、そのまま
+     */
+    const relaxedEnd = (h: number): { e: number; loose: boolean } => {
+      const e0 = rawEnd(h);
+      // つながりの強さ (h 番目から並びの終わりまで)
+      const ls: number[] = [];
+      for (let k = h; k < e0; k++) ls.push(linkStrength(k));
+      const togetherStrength = (e: number, loose: boolean) => ((nextOf(e) as { keepTogether?: boolean } | undefined)?.keepTogether && !loose ? strengthOf(nextOf(e), 'together') : Infinity);
+      // 緩めてよいもの: 並びのつながりと、次のブロックの keep-together。整数の強さのものが無ければ、試し組みをせずに、そのまま
+      // (always だけの並びは、前と同じ手間)
+      if (togetherStrength(e0, false) === Infinity && ls.every((x) => x === Infinity)) return { e: e0, loose: false };
+      // 緩める順の状態 (弱いものから。次のブロックの keep-together は、どのつながりより弱いときだけ先に。同じならつながりを先に)。後の状態ほど
+      // 守るものが少ない (並びが短いか、次のブロックの keep-together を緩めた) ので、新しいページに入るかは、状態の順について単調。入る最初の状態を
+      // 二分で探す (試し組みの回数は、状態の数の対数)
+      const states: Array<{ e: number; loose: boolean }> = [];
+      let e = e0;
+      let loose = false;
+      for (;;) {
+        states.push({ e, loose });
+        if (e <= h || !nextOf(e)) break;
+        let w = -1;
+        let m = Infinity;
+        for (let k = h; k < e; k++) {
+          const sk = ls[k - h];
+          if (sk < Infinity && sk <= m) {
+            m = sk;
+            w = k;
+          }
+        }
+        if (togetherStrength(e, loose) < m) {
+          loose = true;
+          continue;
+        }
+        if (w < 0) break;
+        e = w;
+        loose = false;
+      }
+      const fits = (st: { e: number; loose: boolean }) => st.e <= h || !nextOf(st.e) || keptM(fresh, false, h, st.e, st.loose);
+      let lo = 0;
+      let hi = states.length - 1;
+      if (!fits(states[hi])) return states[hi];
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (fits(states[mid])) hi = mid;
+        else lo = mid + 1;
+      }
+      return states[lo];
+    };
+    let end: number;
+    if (!linked(i)) return false;
+    if (i > 0 && linked(i - 1)) {
+      // 並びの途中の子: 並びの先頭からの切れ目 (relaxedEnd) で、すぐ前のつながりを破ったときだけ、新しい並びの先頭として調べる
+      // (整数の強さのつながりの無い並びは、先頭だけが調べる)
+      let h0 = i - 1;
+      while (h0 > 0 && linked(h0 - 1)) h0--;
+      let finite = false;
+      for (let k = h0; k < rawEnd(h0) && !finite; k++) finite = linkStrength(k) < Infinity;
+      if (!finite) return false;
+      let h = h0;
+      for (;;) {
+        const { e } = relaxedEnd(h);
+        if (e >= i) return false;
+        if (e === i - 1) break;
+        h = e + 1;
+      }
+    }
+    const r = relaxedEnd(i);
+    end = r.e;
+    if (end <= i || !nextOf(end)) return false;
+    if (keptM(here, true, i, end, r.loose)) return false;
+    const brk = keptM(fresh, false, i, end, r.loose); // 新しいページなら一緒に入る場合だけ、改ページする
     // 改ページの説明: 並びの先頭の箱が keep-with-next を持てばそれ、無ければ次の箱の keep-with-previous
     if (brk && this.pages?.explain) {
       const a = blockAt(i);
@@ -4896,10 +5048,10 @@ class Flow {
     // 中の絶対配置の箱の基準になる箱 (CSS の position が static でない箱)・position: relative でずらす箱は、断片を集める
     const outerCb = this.cbAbs;
     const cb = node.containingBlock ? (this.cbAbs = { frame, items: [] }) : undefined;
-    // box-decoration-break: slice の背景の画像・罫線の画像のある箱 (LBlock.decorationSlice) も、断片を集める (閉じたら、断片をつないだ箱を断片に書く)。
+    // box-decoration-break: slice の背景の画像・罫線の画像・影のある箱 (LBlock.decorationSlice) も、断片を集める (閉じたら、断片をつないだ箱を断片に書く)。
     // 組みながらページを渡すときは、断片を集める箱が開いている間、ページを渡さない (holdsFragments) ので、断片の全体の大きさが決まってから描く。
     // そのほかの箱では、断片を集めないので、ページを組むたびに渡す流れのまま
-    const sliced = !!node.decorationSlice && (!!desc.bgImage || !!desc.borderImage) && this.paginating && !this.measureOnly;
+    const sliced = !!node.decorationSlice && (!!desc.bgImage || !!desc.borderImage || !!node.boxShadow) && this.paginating && !this.measureOnly;
     if (cb || node.relativeOffset || sliced) frame.frags = frame.opened ? [frame.node] : [];
     // 行グリッド (アンテナハウスの baseline-grid): new はこの箱の字の大きさと line-height、root は根元の書式で作る。none は解除。
     // baseline-block-snap は扱わない
@@ -5376,7 +5528,10 @@ class Flow {
     const retainLead = !!(node as { retainSpaceBefore?: boolean }).retainSpaceBefore;
     const overAtTop = this.discardLeading && !retainLead ? this.cursor + this.flushValue() + Math.max(h - lead, 0) > this.room + EPS : over;
     if (colsLeft > 0 && this.cursor + need <= this.room + colsLeft * this.nextLimit + EPS) return;
-    if (this.pageHasContent && over && h <= this.room) {
+    // 前のブロックとのつながり (keep-with-next・keep-with-previous) より弱い keep-together (XSL-FO の整数の強さ): 次のページへ送ってつながりを
+    // 破るのではなく、いまのページで分けて keep-together のほうを破る (XSL 1.1 §4.8: 全部の keep を満たせないときは、弱い keep から緩める)
+    const yieldsToLink = this.chainedToPrev && ((node as { keepStrength?: LBlock['keepStrength'] }).keepStrength?.together ?? Infinity) < this.chainedStrength;
+    if (this.pageHasContent && over && h <= this.room && !yieldsToLink) {
       if (this.pages?.explain) this.why = { rule: 'keep-together', ref: refOf(node) };
       this.breakPage();
       // 送ったブロックの先頭の余白は、強制でない改ページに接するので捨てる (keep-with-next で送るときと同じ。retain の余白は残す)
@@ -5635,6 +5790,8 @@ class Flow {
               if (!sameFeatures(fontFeaturesBetweenUnits(a.st), fontFeaturesBetweenUnits(b.st))) return 0;
               // つながる字の語を分けた断片の間: 字の組の詰めは、語の中の位置合わせ (書体が語ごとに決めたもの) に任せる
               if (b.joinPiece) return 0;
+              // 後ろの単位を文脈にして組んだ単位 (文脈の印。inlineFlatten.ts の contextPass) は、後ろの単位との詰めが、書体の整形の位置に入っている
+              if (a.st.fontFeatures?.some((f) => f.startsWith(CONTEXT_MARK) && !f.endsWith(CONTEXT_SEP))) return 0;
               // インド系・ラオ・チベット・ミャンマー・クメールの字の単位 (2 字以上) は、単位のまま書体に渡して引く
               if ((a.cluster || b.cluster) && kernScript(a.last))
                 return ms.kernUnits(a.cluster ?? a.last, b.cluster ?? b.first, a.cluster ? lastBaseOfUnit(a.cluster) : a.last, { fontFamily: a.st.fontFamily, fontWeight: a.st.fontWeight, features: fontFeaturesBetweenUnits(a.st), featuresA: a.st.fontFeatures, featuresB: b.st.fontFeatures }) * a.st.fontSize;
@@ -7074,10 +7231,12 @@ class Flow {
     if (!counts) return this.layoutContainerIn(node, ps);
     this.boxStep = undefined;
     // 入れ子の深さを数える範囲の中で組む (組むブロックを返さない)
+    // 罫線・padding のある段組を分けた中の段組 (splitBoxedColumns) は、外のブロック (元の段組) を数えたので、もう数えない
+    const inner = !!(node as { boxedInner?: boolean }).boxedInner;
     this.nested(() => {
-      const d = this.layoutContainerIn(multi && this.simplified(true) ? withRef(node, { ...node, columns: undefined }) : node, ps);
+      const d = this.layoutContainerIn(multi && !inner && this.simplified(true) ? withRef(node, { ...node, columns: undefined }) : node, ps);
       if (d) this.layoutBlock(d.node, d.ps, d.step);
-    }, multi);
+    }, multi && !inner);
     return undefined;
   }
 
@@ -7187,6 +7346,35 @@ class Flow {
       this.layoutOrthogonal(blk, resolveStyle(ps, blk), ps, fillB);
       return undefined;
     }
+    // block 方向の罫線・padding のある段組のコンテナ (高さの指定・回転・切り抜きの無いもの) は、罫線・padding・背景を持つブロックと、その中の
+    // 罫線・padding の無い段組に分けて組む (splitBoxedColumns)。ブロックはページ (外の段) をまたいで断片に分かれ (切れ目の罫線・padding は
+    // ふだんのブロックの断片と同じ: CSS Fragmentation 3 §5.4 の box-decoration-break、XSL 1.1 §4.3.1 の conditionality)、中の段組は
+    // ページ (外の段) をまたいで段を続ける (layoutColumnsPaged)。段組の箱の断片は、段の行を包む (CSS Multi-column 1 §8.1: 段組のコンテナの
+    // 断片が、その断片の段を入れる)。前は 1 つの箱に組んだので、ページより長い段組はページの下へはみ出し、段組の中のページの区切りは
+    // 段の区切りになり、段組の段の中の、罫線・padding のある段組は、外の段をまたいで分かれなかった。
+    // 高さの上限 (max-height) のある段組と、CSS の高さを決めた祖先の箱の中の段組は、これまでどおり 1 つの箱に組む (段の取れる高さは、その箱の終わりまで)。
+    // 段組の入れ子の深さが AHEAD_NEST を超える所の段組も、1 つの箱に組む (段組の段の中で、ページ (外の段) をまたぐ段組は、外の段組の
+    // 釣り合わせの試し組みのたびに組み直すので、深さとともに組む回数が増える。design/nested-multicol.md)
+    if (
+      this.paginating &&
+      !this.measureOnly &&
+      node.columns &&
+      node.columns.count > 1 &&
+      desc.bpStart + desc.bpEnd > 0 &&
+      desc.bsizeExplicit == null &&
+      node.maxBlockSize == null &&
+      this.fixedBlockEnd() === undefined &&
+      (this.host.nest?.cd ?? 0) <= AHEAD_NEST &&
+      !node.rotation &&
+      !node.layered &&
+      node.overflow !== 'hidden' &&
+      st.wm === this.wm &&
+      !flips
+    ) {
+      const bs = this.boxStep?.via === node ? this.boxStep.step : undefined;
+      this.boxStep = undefined;
+      return { node: splitBoxedColumns(node, !!this.host.xslSpace, desc.bpStart, Math.max(desc.bpEnd - desc.keepEnd.size, 0)), ps, step: bs };
+    }
     // 子を重ねる箱 (layered) は、ブロックとしてページをまたがせない (子を同じ所から重ねて組むので、1 つの箱として組む)
     if (this.paginating && desc.bsizeExplicit == null && !node.rotation && !node.layered && !(node.columns && node.columns.count > 1) && node.overflow !== 'hidden' && st.wm === this.wm && !flips) {
       const { columns: _c, rotation: _r, blockAlign: _a, layer: _l, top: _t, left: _x, right: _rt, bottom: _b, absolutePosition: _p, ...rest } = node;
@@ -7267,12 +7455,15 @@ class Flow {
     if (this.columnRaised && held) {
       this.columnRaised = false;
       this.applyPendingBreak();
-      const over = this.placeOverflow(n, outer.m.bs, outer.precBs);
+      // 後ろに続く外の箱の終わりの罫線・padding (splitBoxedColumns) も、同じページに入れる
+      const trail = (node as { trailingEdge?: number }).trailingEdge ?? 0;
+      const over = this.placeOverflow(n, outer.m.bs, outer.precBs) + trail;
       // 次のページの頭なら、分けない指定のブロックを分けずに箱ごと入るなら、箱の前で改ページして、組んだ箱をそのまま次のページに置く
       // (CSS Fragmentation 3 §4.4・XSL 1.1 §4.8: 避ける指定を破らない区切り (箱の前) を選ぶ。layoutColumnsPaged と同じ)。次のページの高さは
       // ページの型から求める (nextLimit)。箱の中の絶対配置の箱も、送った先のページに積み直す (holdEffects の move)。前は、いまのページで分けた
       const nextRoom = this.nextLimit - (this.limit - this.room);
-      if (over > EPS && this.pageHasContent && !node.keepWithPrevious && !chained && n.bsize <= nextRoom + EPS) {
+      const lead = (node as { leadingEdge?: number }).leadingEdge ?? 0;
+      if (over > EPS && this.pageHasContent && !node.keepWithPrevious && !chained && n.bsize + lead + trail <= nextRoom + EPS) {
         if (this.pages?.explain) this.why = { rule: 'unbreakable', ref: refOf(node) };
         this.breakPage();
         if (!(node as { retainSpaceBefore?: boolean }).retainSpaceBefore) this.discardLeading = true;
@@ -7317,11 +7508,33 @@ class Flow {
     const colI = Math.max((isize - desc.bpI - gap * (n - 1)) / n, 1);
     const wm = st.wm;
     // ページの頭で捨てる前の余白 (送った段組の頭: discardLeading) は、1 行目の段の高さから引かない
-    let avail = this.room - this.cursor - this.pendingValue() - (this.discardLeading && !this.pageHasContent && !(node as { retainSpaceBefore?: boolean }).retainSpaceBefore ? 0 : desc.m.bs);
+    // まだ開いていない外の箱の頭の罫線・padding (段組の前で改ページして、空の断片を閉じた外の箱は、最初の中身を置くときに開き直す) も引く
+    let avail = this.room - this.cursor - this.pendingValue() - this.unopenedStart() - (this.discardLeading && !this.pageHasContent && !(node as { retainSpaceBefore?: boolean }).retainSpaceBefore ? 0 : desc.m.bs);
     // 続くページの段の高さ: 次のページの上限 (セルの中の流れ (箇条の項目など) では、いまのページの残りではなく、次のページで使える高さ)。
     // 脚注の領域・断片の末尾に残す罫線の分 (limit と room の差) は、いまのページと同じだけ引く
-    const fullRoom = () => (this.pages?.nextLimit ? this.pages.nextLimit() - (this.limit - this.room) : this.room);
+    // 切れ目にも残す外の箱の頭の罫線・padding (clone・retain) は、続くページの頭にも付くので、続くページの段の高さから引く
+    const repeatStart = () => this.stack.reduce((a, f) => a + (f.opened ? f.desc.keepStart.size : 0), 0);
+    const fullRoom = () => (this.pages?.nextLimit ? this.pages.nextLimit() - (this.limit - this.room) : this.room) - repeatStart();
     let full = fullRoom();
+    // 段組の段の中の段組 (入れ子): 続く段の行は、外の段組の続く段に置くので、その段の高さで組む (外の段組の段の流れが、先の段の高さを
+    // 知らせる: PageHost.limitAhead)。外の段組の最後の段の行は、釣り合わせて低いことがある。前は、続く段の行をみな外の段のいまの高さで組んだので、
+    // 外の段組の最後の行の釣り合わせで、中の段組の続きの行が外の段からはみ出し、外の段組を釣り合わせられずに、中の段組を 1 段に積んでいた
+    // (CSS Multi-column 1 §8.1。段組の段の中の段組の断片は、外の段に 1 つずつ入る)。先の段の高さは AHEAD_ROWS 行まで聞き、その先は最後の値
+    const aheadOf = () => {
+      if (!this.pages?.limitAhead) return undefined;
+      const rs = repeatStart();
+      const a = Array.from({ length: AHEAD_ROWS }, (_, k) => Math.max(this.pages!.limitAhead!(k + 1) - (this.limit - this.room) - rs, 0));
+      // 段組の入れ子の深さが AHEAD_NEST を超える所では、聞かない (続く行をみな次のページの高さで組む。深い入れ子で、外の段組の釣り合わせの
+      // 試し組みのたびに中の段組の試し組みの覚えが外れ、組む回数が深さとともに増えるのを抑える)
+      if ((this.host.nest?.cd ?? 0) > AHEAD_NEST) return undefined;
+      // どの段も次のページと同じ高さなら、これまでどおり (full)
+      return a.every((h) => Math.abs(h - full) <= EPS) ? undefined : a;
+    };
+    let ahead = aheadOf();
+    // 先の段の高さを使う行の数 (下の measure が、行の数に合わせて決める。その先の行は、最後の値とみなす)
+    let reach = AHEAD_ROWS;
+    /** 段の行 r (1 から) の段が取れる高さ */
+    const fullAt = (r: number) => (ahead ? ahead[Math.min(r, reach) - 1] : full);
     /** 段の高さを、段の番号ごとに決めて組む */
     const run = (limitOf: (col: number) => number, final: boolean) => {
       const roots: LNode[] = [newNode('block', wm, { isize: colI })];
@@ -7343,6 +7556,14 @@ class Flow {
           noteId: () => {},
           columnEnd: (u) => used.push(u),
           columnIndex: () => roots.length - 1,
+          limitAhead: (k) => limitOf(roots.length - 1 + k),
+          // 同じページに残る段の数: 段の行 (1 ページ分の段) の残りの段。行の最後の段なら、最初の行は、外の流れの同じページに残る段
+          // (段組のページの中の段組)。within-page だけの keep (XSL 1.1 §7.20.3〜§7.20.5・CSS の avoid-page) が、段の区切りを許すかを決める
+          columnsLeft: () => {
+            const k = roots.length - 1;
+            const left = n - 1 - (k % n);
+            return left > 0 ? left : k < n ? (this.pages?.columnsLeft?.() ?? 0) : 0;
+          },
           // XSL-FO の段組のコンテナ (axf:column-count) の中の page・even-page・odd-page も、ページの区切り (XSL 1.1 §7.20.1・§7.20.2:
           // その FO の最初 (最後) の領域を、ページの最初 (最後) に置く。段の区切りでは、その条件を満たさない)
           pageBreakInColumns: breaks.note,
@@ -7379,7 +7600,11 @@ class Flow {
       if (fillSequential) this.columnFillLimit = h;
       return this.capBalance(h);
     };
-    if (fitsOneRow(avail + EPS)) return oneBox(avail + EPS);
+    // 段組の後ろに続く、外の箱の終わりの罫線・padding (罫線・padding のある段組を分けた外のブロックの分: splitBoxedColumns)。最後の段の行は、
+    // その分を残して釣り合わせる (段組の箱の断片の終わりの罫線・padding も、その断片を置くページに入れる。CSS Fragmentation 3 §5.4・
+    // XSL 1.1 §4.3.1)。切れ目にも残す分 (clone・retain) は、外のブロックを開いた流れが、ページの残り (room) から引いてある
+    const trail = (node as { trailingEdge?: number }).trailingEdge ?? 0;
+    if (fitsOneRow(avail - trail + EPS)) return oneBox(avail - trail + EPS);
     // ページの残りが 2 行に満たなければ、次のページから始める
     if (avail < st.fontSize * 2.5 && this.pageHasContent) {
       this.breakPage();
@@ -7389,9 +7614,10 @@ class Flow {
       // 1 行目の段の高さから引いていた (ページの頭の段組の 1 行目の段が、余白の分だけ短かった)
       if (!(node as { retainSpaceBefore?: boolean }).retainSpaceBefore) this.discardLeading = true;
       // 新しいページの高さで決め直す (段の高さの上限も新しいページのもの)。釣り合わせた 1 行が収まるなら、従来どおり
-      avail = this.room - this.cursor - this.pendingValue() - (this.discardLeading && !(node as { retainSpaceBefore?: boolean }).retainSpaceBefore ? 0 : desc.m.bs);
+      avail = this.room - this.cursor - this.pendingValue() - this.unopenedStart() - (this.discardLeading && !(node as { retainSpaceBefore?: boolean }).retainSpaceBefore ? 0 : desc.m.bs);
       full = fullRoom();
-      if (fitsOneRow(avail + EPS)) return oneBox(avail + EPS);
+      ahead = aheadOf();
+      if (fitsOneRow(avail - trail + EPS)) return oneBox(avail - trail + EPS);
     }
     // XSL-FO の段組のコンテナ (axf:column-count) の、段をまたぐ子 (span="all") があれば、その前後で段の組を分ける (1 つの箱に収まらないとき。
     // 収まるときは、layoutBoxColumns が 1 つの箱の中で分ける)。アンテナハウスの拡張の段組 (XSL 1.1 には無い): 製品の見本 (サンプル FO 集の
@@ -7406,38 +7632,67 @@ class Flow {
     // (ページの段組の予約 (layoutColumnSequence の botAt) と同じ考え)。前は引かずに段を埋めたので、脚注の領域が段の本文に重なり、溢れの警告が出た
     let resv: number[] = [];
     const cut = (row: number, h: number) => Math.max(h - (resv[row] ?? 0), Math.min(h, st.fontSize * 2));
-    const measure = () => this.memoMeasure('colpaged', node.children, st, [...memoParts, avail, full, fillSequential, resv.join(',')], this.foot, () => {
-      const greedy = run((c) => cut(rowOf(c), rowOf(c) === 0 ? avail : full), false);
-      const rows = Math.max(1, Math.ceil(greedy.roots.length / n));
+    /** 段 c の高さ (段の行の数 rows・最後の行の高さ last。行の数を決める前の、順に埋める組みは greedyLim) */
+    const limAt = (c: number, rows: number, last: number) => {
+      const r = rowOf(c);
+      return cut(r, r < rows - 1 ? (r === 0 ? avail : fullAt(r)) : last);
+    };
+    const greedyLim = (c: number) => cut(rowOf(c), rowOf(c) === 0 ? avail : fullAt(rowOf(c)));
+    // 入れ子の段組: 試し組みの覚えの鍵には、使う行の数 (reach) までの先の段の高さだけを入れる (外の段組の釣り合わせの試し組みのたびに、
+    // 中の段組の届かない先の段の高さが変わっても、覚えを使える)。使う行の数は 2 から始め、測った行の数がそれを超えたら、広げて測り直す
+    // (測った行の数までの高さは、みな鍵に入っている。その先の行は reach の行と同じ高さとみなして測ったので、使わない)
+    const measure = () => {
+      if (!ahead) return measureAt();
+      reach = 2;
+      for (;;) {
+        const m = measureAt();
+        if (m.rows <= reach || reach >= AHEAD_ROWS) return m;
+        reach = Math.min(AHEAD_ROWS, m.rows + 1);
+      }
+    };
+    const measureAt = () => this.memoMeasure('colpaged', node.children, st, [...memoParts, avail, full, ahead?.slice(0, reach).join(',') ?? '', fillSequential, resv.join(','), trail], this.foot, () => {
+      const greedy = run(greedyLim, false);
+      let rows = Math.max(1, Math.ceil(greedy.roots.length / n));
+      // 後ろの外の箱の終わりの罫線・padding (trail) を残すと、最後の行に入らないなら、行を足す (回数の上限 3)
+      for (let k = 0; k < 3 && trail > 0; k++) {
+        const room = (rows === 1 ? avail : fullAt(rows - 1)) - trail;
+        const more = Math.ceil(run((c) => limAt(c, rows, room), false).roots.length / n);
+        if (more <= rows) break;
+        rows = more;
+      }
+      /** 最後の行の段が取れる高さ */
+      const lastRoom = Math.max((rows === 1 ? avail : fullAt(rows - 1)) - trail, 0);
       // 順に埋める段の組は、最後の行も釣り合わせない
-      if (fillSequential) return { rows, lastLimit: rows === 1 ? avail : full, split: greedy.split };
+      if (fillSequential) return { rows, lastLimit: lastRoom, split: greedy.split };
       // 最後の行を釣り合わせる (段数に収まる最小の高さ)
-      let lastLimit = rows === 1 ? avail : full;
+      let lastLimit = lastRoom;
       if (rows > 1) {
         let lo = 0;
-        let hi = full;
+        let hi = lastRoom;
         for (let k = 0; k < 14 && hi - lo > 0.5; k++) {
           const mid = (lo + hi) / 2;
           // 空の段の先頭でも入らずにはみ出させた行のある高さ (over) は、収まるとみなさない (balanced の fits と同じ。段の中の強制の区切りの後の
           // 1 行だけの最後の行で、高さを 0 近くまで下げて、行が段からはみ出していた)。どの高さでも入らない行 (greedy でもはみ出す) は数えない
-          const r = run((c) => cut(rowOf(c), rowOf(c) === 0 ? avail : rowOf(c) < rows - 1 ? full : mid), false);
+          const r = run((c) => limAt(c, rows, mid), false);
           // 分けない指定 (keep-together.within-column) のブロックを、最後の行を低くしたために分けた高さも、収まるとみなさない (XSL 1.1 §7.20.3。
           // 段をページの高さにしても分かれるもの (greedy.split) は数えない)
-          if (r.roots.length <= rows * n && (this.host.xslSpace || !r.over || greedy.over) && r.split <= greedy.split) hi = mid;
+          // 収まったら、最後の行の段が実際に使った高さまで下げても、組み方は変わらない (収まるかどうかだけで改行・改段を決めるので、使った高さまでなら
+          // 同じ物が同じ段に入る。1 つの箱の段組の釣り合わせ (balanced) と同じ)。試す回数を減らす
+          if (r.roots.length <= rows * n && (this.host.xslSpace || !r.over || greedy.over) && r.split <= greedy.split) hi = Math.max(lo, Math.min(mid, Math.max(0, ...r.used.slice((rows - 1) * n)) + 0.01));
           else lo = mid;
         }
         lastLimit = hi;
         // 最後の行も、最初の段をいちばん長くし、後の段ほど短くする (balanceColumns と同じ方針)
-        const limitOf = (h: number) => (c: number) => cut(rowOf(c), rowOf(c) === 0 ? avail : rowOf(c) < rows - 1 ? full : h);
+        const limitOf = (h: number) => (c: number) => limAt(c, rows, h);
         const ok = (h: number) => {
           const r = run(limitOf(h), false);
           if (r.roots.length > rows * n || (!this.host.xslSpace && r.over && !greedy.over) || r.split > greedy.split) return false;
           const u = r.used.slice((rows - 1) * n, rows * n);
           return u.every((x, k) => k === 0 || x < u[k - 1] + st.fontSize);
         };
-        if (!ok(lastLimit) && lastLimit < full) {
+        if (!ok(lastLimit) && lastLimit < lastRoom) {
           let a = lastLimit;
-          let b = full;
+          let b = lastRoom;
           while (b - a > 0.5) {
             const mid = (a + b) / 2;
             if (ok(mid)) b = mid;
@@ -7456,7 +7711,7 @@ class Flow {
       // k 個以下になる、いちばん小さい k を二分で探す (k が大きいほど予約が大きく、入る脚注は少ないので、この条件は k について単調)。
       // 行の数の上限 (MAX_COLUMN_ROWS) で止め、そこから後ろの行の予約は 0 (今までどおり、収まらなければ溢れの警告)
       const rowCost = (fns: LFootnote[], r: number) => (fns.length ? (r === 0 ? footCostOf(fns, false) : Math.max(0, footCostOf(fns, true) - this.footReserve)) : 0);
-      const greedyAt = () => run((c) => cut(rowOf(c), rowOf(c) === 0 ? avail : full), false);
+      const greedyAt = () => run(greedyLim, false);
       const inRow = (t: { roots: LNode[] }, r: number) => this.heldFns(t.roots.slice(r * n, (r + 1) * n));
       for (let r = 0; r < MAX_COLUMN_ROWS; r++) {
         resv[r] = 0;
@@ -7482,7 +7737,7 @@ class Flow {
       // 最後の行は、釣り合わせて残りの中身を全部入れるので、その脚注 (順に埋めたときより多いことがある) の高さを予約にして釣り合わせ直す
       // (行の数が増えたら、その行も同じに。回数の上限 3)
       for (let iter = 0; iter < 3 && resv.length; iter++) {
-        const t = run((c) => cut(rowOf(c), rowOf(c) === 0 ? avail : rowOf(c) < rows - 1 ? full : lastLimit), false);
+        const t = run((c) => limAt(c, rows, lastLimit), false);
         const last = Math.max(0, Math.ceil(t.roots.length / n) - 1);
         const need = rowCost(inRow(t, last), last);
         if (need <= (resv[last] ?? 0) + EPS) break;
@@ -7496,14 +7751,17 @@ class Flow {
     // break-before: avoid が無ければ、どの指定も破らない区切り。XSL 1.1 §4.8 の keep も同じ)。前は、いまのページで分けていた。
     // 次のページの段の高さは、ページの型から求めた次のページの高さ (fullRoom)
     if (split > 0 && this.pageHasContent && !node.keepWithPrevious && !this.chainedToPrev) {
-      const fresh = this.memoMeasure('colfresh', node.children, st, [...memoParts, full], this.foot, () => run(() => full, false).split);
+      // 外の箱の頭と終わりの罫線・padding (splitBoxedColumns) は、次のページの頭でも引く
+      const lead = (node as { leadingEdge?: number }).leadingEdge ?? 0;
+      const fh = Math.max(fullAt(1) - lead - trail, 0);
+      const fresh = this.memoMeasure('colfresh', node.children, st, [...memoParts, fh], this.foot, () => run(() => fh, false).split);
       if (fresh < split) {
         this.breakPage();
         if (!(node as { retainSpaceBefore?: boolean }).retainSpaceBefore) this.discardLeading = true;
         return this.layoutColumnsPaged(node, st, desc, ps);
       }
     }
-    const { roots, used, colMarkers, rowKinds } = run((c) => cut(rowOf(c), rowOf(c) === 0 ? avail : rowOf(c) < rows - 1 ? full : lastLimit), true);
+    const { roots, used, colMarkers, rowKinds } = run((c) => limAt(c, rows, lastLimit), true);
     // 段の行の箱は、コンテナ自身の断片: inline 方向の罫線と padding (block 方向のものは無い。呼ぶ側の条件)・id (page-number-citation の
     // 参照先)・元の入力の節を持つ。段は、その内容の箱 (padding と罫線の内側) の始めの端から並べる。
     // 背景の画像・斜めの罫線・効果 (decorOf)・角丸・影も、ページをまたぐブロックの断片 (breakPage で開き直す箱) と同じく、どの断片にも付ける。
@@ -8087,6 +8345,9 @@ class Flow {
           noteId: () => {},
           columnEnd: (u) => used.push(u),
           columnIndex: () => roots.length - 1,
+          limitAhead: () => limit,
+          // 同じページに残る段の数 (1 つの箱の段は、みな同じページにある。最後の段の後ろは、箱に入らない)
+          columnsLeft: () => Math.max(n - roots.length, 0),
           // 1 つの箱に組む段組 (ページをまたがない) の中のページの区切りは、段の区切りにする (残りの段を飛ばすと、中身が箱に入らない)。
           // 左右のページの指定の白ページ (外の流れのページ番号で数える) も、段には挟まない。XSL-FO の、高さを決めた段組のコンテナも同じ
           // (中身はコンテナの外へ出ない。白ページの分の段を空けると、後ろの中身が箱からはみ出して消えていた)
@@ -9115,8 +9376,13 @@ class Flow {
       // keep-together の行でも、緩めてよい強さ (keepTogetherYields) で、新しいページ (段) にも入らない高さなら、送らずにいまの位置から分ける
       const nextFull = () => this.nextLimit - repeatedHeaderH(grp) - closeBorder() - (tm ? tm.nextReserve(grp) : reserve);
       const yields = !!rows[i].keepTogetherYields && grp[0].bsize > nextFull() + EPS;
-      if (this.paginating && end === i && !pending.length && (!rows[i].keepTogether || yields) && !rows[i].keepWithNext) {
-        const avail = this.room - this.cursor - this.pendingValue() - closeBorder() - (tm ? tm.reserveNow(grp) : reserve);
+      // within-page だけの keep-together の行 (keepPageOnly): 段組のページで、いまの段の残りと、同じページに残る段に収まるなら、段の区切りで
+      // 分けてよい (XSL 1.1 §7.20.3・§4.8、CSS Fragmentation 3 §3.2 の avoid-page。ブロックの keepTogetherCheck と同じ)
+      const avail0 = () => this.room - this.cursor - this.pendingValue() - closeBorder() - (tm ? tm.reserveNow(grp) : reserve);
+      const colsLeft = rows[i].keepPageOnly ? (this.pages?.columnsLeft?.() ?? 0) : 0;
+      const pageSplit = colsLeft > 0 && grp[0].bsize <= avail0() + colsLeft * nextFull() + EPS;
+      if (this.paginating && end === i && !pending.length && (!rows[i].keepTogether || yields || pageSplit) && !rows[i].keepWithNext) {
+        const avail = avail0();
         if (grp[0].bsize > avail + EPS && !splitTried) {
           const nextAvail = nextFull();
           const splitMk: SplitMarkers | undefined = tm ? [] : undefined;
@@ -11850,6 +12116,11 @@ interface ColumnPassCtx {
   /** 本番の組版の、脚注の参照 (本文の並びの位置の順) */
   refs: Array<{ pos: number; e: FootEntry }>;
 }
+
+/** 入れ子の段組が、外の段組に先の段の高さを聞く段の行の数 (layoutColumnsPaged。その先の行は、最後に聞いた高さとみなす) */
+const AHEAD_ROWS = 16;
+/** 入れ子の段組が、外の段組に先の段の高さを聞く、段組の入れ子の深さの上限 (layoutColumnsPaged) */
+const AHEAD_NEST = 2;
 
 /** 段組のコンテナの、脚注の予約を決める段の行の数の上限 (layoutColumnsPaged。行ごとに数回組み直すので、長い段組で手間が増えすぎないように) */
 const MAX_COLUMN_ROWS = 64;

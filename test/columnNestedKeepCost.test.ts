@@ -42,11 +42,13 @@ const html = (body: string): LDocument => {
 };
 
 describe('padding のある段組の入れ子の、組む回数', () => {
-  // 上限は、直した後の数の 2〜3 倍 (直す前は、上限の 10 倍ほど)
+  // 上限は、直した後の数の 2 倍ほど (直す前は、上限の 10 倍ほど)。
+  // padding のある段組も、段組の入れ子の深さ 2 まではページ (外の段) をまたいで組む (罫線・padding のブロックと中の段組に分ける) ようにしたので、
+  // 1 つの箱に組んでいた前 (深さ 4・枝 2 で 1162・深さ 3・枝 3 で 3366。ページの下へはみ出していた) より多い (4469・8207。design/nested-multicol.md)
   for (const [name, doc, max] of [
-    ['XSL-FO 深さ 4・枝 2', () => fo(foNest(4, 2)), 3000],
-    ['XSL-FO 深さ 3・枝 3', () => fo(foNest(3, 3)), 6000],
-    ['HTML 深さ 4・枝 2', () => html(htmlNest(4, 2)), 3000],
+    ['XSL-FO 深さ 4・枝 2', () => fo(foNest(4, 2)), 9000],
+    ['XSL-FO 深さ 3・枝 3', () => fo(foNest(3, 3)), 16000],
+    ['HTML 深さ 4・枝 2', () => html(htmlNest(4, 2)), 9000],
   ] as const) {
     it(`${name}: 組む流れの数が ${max} を超えない`, () => {
       const tree = E.engine.layout(doc());
@@ -57,7 +59,8 @@ describe('padding のある段組の入れ子の、組む回数', () => {
 
   it('XSL-FO 深さ 4・枝 3: 組む回数の上限に当たらない (段組を 1 段に組まない)', () => {
     E.engine.layout(fo(foNest(4, 3)));
-    expect(E.engine.stats.flows).toBeLessThanOrEqual(25000);
+    // 47961 (段組の入れ子の深さ 2 まではページをまたいで組む。前は 1 つの箱にはみ出させて 14574)。組む回数の上限 (10 万) には当たらない
+    expect(E.engine.stats.flows).toBeLessThanOrEqual(80000);
     expect((E.engine as unknown as { warnings: string[] }).warnings.join('\n')).not.toMatch(/入れ子が深すぎ/);
   }, 120_000);
 });

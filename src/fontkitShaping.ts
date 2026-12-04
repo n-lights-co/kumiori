@@ -28,6 +28,18 @@
  * 字形を消す規則・字形を増やす規則・読めない Lookup・ミャンマー文字の並べ替え・アラビア文字とヘブライ文字の結合文字の順は、
  * fontkit 3.0 で直っている (補いを 1 つずつ外して、試験と HarfBuzz との照合で同じ結果になることを確かめた。design/pdf-writer.md の 15 節)。
  *
+ * 4. 字の言語 (組版の側の決め)
+ *    内容の言語が分かれば、書体の言語系 (GSUB・GPOS の LangSysRecord。地域別の字形の locl など) を選んで組む (CSS Fonts 4 §6.2)。
+ *    組版 (inlineFlatten.ts) が、言語で字形の変わる字の単位の書式に、言語系のタグの印 (languageFeature。'@ZHS' など) を足すので、
+ *    測るとき・字形を決めるとき・描くときの layout に、ほかの機能と同じ道で届く。ここで、その印を layout の言語の引数に読み替える。
+ *
+ * 5. 前後の字の単位の文脈 (組版の側の決め)
+ *    書体の文脈の規則 (GSUB の Chained Context など) は、字の単位の外の字を見て字形を決める (ベンガル文字の語の途中の母音記号など)。
+ *    組版は字の単位ごとに書体へ渡すので、前後の単位を見て字形の変わる単位の書式に、前後の単位の字の印 (contextFeature) を足す
+ *    (inlineFlatten.ts の contextPass。design/cross-boundary-shaping.md)。ここで、前後の字を足して組み、真ん中の字形を切り出す。
+ *
+ * 6・7. 点線の丸と、新しい字の字の種類 (下の INVALID_CLUSTERS・STAND_IN の説明を見る)
+ *
  * ほかに、整形の手間の上限 (fontSanity.ts) と、組めない文字の並びを整形の表を使わずに組み直す所を、ここで包む。
  */
 
@@ -47,6 +59,122 @@ const KHMER_TEXT = /[\u1780-\u17FF]/;
  * 測るとき・字形を決めるとき・描くときの layout に、ほかの機能と同じ道で届く。書体の機能の名前 (英数字 4 字) とは重ならない
  */
 export const NOT_WORD_INITIAL = '-init';
+
+/**
+ * 字の言語の印 (上の 4)。書体の言語系のタグ (OpenType の Language System Tag。'ZHS'・'KOR' など。用字を当てるときは 'JAN:hani' のように
+ * ':' の後に OpenType の用字のタグ) の前に '@' を付けた、機能の名前の代わりの印。書体の機能の名前 (英数字 4 字) とは重ならない
+ */
+export const LANGUAGE_MARK = '@';
+const languageMarks = new Map<string, string[]>();
+/** 言語系のタグ tag の印 (機能の並びに足すもの)。同じタグには同じ配列を返す (inlineFlatten.ts の unitStyle は、配列ごとに書式を覚える) */
+export function languageFeature(tag: string): string[] {
+  let v = languageMarks.get(tag);
+  if (!v) languageMarks.set(tag, (v = [LANGUAGE_MARK + tag]));
+  return v;
+}
+/** 機能の名前が、組版が足した印 (NOT_WORD_INITIAL・言語の印) か (書体が持つ機能を選ぶ所では、落とさずに残す) */
+export const isLayoutMark = (f: string): boolean => f === NOT_WORD_INITIAL || f.startsWith(LANGUAGE_MARK) || f.startsWith(CONTEXT_MARK);
+
+/** 機能の指定から、言語の印を取り出す (印は除いた指定と、言語系のタグ)。印が無ければ、そのまま */
+function takeLanguage(features: unknown): { features: unknown; language?: string } {
+  if (Array.isArray(features)) {
+    const mark = features.find((f) => typeof f === 'string' && f.startsWith(LANGUAGE_MARK));
+    return mark ? { features: features.filter((f) => !(typeof f === 'string' && f.startsWith(LANGUAGE_MARK))), language: mark.slice(1) } : { features };
+  }
+  if (!features || typeof features !== 'object') return { features };
+  let language: string | undefined;
+  let rest: Record<string, unknown> | undefined;
+  for (const k of Object.keys(features)) {
+    if (!k.startsWith(LANGUAGE_MARK)) continue;
+    rest ??= { ...(features as Record<string, unknown>) };
+    if ((features as Record<string, unknown>)[k]) language = k.slice(1);
+    delete rest[k];
+  }
+  return rest ? { features: rest, language } : { features };
+}
+
+/**
+ * 前後の字の単位の文脈の印 (上の 5)。'~' の後に、前の単位の字・U+0002・後ろの単位の字を書いた、機能の名前の代わりの印。
+ * 組版 (inlineFlatten.ts の contextPass) が、前後の単位を見て字形の変わる字の単位の書式に足す (design/cross-boundary-shaping.md)
+ */
+export const CONTEXT_MARK = '~';
+/** 文脈の印の、前の単位と後ろの単位の区切り (印がこれで終わるなら、後ろの単位の文脈は無い) */
+export const CONTEXT_SEP = '\u0002';
+const contextMarks = new Map<string, string[]>();
+/** 前の単位 before・後ろの単位 after の文脈の印 (機能の並びに足すもの)。同じ文脈には同じ配列を返す */
+export function contextFeature(before: string, after: string): string[] {
+  const k = before + CONTEXT_SEP + after;
+  let v = contextMarks.get(k);
+  if (!v) {
+    if (contextMarks.size > 50000) contextMarks.clear();
+    contextMarks.set(k, (v = [CONTEXT_MARK + k]));
+  }
+  return v;
+}
+/** 機能の指定から、文脈の印を取り出す (印を除いた指定と、前後の字) */
+function takeContext(features: unknown): { features: unknown; context?: [string, string] } {
+  const parse = (m: string): [string, string] => {
+    const k = m.indexOf(CONTEXT_SEP, 1);
+    return k < 0 ? [m.slice(1), ''] : [m.slice(1, k), m.slice(k + 1)];
+  };
+  if (Array.isArray(features)) {
+    const mark = features.find((f) => typeof f === 'string' && f.startsWith(CONTEXT_MARK));
+    return mark ? { features: features.filter((f) => f !== mark), context: parse(mark) } : { features };
+  }
+  if (!features || typeof features !== 'object') return { features };
+  const mark = Object.keys(features).find((k) => k.startsWith(CONTEXT_MARK));
+  if (!mark) return { features };
+  const { [mark]: _m, ...rest } = features as Record<string, unknown>;
+  return { features: rest, context: parse(mark) };
+}
+
+/**
+ * 6. 字の並びの文法の誤りの印 (点線の丸)。インド系などの用字で、ほかの母音字と見分けにくい「独立の母音字 + 母音記号」の並び (Unicode 標準 12 章の
+ *    用字ごとの表の「使わない並び」。デーヴァナーガリーの अ + ा (आ と同じ見た目) など) は、書体に点線の丸 (U+25CC) があれば、並びの最後の字の前に
+ *    点線の丸を補って組む (誤った並びと分かるように)。並びの表は Microsoft の USE の仕様の IndicShapingInvalidCluster.txt
+ *    (2019-11-08 版。HarfBuzz の hb-ot-shaper-vowel-constraints が同じ表から作る) の 103 の並び (符号位置を「-」でつないだもの)。
+ *    fontkit 3.0 は、ほかの文法の誤り (単独の母音記号など) には点線の丸を補うが、この表の並びには補わない
+ */
+const INVALID_CLUSTERS = '905-946 905-93E 930-94D-907 909-941 90F-945 90F-946 90F-947 905-949 906-945 905-94A 906-946 905-94B 906-947 905-94C 906-948 905-945 905-93A 905-93B 906-93A 905-94F 905-956 905-957 985-9BE 98B-9C3 98C-9E2 A05-A3E A72-A3F A72-A40 A73-A41 A73-A42 A72-A47 A05-A48 A73-A4B A05-A4C A85-ABE A85-AC5 A85-AC7 A85-AC8 A85-AC9 A85-ACB A85-ABE-AC5 A85-ACC A85-ABE-AC8 AC5-ABE B05-B3E B0F-B57 B13-B57 B85-BC2 C12-C55 C12-C4C C3F-C55 C46-C55 C4A-C55 C89-CBE C92-CCC C8B-CBE D07-D57 D09-D57 D0E-D46 D12-D3E D12-D57 D85-DCF D85-DD0 D85-DD1 D8B-DDF D8D-DD8 D8F-DDF D91-DCA D91-DD9 D91-DDA D91-DDC D91-DDD D91-DDE D94-DDF 11005-11038 1100B-1103E 1100F-11042 11680-116AD 11686-116B2 11680-116B4 11680-116B5 11200-1122C 11240-1122E 11206-1122C 11200-11231 11200-11233 11200-1122C-11231 1122C-11230 1122C-11231 112B0-112E0 112B0-112E5 112B0-112E6 112B0-112E7 112B0-112E8 11481-114B0 114AA-114B5 114AA-114B6 1148B-114BA 1148D-114BA 11600-11639 11600-1163A 11601-11639 11601-1163A';
+let invalidClusters: Map<number, number[][]> | undefined;
+/** 表の並びを含みうる字 (インド系の用字と、ブラーフミー・ホージキー・ティルフタなどの用字) */
+const INVALID_CLUSTER_TEXT = /[\u0900-\u0DFF\u{11000}-\u{116FF}]/u;
+/** text の中の、表の並びの最後の字の前に点線の丸を補った文字列 (並びが無ければ undefined) */
+function withInvalidClusterMarks(text: string): string | undefined {
+  if (!invalidClusters) {
+    invalidClusters = new Map();
+    for (const e of INVALID_CLUSTERS.split(' ')) {
+      const [first, ...rest] = e.split('-').map((h) => parseInt(h, 16));
+      let l = invalidClusters.get(first);
+      if (!l) invalidClusters.set(first, (l = []));
+      l.push(rest);
+    }
+  }
+  const cps = [...text].map((c) => c.codePointAt(0)!);
+  let out: number[] | undefined;
+  for (let i = 0; i < cps.length; i++) {
+    const rests = invalidClusters.get(cps[i]);
+    const hit = rests?.find((r) => r.every((c, k) => cps[i + 1 + k] === c));
+    if (!hit) {
+      out?.push(cps[i]);
+      continue;
+    }
+    out ??= cps.slice(0, i);
+    out.push(cps[i], ...hit.slice(0, -1), 0x25cc, hit[hit.length - 1]);
+    i += hit.length;
+  }
+  return out ? String.fromCodePoint(...out) : undefined;
+}
+
+/**
+ * 7. fontkit 3.0 の、インド系の整形の字の種類の表 (Unicode 12 ごろのもの) に無い、後の版で足された・種類の変わった字。整形の字の種類を、
+ *    同じ種類の字 (Indic_Syllabic_Category が同じ字) として扱う (字形の番号は元の字のまま)。表に無い字は、fontkit が文法の誤りとみなして
+ *    点線の丸を補う (テルグ文字の ౝ + ヴィラーマ、カンナダ文字の ೱ) か、文法の誤りの単独の記号に補わない (カンナダ文字の ೳ、シンハラ文字の ඁ)。
+ *    種類は Unicode 15.1 の IndicSyllabicCategory.txt: U+0C5D・U+0CDD は Consonant_Dead (同じ用字の NA の字として扱う)、
+ *    U+0CF1・U+0CF2 は Consonant_With_Stacker (同じ用字の KA)、U+0CF3・U+0D81 は Bindu (同じ用字の ANUSVARA)。HarfBuzz と同じ字形になることを確かめた
+ */
+const STAND_IN: Record<number, number> = { 0x0c5d: 0x0c28, 0x0cdd: 0x0ca8, 0x0cf1: 0x0c95, 0x0cf2: 0x0c95, 0x0cf3: 0x0c82, 0x0d81: 0x0d82 };
+const STAND_IN_TEXT = /[\u0C5D\u0CDD\u0CF1-\u0CF3\u0D81]/;
 
 /** 機能の指定に NOT_WORD_INITIAL があれば、それを「init を当てない」に読み替えたもの (無ければ、そのまま) */
 function resolveWordInitial(features: unknown): unknown {
@@ -99,7 +227,54 @@ export function patchFontkitShaping(fk: unknown) {
     }
     // 1: 語の途中の印は、init を当てない指定にする (組版は、印をベンガル文字の字の単位にだけ付ける)
     rest[0] = resolveWordInitial(rest[0]);
-    return layout.call(this, text, ...rest);
+    // 4: 言語の印は、layout の言語の引数にする (layout(text, features, script, language, direction)。呼ぶ側が言語を渡していれば、それを使う)
+    const lang = takeLanguage(rest[0]);
+    if (lang.features !== rest[0]) {
+      rest[0] = lang.features;
+      if (lang.language && rest[2] == null) {
+        // 印は「言語系のタグ」か「言語系のタグ:用字のタグ」(共通の字に当てる前後の字の用字。inlineFlatten.ts の contextScripts)
+        const [language, script] = lang.language.split(':');
+        rest[2] = language;
+        if (script && rest[1] == null) rest[1] = script;
+      }
+    }
+    // 6: 文法の誤りの並びに点線の丸を補う (書体に点線の丸があるときだけ)
+    if (typeof text === 'string' && INVALID_CLUSTER_TEXT.test(text) && (this as { hasGlyphForCodePoint(c: number): boolean }).hasGlyphForCodePoint(0x25cc)) text = withInvalidClusterMarks(text) ?? text;
+    // 7: 新しい字の整形の字の種類 (字形の並びを作ってから、その字の字形の「表す字」を同じ種類の字にして組む)
+    const lay = (t: unknown): unknown => {
+      if (typeof t !== 'string' || !STAND_IN_TEXT.test(t)) return layout.call(this, t, ...rest);
+      const f = this as { glyphsForString(s: string): Array<{ id: number; codePoints: number[] }> };
+      return layout.call(this, f.glyphsForString(t).map((g) => (g.codePoints.length === 1 && STAND_IN[g.codePoints[0]] ? { id: g.id, codePoints: [STAND_IN[g.codePoints[0]]] } : g)), ...rest);
+    };
+    // 5: 文脈の印は、前後の単位を足して組み、真ん中の字形を切り出す
+    const ctx = takeContext(rest[0]);
+    if (ctx.context && typeof text === 'string') {
+      rest[0] = ctx.features;
+      const [before, after] = ctx.context;
+      type Run = { glyphs: unknown[]; positions: unknown[] };
+      const own = lay(text) as Run;
+      const full = lay(before + text + after) as Run;
+      const beforeRun = before ? (lay(before) as Run) : undefined;
+      const nb = beforeRun ? beforeRun.glyphs.length : 0;
+      const na = after ? (lay(after) as Run).glyphs.length : 0;
+      // 前の単位・後ろの単位の字形の数は、それぞれを単独で組んだ数とし、その間を、この単位の字形とする。真ん中の字形の数は、文脈で
+      // 変わってよい (ミャンマー文字の ၌ の前に、書体が空きの字形を足す)。単位の境目に書体が足した字形は、境目の後ろの単位のものとする
+      // (この単位の字形の数は、前の単位と続けて組んだ並びから決める)。前・真ん中の字形の表す字が、それぞれを単独で組んだ字形の表す字と
+      // 同じときだけ、真ん中を使う (ほかは、単位だけで組んだもの)。表す字は、字の集まりで比べる (書体の整形が字を分けると (ベンガル文字の
+      // ো → ে + া、ミャンマー文字の ၌ → 空き + ၌)、fontkit は分けた字形のそれぞれに元の字を付ける)
+      const cps = (gs: unknown[]) => [...new Set((gs as Array<{ codePoints?: number[] }>).flatMap((g) => g.codePoints ?? []))].sort((x, y) => x - y).join(',');
+      const nt = own.glyphs.length;
+      let count = nt;
+      if (full.glyphs.length !== nb + nt + na && before) count = (lay(before + text) as Run).glyphs.length - nb;
+      const end = nb + count;
+      if (count <= 0 || end > full.glyphs.length - na) return own;
+      const mid = full.glyphs.slice(nb, end);
+      if (cps(mid) !== cps(own.glyphs) || (beforeRun && cps(full.glyphs.slice(0, nb)) !== cps(beforeRun.glyphs))) return own;
+      full.glyphs = mid;
+      full.positions = full.positions.slice(nb, end);
+      return full;
+    }
+    return lay(text);
   };
   let depth = 0;
   proto.layout = function (text0, ...rest) {

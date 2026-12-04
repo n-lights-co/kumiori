@@ -80,6 +80,8 @@ type ConformanceDoc = { kind: 'fo' | 'html'; dir: string; file: string };
 export function conformanceSuite(list: readonly ConformanceDoc[], store: string): void {
   beforeAll(async () => {
     await ensureFonts(DEFAULT_FONTS.base);
+    // フォントを指定していない韓国語の文字 (lang-mixed の見本) は、地域のフォント (Noto Serif KR) で組む
+    await ensureFonts(DEFAULT_FONTS.regional.filter((s) => s.family === 'Noto Serif KR' && s.weight === 400));
     await Promise.all(sampleFonts.map((f) => cachedFont(f.file, f.url)));
   }, 300_000);
 

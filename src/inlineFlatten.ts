@@ -7,7 +7,8 @@
 import type { LFootnote, LImage, LInline, LInlineContainer, LLeader, LPageNumberCitation, LRuby, LTateChuYoko, WritingMode } from './types';
 import { isVariationSequence, UNIT_CLUSTER, UNIT_CONT, type GlyphMetrics, type Measurer } from './measurer';
 import { mayCluster } from './grapheme';
-import { NOT_WORD_INITIAL } from './fontkitShaping';
+import { CONTEXT_MARK, NOT_WORD_INITIAL } from './fontkitShaping';
+import { openTypeLanguages } from './languageTag';
 import { unitFeatures } from './orthographicSyllable';
 import { cssBaselineRatio, inlineAreaMetrics, isGreekCyrillicLetter, normalLineBounds, type LoadedFont } from './fontManager';
 import { LIGATURE_FEATURES, ligatureTable } from './ligature';
@@ -244,6 +245,45 @@ const NO_FEATURES: string[] = [];
 
 /** 字・結合文字・書式の制御の字で終わる (その後ろは語の途中) */
 const WORD_INNER = /[\p{L}\p{M}\p{Cf}]$/u;
+/**
+ * 共通の字 (引用符・ダッシュなど、Unicode の Script が Common・Inherited の字) に、前後の字の用字を当てて書体の言語系を選ぶか (contextScripts)
+ */
+const CONTEXT_SCRIPT = true;
+/** 用字 (Unicode の Script) → OpenType の用字のタグ (共通の字に当てる、前後の字の用字。よく使う用字だけ) */
+const SCRIPT_TAGS: Array<[RegExp, string]> = [
+  [/^\p{Script=Han}/u, 'hani'],
+  [/^[\p{Script=Hiragana}\p{Script=Katakana}]/u, 'kana'],
+  [/^\p{Script=Hangul}/u, 'hang'],
+  [/^\p{Script=Bopomofo}/u, 'bopo'],
+  [/^\p{Script=Latin}/u, 'latn'],
+  [/^\p{Script=Cyrillic}/u, 'cyrl'],
+  [/^\p{Script=Greek}/u, 'grek'],
+];
+const COMMON_SCRIPT = /^[\p{Script=Common}\p{Script=Inherited}]/u;
+/**
+ * 字の単位の並びの、共通の字の単位 (先頭の字の Script が Common・Inherited) に当てる用字のタグ (前の字の用字。前に無ければ後ろの字の用字)。
+ * 用字のはっきりした字の単位は undefined (書体の整形が、字から用字を決める)。
+ * 書体の言語系は用字ごとにあるので、共通の字を 1 字だけ組むと、書体の既定の用字 (DFLT) になり、言語系の字形 (locl) が効かない。
+ * HarfBuzz と同じく、共通の字を前後の字の用字の並び (UAX #24 の Script の区切り) に入れて組む
+ */
+function contextScripts(units: string[]): Array<string | undefined> {
+  const own = units.map((u) => (COMMON_SCRIPT.test(u) ? null : (SCRIPT_TAGS.find(([re]) => re.test(u))?.[1] ?? '')));
+  const out: Array<string | undefined> = new Array(units.length).fill(undefined);
+  let prev: string | undefined;
+  for (let k = 0; k < units.length; k++) {
+    const o = own[k];
+    if (o === null) out[k] = prev;
+    else prev = o || undefined;
+  }
+  let next: string | undefined;
+  for (let k = units.length - 1; k >= 0; k--) {
+    const o = own[k];
+    if (o === null) out[k] ??= next;
+    else next = o || undefined;
+  }
+  return out;
+}
+
 /** ベンガル文字 (U+0980〜U+09FF) で始まる字の単位 */
 function isBengaliUnit(unit: string): boolean {
   const c = unit.charCodeAt(0);
@@ -490,8 +530,201 @@ export function flattenInline(
   // 書体の基線の比 (applyFontBaseline) は、いちばん外の呼び出しで 1 度だけ付ける (中の inline の字も、外の呼び出しの out に入る)。
   // inline の入れ子の段ごとに全部の字に付け直すと、段数 × 字の数の手間になった (<b><i><a><font> × 3 万で 6 秒)。
   // 付ける値は字の書式だけで決まり、中の呼び出しの後で読む所は無いので、結果は同じ
-  if (!flattenDepth.get(state)) applyFontBaseline(cx.out, m, wm);
+  if (!flattenDepth.get(state)) {
+    // 行内要素の境目をまたぐ字の単位と、前後の単位を見て字形を決める書体の規則 (design/cross-boundary-shaping.md)。段落の全体の並びで 1 度だけ
+    contextPass(cx.out, m, wm, state);
+    applyFontBaseline(cx.out, m, wm);
+  }
   return cx.out;
+}
+
+/** 前後の単位の文脈で字形を決めることのある用字 (インド系・シンハラ・タイ・ラオ・チベット・ミャンマー・クメール) の字を含む */
+const CONTEXT_SHAPING_TEXT = /[\u0900-\u0DFF\u0E00-\u0EFF\u0F00-\u0FFF\u1000-\u109F\u1780-\u17FF\uA9E0-\uA9FF\uAA60-\uAA7F]/;
+/**
+ * 前後の単位の文脈の長さ (単位の数)。書体の文脈の規則は、前後の 1 つの音節を見るものが多いが、チベット文字の上の母音記号の形は、
+ * 区切りの点 (ツェク) を挟んだ次の音節を見る (Noto Serif Tibetan。HarfBuzz と照らして確かめた)
+ */
+const CONTEXT_UNITS = 2;
+/** 単独の結合文字で始まる */
+const LONE_MARK = /^[\p{Mn}\p{Me}]/u;
+/** ギリシャ文字・キリル文字・ベンガル文字 (境目で語の見分けを直す字) */
+const WORD_RESCAN_TEXT = /[\u0370-\u03FF\u0400-\u052F\u1F00-\u1FFF\u0980-\u09FF]/;
+
+/** atom の字の単位の字の並び (字の atom でないもの・隠した字・空白・足したハイフンは undefined) */
+function unitOfAtom(a: Atom | undefined): string | undefined {
+  if (!a || a.kind !== 'glyph' || !a.g || a.hidden || a.isSpace || a.insertedHyphen || a.tab) return undefined;
+  if (a.cluster) return a.cluster;
+  const d = a.g.draw;
+  if (d && d !== ' ') return d;
+  return a.first === a.last ? a.first : undefined;
+}
+
+/**
+ * 字の atom a の後ろに b が続くとき、2 つの間で字の整形が続くか (CSS Text 3 §7.3 の、整形を切らなければならない場合でない)。
+ * 境目の罫線・余白・詰め物の枠、上げ下げ (vertical-align)、双方向の分離の境目では切る。書体と、字形を差し替える機能と言語が同じこと
+ */
+function shapingContinues(a: Atom, b: Atom): boolean {
+  if (!a.g || !b.g || a.g.font !== b.g.font) return false;
+  if (a.frameClose || b.frameOpen || (a.shift ?? 0) !== (b.shift ?? 0) || a.bidiClose?.length || b.bidiOpen?.length) return false;
+  if (a.st.language !== b.st.language || a.st.textOrientation !== b.st.textOrientation) return false;
+  return sameFeatureList(fontFeaturesBetweenUnits(a.st), fontFeaturesBetweenUnits(b.st));
+}
+function sameFeatureList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  if (a === b) return true;
+  const x = a ?? [];
+  const y = b ?? [];
+  return x.length === y.length && x.every((f, k) => f === y[k]);
+}
+
+/** atom を、書式 a.st (と a.latinWord) で測り直す (字間・語間の分 g.spacing は残す) */
+function remeasureAtom(a: Atom, m: Measurer, wm: WritingMode): void {
+  const old = a.g!;
+  const sp = old.spacing ?? 0;
+  const rs = a.latinWord ? { ...runStyleOf(a.st), latinWord: true } : runStyleOf(a.st);
+  let g: GlyphMetrics;
+  if (a.cluster) g = m.clusterGlyph(a.cluster, rs, wm);
+  else if (old.draw && old.draw !== ' ' && [...old.draw].length > 1) g = wm === 'horizontal-tb' ? { ...m.glyph(old.draw, rs, wm), draw: old.draw } : m.clusterGlyph(old.draw, rs, wm);
+  else g = m.glyph(a.first, rs, wm);
+  a.advance += g.advance - (old.advance - sp);
+  a.g = sp ? { ...g, advance: g.advance + sp, spacing: sp } : g;
+  if (g.font !== old.font) {
+    delete a.primaryRatio;
+    delete a.primaryFont;
+    delete a.fallbackNormal;
+    Object.assign(a, primaryPropsOf(m, wm, a.st, g));
+  }
+}
+
+/** 2 つの隣り合う字の atom a・b を、1 つの字の単位 (クラスタ) にする。a の書式で描く (b の字の終わりの印は引き継ぐ) */
+function mergeAtoms(out: Atom[], k: number, m: Measurer, wm: WritingMode): void {
+  const a = out[k];
+  const b = out[k + 1];
+  a.cluster = unitOfAtom(a)! + unitOfAtom(b)!;
+  a.last = b.last;
+  for (const key of PIECE_END_KEYS) {
+    if (b[key] !== undefined) (a as unknown as Record<string, unknown>)[key] = b[key];
+    else delete (a as unknown as Record<string, unknown>)[key];
+  }
+  const sp = a.g!.spacing ?? 0;
+  const g = m.clusterGlyph(a.cluster, a.latinWord ? { ...runStyleOf(a.st), latinWord: true } : runStyleOf(a.st), wm);
+  a.g = sp ? { ...g, advance: g.advance + sp, spacing: sp } : g;
+  a.advance = a.g.advance;
+  out.splice(k + 1, 1);
+}
+/** 字の atom の終わりの側の印 (2 つの atom を 1 つにするとき、後ろの atom から引き継ぐもの) */
+const PIECE_END_KEYS = ['bidiClose', 'frameClose', 'trail', 'lsTrail', 'ovR', 'hyphen', 'softHyphen'] as const;
+
+/**
+ * 段落の atom の並び out に、行内要素の境目をまたぐ字の単位と、前後の単位を見て字形を決める書体の規則を当てる (design/cross-boundary-shaping.md の 2)。
+ *  1. 要素の先頭の単独の結合文字: 前の単位を文脈にして組み (基底の字に載る)、書体が 1 つの字形に合成するなら、前の単位とまとめる (CSS Text 3 §1.4・§7.3)
+ *  2. ギリシャ文字・キリル文字の語 (欧文の書体で組む) と、ベンガル文字の語の途中の印を、要素の境目をまたいで見分け直す
+ *  3. 文脈の規則を持つ用字の単位を、前後の単位を文脈にして組む (書体の文脈の規則)。単位をまたぐ合字は、1 つの単位にまとめる
+ * どれも、整形の続く組 (shapingContinues) の間だけ。当てはまる字の無い段落は、安い見分けだけで素通りする
+ */
+function contextPass(out: Atom[], m: Measurer, wm: WritingMode, state: FlattenState): void {
+  let shaping = false;
+  let rescan = false;
+  let marks = false;
+  for (let k = 0; k < out.length; k++) {
+    const a = out[k];
+    if (a.kind !== 'glyph') continue;
+    const u = a.cluster ?? a.first;
+    if (CONTEXT_SHAPING_TEXT.test(u)) shaping = true;
+    if (k > 0 && out[k - 1].st !== a.st) {
+      if (LONE_MARK.test(u) && !a.cluster && !a.clusterCont) marks = true;
+      if (WORD_RESCAN_TEXT.test(u)) rescan = true;
+    }
+  }
+  if (!shaping && !rescan && !marks) return;
+  const horizontal = wm === 'horizontal-tb';
+  const vertical = !horizontal;
+  // 1. 要素の先頭の単独の結合文字
+  if (marks) {
+    for (let k = 1; k < out.length; k++) {
+      const a = out[k];
+      const p = out[k - 1];
+      if (a.kind !== 'glyph' || a.cluster || a.clusterCont || p.st === a.st || !LONE_MARK.test(a.first)) continue;
+      const mark = unitOfAtom(a);
+      const base = unitOfAtom(p);
+      if (!mark || !base || !shapingContinues(p, a)) continue;
+      const font = a.g!.font;
+      const ctx = m.contextMark(font, base, mark, '', a.st.fontFeatures, vertical);
+      if (ctx) {
+        a.st = unitStyle(a.st, ctx);
+        remeasureAtom(a, m, wm);
+      } else if (horizontal && m.ligatesAcross(font, base, mark, a.st.fontFeatures)) {
+        // 書体が基底の字と結合文字を 1 つの字形にする (e + U+0301 → é): 前の単位とまとめ、前の書式で描く (§1.4: どちらかの側の書式で描いてよい)
+        mergeAtoms(out, k - 1, m, wm);
+        k--;
+      }
+    }
+  }
+  // 2. 語の見分けを、要素の境目をまたいで直す
+  if (rescan) {
+    for (let i = 0; i < out.length; ) {
+      // 字の atom の続き (空白・箱・改行で切る)
+      let j = i;
+      while (j < out.length && unitOfAtom(out[j]) !== undefined) j++;
+      if (j - i >= 2 && out.slice(i + 1, j).some((a, k) => a.st !== out[i + k].st)) {
+        const units = out.slice(i, j).map((a) => unitOfAtom(a)!);
+        const lw = !state.noLatinWords ? markLatinWords(units) : null;
+        for (let k = i; k < j; k++) {
+          const a = out[k];
+          let changed = false;
+          if (lw?.[k - i] && !a.latinWord) {
+            a.latinWord = true;
+            changed = true;
+          }
+          // ベンガル文字の語の途中の単位 (要素の先頭のもの): 前に置く母音記号を語頭の形にしない
+          if (k > i && horizontal && a.cluster && isBengaliUnit(a.cluster) && out[k - 1].st !== a.st && WORD_INNER.test(units[k - i - 1]) && !a.st.fontFeatures?.includes(NOT_WORD_INITIAL)) {
+            a.st = unitStyle(a.st, NOT_INITIAL);
+            changed = true;
+          }
+          if (changed) remeasureAtom(a, m, wm);
+        }
+      }
+      i = Math.max(j, i + 1);
+    }
+  }
+  // 3. 前後の単位を文脈にして組む
+  if (shaping) {
+    for (let k = 0; k < out.length; k++) {
+      const a = out[k];
+      const u = unitOfAtom(a);
+      if (!u || !CONTEXT_SHAPING_TEXT.test(u) || a.st.fontFeatures?.some((f) => f.startsWith(CONTEXT_MARK))) continue;
+      const font = a.g!.font;
+      const next = out[k + 1];
+      const n = next && shapingContinues(a, next) ? unitOfAtom(next) : undefined;
+      // 単位をまたぐ合字 (タイ文字の ฤๅ など。合字の機能 (標準の合字 liga など) が有効な書式で、書体の合字が 2 つの単位を 1 つの字形にする):
+      // 1 つの単位にまとめ、その合字の機能で組む (横書きだけ。字間のある書式は合字にしない: CSS Text 3 §7.2)
+      const lig = horizontal && n ? optionalLigaturesOf(a.st) : null;
+      if (n && lig?.style && m.ligatesAcross(font, u, n, a.st.fontFeatures, lig.table)) {
+        a.st = unitStyle(a.st, lig.table as string[]);
+        mergeAtoms(out, k, m, wm);
+        k--;
+        continue;
+      }
+      // 文脈は、前後 CONTEXT_UNITS 単位まで (整形の続く組の間だけ)
+      let p = '';
+      for (let q = k - 1, c = 0; q >= 0 && c < CONTEXT_UNITS && shapingContinues(out[q], out[q + 1]); q--, c++) {
+        const x = unitOfAtom(out[q]);
+        if (x === undefined) break;
+        p = x + p;
+      }
+      let nn = n ?? '';
+      for (let q = k + 2, c = 1; n !== undefined && q < out.length && c < CONTEXT_UNITS && shapingContinues(out[q - 1], out[q]); q++, c++) {
+        const x = unitOfAtom(out[q]);
+        if (x === undefined) break;
+        nn += x;
+      }
+      if (!p && !nn) continue;
+      const ctx = m.contextMark(font, p, u, nn, a.st.fontFeatures, vertical);
+      if (ctx) {
+        a.st = unitStyle(a.st, ctx);
+        remeasureAtom(a, m, wm);
+      }
+    }
+  }
 }
 
 /**
@@ -574,9 +807,20 @@ function flattenText(c: string, cx: FlattenCtx): void {
   const primaryProps = (st: ResolvedStyle, g: { font: LoadedFont }) => primaryPropsOf(m, wm, st, g);
   // 前の字の単位 (同じ文字列の中)。語の途中かどうかを見る
   let unitBefore = '';
+  // 字の言語の書体の言語系 (CSS Fonts 4 §6.2。Measurer.languageMark)。言語系のタグの候補と、共通の字に当てる前後の字の用字
+  const langTags = openTypeLanguages(st.language);
+  const unitList = langTags.length ? Array.from(units) : undefined;
+  const scripts = unitList && CONTEXT_SCRIPT ? contextScripts(unitList) : undefined;
+  let li = 0;
+  /** 字の単位 text を書体 font で組むときの、言語の印を足した書式 (言語で字形が変わらなければ、元の書式のまま) */
+  const withLanguage = (s0: ResolvedStyle, text: string, font: LoadedFont, k: number): ResolvedStyle => {
+    const mark = m.languageMark(font, text, s0.fontFeatures, langTags, scripts?.[k], wm !== 'horizontal-tb' && s0.textOrientation !== 'sideways');
+    return mark ? unitStyle(s0, mark) : s0;
+  };
   for (const ch0 of units) {
     const before = unitBefore;
     unitBefore = ch0;
+    const uk = li++;
     const unitKind = clusters ? clusters.kinds[ui++] : 0;
     const inLatinWord = !!latinWords?.[wi++];
     // まとめて組むクラスタと、基底の字と異体字セレクタの並び: 字の種類で決まる処理 (禁則・約物の詰め・和欧間のアキ・字間) は基底の字
@@ -587,23 +831,28 @@ function flattenText(c: string, cx: FlattenCtx): void {
     if (joinable && [...ch].length > 1 && JOINING_HINT.test(ch)) {
       // つながる字の並び: まとめて測り、描く (書体の字形の置き換えで、語頭・語中・語尾の形と必須の合字が決まる)
       // 縦書き: 並びを 1 つの書体でまとめて組み、横倒しにする (clusterGlyph。基底の字の向きで決まる: アラビア文字・モンゴル文字は横倒し)
-      const g = wm === 'horizontal-tb' ? { ...m.glyph(ch, runStyle(st), wm), draw: ch } : m.clusterGlyph(ch, runStyle(st), wm);
+      const jg = (s0: ResolvedStyle) => (wm === 'horizontal-tb' ? { ...m.glyph(ch, runStyle(s0), wm), draw: ch } : m.clusterGlyph(ch, runStyle(s0), wm));
+      let g = jg(st);
+      const jst = langTags.length ? withLanguage(st, ch, g.font, uk) : st;
+      if (jst !== st) g = jg(jst);
       const chars = [...ch];
-      const atom: Atom = { kind: 'glyph', first: chars[0], last: chars[chars.length - 1], advance: g.advance, isSpace: false, runId: state.run, st, bg, g, ...primaryProps(st, g) };
+      const atom: Atom = { kind: 'glyph', first: chars[0], last: chars[chars.length - 1], advance: g.advance, isSpace: false, runId: state.run, st: jst, bg, g, ...primaryProps(st, g) };
       // 語の途中で折ってよい書式 (word-break: break-all、overflow-wrap: anywhere・break-word。XSL-FO は語の途中の強制分割) なら、
       // 字ごとに分けた並びを作れるようにしておく (行に分ける前に、splitJoinedAtoms が要るものだけ分ける)
-      if (wm === 'horizontal-tb' && (st.wordBreak === 'break-all' || st.overflowWrap !== 'normal')) atom.splitJoined = () => joinedPieces(ch, (text, draw) => m.contextGlyph(text, draw, runStyle(st), wm), (p) => primaryProps(st, p));
+      if (wm === 'horizontal-tb' && (st.wordBreak === 'break-all' || st.overflowWrap !== 'normal')) atom.splitJoined = () => joinedPieces(ch, (text, draw) => m.contextGlyph(text, draw, runStyle(jst), wm), (p) => primaryProps(st, p));
       out.push(atom);
       continue;
     }
     if (!variation && ligSt && ch.length > 1 && !/[\uD800-\uDBFF]/.test(ch[0])) {
       // 合字の字形: 字の並びをまとめて、liga を当てて測り、描く
-      const g = { ...m.glyph(ch, runStyle(ligSt), wm), draw: ch };
+      let g = { ...m.glyph(ch, runStyle(ligSt), wm), draw: ch };
+      const lst = langTags.length ? withLanguage(ligSt, ch, g.font, uk) : ligSt;
+      if (lst !== ligSt) g = { ...m.glyph(ch, runStyle(lst), wm), draw: ch };
       // 字間 (字間があっても合字になるのは、font-feature-settings で合字を明示したときと、必須の合字): 合字は 1 つの字の単位なので、
       // その後ろに空ける (Text 3 §7.2)。XSL の字間は、Alphabetic の字で始まる合字の前後に半分ずつ (下の 1 字のときと同じ。XSL §7.17.2)
       if (st.xslLetterSpacing && st.letterSpacing && ALPHABETIC.test(ch[0])) {
         const h = st.letterSpacing / 2;
-        out.push({ kind: 'glyph', first: ch[0], last: ch[ch.length - 1], advance: g.advance + st.letterSpacing, isSpace: false, runId: state.run, st: ligSt, bg, g, dx: h, lsLead: h, lsTrail: h, ...primaryProps(st, g) });
+        out.push({ kind: 'glyph', first: ch[0], last: ch[ch.length - 1], advance: g.advance + st.letterSpacing, isSpace: false, runId: state.run, st: lst, bg, g, dx: h, lsLead: h, lsTrail: h, ...primaryProps(st, g) });
         continue;
       }
       const ls = st.letterSpacing && !st.xslLetterSpacing ? st.letterSpacing : 0;
@@ -611,7 +860,7 @@ function flattenText(c: string, cx: FlattenCtx): void {
         g.advance += ls;
         g.spacing = (g.spacing ?? 0) + ls;
       }
-      out.push({ kind: 'glyph', first: ch[0], last: ch[ch.length - 1], advance: g.advance, isSpace: false, runId: state.run, st: ligSt, bg, g, ...(ls > 0 ? { lsTrail: ls } : {}), ...primaryProps(st, g) });
+      out.push({ kind: 'glyph', first: ch[0], last: ch[ch.length - 1], advance: g.advance, isSpace: false, runId: state.run, st: lst, bg, g, ...(ls > 0 ? { lsTrail: ls } : {}), ...primaryProps(st, g) });
       continue;
     }
     if (ch === '\n') {
@@ -656,7 +905,16 @@ function flattenText(c: string, cx: FlattenCtx): void {
     // 字・結合文字で終わる (HarfBuzz のインド系の整形と同じ見分け: 前の字が字 (L)・結合文字 (M)・書式の制御 (Cf) なら語頭でない)
     if (whole && wm === 'horizontal-tb' && before && isBengaliUnit(ch0) && WORD_INNER.test(before)) ust = unitStyle(ust, NOT_INITIAL);
     const rsOf = (x: ResolvedStyle) => (inLatinWord ? { ...runStyle(x), latinWord: true } : runStyle(x));
-    const g = whole ? m.clusterGlyph(ch0, rsOf(ust), wm) : variation ? m.variationGlyph(ch0, rsOf(st), wm) : m.glyph(ch, rsOf(st), wm);
+    const measure = (s0: ResolvedStyle) => (whole ? m.clusterGlyph(ch0, rsOf(s0), wm) : variation ? m.variationGlyph(ch0, rsOf(s0), wm) : m.glyph(ch, rsOf(s0), wm));
+    let g = measure(whole ? ust : st);
+    if (langTags.length) {
+      // 言語で字形の変わる字の単位は、言語の印を足した書式で測り、描く (Measurer.languageMark)
+      const lst = withLanguage(ust, ch0, g.font, uk);
+      if (lst !== ust) {
+        ust = lst;
+        g = measure(ust);
+      }
+    }
     // 分けたクラスタの 2 つ目以降の字 (どの書体も並び全体を持たないとき。字ごとに組む): 前の字と同じ字の単位なので、前の字との間で改行せず、字間も空けない
     const cont = unitKind === UNIT_CONT;
     // 結合文字 (Mn・Me) の前には字間を空けない (letter-spacing は字の単位 (書記素クラスタ) の間に空ける。CSS Text 3 §8.2)
@@ -1087,6 +1345,7 @@ function flattenRuby(c: LRuby, cx: FlattenCtx): void {
     ...(c.tagParts ? { rubyRefs: { base: sourceRef(c.tagParts.base), text: sourceRef(c.tagParts.text) } } : {}),
     ...(c.rubyColor || c.rubyColorUnder ? { rubyColors: colors as [string | undefined, string | undefined] } : {}),
     ...(c.rubyFeatures ? { rubyFeatures: c.rubyFeatures } : {}),
+    ...(c.jukugo !== undefined && !c.rubyTextUnder ? { jukugo: c.jukugo } : {}),
     ...(aligns.some((x) => x) ? { rubyAligns: aligns as NonNullable<Atom['rubyAligns']> } : {}),
     ...(primary && baseFont && primary !== baseFont ? { primaryRatio: primary.baselineRatio, primaryFont: { ascent: primary.ascent, descent: primary.descent, baselineRatio: primary.baselineRatio } } : {}),
     // line-height: normal の親文字が代わりの書体の字のとき、その書体の上下も行の高さに数える (字と同じ。CSS Inline 3 §5.3)
