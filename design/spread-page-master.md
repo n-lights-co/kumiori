@@ -71,9 +71,12 @@
   axf-spread-page-2 は、page-sequence を fo:flow の中に入れ子にした文書 (XSL-FO として正しくない) で、Kumiori は入れ子の page-sequence を読まない。
   入れ子を外に出した写しでは、表が左右のページに分かれて組める (アンテナハウスより表が 1 つの見開きに多く入る)。
 
-### 残したもの
+### 残したもの (2026-12-02 の取りまとめ役の指示で、すべて 0.9.0 で直した)
 
-- タグ付き PDF: 左右をまたぐ物 (またがる領域の中の行など) は、両方のページに中身として出る (片方を Artifact にする印が領域の木に無い)。
-- 本文が 1 つの region-body だけの見開き (片方のページの region-body が覆われたもの) では、右のページの region-body に置いた id も、左のページを指す。
-- force-page-count の白ページに見開きのマスターが選ばれたときは、右のページを足さない。
-- 見本 1 の 3 つ目の見開きのトンボが出ないのは、`axf:printer-marks` の値 `crop-trim`・`cross-registration` を読まないため (見開きとは別の制限)。
+- タグ付き PDF: 左右をまたぐ物は、左のページで中身、右のページの写しは飾り (`Area.artifact`。Artifact の Layout)。写しのリンク・注釈・フォームの欄・id は外す。
+  sample 1 の `--tagged` の PDF: veraPDF (ua1) の落ちる規則は前と同じ 7.1-8 (メタデータ。--pdfua でないため) だけ。`pdfinfo -struct-text` で、右のページの見出しの写し「ル（サンプル）」と本文の写しが構造から消えた。
+- 本文が 1 つの region-body だけで、それが右のページにある見開き (`spreadBodyRight`): 本文の id・ページ番号は右のページ。本文でない領域が右のページだけにあるときも同じ。
+- force-page-count の白ページに見開きのマスターが選ばれたら、右のページも足す (`addSpreadTwin`)。
+- `axf:printer-marks` の `crop-trim` (仕上がりの位置だけの角のトンボ)・`cross-circle`・`cross-registration` (十字に円を重ねる。円の半径は棒の長さの 1/8) を読む。
+- 見開きの背景の画像の位置のずれ: 原因は、背景の画像を 96dpi で置いていたこと (見本の JPEG は 100dpi。アンテナハウスは 100dpi の大きさで置く)。
+  fo:external-graphic と同じく、画像に書かれた解像度で背景の画像の大きさを決める (`BackgroundImage.intrinsicFromImage`)。

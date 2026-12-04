@@ -4325,8 +4325,16 @@ class Flow {
     // 大きさの指定の無いもの (auto) は NaN の印にして、指定した 0 (描かない) と分ける (gradientImage が、領域の大きさにする)
     if (bi.gradient) return { bgImage: { ...bi, width: bi.width ?? NaN, height: bi.height ?? NaN } };
     const asset = this.host.assets?.get(bi.src);
-    const nw = asset ? asset.width * 0.75 : undefined;
-    const nh = asset ? asset.height * 0.75 : undefined;
+    // 画像に書かれた解像度で決める背景 (XSL-FO。BackgroundImage.intrinsicFromImage)
+    const k = bi.intrinsicFromImage && asset?.dpi ? 96 / asset.dpi : 1;
+    // (印は大きさを決めるだけなので、領域の木には残さない)
+    if (bi.intrinsicFromImage) {
+      const { intrinsicFromImage: _f, ...rest } = bi;
+      void _f;
+      bi = rest;
+    }
+    const nw = asset ? asset.width * 0.75 * k : undefined;
+    const nh = asset ? asset.height * 0.75 * k : undefined;
     const w = bi.width ?? (bi.height !== undefined && nw && nh ? (bi.height * nw) / nh : nw);
     const h = bi.height ?? (bi.width !== undefined && nw && nh ? (bi.width * nh) / nw : nh);
     if (!w || !h) return {};
@@ -16539,8 +16547,14 @@ export class LayoutEngine {
   private sheetBackgroundImage(bi: BackgroundImage, W?: number, H?: number): { backgroundImage?: BackgroundImage & { width: number; height: number } } {
     const asset = this.options.assets?.get(bi.src);
     if (!asset) return {};
-    const nw = asset.width * 0.75;
-    const nh = asset.height * 0.75;
+    const k = bi.intrinsicFromImage && asset.dpi ? 96 / asset.dpi : 1;
+    if (bi.intrinsicFromImage) {
+      const { intrinsicFromImage: _f, ...rest } = bi;
+      void _f;
+      bi = rest;
+    }
+    const nw = asset.width * 0.75 * k;
+    const nh = asset.height * 0.75 * k;
     const w = bi.width ?? (bi.height !== undefined ? (bi.height * nw) / nh : nw);
     const h = bi.height ?? (bi.width !== undefined ? (bi.width * nh) / nw : nh);
     if (W === undefined || H === undefined) return { backgroundImage: { ...bi, width: w, height: h } };
@@ -18242,6 +18256,7 @@ export class LayoutEngine {
     if (typeof mode === 'number') {
       while (built.length < Math.min(mode, 10000)) {
         built.push(this.blankPage(seq, docStyle, built.length + 1, first + built.length, lastIndex));
+        this.addSpreadTwin(built);
         this.notePage(built.length);
       }
       return built;
@@ -18268,6 +18283,7 @@ export class LayoutEngine {
     };
     for (let guard = 0; !ok(built.length) && guard < 2; guard++) {
       built.push(this.blankPage(seq, docStyle, built.length + 1, first + built.length, lastIndex));
+      this.addSpreadTwin(built);
       this.notePage(built.length);
     }
     return built;
@@ -18352,6 +18368,8 @@ export class LayoutEngine {
         node.phys = { x: mm(r.left), y: mm(r.top) };
         bp.abs.push(node, ...sp.abs);
         if (sp.markers.length) bp.markers.push(...sp.markers);
+        // 見開きの右のページだけにある領域の流れに置いた id (spreadBodyRight)
+        if (sp.spreadRightIds) for (const id of sp.spreadRightIds) (bp.spreadRightIds ??= new Set()).add(id);
         if (sp.markerEnds?.length) (bp.markerEnds ??= []).push(...sp.markerEnds);
       }
       for (const ids of [this.idPageBuild, this.idPageBuildLast]) for (const [id, pb] of ids) { const to = map.get(pb); if (to) ids.set(id, to); }
@@ -18371,12 +18389,19 @@ export class LayoutEngine {
     for (const p of body) {
       out.push(p);
       if (!p.master.spread || p.spreadOf || body.some((q) => q.spreadOf === p)) continue;
-      const twin: PageBuild = { seq: p.seq, number: p.number + 1, root: p.root, abs: p.abs, markers: [], master: p.master, staticContent: p.staticContent, spreadOf: p };
-      out.push(twin);
-      const right = p.spreadRightIds;
-      if (right) for (const ids of [this.idPageBuild, this.idPageBuildLast]) for (const [id, pb] of ids) if (pb === p && right.has(id)) ids.set(id, twin);
+      this.addSpreadTwin(out);
     }
     return out;
+  }
+
+  /** pages の最後のページが見開きの仮のページなら、その右のページを足す (addSpreadPages と、force-page-count の白ページ) */
+  private addSpreadTwin(pages: PageBuild[]): void {
+    const p = pages[pages.length - 1];
+    if (!p?.master.spread || p.spreadOf) return;
+    const twin: PageBuild = { seq: p.seq, number: p.number + 1, root: p.root, abs: p.abs, markers: [], master: p.master, staticContent: p.staticContent, spreadOf: p };
+    pages.push(twin);
+    const right = p.spreadRightIds;
+    if (right) for (const ids of [this.idPageBuild, this.idPageBuildLast]) for (const [id, pb] of ids) if (pb === p && right.has(id)) ids.set(id, twin);
   }
 
   /** 本文でない領域へ流す流れのために足す、本文の無いページ (白ページでないものとしてマスターを選ぶ) */
@@ -18760,6 +18785,8 @@ export class LayoutEngine {
       const g = geoAt(abs);
       const sp = g.m.spread;
       // 右のページの段 (横書き: 段の矩形の左端が、左のページの幅より右)
+      // region-body が 1 つだけの見開きは、その矩形が右のページにあれば右 (spreadBodyRight)
+      if (sp && !g.rects) return spreadBodyRight(g.m) ? n + 1 : n;
       return sp && wm === 'horizontal-tb' && g.rects?.[col] && mm(g.m.margins.left) + g.rects[col].i >= mm(sp.leftWidth) - 0.5 ? n + 1 : n;
     };
     const geoAt = (abs: number) => {
@@ -19450,7 +19477,7 @@ export class LayoutEngine {
       return true;
     };
     const makeFlow = () => {
-      const f: Flow = new Flow({ ...host, pageNumber: () => cur.number, ...(seq.spanAreas ? { areaOrigin: () => f.areaTop } : {}) }, {
+      const f: Flow = new Flow({ ...host, pageNumber: () => bodyNumber(cur), ...(seq.spanAreas ? { areaOrigin: () => f.areaTop } : {}) }, {
         wm,
         footnotes: foot,
         ...(sideNotes ? { sideNotes } : {}),
@@ -19462,12 +19489,12 @@ export class LayoutEngine {
         limit: firstPage.limit,
         ...(keep ? { record: true } : {}),
         pages: {
-          addMarkers: (list) => pushAll(cur.markers, this.takeIndexPoints(list, (id) => this.noteIdPage(id, cur.number, seq.pageNumberFormat, cur))),
+          addMarkers: (list) => pushAll(cur.markers, this.takeIndexPoints(list, (id) => this.noteIdPage(id, bodyNumber(cur), seq.pageNumberFormat, cur))),
           markerEnd: (key) => (cur.markerEnds ??= []).push(key),
           noteId: (id) => {
-            this.noteIdPage(id, cur.number, seq.pageNumberFormat, cur);
+            this.noteIdPage(id, bodyNumber(cur), seq.pageNumberFormat, cur);
           },
-          notePcs: (ids, which) => this.notePcsPage(ids, which, cur.number, seq.pageNumberFormat, cur),
+          notePcs: (ids, which) => this.notePcsPage(ids, which, bodyNumber(cur), seq.pageNumberFormat, cur),
           nextPage: (level) => {
             const n = mkPage(level === 'blank');
             cur = n.p;
@@ -19944,8 +19971,8 @@ export class LayoutEngine {
     const half: PageBuild = { seq: p.seq, number: p.number, root: newNode('region-body', full.writingMode, { isize: 0, bsize: 0 }), abs: [], markers: [], master: right ? sp.right : sp.left, staticContent: [] };
     const sheet = this.buildSheetOf(half, { nodes: [], wm: full.writingMode });
     const shift = <T extends Area>(a: T): T => (right ? { ...a, x: a.x - L } : a);
-    const part = (as: readonly Area[]) => as.map((a) => spreadPart(a, a.x, lo, hi)).filter((a): a is Area => !!a).map(shift);
-    const rb = spreadPart(full.regionBody, full.regionBody.x, lo, hi) ?? { ...full.regionBody, children: [] };
+    const part = (as: readonly Area[]) => as.map((a) => spreadPart(a, a.x, lo, hi, right)).filter((a): a is Area => !!a).map(shift);
+    const rb = spreadPart(full.regionBody, full.regionBody.x, lo, hi, right) ?? { ...full.regionBody, children: [] };
     sheet.page = {
       ...sheet.page,
       writingMode: full.writingMode,
@@ -20047,6 +20074,8 @@ export class LayoutEngine {
       trimMarkMargin: markMargin,
       ...(mms ? { trimMarkMargins: mms } : {}),
       ...(m.cornerMarks === false ? { cornerMarks: false } : {}),
+      ...(m.cornerMarksTrimOnly ? { cornerMarksTrimOnly: true } : {}),
+      ...(m.centerMarkCircle ? { centerMarkCircle: true } : {}),
       ...(m.centerMarks === false ? { centerMarks: false } : {}),
       ...(m.rotation ? { rotation: m.rotation } : {}),
       ...(m.trimMarkLineWidth !== undefined ? { trimMarkLineWidth: m.trimMarkLineWidth } : {}),
@@ -20064,20 +20093,49 @@ export class LayoutEngine {
 }
 
 /**
+ * 見開きの仮のページ (PageMaster.spread) の本文の領域が 1 つだけで、それが右のページにあるか (左のページの region-body が、またがる領域に
+ * 覆われて外れたときなど)。本文 (と、本文でない領域の流れの、その領域) に置いた物は右のページ (design/spread-page-master.md の 5 の 2)
+ */
+function spreadBodyRight(m: PageMaster): boolean {
+  return !!m.spread && !m.bodyChain && m.margins.left >= m.spread.leftWidth - 0.01;
+}
+
+/** 本文に置いた物のページ番号 (見開きの仮のページで、本文の領域が右のページだけにあれば、右のページの番号) */
+function bodyNumber(p: PageBuild): number {
+  return spreadBodyRight(p.master) ? p.number + 1 : p.number;
+}
+
+/**
  * 見開きの仮のページの領域 a (仮のページの x が ax) の、x が lo〜hi の所 (左右のどちらかのページ) に置く部分。その範囲に無ければ undefined、
  * 範囲に収まれば a のまま。範囲をまたぐ箱は、子を分けた殻にする (殻の背景・罫線は両方のページに描く)。行・画像・回した箱など、
- * 分けない箱は、またいでも丸ごと両方に置く (用紙の塗り足しの端で切って描く)
+ * 分けない箱は、またいでも丸ごと両方に置く (用紙の塗り足しの端で切って描く)。右のページ (copy) に置く写しは、タグ付き PDF の飾りにし
+ * (Area.artifact。中身は左のページのもの。design/spread-page-master.md の 5 の 2: またがる物は頭のある側)、リンク・注釈・フォームの欄・id を外す
+ * (同じ欄・飛び先を 2 つ作らない)
  */
-function spreadPart(a: Area, ax: number, lo: number, hi: number): Area | undefined {
+function spreadPart(a: Area, ax: number, lo: number, hi: number, copy: boolean): Area | undefined {
   const rot = a.orientation === 90 || a.orientation === 270;
   const w = rot ? a.height : a.width;
   const eps = 0.01;
   if (ax >= hi - eps || ax + w <= lo + eps) return w <= 0 && ax >= lo - eps && ax < hi - eps ? a : undefined;
   if (ax >= lo - eps && ax + w <= hi + eps) return a;
   const kids = 'children' in a ? (a.children as Area[]) : undefined;
-  if (!kids?.length || a.type === 'line' || a.type === 'image' || a.type === 'ruby' || a.type === 'tate-chu-yoko' || a.orientation || a.transform || a.projective) return a;
+  if (!kids?.length || a.type === 'line' || a.type === 'image' || a.type === 'ruby' || a.type === 'tate-chu-yoko' || a.orientation || a.transform || a.projective) return copy ? spreadCopy(a) : a;
   const cx = ax + (a.border?.left?.width ?? 0) + (a.padding?.left ?? 0);
-  return { ...a, children: kids.map((c) => spreadPart(c, cx + c.x, lo, hi)).filter((c): c is Area => !!c) } as Area;
+  return { ...a, children: kids.map((c) => spreadPart(c, cx + c.x, lo, hi, copy)).filter((c): c is Area => !!c) } as Area;
+}
+
+/** 見開きの右のページに置く、左右をまたぐ物の写し (spreadPart): タグ付き PDF の飾りにし、リンク・注釈・フォームの欄・id を外す */
+function spreadCopy(a: Area): Area {
+  const c = structuredClone(a);
+  walkAreas(c as unknown as AreaNode, (n) => {
+    const x = n as unknown as Partial<Area> & Record<string, unknown>;
+    delete x.link;
+    delete x.annotation;
+    delete x.formField;
+    delete x.sourceId;
+  });
+  c.artifact = true;
+  return c;
 }
 
 /** ページを領域にした後で、ページの本文の論理の木を手放す (組み直さないので要らない。しおり・飛び先・索引は PageBuild の番号だけを見る) */

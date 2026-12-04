@@ -7,6 +7,9 @@ import { DOMParser } from '@xmldom/xmldom';
 import type { Area, AreaTree, SheetArea } from '../src/types';
 import { DEFAULT_FONTS, childrenOf, typesetFo } from '../src/index';
 import { importXslFo } from '../src/xslfoImport';
+import { trimMarkLines } from '../src/paint';
+import { encodePngStored } from '../src/pixels';
+import { createTypesetter } from '../src/index';
 import { ensureFonts, loadCachedFont } from './helpers';
 
 beforeAll(async () => {
@@ -123,5 +126,83 @@ describe('axf:spread-page-master', () => {
     expect(bg(tree.sheets[1]).x).toBeCloseTo(-100 * PT, 3);
     const im = importXslFo(xml, parse);
     expect(im.report.unsupported['axf:spread-page-master']).toBe(1);
+  });
+  it('右のページに置く、左右をまたぐ物の写しは、タグ付き PDF の飾りにし、リンクを外す (中身は左のページ)', async () => {
+    const tree = await typeset(
+      doc(`<fo:page-sequence master-reference="s"><fo:flow flow-name="spread"><fo:block text-align="center"><fo:basic-link external-destination="https://example.com/">見開きの中央をまたぐ見出し</fo:basic-link></fo:block></fo:flow><fo:flow flow-name="xsl-region-body"><fo:block>本文</fo:block></fo:flow></fo:page-sequence>`),
+    );
+    const lines = (s: SheetArea) => {
+      const out: Area[] = [];
+      const rec = (a: Area) => {
+        if (a.type === 'line') out.push(a);
+        else for (const c of childrenOf(a)) rec(c as Area);
+      };
+      for (const a of s.page.absoluteAreas) rec(a);
+      return out;
+    };
+    const hasLink = (a: Area): boolean => !!a.link || childrenOf(a).some((c) => hasLink(c as Area));
+    const [l] = lines(tree.sheets[0]);
+    const [r] = lines(tree.sheets[1]);
+    expect(l.artifact).toBeUndefined();
+    expect(hasLink(l)).toBe(true);
+    expect(r.artifact).toBe(true);
+    expect(hasLink(r)).toBe(false);
+  });
+
+  it('region-body が右のページだけにある見開きの id は、右のページ', async () => {
+    // またがる領域が左のページの全体を覆い、左のページの region-body を外す
+    const extra = `<axf:spread-page-master master-name="r" axf:left-page-master-reference="p" axf:right-page-master-reference="p"><axf:spread-region region-name="cover" margin-right="100mm"/></axf:spread-page-master>`;
+    const tree = await typeset(doc(`<fo:page-sequence master-reference="r" initial-page-number="2"><fo:flow flow-name="xsl-region-body"><fo:block id="a">右 <fo:page-number-citation ref-id="a"/></fo:block></fo:flow></fo:page-sequence>`, extra));
+    expect(tree.sheets.length).toBe(2);
+    expect(tree.destinations?.a).toBe(1);
+    expect(texts(tree.sheets[1]).find((r) => r.t.startsWith('右'))?.t).toBe('右 3');
+  });
+
+  it('force-page-count の白ページに見開きのマスターを選んだら、右のページも足す', async () => {
+    const tree = await typeset(doc(`<fo:page-sequence master-reference="s" initial-page-number="2" force-page-count="end-on-even">${footer}<fo:flow flow-name="xsl-region-body"><fo:block>a</fo:block></fo:flow></fo:page-sequence>`));
+    // 見開きは 2 ページずつなので、最後を偶数にはできない (2 回まで白ページの見開きを足して止める)
+    expect(tree.sheets.map((s) => s.page.pageNumber)).toEqual([2, 3, 4, 5, 6, 7]);
+    expect(texts(tree.sheets[5]).find((r) => /^p\d/.test(r.t))?.t).toBe('p7');
+  });
+
+  it('axf:printer-marks の crop-trim は仕上がりの線だけの角のトンボ、cross-registration は円を重ねたセンタートンボ', async () => {
+    const pm = (marks: string) =>
+      `<?xml version="1.0"?><fo:root ${NS}><fo:layout-master-set><fo:simple-page-master master-name="m" page-width="100mm" page-height="100mm" axf:bleed="3mm" axf:printer-marks="${marks}"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="m"><fo:flow flow-name="xsl-region-body"><fo:block>a</fo:block></fo:flow></fo:page-sequence></fo:root>`;
+    const full = (await typeset(pm('crop cross'))).sheets[0];
+    const trim = (await typeset(pm('crop-trim cross-registration'))).sheets[0];
+    expect(trim.cornerMarksTrimOnly).toBe(true);
+    expect(trim.centerMarkCircle).toBe(true);
+    // 角は 4 か所 × 4 本 → 4 か所 × 2 本。センタートンボは 4 か所に、48 の辺の円が足される
+    expect(trimMarkLines(full).length).toBe(16 + 8);
+    expect(trimMarkLines(trim).length).toBe(8 + 8 + 4 * 48);
+    expect(importXslFo(pm('crop-trim cross-circle'), parse).report.unsupported).toEqual({});
+  });
+
+  it('背景の画像の大きさは、画像に書かれた解像度で決める (fo:external-graphic と同じ)', async () => {
+    const be32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+    const crc = (b: Uint8Array) => {
+      let c = ~0;
+      for (const x of b) {
+        c ^= x;
+        for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+      }
+      return ~c >>> 0;
+    };
+    // 192 × 192 画素、192dpi (1 インチ = 72pt 角)
+    const b = encodePngStored({ width: 192, height: 192, rgba: new Uint8Array(192 * 192 * 4).fill(200) } as never);
+    const body = new Uint8Array([...'pHYs'].map((c) => c.charCodeAt(0)).concat(be32(7559), be32(7559), [1]));
+    const png = new Uint8Array([...b.subarray(0, 33), ...be32(9), ...body, ...be32(crc(body)), ...b.subarray(33)]);
+    const xml = `<?xml version="1.0"?><fo:root ${NS}><fo:layout-master-set><fo:simple-page-master master-name="m" page-width="100mm" page-height="100mm" margin="10mm"><fo:region-body/></fo:simple-page-master></fo:layout-master-set><fo:page-sequence master-reference="m"><fo:flow flow-name="xsl-region-body"><fo:block-container height="40mm" background-image="a.png" background-repeat="no-repeat"><fo:block/></fo:block-container></fo:flow></fo:page-sequence></fo:root>`;
+    const t = await createTypesetter({ loadFont: loadCachedFont });
+    const tree = (await t.typeset(xml, { kind: 'fo', files: [{ name: 'a.png', data: png }] })).areaTree;
+    let bg: { width: number; height: number } | undefined;
+    const rec = (a: Area) => {
+      if (a.backgroundImage) bg = a.backgroundImage;
+      for (const c of childrenOf(a)) rec(c as Area);
+    };
+    rec(tree.sheets[0].page.regionBody);
+    expect(bg!.width).toBeCloseTo(72, 1);
+    expect(bg!.height).toBeCloseTo(72, 1);
+    expect('intrinsicFromImage' in bg!).toBe(false);
   });
 });
