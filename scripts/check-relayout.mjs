@@ -20,7 +20,7 @@
  *     組む並びは「元の文書・直したもの (edits 個)・元の文書に戻したもの」で、どれも 2 つの器で組んで比べる。直しは字の直しが多く、
  *     5 回に 1 回ほどは、ブロック (fo:block・p・li) を 1 つ消すか、同じものをもう 1 つ足す直し、5 回に 1 回ほどは、ブロックの開きタグに組み方の属性 (keep・区切り・widows・orphans) を足す直し、7 回に 1 回ほどは、ページのマスターだけの直し
  *     (XSL-FO の領域・HTML の @page に背景の色を足す。本文は変えない)
- *   --jobs: 文書を分けて、いくつのプロセスで組むか (既定 1。空いたプロセスに、重い文書から 1 つずつ渡す。同時に組む文書のメモリの見積もりは、機械のメモリの 8 割まで)。--no-pdf: PDF のバイト列を比べない (速い)
+ *   --jobs: 文書を分けて、いくつのプロセスで組むか (既定 1。空いたプロセスに、重い文書から 1 つずつ渡す。同時に組む文書のメモリの見積もりは、機械のメモリの 8 割まで。子のヒープの上限は 4GB)。--no-pdf: PDF のバイト列を比べない (速い)
  *   --subjects: 比べる器 (既定 reuse)。splice-verify … 使い回しをする器で、前の組版と揃った境目で繋がずに終わりまで組み、繋いだはずの
  *     前の組版のページ・id の記録・警告と同じかを確かめる (resumeProbe.spliceVerify。違えば、境目の状態の比べに漏れがある)。reuse … 使い回しをする器。resume … 使い回しをする器で、1 段の page-sequence の続きから組める境目の
  *     すべてで、1 ページ先まで組んでから境目に戻り、境目の写しから続けて組む (design/resumable-flow.md の 4.4。scripts/check-resume.mjs)。
@@ -116,6 +116,11 @@ if (args.jobs > 1 && !args.shard) {
   // 同時に組む文書のメモリの見積もり (docMemoryGB) の合計を、機械のメモリの 8 割までに抑える (重い文書が重なって、メモリが足りずに止められないように)。
   // 入る文書が残っていなければ、子は、ほかの子が文書を組み終えるまで待つ (ほかに組んでいる子が無ければ、入らなくても渡す)
   const budget = (os.totalmem() / 2 ** 30) * 0.8;
+  // 子のプロセスのヒープの上限 (MB)。上限が無いと、V8 は片付けを遅らせてヒープを大きく取り、一時的な物の多い組版 (fontkit 3 の字の並べ方) で、
+  // 生きている量 (3GB ほど) よりずっと大きな山 (対応仕様説明書の HTML と CSS 編・『CSSページ組版入門』で 5.7〜6.0GB) になって、重い文書が重なると、メモリが足りずに止められた。
+  // 4GB の上限で、どちらも山は 3.8〜3.9GB で組める (見積もり docMemoryGB の内)。環境の NODE_OPTIONS に大きな上限があっても (クラウドの作業の環境は 8192)、
+  // コマンドの引数の上限が後に効く
+  const childHeap = ['--max-old-space-size=4096'];
   /** 子 → 組んでいる文書のメモリの見積もり */
   const running = new Map();
   /** 次の文書を待っている子 */
@@ -135,7 +140,7 @@ if (args.jobs > 1 && !args.shard) {
     Array.from({ length: Math.min(args.jobs, Math.max(1, docs.length)) }, (_, k) => {
       const out = path.join(tmp, `${k}.json`);
       return new Promise((resolve, reject) => {
-        const p = spawn(process.execPath, [fileURLToPath(import.meta.url), ...pass, '--no-build', '--shard', 'queue', '--json', out], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+        const p = spawn(process.execPath, [...childHeap, fileURLToPath(import.meta.url), ...pass, '--no-build', '--shard', 'queue', '--json', out], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
         p.on('message', (m) => {
           if (m !== 'next') return;
           // 前に渡した文書は組み終えた
