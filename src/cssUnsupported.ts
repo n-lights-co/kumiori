@@ -17,8 +17,6 @@ import { msg } from './messages';
 
 /** 対応していないプロパティ (対応仕様説明書 HTML と CSS 編 16 章) */
 export const UNSUPPORTED_CSS_PROPERTIES: ReadonlySet<string> = new Set([
-  'font-size-adjust',
-  'text-decoration-skip-ink',
   'marker-side',
   'text-overflow',
   'overflow-block',

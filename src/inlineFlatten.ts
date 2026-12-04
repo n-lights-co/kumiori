@@ -261,6 +261,10 @@ const SCRIPT_TAGS: Array<[RegExp, string]> = [
   [/^\p{Script=Greek}/u, 'grek'],
 ];
 const COMMON_SCRIPT = /^[\p{Script=Common}\p{Script=Inherited}]/u;
+/** 約物・記号 (共通の字のうち、用字で字形の変わりうる字) を含む文字列か (言語の無い文で、共通の字に前後の用字を当てて組むか) */
+const MIXED_COMMON = /[\p{P}\p{S}]/u;
+/** 用字のタグのある用字の字 (SCRIPT_TAGS と同じ) を含む文字列 */
+const STRONG_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}]/u;
 /**
  * 字の単位の並びの、共通の字の単位 (先頭の字の Script が Common・Inherited) に当てる用字のタグ (前の字の用字。前に無ければ後ろの字の用字)。
  * 用字のはっきりした字の単位は undefined (書体の整形が、字から用字を決める)。
@@ -811,8 +815,12 @@ function flattenText(c: string, cx: FlattenCtx): void {
   // 字の言語の書体の言語系 (CSS Fonts 4 §6.2。Measurer.languageMark)。言語系のタグの候補と、共通の字に当てる前後の字の用字
   // font-language-override (CSS Fonts 4 §6.13) があれば、その札の言語系だけで組む (字の言語は、書体の選び分けにだけ使う)
   const langTags = st.fontLanguageOverride ? [st.fontLanguageOverride] : openTypeLanguages(st.language);
-  const unitList = langTags.length ? Array.from(units) : undefined;
+  // 言語の無い文も、共通の字 (引用符・ダッシュなど) と用字のはっきりした字が並ぶ文字列は、共通の字に前後の字の用字を当てて組む
+  // (UAX #24 の Script_Extensions と同じ考え方。用字ごとに字形の違う書体 (Noto Serif SC の — など) で、Chromium と同じ字形にする)
+  const unitList = langTags.length || (CONTEXT_SCRIPT && MIXED_COMMON.test(c) && STRONG_SCRIPT.test(c)) ? Array.from(units) : undefined;
   const scripts = unitList && CONTEXT_SCRIPT ? contextScripts(unitList) : undefined;
+  /** 言語の印・用字の印を見るか (言語のある文か、共通の字に前後の用字を当てる文) */
+  const marking = langTags.length > 0 || !!scripts?.some((x) => x !== undefined);
   let li = 0;
   /** 字の単位 text を書体 font で組むときの、言語の印を足した書式 (言語で字形が変わらなければ、元の書式のまま) */
   const withLanguage = (s0: ResolvedStyle, text: string, font: LoadedFont, k: number): ResolvedStyle => {
@@ -835,7 +843,7 @@ function flattenText(c: string, cx: FlattenCtx): void {
       // 縦書き: 並びを 1 つの書体でまとめて組み、横倒しにする (clusterGlyph。基底の字の向きで決まる: アラビア文字・モンゴル文字は横倒し)
       const jg = (s0: ResolvedStyle) => (wm === 'horizontal-tb' ? { ...m.glyph(ch, runStyle(s0), wm), draw: ch } : m.clusterGlyph(ch, runStyle(s0), wm));
       let g = jg(st);
-      const jst = langTags.length ? withLanguage(st, ch, g.font, uk) : st;
+      const jst = marking ? withLanguage(st, ch, g.font, uk) : st;
       if (jst !== st) g = jg(jst);
       const chars = [...ch];
       const atom: Atom = { kind: 'glyph', first: chars[0], last: chars[chars.length - 1], advance: g.advance, isSpace: false, runId: state.run, st: jst, bg, g, ...primaryProps(st, g) };
@@ -848,7 +856,7 @@ function flattenText(c: string, cx: FlattenCtx): void {
     if (!variation && ligSt && ch.length > 1 && !/[\uD800-\uDBFF]/.test(ch[0])) {
       // 合字の字形: 字の並びをまとめて、liga を当てて測り、描く
       let g = { ...m.glyph(ch, runStyle(ligSt), wm), draw: ch };
-      const lst = langTags.length ? withLanguage(ligSt, ch, g.font, uk) : ligSt;
+      const lst = marking ? withLanguage(ligSt, ch, g.font, uk) : ligSt;
       if (lst !== ligSt) g = { ...m.glyph(ch, runStyle(lst), wm), draw: ch };
       // 字間 (字間があっても合字になるのは、font-feature-settings で合字を明示したときと、必須の合字): 合字は 1 つの字の単位なので、
       // その後ろに空ける (Text 3 §7.2)。XSL の字間は、Alphabetic の字で始まる合字の前後に半分ずつ (下の 1 字のときと同じ。XSL §7.17.2)
@@ -909,7 +917,7 @@ function flattenText(c: string, cx: FlattenCtx): void {
     const rsOf = (x: ResolvedStyle) => (inLatinWord ? { ...runStyle(x), latinWord: true } : runStyle(x));
     const measure = (s0: ResolvedStyle) => (whole ? m.clusterGlyph(ch0, rsOf(s0), wm) : variation ? m.variationGlyph(ch0, rsOf(s0), wm) : m.glyph(ch, rsOf(s0), wm));
     let g = measure(whole ? ust : st);
-    if (langTags.length) {
+    if (marking) {
       // 言語で字形の変わる字の単位は、言語の印を足した書式で測り、描く (Measurer.languageMark)
       const lst = withLanguage(ust, ch0, g.font, uk);
       if (lst !== ust) {
@@ -1550,7 +1558,7 @@ export function bidiControls(ub: Atom['st']['unicodeBidi'], rtl: boolean): [numb
 
 /** 計測 (Measurer.glyph) に渡すスタイル (書体・大きさ・字幅の伸縮・OpenType の機能・縦書きの字の向き) */
 export function runStyleOf(s: ResolvedStyle) {
-  return { fontFamily: s.fontFamily, fontWeight: s.fontWeight, fontSize: s.fontSize, stretch: s.fontStretch, features: s.fontFeatures, orientation: s.textOrientation, ...(s.fontOpticalSizeUnit ? { opticalSizeUnit: s.fontOpticalSizeUnit } : {}) };
+  return { fontFamily: s.fontFamily, fontWeight: s.fontWeight, fontSize: s.fontSize, stretch: s.fontStretch, features: s.fontFeatures, orientation: s.textOrientation, ...(s.fontOpticalSizeUnit ? { opticalSizeUnit: s.fontOpticalSizeUnit } : {}), ...(s.fontSizeAdjust ? { sizeAdjust: s.fontSizeAdjust } : {}) };
 }
 
 /**

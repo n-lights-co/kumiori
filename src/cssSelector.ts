@@ -121,8 +121,12 @@ function nsOfPrefix(prefix: string): string | null | '*' | false {
 /** セレクタを覚えるときのキーの、名前空間の宣言の部分 (宣言の無いシートは空) */
 export function namespaceKey(ns: NamespaceMap | undefined): string {
   if (!ns) return '';
-  return `${ns.default ?? ''}\u0001${[...ns.prefixes].map(([k, v]) => `${k}=${v}`).join('\u0001')}`;
+  // シートの規則はどれも同じ表を持つので、表ごとに 1 度だけ作る (規則の数 × 宣言の数の手間にしない)
+  let k = nsKeys.get(ns);
+  if (k === undefined) nsKeys.set(ns, (k = `${ns.default ?? ''}\u0001${[...ns.prefixes].map(([p, v]) => `${p}=${v}`).join('\u0001')}`));
+  return k;
 }
+const nsKeys = new WeakMap<NamespaceMap, string>();
 
 /** 知っている疑似クラス (動的なもの・この処理では合わないものも含む)。知らない疑似クラスは、セレクタを読めなくする */
 const KNOWN_PSEUDO_CLASSES = new Set(

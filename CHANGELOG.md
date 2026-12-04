@@ -6,6 +6,9 @@
 
 ## 未公開
 
+- **`text-decoration-skip-ink` を読む** (**組版の結果が変わる**: 下線・上線のある HTML の文書は、初期値の `auto` で、欧文などの字の所で線を切るようになる): `all` は、下線・上線が字の形と重なる所の前後を、線の太さだけ空けて切る (CSS Text Decoration 4 §2.10.4)。`auto` (初期値) は、Chromium と同じく字の形の所で切り、CJK の表意文字・仮名・ハングルの所は切らない。`none` は切らない。取り消し線は切らない。XSL-FO の `text-decoration` は切らない。PDF・PNG・SVG・画面のどれも、字の輪郭から切る所を決める。前は未対応として警告に出した
+- **言語の指定の無い文の共通の字 (引用符・ダッシュ・三点リーダーなど) に、前後の字の用字を当てて組む** (**組版の結果が変わる** のは、用字ごとに字形の違うフォントで、共通の字を欧文や和文の中に組んだ文書): HarfBuzz・Chromium と同じに、Unicode の Script が Common・Inherited の字を、前の字 (無ければ後ろの字) の用字の並びに入れて (UAX #24)、その用字の字形で組む (Noto Sans CJK の … は、欧文の後では欧文の形、漢字の後では和文の形)。字の言語の言語系をフォントが持たないときも、用字は当てる。前は、言語のある文だけに当て、言語の無い文はフォントの既定の用字 (DFLT) で組んでいた
+- **`font-size-adjust` を読む** (**組版の結果が変わる** のは、それを書いた文書): 文字を組むフォントごとに、指定の比 (`ex-height`・`cap-height`・`ch-width`・`ic-width`・`ic-height`) の値とそのフォントの値の比で、文字の大きさを変えて描画する (CSS Fonts 5 §3.4)。`from-font` は最初に使えるフォントの値。行の高さと em の長さは変えない。前は未対応として警告に出した
 - **`font-variant-alternates` と `@font-feature-values` を読む** (**組版の結果が変わる** のは、それを書いた文書): 名前の付いた別の字形 (`stylistic()`・`styleset()`・`character-variant()`・`swash()`・`ornaments()`・`annotation()`) と `historical-forms` を、要素の `font-family` のファミリーの定義で引き、`salt`・`ss01`〜`ss20`・`cv01`〜`cv99`・`swsh`・`cswh`・`ornm`・`nalt`・`hist` の機能で組む (CSS Fonts 4 §6.8・§6.9)。値は別の字形の番号。`font-variant` の一括指定でも書ける。あわせて、`font-feature-settings` の 1 より大きい値を別の字形の番号として使い、`0`・`off` で `font-variant-*` が有効にした同じ機能を止める (Fonts 4 §7.2。前は、値を見ずに有効にするだけだった)
 - **`font-language-override` を読む** (**組版の結果が変わる** のは、それを書いた文書): 文字列で書いた OpenType の言語系 (`"TRK"`・`"ZHS"` など) で、字形 (地域別の字形 `locl` など) を選ぶ (CSS Fonts 4 §6.13)。内容の言語は、言語ごとの既定のフォントの選び分けにだけ使う。前は未対応として警告に出した
 - **@font-face の `ascent-override`・`descent-override`・`line-gap-override` を読む** (**組版の結果が変わる** のは、それを書いた文書): フォントの上の高さ・下の深さ・行間を、文字サイズに対するパーセントで置き換え、`line-height: normal` の行の高さと行の中の基線の位置に使う (CSS Fonts 4 §4.11)。前は未対応として警告に出した

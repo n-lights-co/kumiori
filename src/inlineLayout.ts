@@ -2707,6 +2707,9 @@ export function glyphNode(
   cite?: string,
 ): LNode {
   const br = g.font.baselineRatio;
+  // 描く字の大きさ: font-size-adjust (CSS Fonts 5 §3.4) で、使う書体ごとに変えた大きさ (Measurer.glyph の g.fontSize)。字の枠 (行の em の箱) と
+  // 基線は、要素の字の大きさ (fontSize) のまま
+  const size = g.fontSize > 0 && Math.abs(g.fontSize - fontSize) > 1e-9 ? g.fontSize : fontSize;
   let baselineX = 0;
   let baselineY = br * fontSize;
   let rotation: 0 | 90 = 0;
@@ -2714,22 +2717,22 @@ export function glyphNode(
   if (wm !== 'horizontal-tb' && g.vertical) {
     const v = g.vertical;
     if (v.mode === 'rotate') {
-      // 90° 時計回り: 字の上端が右を向く。em ボックスが [0, fs] に収まる原点
+      // 90° 時計回り: 字の上端が右を向く。em ボックスが [0, fs] に収まる原点 (描く字が小さければ、その字の em を行の中央に置く)
       rotation = 90;
-      baselineX = (1 - br) * fontSize;
+      baselineX = (fontSize - size) / 2 + (1 - br) * size;
       // 送りに足した字間 (g.spacing) は字の後ろの空きなので、字を中央に寄せる分には数えない
       baselineY = (g.advance - (g.spacing ?? 0) - g.naturalWidth) / 2;
     } else {
-      baselineX = (fontSize - g.naturalWidth) / 2 + v.dx * fontSize;
-      baselineY = br * fontSize + v.dy * fontSize;
+      baselineX = (fontSize - g.naturalWidth) / 2 + v.dx * size;
+      baselineY = br * size + v.dy * size;
     }
   }
   // OpenType の機能による字の位置のずれ (palt など。送りは計測で済んでいる)。描く原点に入れる
   if (wm === 'horizontal-tb' && st.fontFeatures?.length) {
     const off = featureOffset(g.font, text, st.fontFeatures);
     if (off) {
-      baselineX += (off.x * fontSize) / g.font.unitsPerEm;
-      baselineY -= (off.y * fontSize) / g.font.unitsPerEm;
+      baselineX += (off.x * size) / g.font.unitsPerEm;
+      baselineY -= (off.y * size) / g.font.unitsPerEm;
     }
   }
   // 省略できる値は、指定があるときだけ代入する (字ごとに小さなオブジェクトを作らない)
@@ -2737,7 +2740,7 @@ export function glyphNode(
     text,
     fontFamily: g.font.family,
     fontWeight: g.font.weight,
-    fontSize,
+    fontSize: size,
     color,
     baselineX,
     baselineY,
@@ -2938,8 +2941,13 @@ function addDecorations(inline: LNode, st: ResolvedStyle, lm: LineMetrics, span:
   if (d.underline) lines.push([vertical ? base + (ulRight ? -1 : 1) * sign * fs * 0.58 : base + fs * 0.12, d.colors?.underline ?? st.color, 'underline']);
   if (d.overline) lines.push([vertical ? base - sign * fs * 0.58 : base - fs * 0.9, d.colors?.overline ?? st.color, 'overline']);
   if (d.lineThrough) lines.push([vertical ? base : base - fs * 0.3, d.colors?.lineThrough ?? st.color, 'lineThrough']);
+  // text-decoration-skip-ink (Text Decoration 4 §2.10.4): 下線・上線の箱に、字の形の所で切る印を付ける (描く所で切る: paint.ts)。
+  // 取り消し線は切らない。auto の切り方は処理系に任せられている (§2.10.4): Chromium と同じく字の形の所で切り、CJK の表意文字・仮名・ハングルの所は
+  // 切らない (paint.ts の NO_SKIP_INK)。指定の無いもの (XSL-FO の text-decoration) は切らない
+  const ink = d.skipInk === 'all' ? ('all' as const) : d.skipInk === 'auto' ? ('auto' as const) : undefined;
+  const inkOf = (kind: 'underline' | 'overline' | 'lineThrough') => (ink && kind !== 'lineThrough' ? { skipInk: ink } : {});
   if (!d.styles && !d.thickness && d.underlineOffset === undefined && !(up && (up.under || up.fromFont || ulRight) && d.underline)) {
-    for (const [y, color] of lines) inline.children.push(newNode('block', wm, { i: 0, b: y - t / 2, isize: span, bsize: t, bg: color }));
+    for (const [y, color, kind] of lines) inline.children.push(newNode('block', wm, { i: 0, b: y - t / 2, isize: span, bsize: t, bg: color, ...inkOf(kind) }));
     return;
   }
   // 罫線で描く線 (点線・破線・波線) の辺: 行の進む向きに沿う辺 (リーダーの罫線と同じ)
@@ -2968,17 +2976,17 @@ function addDecorations(inline: LNode, st: ResolvedStyle, lm: LineMetrics, span:
       centre = zero + out * (d.underlineOffset + w / 2);
     }
     const style = d.styles?.[kind] ?? 'solid';
-    const bar = (c: number) => inline.children.push(newNode('block', wm, { i: 0, b: c - w / 2, isize: span, bsize: w, bg: color }));
+    const bar = (c: number) => inline.children.push(newNode('block', wm, { i: 0, b: c - w / 2, isize: span, bsize: w, bg: color, ...inkOf(kind) }));
     if (style === 'double') {
       // 二重線 (border-style の double と同じ意味。Backgrounds 3 §3.2: 2 本の線と、その間の空き)。同じ太さの線 2 本を、太さと同じだけ空けて引く。
       // 2 本目は外側 (取り消し線は中心の両側)
       if (out === 0) (bar(centre - w), bar(centre + w));
       else (bar(centre), bar(centre + out * 2 * w));
     } else if (style === 'dotted' || style === 'dashed') {
-      inline.children.push(newNode('block', wm, { i: 0, b: centre - w / 2, isize: span, bsize: w, border: { [side]: { width: w, color, style } } }));
+      inline.children.push(newNode('block', wm, { i: 0, b: centre - w / 2, isize: span, bsize: w, border: { [side]: { width: w, color, style } }, ...inkOf(kind) }));
     } else if (style === 'wavy') {
       // 波線: 太さ w の線が、実線の位置を中心に上下へ w ずつ振れる (幅 3w の帯)。周期は太さの 6 倍
-      inline.children.push(newNode('block', wm, { i: 0, b: centre - 1.5 * w, isize: span, bsize: 3 * w, border: { [side]: { width: 3 * w, color, style: 'wave', waveStroke: w, waveLength: 6 * w } } }));
+      inline.children.push(newNode('block', wm, { i: 0, b: centre - 1.5 * w, isize: span, bsize: 3 * w, border: { [side]: { width: 3 * w, color, style: 'wave', waveStroke: w, waveLength: 6 * w } }, ...inkOf(kind) }));
     } else bar(centre);
   }
 }

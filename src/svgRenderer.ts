@@ -584,6 +584,30 @@ class SvgPainter implements Painter {
     this.out.push(`<path d="${pathData(path)}"${fillAttr(color, opacity)}${evenOdd ? ' fill-rule="evenodd"' : ''}/>`);
   }
 
+  /** 字の影のぼかし: feGaussianBlur (SVG 1.1 §15.17) の filter を付けた道。filter の領域は、図形の外接矩形を 3σ 広げたもの */
+  fillPathBlurred(path: PathSeg[], color: string, opacity: number, std: number): boolean {
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const s of path) {
+      if (s.op === 'Z') continue;
+      const pts = s.op === 'C' ? [s.x1, s.y1, s.x2, s.y2, s.x, s.y] : [s.x, s.y];
+      for (let k = 0; k < pts.length; k += 2) {
+        x0 = Math.min(x0, pts[k]);
+        x1 = Math.max(x1, pts[k]);
+        y0 = Math.min(y0, pts[k + 1]);
+        y1 = Math.max(y1, pts[k + 1]);
+      }
+    }
+    if (!(x1 >= x0)) return true;
+    const pad = 3 * std;
+    const id = this.id();
+    this.defs.push(`<filter id="${id}" filterUnits="userSpaceOnUse" x="${num(x0 - pad)}" y="${num(y0 - pad)}" width="${num(x1 - x0 + 2 * pad)}" height="${num(y1 - y0 + 2 * pad)}"><feGaussianBlur stdDeviation="${num(std)}"/></filter>`);
+    this.out.push(`<path d="${pathData(path)}"${fillAttr(color, opacity)} filter="url(#${id})"/>`);
+    return true;
+  }
+
   strokePath(path: PathSeg[], width: number, color: string, dash?: [number, number]) {
     const { hex, a } = rgbOf(color);
     this.out.push(

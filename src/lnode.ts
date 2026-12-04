@@ -58,6 +58,8 @@ export interface LNode {
   slice?: { before: number; after: number; rtl: boolean; border: BorderStyle; axis?: 'block' };
   /** 背景を字の形で切り抜く行内の要素の枠の番号 (Area.textClip) */
   textClip?: number;
+  /** 下線・上線の箱: 字の形の所で切る (CSS の text-decoration-skip-ink。toArea が BlockArea の skipInk にする) */
+  skipInk?: 'auto' | 'all';
   /** inline: 字の影 (CSS の text-shadow。toArea が InlineArea の textShadow にする) */
   textShadow?: import('./types').BoxShadow[];
   /** 背景の色を塗る範囲 (Area の backgroundClip) */
@@ -299,6 +301,7 @@ export interface ResolvedStyle {
   textJustify?: import('./types').TextStyle['textJustify'];
   textShadow?: import('./types').BoxShadow[];
   fontLanguageOverride?: string;
+  fontSizeAdjust?: import('./types').FontSizeAdjust | null;
   noWrap?: boolean;
   /** 行の並べ方の選び方 (TextStyle.textWrapStyle) */
   textWrapStyle?: 'auto' | 'balance' | 'pretty';
@@ -356,6 +359,7 @@ function mergeDecoration(p: Decoration | undefined, n: Decoration): Decoration {
   }
   if (n.underline !== undefined && n.underlineOffset === undefined) delete out.underlineOffset;
   if (n.underline !== undefined && n.underlinePosition === undefined) delete out.underlinePosition;
+  if ((n.underline !== undefined || n.overline !== undefined) && n.skipInk === undefined) delete out.skipInk;
   return out;
 }
 
@@ -520,6 +524,7 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     textJustify: n.textJustify ?? parent.textJustify,
     textShadow: n.textShadow ?? parent.textShadow,
     fontLanguageOverride: n.fontLanguageOverride ?? parent.fontLanguageOverride,
+    fontSizeAdjust: n.fontSizeAdjust !== undefined ? n.fontSizeAdjust : parent.fontSizeAdjust,
     noWrap: n.noWrap ?? parent.noWrap,
     textWrapStyle: n.textWrapStyle ?? parent.textWrapStyle,
     avoidWidowWords: n.avoidWidowWords ?? parent.avoidWidowWords,

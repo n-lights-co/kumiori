@@ -177,7 +177,7 @@ describe('HTM-24 li の改ページの指定 (Fragmentation 3 §3.1)', () => {
 
 describe('PKG-16 @supports の答え (Conditional 3 §6.1)', () => {
   it('名前は読むが組版に使わない性質は、対応していないと答える', () => {
-    for (const c of ['font-variant-alternates: historical-forms', 'text-decoration-skip-ink: none', 'text-underline-position: under', 'text-shadow: 1px 1px red', 'image-rendering: pixelated'])
+    for (const c of ['text-overflow: ellipsis', 'shape-outside: circle(50%)', 'shape-margin: 1em', 'overflow-block: clip', 'marker-side: match-parent'])
       expect(matchSupports(`(${c})`), c).toBe(false);
     // 未対応の一覧の性質は、どれも偽
     expect([...UNSUPPORTED_CSS_PROPERTIES].filter((p) => matchSupports(`(${p}: initial)`))).toEqual([]);
@@ -195,7 +195,7 @@ describe('PKG-16 @supports の答え (Conditional 3 §6.1)', () => {
   });
 
   it('一括指定は、未対応の性質に初期値でない値を入れるものだけ偽にする', () => {
-    // text-decoration の一括指定に、未対応の text-decoration-skip-ink は入らない。border-image の一括指定は、どれも対応した性質
+    // text-decoration の一括指定は、どれも対応した性質。border-image の一括指定は、どれも対応した性質
     expect(matchSupports('(border-image: url(a.png) 30)')).toBe(true);
     expect(matchSupports('(list-style: url(a.png) inside)')).toBe(true);
     expect(matchSupports('(text-decoration: underline)')).toBe(true);
@@ -215,15 +215,15 @@ describe('PKG-16 @supports の答え (Conditional 3 §6.1)', () => {
   });
 
   it('not・and・or と、@supports の規則・@import の supports() に効く', async () => {
-    expect(matchSupports('not (text-shadow: 1px 1px red)')).toBe(true);
+    expect(matchSupports('not (shape-margin: 1em)')).toBe(true);
     expect(matchSupports('(display: block) and (position: sticky)')).toBe(false);
-    expect(matchSupports('(text-shadow: none) or (display: block)')).toBe(true);
-    expect(supportsCssDeclaration('text-shadow', 'none')).toBe(false);
-    const css = '@supports (text-shadow: 1px 1px red) { .t { color: red } } @supports not (text-shadow: 1px 1px red) { .nt { color: red } } @supports (position: sticky) { .s { color: red } } @supports (display: grid) { .g { color: red } } p { color: blue; @supports (image-rendering: pixelated) { margin: 0 } }';
+    expect(matchSupports('(shape-margin: 0) or (display: block)')).toBe(true);
+    expect(supportsCssDeclaration('shape-margin', '0')).toBe(false);
+    const css = '@supports (shape-margin: 1em) { .t { color: red } } @supports not (shape-margin: 1em) { .nt { color: red } } @supports (position: sticky) { .s { color: red } } @supports (display: grid) { .g { color: red } } p { color: blue; @supports (text-overflow: ellipsis) { margin: 0 } }';
     const rules = parseCss(css).rules;
     expect(rules.map((r) => r.selector)).toEqual(['.nt', '.g', 'p']);
     const files = { 't.css': '.t { color: red }', 'g.css': '.g { color: red }', 's.css': '.s { color: red }' };
-    expect(await selectors('<style>@import "t.css" supports(text-shadow: 1px 1px red); @import "g.css" supports(display: grid); @import "s.css" supports((position: sticky));</style>', A4, files)).toEqual(['.g']);
+    expect(await selectors('<style>@import "t.css" supports(shape-margin: 1em); @import "g.css" supports(display: grid); @import "s.css" supports((position: sticky));</style>', A4, files)).toEqual(['.g']);
   });
 });
 
@@ -267,7 +267,7 @@ describe('PKG-18 @supports は、読めない値の宣言を偽にする (Condit
     for (const c of ['--x: anything goes', '--x: foo(', '--x:', '--色: 1']) expect(matchSupports(`(${c})`), c).toBe(true);
     for (const c of ['color: var(--c)', 'display: var(--d)', 'width: var(--w, 10px)', 'margin: var(--m) 1px', 'border: var(--b)', 'color: VAR(--c)']) expect(matchSupports(`(${c})`), c).toBe(true);
     // var() があっても、知らない性質・未対応の性質は偽のまま
-    for (const c of ['foo: var(--x)', 'text-shadow: var(--t)', 'cursor: var(--c)']) expect(matchSupports(`(${c})`), c).toBe(false);
+    for (const c of ['foo: var(--x)', 'shape-margin: var(--t)', 'cursor: var(--c)']) expect(matchSupports(`(${c})`), c).toBe(false);
   });
 
   it('@supports の答えは、カスケードが宣言を受け付けるかと同じ', () => {

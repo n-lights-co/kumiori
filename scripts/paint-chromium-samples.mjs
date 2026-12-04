@@ -161,3 +161,51 @@ SAMPLES.push({
   h: 140,
   body: box('columns:2;column-gap:40px;column-fill:auto;height:100px;width:360px;margin:10px', box('height:160px;background:#c0d0e0;box-shadow:10px 10px 0 #e00000')),
 });
+// 束 S1 の描画 (CSS Text Decoration 3 §4・4 §2.7・§2.10.4、CSS Images 3 §5.1・§5.2)
+/** 40 × 20 の JPEG (左半分が赤、右半分が青) に、EXIF の向き 6 (時計回りに 90 度) を入れたもの */
+const EXIF6 = 'data:image/jpeg;base64,/9j/4QAiRXhpZgAATU0AKgAAAAgAAQESAAMAAAABAAYAAAAAAAD/4AAQSkZJRgABAgAAAQABAAD/2wCEAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgoBAgICAgICBQMDBQoHBgcKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCv/AABEIABQAKAMBIgACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/APiaiiivwY/1oPPfjz/zCv8Atv8A+0688r0P48/8wr/tv/7Trzyv9afoy/8AJkMp/wC4/wD6k1j/ADF+kN/yeHM/+4P/AKj0gooor94PxY+haKKK/wAHj/aM89+PP/MK/wC2/wD7TrzyvQ/jz/zCv+2//tOvPK/1p+jL/wAmQyn/ALj/APqTWP8AMX6Q3/J4cz/7g/8AqPSCiiiv3g/Fj//Z';
+/** 4 × 2 の PNG (市松の黒と白)。拡大して描くと、補間の有無が分かる */
+const CHECKER = pngDataUrl(4, 2, (x, y) => ((x + y) % 2 ? [255, 255, 255, 255] : [0, 0, 0, 255]));
+SAMPLES.push(
+  {
+    name: 'text-shadow (ずらしだけ・複数の影)',
+    h: 100,
+    body: box('font-size:56px;line-height:80px;margin:10px;color:#202020;text-shadow:4px 4px #e00000, -3px -3px #0000e0', 'Shadow'),
+  },
+  {
+    name: 'text-shadow (ぼかし)',
+    h: 100,
+    body: box('font-size:56px;line-height:80px;margin:10px;color:#202020;text-shadow:0 0 6px #00a000', 'Blurred'),
+  },
+  {
+    name: 'text-shadow (下線にも付く)',
+    h: 100,
+    body: box('font-size:48px;line-height:80px;margin:10px;color:#202020;text-decoration:underline 4px;text-shadow:5px 6px #e00000', 'Lined'),
+  },
+  {
+    name: 'text-underline-position: under・from-font と text-decoration-skip-ink: all',
+    h: 100,
+    body: box(
+      'font-size:48px;line-height:80px;margin:10px;color:#202020',
+      '<span style="text-decoration:underline #e00000 3px;text-underline-position:under;text-decoration-skip-ink:none">gyp</span> <span style="text-decoration:underline #e00000 3px;text-underline-position:from-font;text-decoration-skip-ink:all">gyp</span>',
+    ),
+  },
+  {
+    name: 'text-decoration-skip-ink: auto (初期値。欧文の字の所で切る) と none',
+    h: 100,
+    body: box(
+      'font-size:48px;line-height:80px;margin:10px;color:#202020',
+      '<span style="text-decoration:underline #e00000 3px;text-underline-position:from-font">gyp jq</span> <span style="text-decoration:underline #e00000 3px;text-underline-position:from-font;text-decoration-skip-ink:none">gyp</span>',
+    ),
+  },
+  {
+    name: 'image-orientation: from-image (EXIF の向き) と none',
+    h: 120,
+    body: `<img src="${EXIF6}" style="position:absolute;left:20px;top:20px;width:40px;height:80px"><img src="${EXIF6}" style="position:absolute;left:120px;top:20px;width:160px;height:80px;image-orientation:none">`,
+  },
+  {
+    name: 'image-rendering: pixelated (拡大の画素をぼかさない)',
+    h: 120,
+    body: `<img src="${CHECKER}" style="position:absolute;left:20px;top:10px;width:200px;height:100px;image-rendering:pixelated">`,
+  },
+);

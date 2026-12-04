@@ -84,7 +84,7 @@ import { backgroundPdfSrc, normalizeSrc } from './assets';
 import { constrainReplaced } from './geometry';
 import { buildGrid, mergeBreaks, setFlexReflow, setGridReflow, type GridBuildItem, type GridBuildSpec } from './gridLayout';
 import { countDroppedLink, judgeExternalLink, type LinkPolicy } from './linkPolicy';
-import { ALL_AH, expand, isDroppedCssDeclaration, lengthPx, parseInitialLetter, percentPlusLength, positionXY, splitTextIndent } from './cssCascade';
+import { ALL_AH, expand, isDroppedCssDeclaration, lengthPx, parseFontSizeAdjust, parseInitialLetter, percentPlusLength, positionXY, splitTextIndent } from './cssCascade';
 import { parseVariationSettings } from './fontVariation';
 import { inlineSvgDataUri, isInlineSvg } from './htmlSvg';
 import { isColorName } from './color';
@@ -5055,9 +5055,9 @@ class HtmlImporter {
     // 百分率は、この要素の 1em に対する割合
     const decoShape = (cc: (n: string) => string) => {
       const pct = /%/.test(`${cc('text-decoration-thickness')}${cc('text-underline-offset')}`) ? cc('font-size') : '';
-      return `${cc('text-decoration-style') || 'solid'}|${cc('text-decoration-thickness') || 'auto'}|${cc('text-underline-offset') || 'auto'}|${cc('text-underline-position') || 'auto'}|${pct}`;
+      return `${cc('text-decoration-style') || 'solid'}|${cc('text-decoration-thickness') || 'auto'}|${cc('text-underline-offset') || 'auto'}|${cc('text-underline-position') || 'auto'}|${cc('text-decoration-skip-ink') || 'auto'}|${pct}`;
     };
-    const decoExtras = (lines: string): Pick<NonNullable<TextStyle['textDecoration']>, 'styles' | 'thickness' | 'underlineOffset' | 'underlinePosition'> => {
+    const decoExtras = (lines: string): Pick<NonNullable<TextStyle['textDecoration']>, 'styles' | 'thickness' | 'underlineOffset' | 'underlinePosition' | 'skipInk'> => {
       const keys = [...(lines.includes('underline') ? ['underline' as const] : []), ...(lines.includes('overline') ? ['overline' as const] : []), ...(lines.includes('line-through') ? ['lineThrough' as const] : [])];
       const each = <T,>(v: T) => Object.fromEntries(keys.map((k) => [k, v]));
       const em = (v: string) => (/^[+-]?[\d.]+%$/.test(v) ? ((cssLen(c('font-size')) ?? 0) * parseFloat(v)) / 100 : cssLen(v));
@@ -5069,7 +5069,10 @@ class HtmlImporter {
       // text-underline-position (Text Decoration 4 §2.7): 線を指定したこの要素の値を、この要素から出る下線に付ける (受け継ぐ性質だが、
       // 祖先から出た下線には効かない)
       const up = lines.includes('underline') ? underlinePositionOf(c('text-underline-position')) : undefined;
+      // text-decoration-skip-ink (Text Decoration 4 §2.10.4): 線を指定したこの要素の値 (初期値は auto)
+      const ink = /underline|overline/.test(lines) ? c('text-decoration-skip-ink') || 'auto' : '';
       return {
+        ...(ink === 'none' || ink === 'all' || ink === 'auto' ? { skipInk: ink } : {}),
         ...(up ? { underlinePosition: up } : {}),
         ...(/^(double|dotted|dashed|wavy)$/.test(st) && keys.length ? { styles: each(st as TextDecorationStyle) } : {}),
         ...(th !== undefined && (th === 'from-font' || th >= 0) && keys.length ? { thickness: each(th) } : {}),
@@ -5090,6 +5093,8 @@ class HtmlImporter {
       const dc = own ? decoColor() : undefined;
       s.textDecoration = { underline: own.includes('underline'), overline: own.includes('overline'), lineThrough: own.includes('line-through'), ...(dc ? { colors: { underline: dc, overline: dc, lineThrough: dc } } : {}), ...(own ? decoExtras(own) : {}) };
     }
+    // font-size-adjust (Fonts 5 §3.4): 字を組む書体ごとに、字の大きさを変える (Measurer.adjustedSize)。none は null (祖先の指定を打ち消す)
+    if (p ? diff('font-size-adjust') : c('font-size-adjust') !== 'none') s.fontSizeAdjust = parseFontSizeAdjust(c('font-size-adjust')) ?? null;
     // font-language-override (Fonts 4 §6.13): 書体の言語系の札 (4 字までの ASCII。後ろの空白は除いて比べる)。normal・読めない札は空 (字の言語から決める)
     if (p ? diff('font-language-override') : c('font-language-override') !== 'normal') {
       const m = /^["']([\x21-\x7e][\x20-\x7e]{0,3})["']$/.exec(c('font-language-override').trim());

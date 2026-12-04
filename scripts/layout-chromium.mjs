@@ -38,7 +38,7 @@ for (const s of SAMPLES) {
     }
     return r;
   });
-  out.push({ name: s.name, body: s.body, ...(s.css ? { css: s.css } : {}), ...(s.relative ? { relative: true } : {}), boxes });
+  out.push({ name: s.name, body: s.body, ...(s.css ? { css: s.css } : {}), ...(s.relative ? { relative: true } : {}), ...(s.inline ? { inline: true } : {}), boxes });
 }
 await browser.close();
 const file = path.join(root, 'test/layout-chromium.json');

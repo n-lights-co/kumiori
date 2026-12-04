@@ -10,6 +10,7 @@
  * レイアウトはしないので、幅・高さが auto の要素の寸法 (ブラウザが返す使用値) は返さない (auto のまま)。
  * 百分率の幅・余白は、包含ブロックの幅を親から順に見積もって px にする。
  */
+import type { FontSizeAdjust } from './types';
 import { parseImageOrientation } from './exifOrientation';
 import { cssNestLimit, limits, limitsKey } from './limits';
 import { MAX_VAR_LENGTH, parseCss, parseSpacingTrim, setSupportsDecl, serializeCssString, splitDecls, unescapeCss, validPagedValue, type ParsedCss } from './htmlPaged';
@@ -552,6 +553,8 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   'font-synthesis-small-caps': [true, 'auto', 'raw'],
   'font-synthesis-position': [true, 'auto', 'raw'],
   'font-feature-settings': [true, 'normal', 'raw'],
+  // 字の大きさの調整 (Fonts 5 §3.4: none | [ ex-height | cap-height | ch-width | ic-width | ic-height ]? [ from-font | <number [0,∞]> ]。受け継ぐ)
+  'font-size-adjust': [true, 'none', 'raw'],
   // 字形を選ぶ書体の言語系 (OpenType の language system。Fonts 4 §6.13: normal | <string>。受け継ぐ)
   'font-language-override': [true, 'normal', 'raw'],
   // font-palette (CSS Fonts 4 §9.1): 継承する。font の一括指定では戻らない (§3.7 の「Cascaded Independently」)
@@ -577,6 +580,8 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   'text-decoration-thickness': [false, 'auto', 'len-auto'],
   // 下線をずらす量 (Text Decoration 4 §2.8: auto | <length> | <percentage>。受け継ぐ。百分率は % のまま受け継ぎ、線を指定した要素の 1em で決める)
   'text-underline-offset': [true, 'auto', 'len-auto'],
+  // 下線・上線を字の形の所で切るか (Text Decoration 4 §2.10.4: auto | none | all。受け継ぐ)
+  'text-decoration-skip-ink': [true, 'auto', 'raw'],
   // 字の影 (Text Decoration 3 §4: none | [ <color>? && <length>{2,3} ]#。受け継ぐ)
   'text-shadow': [true, 'none', 'raw'],
   // 下線の位置 (Text Decoration 4 §2.7: auto | [ from-font | under ] || [ left | right ]。受け継ぐ)
@@ -1254,6 +1259,7 @@ const FONT_RESET_ONLY: Array<[string, string]> = [
   ['font-variation-settings', 'normal'],
   ['font-language-override', 'normal'],
   ['font-variant-alternates', 'normal'],
+  ['font-size-adjust', 'none'],
 ];
 
 /** Kumiori の知っているプロパティか: PROPS にある (論理のプロパティは物理に直して)、または一括指定を分けた性質がすべて PROPS にある */
@@ -3772,6 +3778,8 @@ const KEYWORDS: Record<string, Set<string>> = Object.fromEntries(
     'text-justify': 'auto none inter-word inter-character distribute',
     // image-rendering (CSS Images 3 §5.2)
     'image-rendering': 'auto smooth high-quality pixelated crisp-edges',
+    // text-decoration-skip-ink (Text Decoration 4 §2.10.4)
+    'text-decoration-skip-ink': 'auto none all',
     'white-space': 'normal pre nowrap pre-wrap pre-line break-spaces',
     'text-wrap-mode': 'wrap nowrap',
     'text-wrap-style': 'auto balance stable pretty avoid-short-last-line',
@@ -3892,7 +3900,7 @@ const ANY_CTX: LenCtx = { fs: 16, rootFs: 16, vw: 800, vh: 800, pct: 100 };
 /** 1 語だけを取るキーワードの性質 */
 const SINGLE_KEYWORD = new Set([
   'float', 'clear', 'position', 'visibility', 'box-sizing', 'box-decoration-break', 'table-layout', 'border-collapse', 'caption-side', 'empty-cells', 'list-style-position', 'direction', 'overflow-x', 'overflow-y', 'white-space', 'text-wrap-mode', 'text-wrap-style', 'word-break', 'overflow-wrap', 'hyphens', 'hyphenate-limit-last',
-  'text-align', 'text-align-last', 'text-justify', 'image-rendering', 'writing-mode', 'column-span', 'column-fill', 'content-visibility', 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style', 'column-rule-style', 'outline-style',
+  'text-align', 'text-align-last', 'text-justify', 'image-rendering', 'text-decoration-skip-ink', 'writing-mode', 'column-span', 'column-fill', 'content-visibility', 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style', 'column-rule-style', 'outline-style',
   'flex-direction', 'flex-wrap', 'font-kerning', 'font-variant-caps', 'font-variant-position', 'line-break', 'text-orientation', 'unicode-bidi',
 ]);
 
@@ -3913,6 +3921,23 @@ function oneOfEachGroup(words: string[], groups: RegExp[]): boolean {
 const HAS_MATH_FUNCTION = /\b(calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
 
 /** color-scheme の値 (normal | [ light | dark | <custom-ident> ]+ && only?。CSS Color Adjust 1 §2.2) か */
+/**
+ * font-size-adjust の値 (Fonts 5 §3.4: none | [ ex-height | cap-height | ch-width | ic-width | ic-height ]? [ from-font | <number [0,∞]> ])。
+ * none は null、読めない値は undefined。比の種類を省けば ex-height
+ */
+export function parseFontSizeAdjust(v: string): FontSizeAdjust | null | undefined {
+  const ws = v.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (ws.length === 1 && ws[0] === 'none') return null;
+  if (!ws.length || ws.length > 2) return undefined;
+  const metric = ws.length === 2 ? ws[0] : 'ex-height';
+  if (!/^(ex-height|cap-height|ch-width|ic-width|ic-height)$/.test(metric)) return undefined;
+  const last = ws[ws.length - 1];
+  if (last === 'from-font') return { metric: metric as FontSizeAdjust['metric'], value: 'from-font' };
+  if (!/^\+?(\d+(?:\.\d*)?|\.\d+)(e[+-]?\d+)?$/.test(last)) return undefined;
+  const n = parseFloat(last);
+  return Number.isFinite(n) ? { metric: metric as FontSizeAdjust['metric'], value: n } : undefined;
+}
+
 /** font-variant-alternates の値 (normal でないもの。Fonts 4 §6.8): 関数と historical-forms を、種類ごとに 1 つまで */
 function validAlternates(v: string): boolean {
   const ID = String.raw`-?[_a-z\u0080-\uffff][-\w\u0080-\uffff]*`;
@@ -4160,6 +4185,8 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
     case 'object-fit':
       // fill | none | [ contain | cover ] || scale-down (Images 4 §4.5。Images 3 §5.5 は 1 語だけ)
       return lv === 'fill' || lv === 'none' || oneOfEachGroup(ws, [/^(contain|cover)$/, /^scale-down$/]);
+    case 'font-size-adjust':
+      return parseFontSizeAdjust(lv) !== undefined;
     case 'font-variant-alternates':
       // normal | [ stylistic(<feature-value-name>) || historical-forms || styleset(<feature-value-name>#) || character-variant(<feature-value-name>#) ||
       // swash(<feature-value-name>) || ornaments(<feature-value-name>) || annotation(<feature-value-name>) ] (Fonts 4 §6.8)

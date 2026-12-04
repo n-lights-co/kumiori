@@ -122,12 +122,12 @@ describe('組版の結果の diagnostics', () => {
   it('HTML: 未対応・知らない CSS は名前ごとに 1 件 (warnings の文はいまのまま)。見つからない画像・溢れも名前が付く', async () => {
     const html =
       '<!DOCTYPE html><html><head><meta charset="utf-8"><title>t</title><style>.g { display: grid; marker-side: match-parent } .s { position: sticky }</style></head>' +
-      '<body><div class="g"><p>a</p><p>b</p></div><p class="s" style="image-rendering: pixelated; colr: red; colr: blue">s</p><img src="none.png"></body></html>';
+      '<body><div class="g"><p>a</p><p>b</p></div><p class="s" style="overflow-block: clip; colr: red; colr: blue">s</p><img src="none.png"></body></html>';
     const r = await typesetHtml(html, { name: 't.html', loadFont });
-    expect(r.warnings).toContain('未対応の CSS を無視しました: image-rendering、marker-side、position: sticky');
+    expect(r.warnings).toContain('未対応の CSS を無視しました: marker-side、overflow-block、position: sticky');
     expect(r.warnings).toContain('知らない CSS のプロパティを無視しました (スペルミスか未対応): colr (2)');
     const css = r.diagnostics.filter((d) => d.code === 'css/unsupported');
-    expect(css.map((d) => d.args?.item)).toEqual(['image-rendering', 'marker-side', 'position: sticky']);
+    expect(css.map((d) => d.args?.item)).toEqual(['marker-side', 'overflow-block', 'position: sticky']);
     expect(css.every((d) => d.severity === 'warning')).toBe(true);
     expect(r.diagnostics.find((d) => d.code === 'css/unknown-property')).toMatchObject({
       code: 'css/unknown-property',

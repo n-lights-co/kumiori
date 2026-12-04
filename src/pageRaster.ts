@@ -412,6 +412,53 @@ function imageSampler(img0: Img, m: Matrix, tile = false): Sampler | undefined {
 /** image-rendering (CSS Images 3 §5.2) が、拡大で画素をぼかさない値 (pixelated・crisp-edges) か */
 const isNearest = (a: ImageArea): boolean => a.rendering === 'pixelated' || a.rendering === 'crisp-edges';
 
+/** 字の影のぼかしの板の画素の数の上限 (広げた板が、これより大きければ、ガウスぼかしをせずに paint の近似で塗る。浮動小数の板 1 枚で 16MB) */
+const BLUR_MAX_PIXELS = 4_000_000;
+/** 粗い板でぼかすときの、粗い板の上の標準偏差の目安 (画素。これの 2 倍より広いぼかしを、粗い板でぼかす) */
+const BLUR_COARSE_STD = 4;
+
+/** 1 つの値の板 a (w × h) を、標準偏差 s (画素) でぼかす: SVG 1.1 §15.17 の 3 回の箱のぼかし (s < 2 は、ガウスの重みの畳み込み) を、横と縦に */
+function gaussianAlpha(a: Float32Array, w: number, h: number, s: number): Float32Array {
+  const pass = (src: Float32Array, horizontal: boolean): Float32Array => {
+    if (!(s > 0)) return src;
+    const n = horizontal ? w : h;
+    const lines = horizontal ? h : w;
+    const at = (l: number, p: number) => (horizontal ? l * w + p : p * w + l);
+    if (s < 2) {
+      const r = Math.ceil(s * 3);
+      const wts = Array.from({ length: 2 * r + 1 }, (_, k) => Math.exp(-((k - r) ** 2) / (2 * s * s)));
+      const tot = wts.reduce((x, y) => x + y, 0);
+      const out = new Float32Array(src.length);
+      for (let l = 0; l < lines; l++)
+        for (let p = 0; p < n; p++) {
+          let v = 0;
+          for (let k = -r; k <= r; k++) if (p + k >= 0 && p + k < n) v += src[at(l, p + k)] * wts[k + r];
+          out[at(l, p)] = v / tot;
+        }
+      return out;
+    }
+    const box = (from: Float32Array, size: number, off: number): Float32Array => {
+      const out = new Float32Array(from.length);
+      for (let l = 0; l < lines; l++) {
+        let sum = 0;
+        for (let p = Math.max(0, -off); p < Math.min(n, -off + size); p++) sum += from[at(l, p)];
+        for (let p = 0; p < n; p++) {
+          out[at(l, p)] = sum / size;
+          const add = p - off + size;
+          const rem = p - off;
+          if (add >= 0 && add < n) sum += from[at(l, add)];
+          if (rem >= 0 && rem < n) sum -= from[at(l, rem)];
+        }
+      }
+      return out;
+    };
+    const D = Math.floor((s * 3 * Math.sqrt(2 * Math.PI)) / 4 + 0.5);
+    if (D % 2 === 1) return box(box(box(src, D, (D - 1) / 2), D, (D - 1) / 2), D, (D - 1) / 2);
+    return box(box(box(src, D, D / 2), D, D / 2 - 1), D + 1, D / 2);
+  };
+  return pass(pass(a, true), false);
+}
+
 /**
  * 近い画素をそのまま引く Sampler (image-rendering: pixelated・crisp-edges。CSS Images 3 §5.2: 拡大で画素をぼかさない)。inv は、ページの画素の座標 →
  * 単位正方形の行列。tile なら、単位正方形の外も繰り返す。crop は、引いてよい画素の番号の範囲 (両端を含む)
@@ -1293,6 +1340,86 @@ class RasterPainter implements Painter {
 
   fillPath(path: PathSeg[], color: string, evenOdd?: boolean, opacity = 1) {
     this.fillCov(this.cov(flattenSegs(path, this.m), !!evenOdd), { solid: rgbaOf(color) }, opacity);
+  }
+
+  /**
+   * 図形をガウスぼかしで塗る (字の影): 覆う割合を、ぼかしの広がり (3σ) だけ広げた板に取り、SVG の feGaussianBlur と同じ 3 回の箱のぼかし
+   * (SVG 1.1 §15.17。svgFilterRaster.ts の gaussian) で、横と縦にぼかしてから塗る。板が大きすぎれば (BLUR_MAX_PIXELS) false (paint の近似で塗る)
+   */
+  fillPathBlurred(path: PathSeg[], color: string, opacity: number, std: number): boolean {
+    if (this.over) return true;
+    const polys = flattenSegs(path, this.m);
+    const s = std * Math.sqrt(Math.abs(this.m[0] * this.m[3] - this.m[1] * this.m[2]));
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const pl of polys)
+      for (let k = 0; k + 1 < pl.length; k += 2) {
+        x0 = Math.min(x0, pl[k]);
+        x1 = Math.max(x1, pl[k]);
+        y0 = Math.min(y0, pl[k + 1]);
+        y1 = Math.max(y1, pl[k + 1]);
+      }
+    if (!(x1 >= x0 && y1 >= y0)) return true;
+    const pad = Math.ceil(3 * s) + 2;
+    const b = meet({ x0: Math.floor(x0) - pad, y0: Math.floor(y0) - pad, x1: Math.ceil(x1) + pad, y1: Math.ceil(y1) + pad }, this.bounds());
+    // ぼかした影がページの描く範囲に掛からなければ、描くものは無い
+    if (empty(b)) return true;
+    const w = b.x1 - b.x0 + 2 * pad;
+    const h = b.y1 - b.y0 + 2 * pad;
+    // 板 (描く範囲を、ぼかしの届く長さだけ広げたもの) が大きすぎるとき (ぼかしの幅の広い影・解像度の高い PNG) は、ガウスぼかしをせずに、
+    // paint の、ずらした形の重ねの近似に任せる (false。手間と記憶は、ページを数十回塗る分で抑えられる)
+    if (w * h > BLUR_MAX_PIXELS) return false;
+    // 図形の覆う割合は、描く範囲の外 (広げた板の外) の分も、ぼかしてはみ出す分があるので、板の範囲で取る
+    const c = coverageOf(polys, false, { x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad }, this.spend);
+    if (!c) return true;
+    // ぼかしの幅の広い影は、k 画素四方を 1 つにまとめた粗い板でぼかし (標準偏差も 1/k)、塗るときに線形の補間で戻す
+    // (ぼかした影には細かい形が残らないので、見た目は変わらない。手間と記憶は 1/k²)
+    const k = Math.max(1, Math.floor(s / BLUR_COARSE_STD));
+    const cw = Math.ceil(w / k);
+    const ch = Math.ceil(h / k);
+    let a: Float32Array = new Float32Array(cw * ch);
+    for (let y = 0; y < c.h; y++)
+      for (let x = 0; x < c.w; x++) {
+        const tx = c.x0 + x - (b.x0 - pad);
+        const ty = c.y0 + y - (b.y0 - pad);
+        if (tx >= 0 && ty >= 0 && tx < w && ty < h) a[((ty / k) | 0) * cw + ((tx / k) | 0)] += c.a[y * c.w + x] / (k * k);
+      }
+    a = gaussianAlpha(a, cw, ch, s / k);
+    // 板のうち、描く範囲 b の部分だけを塗る。粗い板は、画素の中心 ((i + 0.5)·k) の間を線形に補間する (横と縦の番号と重みを先に求める)
+    const bw = b.x1 - b.x0;
+    const bh = b.y1 - b.y0;
+    const axis = (len: number, cells: number) => {
+      const i0 = new Int32Array(len);
+      const i1 = new Int32Array(len);
+      const t = new Float32Array(len);
+      for (let q = 0; q < len; q++) {
+        const f = Math.min(Math.max((q + pad + 0.5) / k - 0.5, 0), cells - 1);
+        i0[q] = f | 0;
+        i1[q] = Math.min(i0[q] + 1, cells - 1);
+        t[q] = f - i0[q];
+      }
+      return { i0, i1, t };
+    };
+    const X = axis(bw, cw);
+    const Y = axis(bh, ch);
+    const out = new Float32Array(bw * bh);
+    for (let y = 0; y < bh; y++) {
+      const r0 = Y.i0[y] * cw;
+      const r1 = Y.i1[y] * cw;
+      const ty = Y.t[y];
+      for (let x = 0; x < bw; x++) {
+        const x0 = X.i0[x];
+        const x1 = X.i1[x];
+        const tx = X.t[x];
+        const top = a[r0 + x0] + (a[r0 + x1] - a[r0 + x0]) * tx;
+        const bot = a[r1 + x0] + (a[r1 + x1] - a[r1 + x0]) * tx;
+        out[y * bw + x] = top + (bot - top) * ty;
+      }
+    }
+    this.fillCov({ x0: b.x0, y0: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0, a: out }, { solid: rgbaOf(color) }, opacity);
+    return true;
   }
 
   /**

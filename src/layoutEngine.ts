@@ -12370,7 +12370,7 @@ export function toArea(n: LNode, parentWm: WritingMode, PW: number): Area {
     case 'region-body':
       return { ...base, type: 'region-body', children: kids() } as RegionBodyArea;
     default:
-      return { ...base, type: 'block', children: kids(), isContinuation: !!n.cont, continuesOnNext: !!n.contNext } as BlockArea;
+      return { ...base, type: 'block', children: kids(), isContinuation: !!n.cont, continuesOnNext: !!n.contNext, ...(n.skipInk ? { skipInk: n.skipInk } : {}) } as BlockArea;
   }
 }
 

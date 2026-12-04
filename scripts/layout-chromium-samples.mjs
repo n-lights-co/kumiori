@@ -7,6 +7,7 @@
  * (Kumiori の既定は Arimo。比べるスクリプトは Chromium にも同じ Arimo のファイルを渡す)、字の大きさ 16px・行の高さ 20px。
  * Kumiori の本の既定のスタイル (表の罫線・余白など) と Chromium の既定の違いを入れないように、見本の css で、比べる性質を書く。
  * relative の見本は、位置を最初の色の最初の箱からの位置で比べる
+ * inline の見本は、インラインの span の背景の箱を、横の位置と幅だけで比べる (縦の位置と高さは、フォントの内容の高さの取り方で Chromium と違う)
  */
 
 import zlib from 'node:zlib';
@@ -182,5 +183,36 @@ SAMPLES.push(
     name: '段の下端近くまで中身があるときの、表の最初の行 (前はリスト)',
     css: 'td { padding: 3px 0 } ul { margin: 0; padding-left: 20px }',
     body: `<div style="columns:3;column-gap:20px;height:240px;column-fill:auto"><ul><li>${mcLines(340, 11)}</li></ul><table style="border-collapse:collapse;width:100%"><tr><td>${mcLines(351, 20)}</td></tr></table></div>`,
+  },
+);
+
+// text-justify (CSS Text 3 §6.4) と font-size-adjust (CSS Fonts 5 §3.4)。語ごとの span の背景の箱の横の位置と幅で比べる
+/** 語ごとに背景の色を変えた span の並び (色の番号は base から) */
+const words = (base, list) => list.map((w, k) => `<span style="background:#${(base + k).toString(16).padStart(2, '0')}4080">${w}</span>`).join(' ');
+const JUSTIFY_TEXT = ['Lorem', 'ipsum', 'dolor', 'sit', 'amet', 'consectetur', 'adipiscing', 'elit', 'sed', 'do'];
+SAMPLES.push(
+  {
+    name: 'text-justify: inter-word (語の間だけを広げる)',
+    css: '',
+    inline: true,
+    body: `<div style="width:300px;text-align:justify;text-justify:inter-word">${words(0x10, JUSTIFY_TEXT)}</div>`,
+  },
+  {
+    name: 'text-justify: inter-character (字の間も広げる)',
+    css: '',
+    inline: true,
+    body: `<div style="width:300px;text-align:justify;text-justify:inter-character">${words(0x30, JUSTIFY_TEXT)}</div>`,
+  },
+  {
+    name: 'text-justify: none (両端をそろえない)',
+    css: '',
+    inline: true,
+    body: `<div style="width:300px;text-align:justify;text-justify:none">${words(0x50, JUSTIFY_TEXT)}</div>`,
+  },
+  {
+    name: 'font-size-adjust (x の高さの比で字の大きさを変える)',
+    css: '',
+    inline: true,
+    body: `<div style="width:400px">${words(0x70, ['plain'])} <span style="font-size-adjust:0.7">${words(0x78, ['adjusted', 'text'])}</span> <span style="font-size-adjust:ex-height 0.4">${words(0x7c, ['small'])}</span></div>`,
   },
 );

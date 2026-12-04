@@ -233,9 +233,10 @@ export function patchFontkitShaping(fk: unknown) {
     if (lang.features !== rest[0]) {
       rest[0] = lang.features;
       if (lang.language && rest[2] == null) {
-        // 印は「言語系のタグ」か「言語系のタグ:用字のタグ」(共通の字に当てる前後の字の用字。inlineFlatten.ts の contextScripts)
+        // 印は「言語系のタグ」か「言語系のタグ:用字のタグ」(共通の字に当てる前後の字の用字。inlineFlatten.ts の contextScripts)。
+        // 言語系のタグの無い印 (「:用字のタグ」) は、用字だけを渡す (言語の無い文・書体にその言語系の無い文の共通の字)
         const [language, script] = lang.language.split(':');
-        rest[2] = language;
+        if (language) rest[2] = language;
         if (script && rest[1] == null) rest[1] = script;
       }
     }

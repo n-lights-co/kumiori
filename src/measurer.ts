@@ -80,6 +80,8 @@ export interface RunStyle {
   orientation?: 'mixed' | 'upright' | 'sideways';
   /** 欧文の書体で組む語 (ギリシャ文字・キリル文字が 2 字以上続く語) の字。書体を、欧文の字と同じに選ぶ (FontManager.latinWordFamily) */
   latinWord?: boolean;
+  /** font-size-adjust (CSS Fonts 5 §3.4)。使う書体ごとに、字の大きさを変える (Measurer.adjustedSize) */
+  sizeAdjust?: import('./types').FontSizeAdjust;
 }
 
 export interface GlyphMetrics {
@@ -302,8 +304,9 @@ export class Measurer {
    * (HarfBuzz の用字の区切り (UAX #24) と同じ)。vertical は縦書き用の字形 (vert) と一緒に組むか
    */
   languageMark(font: LoadedFont, unit: string, features: readonly string[] | undefined, tags: readonly string[], script: string | undefined, vertical = false): string[] | undefined {
-    const tag = fontLanguageTag(font, tags);
-    if (!tag) return undefined;
+    // 書体に字の言語の言語系が無いとき (と、言語の無い文) も、共通の字には前後の字の用字を当てる (HarfBuzz・Chromium の用字の区切り。UAX #24)
+    const tag = fontLanguageTag(font, tags) ?? '';
+    if (!tag && !script) return undefined;
     const mark = languageFeature(script ? `${tag}:${script}` : tag);
     let m = this.langCache.get(font);
     if (!m) this.langCache.set(font, (m = new Map()));
@@ -537,33 +540,79 @@ export class Measurer {
    */
   glyph(ch: string, style: RunStyle, wm: WritingMode): GlyphMetrics {
     const font = this.fonts.getForChar(this.familyOf(style), style.fontWeight ?? 400, ch);
-    const fs = style.fontSize;
+    const fs = style.sizeAdjust ? this.adjustedSize(style, font) : style.fontSize;
+    const em = style.fontSize;
     // 書体が持たない特殊な空白 (U+2000〜U+200A・U+202F・U+205F): 決まった幅の、普通の空白の字形
     const special = SPECIAL_SPACE_EM[ch];
     if (special !== undefined && !this.fonts.hasGlyph(font, ch)) {
       const sp = this.fonts.getForChar(style.fontFamily, style.fontWeight ?? 400, ' ');
       const w = (typeof special === 'string' ? this.emAdvance(sp, special) : special) * fs;
-      return { ch, font: sp, fontSize: fs, advance: w, cross: fs, naturalWidth: w, draw: ' ' };
+      return { ch, font: sp, fontSize: fs, advance: w, cross: em, naturalWidth: w, draw: ' ' };
     }
     const natural = this.emAdvance(font, ch, wm === 'horizontal-tb' ? style.features : undefined) * fs;
     if (wm === 'horizontal-tb') {
       const k = stretchOf(font, style, this.fonts.widthMatchAh);
-      if (k !== 1) return { ch, font, fontSize: fs, advance: natural * k, cross: fs, naturalWidth: natural * k, scaleX: k };
-      return { ch, font, fontSize: fs, advance: natural, cross: fs, naturalWidth: natural };
+      if (k !== 1) return { ch, font, fontSize: fs, advance: natural * k, cross: em, naturalWidth: natural * k, scaleX: k };
+      return { ch, font, fontSize: fs, advance: natural, cross: em, naturalWidth: natural };
     }
     let t = verticalTreatment(ch, (c) => this.fonts.hasGlyph(font, c), style.orientation, (c) => this.hasVert(font, c), this.hasVertFeature(font));
     // 縦書きでも、字形を差し替える機能 (font-feature-settings・font-variant-*。CSS Fonts 4 §6・§7) を当てる。正立の字は縦書き用の字形 (vert) と
     // 一緒に、横倒しの字は横書きと同じに。字の位置を動かす機能 (kern・palt など。行の向きの調整) は、縦書きの字には当てない (verticalFeatures)
     const vf = verticalFeatures(style.features).filter((f) => shapingMark(f) || featuresOfFont(font).has(f));
     if (vf.length) {
-      if (t.mode === 'rotate') return { ch, font, fontSize: fs, advance: this.emAdvance(font, ch, vf) * fs, cross: fs, naturalWidth: this.emAdvance(font, ch, vf) * fs, vertical: { ...t, features: vf } };
+      if (t.mode === 'rotate') return { ch, font, fontSize: fs, advance: this.emAdvance(font, ch, vf) * fs, cross: em, naturalWidth: this.emAdvance(font, ch, vf) * fs, vertical: { ...t, features: vf } };
       t = { ...t, features: [...(t.features ?? []), ...vf.filter((f) => !t.features?.includes(f))] };
     }
     // 横倒し字は 90° 回すので進行方向の長さは元の水平幅。正立の字は 1em 送り (text-orientation: upright の欧字・書体の縦書き用の字形も)。
     // 言語の印・文脈の印だけの機能は、字形を差し替える機能に数えない
     const advance = t.mode === 'rotate' ? natural : isFullWidth(ch) || style.orientation === 'upright' || t.features?.some((f) => !shapingMark(f)) ? fs : natural;
     const nat = t.features ? this.emAdvance(font, ch, t.features) * fs : t.glyph === ch ? natural : this.emAdvance(font, t.glyph) * fs;
-    return { ch, font, fontSize: fs, advance, cross: fs, naturalWidth: nat, vertical: t };
+    return { ch, font, fontSize: fs, advance, cross: em, naturalWidth: nat, vertical: t };
+  }
+
+  /** 書体ごとの、font-size-adjust の比の値 (字の大きさ 1 あたり)。書体 → 比の種類 → 値 */
+  private adjustMetrics = new WeakMap<LoadedFont, Map<string, number | undefined>>();
+
+  /**
+   * font-size-adjust (CSS Fonts 5 §3.4) で使う大きさ: u = (m / m′) × s。s は要素の字の大きさ、m は指定の値 (from-font は、要素の最初に使える書体の値)、
+   * m′ は、その字を組む書体の値。比の種類は ex-height (OS/2 の sxHeight、無ければ x の高さ)・cap-height (sCapHeight、無ければ H の高さ)・
+   * ch-width (0 の送り)・ic-width (水 U+6C34 の送り)・ic-height (水の縦の送り、無ければ 1em)。値を決められない書体は、そのままの大きさ
+   */
+  adjustedSize(style: RunStyle, font: LoadedFont): number {
+    const a = style.sizeAdjust;
+    const s = style.fontSize;
+    if (!a) return s;
+    const m1 = this.fontMetric(font, a.metric);
+    let m = a.value;
+    if (m === 'from-font') m = this.fontMetric(this.fonts.getForChar(this.familyOf(style), style.fontWeight ?? 400, ' '), a.metric) ?? 0;
+    if (!m1 || !(m > 0)) return s;
+    return (m / m1) * s;
+  }
+
+  /** 書体の font-size-adjust の比の値 (字の大きさ 1 あたり。決められなければ undefined) */
+  private fontMetric(font: LoadedFont, metric: import('./types').FontSizeAdjust['metric']): number | undefined {
+    let byFont = this.adjustMetrics.get(font);
+    if (!byFont) this.adjustMetrics.set(font, (byFont = new Map()));
+    if (byFont.has(metric)) return byFont.get(metric);
+    let v: number | undefined;
+    try {
+      const fk = font.fk as unknown as { 'OS/2'?: { xHeight?: number; capHeight?: number }; xHeight?: number; capHeight?: number; glyphForCodePoint(c: number): { id: number; bbox?: { maxY: number }; advanceWidth: number; advanceHeight?: number } ; hasGlyphForCodePoint(c: number): boolean };
+      const upm = font.unitsPerEm;
+      const glyphOf = (c: number) => (fk.hasGlyphForCodePoint(c) ? fk.glyphForCodePoint(c) : undefined);
+      if (metric === 'ex-height') v = (fk['OS/2']?.xHeight || fk.xHeight || glyphOf(0x78)?.bbox?.maxY || 0) / upm;
+      else if (metric === 'cap-height') v = (fk['OS/2']?.capHeight || fk.capHeight || glyphOf(0x48)?.bbox?.maxY || 0) / upm;
+      else if (metric === 'ch-width') v = (glyphOf(0x30)?.advanceWidth ?? 0) / upm;
+      else if (metric === 'ic-width') v = (glyphOf(0x6c34)?.advanceWidth ?? 0) / upm;
+      else {
+        const g = glyphOf(0x6c34);
+        v = g ? (g.advanceHeight || upm) / upm : undefined;
+      }
+    } catch {
+      v = undefined;
+    }
+    if (!(v && v > 0)) v = undefined;
+    byFont.set(metric, v);
+    return v;
   }
 
   /**
@@ -574,7 +623,7 @@ export class Measurer {
     const g = this.glyph(text, style, wm);
     if (draw === text) return { ...g, draw };
     const k = g.scaleX ?? 1;
-    const w = this.emAdvance(g.font, draw, wm === 'horizontal-tb' ? style.features : undefined) * style.fontSize * k;
+    const w = this.emAdvance(g.font, draw, wm === 'horizontal-tb' ? style.features : undefined) * g.fontSize * k;
     return { ...g, advance: w, naturalWidth: w, draw };
   }
 
@@ -730,7 +779,7 @@ export class Measurer {
     const weight = style.fontWeight ?? 400;
     const font = this.fonts.getForCluster(this.familyOf(style), weight, unit0) ?? this.fonts.getForChar(this.familyOf(style), weight, base);
     const unit = this.clusterText(unit0, font);
-    const fs = style.fontSize;
+    const fs = style.sizeAdjust ? this.adjustedSize(style, font) : style.fontSize;
     const natural = this.emAdvance(font, unit, wm === 'horizontal-tb' ? style.features : undefined) * fs;
     if (wm === 'horizontal-tb') {
       const k = stretchOf(font, style, this.fonts.widthMatchAh);

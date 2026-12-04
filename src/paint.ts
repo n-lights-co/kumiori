@@ -3,6 +3,7 @@
  * Canvas / PDF レンダラーは Painter を実装するだけで、座標計算は完全に共有される。
  * 座標はすべて「Sheet 左上原点・y 下向き・pt」。PDF 側で下原点に変換する。
  */
+import { inkClip, inkSpans } from './inkSkip';
 import { composeOrientation, invertOrientation, NO_ORIENTATION, orientationMatrix, orientationSwapsAxes, sameOrientation, type ImageOrientation } from './exifOrientation';
 import { diag, type Diagnostic } from './diagnostics';
 import { nestLimit, NESTING_DEPTHS } from './limits';
@@ -159,6 +160,17 @@ export interface Painter {
    * 実装しない描画先では、字の影を描かない
    */
   glyphOutline?(g: GlyphArea, x: number, y: number): PathSeg[];
+  /**
+   * 図形を、標準偏差 std (いまの座標の長さ) のガウスぼかしで塗る (字の影のぼかし。CSS Text Decoration 3 §4・CSS Backgrounds 3 §6.1 の σ = ぼかしの幅 / 2)。
+   * 描けたら true。実装しない描画先 (PDF) では、paint が、ずらした形の重ねで近似する
+   */
+  fillPathBlurred?(path: PathSeg[], color: string, opacity: number, std: number): boolean;
+  /**
+   * 同じ図形を、ずらし (dx, dy。いまの座標の長さ) と不透明度を変えて、何度も塗る (fillPathBlurred の無い描画先の、字の影のぼかしの近似)。
+   * 描画先が図形を 1 度だけ書いて使い回せるとき (PDF: Form XObject。ISO 32000-1 §8.10) に実装する。描けたら true。
+   * 実装しなければ、paint が置くたびに fillPath で塗る
+   */
+  fillPathRepeated?(path: PathSeg[], color: string, places: ReadonlyArray<readonly [dx: number, dy: number, opacity: number]>): boolean;
   /** 図形を線で描く (角丸の罫線・波線・細い線)。dash は [線の長さ, 間隔] */
   strokePath(path: PathSeg[], width: number, color: string, dash?: [number, number]): void;
   /** リンク・注釈・フォームの欄 (a.link / a.annotation / a.formField を持つ領域)。PDF は注釈・欄を作り、Canvas は目印・欄の見本を描く */
@@ -411,6 +423,8 @@ interface OpenBox {
   i: number;
   /** 輪郭線 (outline) を描くか (背景の段 'bg' では描かない: 中身より後に描く) */
   over?: boolean;
+  /** 字の形の所で切る線の切り抜き (text-decoration-skip-ink) を掛けたか (描き終えたら戻す) */
+  inkClip?: true;
   /** 中身の印 (タグ付き PDF。Painter.tag の無い描画先では undefined) */
   tc?: TagCtx;
 }
@@ -463,6 +477,7 @@ export function paintArea(a: Area, ox: number, oy: number, p: Painter, phase: Pa
       stack.pop();
       if (top.a.type === 'line') p.line?.(false);
       closeArea(top, p);
+      if (top.inkClip) p.restore();
       if (top.over && top.a.outline) {
         p.tag?.('decor');
         paintOutline(top.a, top.x, top.y, p);
@@ -485,6 +500,80 @@ export function paintArea(a: Area, ox: number, oy: number, p: Painter, phase: Pa
  * OpenBox を返す。子の無い領域 (字・画像) と、この段では描かない領域は、ここで描き終えて undefined を返す
  */
 function openArea(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase, up?: TagCtx, siblings?: readonly Area[]): OpenBox | undefined {
+  // 字の形の所で切る下線・上線 (text-decoration-skip-ink): 行内の領域を開いたときに作った切り抜き (paintSkipInk) を掛けて描く
+  const ink = a.type === 'block' && a.skipInk ? inkClips.get(a) : undefined;
+  if (!ink) return openArea1(a, ox, oy, p, phase, up, siblings);
+  p.clipPath(ink, true);
+  const r = openArea1(a, ox, oy, p, phase, up, siblings);
+  if (r) r.inkClip = true;
+  else p.restore();
+  return r;
+}
+
+/** 下線・上線の箱 → 字の形の所を抜いた切り抜き (行内の領域を開いたときに作る: skipInkClips) */
+const inkClips = new WeakMap<Area, PathSeg[]>();
+/** text-decoration-skip-ink: auto で切らない字 (和字。CSS Text Decoration 4 §2.10.4: CJK の表意文字などでは切らないのがよい) */
+const NO_SKIP_INK = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\u3000-\u303f\uff00-\uffef]/u;
+
+/**
+ * 行内の領域 a (中身の左上 cx・cy) の、字の形の所で切る下線・上線 (BlockArea.skipInk) ごとに、字の輪郭と線の帯の重なる所を抜いた切り抜きを作る
+ * (inkSkip.ts)。帯は線の箱の太さの範囲で、抜く区間は、線の太さ (0.3pt 以上) の半分ずつ広げる
+ */
+/**
+ * 字ごとの、下線を抜く区間 (字の原点からの長さ) の使い回し (skipInkClips)。描画先 (ページ) ごと (書体の名前の指す書体は、文書ごとに違いうるので)。
+ * 鍵は、字形・大きさ・帯の位置。数が上限を超えたら空にする
+ */
+const inkSpanCaches = new WeakMap<Painter, Map<string, Array<[number, number]>>>();
+const INK_SPAN_CACHE_MAX = 20_000;
+function skipInkClips(a: Area, cx: number, cy: number, p: Painter): void {
+  const kids = a.type === 'inline' ? a.children : [];
+  const bars = kids.filter((c): c is Area & { type: 'block' } => c.type === 'block' && !!c.skipInk);
+  if (!bars.length) return;
+  const glyphs: Array<{ g: GlyphArea; x: number; y: number }> = [];
+  const add = (c: Area, x: number, y: number) => {
+    if (c.type === 'glyph') glyphs.push({ g: c, x: x + c.x, y: y + c.y });
+    else if (c.type === 'ruby') for (const g of [...c.base, ...c.ruby]) add(g, x + c.x, y + c.y);
+    else if (c.type === 'tate-chu-yoko') for (const g of c.glyphs) add(g, x + c.x, y + c.y);
+  };
+  for (const c of kids) add(c, cx, cy);
+  if (!glyphs.length) return;
+  const outlines = new Map<GlyphArea, PathSeg[]>();
+  let inkSpanCache = inkSpanCaches.get(p);
+  if (!inkSpanCache) inkSpanCaches.set(p, (inkSpanCache = new Map()));
+  for (const b of bars) {
+    const x = cx + b.x;
+    const y = cy + b.y;
+    const horizontal = b.width >= b.height;
+    const thick = Math.max(horizontal ? b.height : b.width, 0.3);
+    const lo = horizontal ? y : x;
+    const hi = horizontal ? y + b.height : x + b.width;
+    const spans: Array<[number, number]> = [];
+    for (const { g, x: gx, y: gy } of glyphs) {
+      if (b.skipInk === 'auto' && NO_SKIP_INK.test(g.text)) continue;
+      // 帯にかからない字は、輪郭を作らない
+      const c0 = horizontal ? gy : gx;
+      const c1 = horizontal ? gy + g.height : gx + g.width;
+      if (c1 < lo - g.fontSize || c0 > hi + g.fontSize) continue;
+      // 同じ字形・大きさ・帯の位置 (字の原点から) の字は、抜く区間を使い回す (下線の行の字ごとに、輪郭を作り直さない)
+      const ox = horizontal ? gx : gy;
+      const oc = horizontal ? gy : gx;
+      const key = `${g.fontFamily}\u0000${g.fontWeight}\u0000${g.fontSize}\u0000${g.text}\u0000${g.glyphIds?.join(',') ?? ''}\u0000${g.features?.join(',') ?? ''}\u0000${g.italic ? 1 : 0}\u0000${g.scaleX}\u0000${g.rotation ?? 0}\u0000${g.baselineX}\u0000${g.baselineY}\u0000${horizontal ? 1 : 0}\u0000${lo - oc}\u0000${hi - oc}`;
+      let rel = inkSpanCache.get(key);
+      if (!rel) {
+        let ol = outlines.get(g);
+        if (!ol) outlines.set(g, (ol = p.glyphOutline!(g, gx, gy)));
+        rel = inkSpans(ol, horizontal, lo, hi).map(([s0, s1]) => [s0 - ox, s1 - ox] as [number, number]);
+        if (inkSpanCache.size >= INK_SPAN_CACHE_MAX) inkSpanCache.clear();
+        inkSpanCache.set(key, rel);
+      }
+      for (const [s0, s1] of rel) spans.push([s0 + ox, s1 + ox]);
+    }
+    const clip = inkClip(x, y, b.width, b.height, horizontal, spans, thick / 2);
+    if (clip) inkClips.set(b, clip);
+  }
+}
+
+function openArea1(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase, up?: TagCtx, siblings?: readonly Area[]): OpenBox | undefined {
   const tc = p.tag ? tagCtxOf(a, up) : undefined;
   if (a.transform || a.opacity !== undefined) {
     // 変換・不透明度の付いた箱 (CSS の transform・opacity) は、重ね合わせの文脈を作る (Transforms 1 §3・Color 4 §3.3):
@@ -662,6 +751,8 @@ function openArea(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase
   else if (a.clip) p.clipRect({ x: x + bl, y: y + bt, width: Math.max(a.width - bl - br, 0), height: Math.max(a.height - bt - bb, 0) });
   // 字の影 (CSS の text-shadow。CSS Text Decoration 3 §4・§5.1): 行内の領域の字と飾りの線の下に、先に描く
   if (a.type === 'inline' && a.textShadow?.length && phase !== 'bg' && p.glyphOutline) paintTextShadows(a, cx, cy, p);
+  // 字の形の所で切る下線・上線 (text-decoration-skip-ink。CSS Text Decoration 4 §2.10.4) の切り抜きを作る (線の箱を描くときに掛ける)
+  if (a.type === 'inline' && phase !== 'bg' && p.glyphOutline) skipInkClips(a, cx, cy, p);
   // 子は、paintArea の繰り返しが描く (描く順は areaTree.ts の childrenOf と同じ)
   let order: { kids: Area[]; phases: PaintPhase[] | undefined };
   switch (a.type) {
@@ -1467,13 +1558,18 @@ function paintTextShadows(a: Area, cx: number, cy: number, p: Painter): void {
       p.fillPath(transformSegs(shapes, [1, 0, 0, 1, sh.dx, sh.dy]), sh.color, false, op);
       continue;
     }
-    // 重ねた数だけ塗った所の不透明度が op になる、1 つの濃さ
-    const alpha = 1 - Math.pow(1 - Math.min(op, 0.999999), 1 / TEXT_SHADOW_SAMPLES);
-    for (let k = 0; k < TEXT_SHADOW_SAMPLES; k++) {
+    // 描画先がガウスぼかしを持てば、それで塗る (PNG・Canvas・SVG)
+    if (p.fillPathBlurred?.(transformSegs(shapes, [1, 0, 0, 1, sh.dx, sh.dy]), sh.color, op, std)) continue;
+    // 重ねた数だけ塗った所 (広い字の中) の不透明度が op の 9 割になる、1 つの濃さ (細い字の線の影が、濃くなりすぎないように)
+    const alpha = 1 - Math.pow(1 - 0.9 * Math.min(op, 1), 1 / TEXT_SHADOW_SAMPLES);
+    const places = Array.from({ length: TEXT_SHADOW_SAMPLES }, (_, k) => {
       const r = std * Math.sqrt(-2 * Math.log(1 - (k + 0.5) / TEXT_SHADOW_SAMPLES));
       const t = k * GOLDEN_ANGLE;
-      p.fillPath(transformSegs(shapes, [1, 0, 0, 1, sh.dx + r * Math.cos(t), sh.dy + r * Math.sin(t)]), sh.color, false, alpha);
-    }
+      return [sh.dx + r * Math.cos(t), sh.dy + r * Math.sin(t), alpha] as const;
+    });
+    // 図形を 1 度だけ書いて置き直せる描画先 (PDF) は、そうする (字の多い段落で、輪郭を置く数だけ書かない)
+    if (p.fillPathRepeated?.(shapes, sh.color, places)) continue;
+    for (const [dx, dy] of places) p.fillPath(transformSegs(shapes, [1, 0, 0, 1, dx, dy]), sh.color, false, alpha);
   }
 }
 

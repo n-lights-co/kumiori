@@ -124,13 +124,15 @@ PDF のオブジェクトの形と描画の命令 (`src/pdfObjects.ts`・`src/pd
 | `src/fontInstancer.ts`, `src/fontVariation.ts` | 可変フォント (OpenType Font Variations) の、軸の値を決めた形 (インスタンス) を静的なフォントにする (gvar・HVAR・MVAR・GPOS の値・FeatureVariations)、軸の値の指定の持ち回り |
 | `src/cff2Instancer.ts` | アウトラインが CFF2 (可変の CFF) のフォントのインスタンスを、静的な CFF にする (字形の blend・vsindex を計算して、Type 2 の CharString に書き直す) |
 | `src/measurer.ts`, `src/jis.ts` | 文字幅計測 (Canvas / fontkit 両バックエンド)、縦書き・ルビ・縦中横の計測、禁則 |
+| `src/featureValues.ts` | 字の OpenType の機能の並び (`smcp`・`ss03=2` など。`font-variant-alternates` と `@font-feature-values` の番号付きの機能も) を、fontkit に渡す機能の表にする |
 | `src/geometry.ts`, `src/lnode.ts` | 論理座標(inline/block) ↔ 物理座標の変換、レイアウト中間ツリー |
 | `src/inlineLayout.ts`, `src/inlineFlatten.ts`, `src/lineMetrics.ts` | 行分割 (禁則・ぶら下げ・追い出し)、行内配置、ルビ/縦中横の行ノード生成、inline の木 → 文字の並び (Atom)、行の高さ (CSS・XSL・互換の 3 モデル) |
 | `src/warichu.ts` | 割注 (JLREQ §3.4): 行を分ける前の送りの見積もり、行ごとの部分の 2 行への割り振りと括弧 |
 | `src/layoutEngine.ts` | ブロック/ページネーション/表/絶対配置、論理→物理 (Area Tree) 変換 |
 | `src/footnotes.ts`, `src/tableBorders.ts`, `src/lineBreak.ts`, `src/bidi.ts`, `src/hyphenation.ts`, `src/counterStyle.ts` | 脚注、表の罫線の結合、改行の機会 (UAX #14)、双方向 (UAX #9)、ハイフネーション、CSS の counter-style |
 | `src/paint.ts` | Area Tree 走査 + トンボ幾何 (Canvas / PDF 共通) |
-| `src/glyphOutline.ts` | 字の領域の字形の輪郭を、ページの座標の図形にする。背景を字の形で切り抜く (`background-clip: text`) とき、字を描く命令で切り抜けない描画先 (Canvas・SVG・PNG と、字の描画モード 7 を使えない PDF) が使う |
+| `src/glyphOutline.ts` | 字の領域の字形の輪郭を、ページの座標の図形にする。背景を字の形で切り抜く (`background-clip: text`) とき、字を描く命令で切り抜けない描画先 (Canvas・SVG・PNG と、字の描画モード 7 を使えない PDF) が使う。字の影 (`text-shadow`) と、下線を字の所で抜く (`text-decoration-skip-ink`) ときにも使う |
+| `src/inkSkip.ts` | 下線・上線を字の所で抜く (`text-decoration-skip-ink`) ための、字の輪郭が線の帯にかかる区間と、線を切り抜く図形 |
 | `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfFont.ts`, `src/pdfForm.ts`, `src/pdfObjects.ts`, `src/pdfDocument.ts`, `src/pdfOperators.ts`, `src/pdfWriter.ts`, `src/matrix.ts` | Canvas / PDF レンダラー、PDF へのフォントの埋め込み、PDF のフォームの欄、PDF のオブジェクトの形・文書とページ・描画の命令・書き手、行列と Seg |
 | `src/sampleData.ts`, `src/main.ts`, `index.html` | 究極のサンプルとプレビュー UI |
 | `src/htmlImport.ts`, `src/htmlPaged.ts`, `src/htmlPrepare.ts`, `src/htmlFrame.ts` | HTML+CSS の読み込み (計算値 → 論理ツリー、ページの組版の CSS、CSS の集め方、画面での読み込み (既定は自前のカスケード、比較用にブラウザーの iframe)) |
@@ -144,7 +146,7 @@ PDF のオブジェクトの形と描画の命令 (`src/pdfObjects.ts`・`src/pd
 | `src/colorGlyph.ts`, `src/colorGlyphPdf.ts`, `src/colorGlyphCanvas.ts`, `src/colorGlyphSvg.ts` | 色つきの字形 (カラーの絵文字など) をフォントの表から読み、PDF と Canvas に描画する (OpenType の SVG の表の字形を含む) |
 | `src/color.ts`, `src/cssColorFunctions.ts`, `src/cssGradient.ts`, `src/icc.ts`, `src/pdfStandard.ts`, `src/iccRegistry.ts`, `src/pdfxVerify.ts`, `src/srgbIcc.ts`, `src/pdfaVerify.ts` | 色の指定の読み取り、CSS Color 4・5 の色の関数、CSS のグラデーション、ICC プロファイルでの CMYK への変換、PDF/X-1a・PDF/X-3・PDF/X-4 の方針 (ICC のレジストリの印刷条件の名前と、書き出した PDF の検査も)、PDF/A-2b・3b の印 (出力インテントの sRGB の ICC プロファイルを作るもの、書き出した PDF の検査) |
 | `src/assets.ts`, `src/linkPolicy.ts`, `src/messages.ts` | 画像のレジストリ (組版・Canvas・PDF で共有)、文書の外へのリンクを PDF のどの動作にするかの方針、利用者に見せる文言 (日本語・英語) |
-| `src/imageCache.ts`, `src/imageEmbed.ts`, `src/exifOrientation.ts` | Canvas への描画でデコードした画像のキャッシュ (タイプセッター全体で共有)、PDF への PNG・JPEG の埋め込み、画像の EXIF の向き (画面の描画と、大きさの読み取り) |
+| `src/imageCache.ts`, `src/imageEmbed.ts`, `src/exifOrientation.ts` | Canvas への描画でデコードした画像のキャッシュ (タイプセッター全体で共有)、PDF への PNG・JPEG の埋め込み、画像の EXIF の向き (画面の描画と、大きさの読み取り) と `image-orientation` の向きの計算 |
 | `src/pdfEncrypt.ts` | PDF の暗号化 (`PdfOptions.encrypt`) |
 | `src/textMeasure.ts`, `src/memoryEstimate.ts`, `src/inspect.ts` | 文書を作らずに文字列を測る (タイプセッターの `measureText`・`breakLines`)、結果とタイプセッターのメモリの見積もり (`memoryUsage`)、組んだ結果の組版の検品の報告 (`inspect`。Area Tree の行を読む) |
 | `src/callContext.ts` | 呼び出しごとの文脈 (警告・エラーの文の言語など、1 回の `typeset`・`toPdf` の間だけ効く設定)。Node では AsyncLocalStorage で持ち、ブラウザーではモジュールの変数で持つ。そのため、呼び出しの途中の async の関数の await は、どれも `rejoin(thisCall(), await …)` と書いて、await の後で文脈を置き直す (`test/callContextAwait.test.ts` が書き忘れを拾う) |

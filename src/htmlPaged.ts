@@ -555,9 +555,10 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
           const m = /^@namespace\s+(?:(-?[_a-zA-Z\u0080-\uffff][-\w\u0080-\uffff]*)\s+)?(?:"([^"]*)"|'([^']*)'|url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']*))\s*\))\s*$/i.exec(head);
           if (m && !ruleSeen && nesting === 1) {
             const uri = m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? '';
-            const prefixes = new Map(nsMap?.prefixes);
-            if (m[1]) prefixes.set(m[1], uri);
-            nsMap = { ...(m[1] ? (nsMap?.default !== undefined ? { default: nsMap.default } : {}) : { default: uri }), prefixes };
+            // 宣言は規則より前にしか無いので、1 つの表に足していく (宣言ごとに表を写さない。宣言の数の 2 乗の手間にしない)
+            nsMap ??= { prefixes: new Map<string, string>() };
+            if (m[1]) (nsMap.prefixes as Map<string, string>).set(m[1], uri);
+            else nsMap.default = uri;
           }
         } else if (!/^@(charset|import)\b/i.test(head)) ruleSeen = true;
         i = open + 1;
