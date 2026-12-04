@@ -8452,7 +8452,19 @@ class Flow {
       const { width: _w, ...rest } = c;
       c = rest as LInlineContainer;
     }
-    const spec = this.nested(() => this.inlineContainerBoxIn(c, ps));
+    // 入れ子の深さを数える (nested と同じ)。inline-block の入れ子は 1 段ごとにこの道を通るので、nested と渡す関数の 2 つの呼び出しの枠を積まない
+    // (小さいスタックで入れ子の上限いっぱいを組む。test/smallStack.test.ts。Node 24 は呼び出しの枠が大きく、512KB に収まらなかった)
+    const nest = this.host.nest;
+    if (nest) {
+      nest.d++;
+      if (nest.d > nest.maxSeen) nest.maxSeen = nest.d;
+    }
+    let spec: BoxSpec;
+    try {
+      spec = this.inlineContainerBoxIn(c, ps);
+    } finally {
+      if (nest) nest.d--;
+    }
     // axf:inline-overflow-align の箱のある行だけ、行を置くときに中身をずらす (alignOverflowBoxes)
     if (c.overflowAlign) spec.ovAlign = true;
     return spec;
