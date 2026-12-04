@@ -78,11 +78,23 @@
 - `string-set` の `content(before)`・`content(after)` の値を、`white-space: normal` として作る (CSS GCPM 3 §1.1.1.1)。`\A` が余白の箱で改行にならない
 - `--style ah` で、空白で始まる脚注の本文の頭の空白を残す (アンテナハウスの組み方)
 - 既定のスタイルの、等幅の要素 (`code` など) の `line-height: 1` を、`display` でブロックにした要素には当てない (親の `line-height` を受け継ぐ)
-- `@supports` が、値の文法に合わない値に真を返していた 20 のプロパティ (`background-image`・`box-shadow`・`filter`・`content`・`string-set`・`font-feature-settings` など) の値を確かめる。カスケードも、その値の宣言を読めない宣言として捨てる (前の宣言が残る)
+- `@supports` が、値の文法に合わない値に真を返していた 21 のプロパティ (`background-image`・`background-position`・`box-shadow`・`filter`・`content`・`string-set`・`font-feature-settings` など) の値を確かめる。カスケードも、その値の宣言を読めない宣言として捨てる (前の宣言が残る)
 - 表のセル・行・`caption` に書いた回り込み・脚注・絶対配置を読む: 表の部分でなくなり (CSS 2.1 §9.7)、無名のセルに包まれる (§17.2.1)。前は、警告なしにセルのまま組んだ
 - **フォームの部品のいまの値を描画する** (**組版の結果が変わる** のは、`input`・`select` のある文書): 文字を入れる `input` は `value` の文字 (空なら `placeholder` の文字を薄い色で。`password` は「•」)、ボタンの `input` は `value` (無ければ Submit・Reset)、ドロップダウンの `select` は選んだ `option` (無ければ無効でない最初の `option`) の文字だけを描画する (HTML §4.10.5・§4.10.7・§15.5.15)。前は `input` の値を描画せず、`select` は `option` を全部並べた。幅の指定の無い `input` は `size` の属性 (既定 20) の文字数の幅、`select` はいちばん広い `option` の文字の幅 (どちらも Chromium と同じ)。`multiple`・`size` が 2 以上の `select` は、これまでどおり `option` を並べる
 - **既定の欧文のフォントの斜体を、斜体のフォントで組む** (**組版の結果が変わる** のは、`em`・`i` などの斜体の欧文のある文書): 斜体の文字があれば、Tinos・Arimo (等幅の指定もあれば Cousine) の Italic・Bold Italic を取得して使う (使う太さだけ)。前は立体を傾けて描画した。取得できなければ、知らせずに、これまでどおり立体を傾けて描画する。ライブラリの `DEFAULT_FONTS` に `italic` を、`FontSpec` に `style` を足した
-- XSL-FO の互換の指定 (`--compat antenna`) の `font-stretch`: キーワードと `wider`・`narrower` を CSS の比率 (50〜200%) にし (前は 1 段ごとに 1.2 倍)、幅の違うフォント (Arial Narrow など) は求める幅にいちばん近いものを選び、残りの違いを文字の水平の拡縮で埋める (アンテナハウスのサンプル FO 集の `font-stretch-1` の見本と同じ)。HTML の `--style ah` も同じ幅の照合。仕様どおりのモードは、これまでどおり
+- XSL-FO の互換の指定 (`--compat antenna`) の `font-stretch`: キーワードと `wider`・`narrower` を CSS の比率 (50〜200%) にし (前は 1 段ごとに 1.2 倍)、幅の違うフォント (Arial Narrow など) は求める幅にいちばん近いものを選び、残りの違いを文字の水平の拡縮で埋める (アンテナハウスのサンプル FO 集の `font-stretch-1` の見本と同じ)。HTML の `--style ah` も同じ幅の照合 (`font-stretch` が `normal` で、幅の違うファミリーを名前で選んだときは拡縮しない)。仕様どおりのモードは、これまでどおり
+- **grid の項目の行の向きの揃え (`justify-items`・`justify-self`・`place-items`・`place-self`) と、grid の `justify-content` を組む** (**組版の結果が変わる** のは、それを書いた grid の文書): `start`・`center`・`end`・`left`・`right` などの項目は、幅の指定が無ければ中身の幅にして、領域の中で寄せる (CSS Box Alignment 3 §6.1・§7.1、CSS Grid 1 §10.3)。`justify-content` の `center`・`end`・`space-between`・`space-around`・`space-evenly` は、列の幅の和がコンテナーより狭いときの余りを、列の前と列の間に配る (§10.5)。前は、どれも未対応として警告し、項目を領域の幅に広げて、列を始めの側に寄せた
+- **同じ領域を占める grid の項目を重ねて置く** (**組版の結果が変わる** のは、`grid-area: 1 / 1` を 2 つ書くなど、項目が同じ領域を占める grid の文書): 後ろの項目を上に描画する (CSS Grid 1 §9.1)。前は、後ろの項目を、その行のすぐ後ろの行に並べた。一部だけ重なる項目は、これまでどおり後ろの行に並べる
+- **行をまたぐ項目のある grid の行の `fr` の高さを、係数で分ける** (**組版の結果が変わる** のは、そういう grid の文書): 項目の高さ (長さの行と間隔を引いたもの) を、またぐ `fr` の行の係数で分ける (CSS Grid 1 §11.7.1)。高さの決まったコンテナーでも、余りを `fr` の行の係数で分ける。前は、行をまたぐ項目のある行は、中身の高さにした
+- **表は、回り込み (`float`) に重ならない** (**組版の結果が変わる** のは、`float` の横に表を置いた HTML の文書): 表の上端の高さで `float` の横に入れば、その幅に縮めて横に置き、入らなければ `float` の下へ下げる (CSS 2.1 §9.5。新しいブロック整形文脈を作るブロックと同じ。Chromium と同じ)。前は、表を `float` に重ねて置いた
+- マージンボックスと `@page` の、論理の名前の `margin`・`padding`・`border`・大きさ (`margin-block-start`・`padding-inline`・`inline-size` など) を、ページの書字方向で物理の名前に直して読み、マージンボックスの `box-shadow` を描画する。`@footnote` の `background-color` で、脚注の領域を塗る (前は、どれも読まなかった)
+- 警告 `css/media-page-size` を足した: 作成者の CSS の `@media` が用紙の大きさに依る条件 (`width`・`height`・`orientation` など) を使い、`@page` の `size` の用紙が、`@media` の評価に使った用紙 (既定は A4 縦。`pageSize`・`--page-size` で変える) と違うときに 1 件出す。`@media` は、これまでどおり仕様のとおり `size` を見ずに評価する (CSS Paged Media 3 §7.1)
+- `width: min-content` などの、中身の最も狭い幅で大きさの決まるボックスの中の表を、列の最小の幅の和で数える (CSS 2.1 §17.5.2.2・CSS Sizing 3 §5.1)。前は、測るときの狭い幅に表を縮めたので、ボックスの幅が 1pt ほどになった
+- 幅が `auto` の border-collapse: collapse の表を包む、中身に合わせた幅のボックス (`inline-block`・`float` など) が、外周の罫線の半分だけ広かったのを直す (Chromium と同じ幅)
+- grid の項目の min-content・max-content の寄与に、0.01pt の余裕を足さない (前は、並ぶ `min-content` の列ごとに、位置が 0.01pt ずつずれた)。左右の違うページに続く grid で、項目の寄与を、ページの左右ごとに測り直していたのを直す (CSS Grid 1 §12)
+- WMF・EMF の StretchDIBits の記録 (`META_STRETCHDIB`・`EMR_STRETCHDIBITS`) で、下から上の DIB (高さが正) の元の矩形の y を、DIB の左下の原点から数える (Win32 の StretchDIBits と同じ)。前は上から数えたので、画像の一部を描く記録で、違う所を切り出した
+- **SVG の `rect`・`circle`・`ellipse` にも marker を描画する** (**組版の結果が変わる** のは、それを書いた SVG): SVG 2 は marker を基本図形にも付け (§13.7.2)、頂点は等価なパスの端 (`circle`・`ellipse` は 3 時から時計回りの 4 つの点。§10.2〜§10.4)。前は SVG 1.1 のとおり `path`・`line`・`polyline`・`polygon` だけに描画した (Chromium も、基本図形には描画しない)。あわせて、`orient="auto"` の marker の向きを直す: 閉じた部分パスの始まりの頂点は、閉じる線分と最初の線分の間に向け (§13.7.4。前は最初の線分の向き)、長さ 0 の線分の後の頂点は、前の長さのある線分の向きにする (§9.5.1。前は右向き)。90° を超える円弧の途中 (曲線に分けた所) には `marker-mid` を描画しない (前は描画した)
+- **絶対配置 (`position: absolute`・`fixed`) にした `svg` 要素を描画する** (**組版の結果が変わる** のは、それを書いた文書と、絶対配置の `img` のある文書): 文書に直に書いた `svg` と、画像を読み込めた `object` を、`img` と同じに画像の箱として置く (CSS 2.1 §10.3.8)。前は中の要素を文として組み、警告なしに何も描画しなかった。絶対配置の画像の箱は、画像の下に字の下がりを空けず、受け継いだ `text-indent` を掛けない (Chromium と同じ大きさと位置。前は、箱が画像より 3pt ほど高かった)
 
 ## 0.8.0 (2026-11-26)
 

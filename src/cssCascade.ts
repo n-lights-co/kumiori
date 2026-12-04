@@ -670,6 +670,9 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   'justify-content': [false, 'normal', 'raw'],
   'align-items': [false, 'normal', 'raw'],
   'align-self': [false, 'auto', 'raw'],
+  // grid の項目の行の向きの揃え (CSS Box Alignment 3 §6.1・§7.1。legacy の受け継ぎは読まない)
+  'justify-items': [false, 'legacy', 'raw'],
+  'justify-self': [false, 'auto', 'raw'],
   'align-content': [false, 'normal', 'raw'],
   'border-top-left-radius': [false, '0px', 'raw'],
   'border-top-right-radius': [false, '0px', 'raw'],
@@ -1858,7 +1861,10 @@ shorthand(['border-radius'], (_p, v, global) => {
 shorthand(['background'], backgroundShorthand);
 shorthand(['background-position'], (_p, v, global) => {
   if (global) return each(['background-position-x', 'background-position-y'], v);
-  // 層ごとの位置 (コンマ区切り。Backgrounds 3 §2.1・§2.6)
+  // 層ごとの位置 (コンマ区切り。Backgrounds 3 §2.1・§2.6)。どの層も <bg-position> (1〜4 の語の <position>) でなければ、宣言ごと読めない
+  // (長さ・百分率は、数と単位の形と数学の関数だけを見る。単位の名前は、分けた後の個別の性質の検査が見る)
+  const lenPct = (t: string) => HAS_MATH_FUNCTION.test(t) || /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?([a-z]+|%)$/i.test(t) || /^[+-]?0*\.?0+$/.test(t);
+  if (!splitTop(v, ',', { keepEmpty: true }).every((layer) => isCssPosition(tokens(layer).map((t) => t.toLowerCase()), lenPct, true))) return [];
   const pairs = splitTop(v, ',').map((layer) => positionXY(tokens(layer)));
   if (!pairs.length) pairs.push(positionXY([]));
   return [['background-position-x', pairs.map((q) => q[0]).join(', ')], ['background-position-y', pairs.map((q) => q[1]).join(', ')]];
@@ -1888,6 +1894,21 @@ shorthand(['text-emphasis'], textEmphasisShorthand);
 shorthand(['overflow'], (_p, v) => {
   const [a, b = a] = tokens(v);
   return [['overflow', v], ['overflow-x', a], ['overflow-y', b]];
+});
+// place-items・place-self (CSS Box Alignment 3 §7.3・§6.3): <'align-*'> <'justify-*'>?。後ろを省くと、前と同じ値
+shorthand(['place-items', 'place-self'], (p, v) => {
+  const [a, b = a] = splitTop(v, '/').length > 1 ? [] : (() => {
+    const ws = tokens(v);
+    // 2 語の値 (first baseline・safe center など) は、1 つの値として読む
+    if (ws.length === 2 && (/^(first|last|safe|unsafe)$/.test(ws[0]) || ws.includes('baseline'))) return [v];
+    if (ws.length === 3 && /^(first|last|safe|unsafe)$/.test(ws[0])) return [`${ws[0]} ${ws[1]}`, ws[2]];
+    if (ws.length === 3 && /^(safe|unsafe)$/.test(ws[1])) return [ws[0], `${ws[1]} ${ws[2]}`];
+    if (ws.length === 4) return [`${ws[0]} ${ws[1]}`, `${ws[2]} ${ws[3]}`];
+    return ws.length <= 2 ? ws : [];
+  })();
+  if (a === undefined) return [];
+  const kind = p === 'place-items' ? 'items' : 'self';
+  return [[`align-${kind}`, a], [`justify-${kind}`, b]];
 });
 shorthand(['gap'], (_p, v) => {
   const [a, b = a] = tokens(v);
@@ -4120,7 +4141,9 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
     case 'align-content':
     case 'justify-content':
     case 'align-items':
-    case 'align-self': {
+    case 'align-self':
+    case 'justify-items':
+    case 'justify-self': {
       // Box Alignment 3 §4〜§6。<baseline-position> = [ first | last ]? && baseline、<content-distribution> = space-between | space-around |
       // space-evenly | stretch、<overflow-position> = unsafe | safe、<content-position> = center | start | end | flex-start | flex-end、
       // <self-position> = center | start | end | self-start | self-end | flex-start | flex-end
@@ -4139,6 +4162,12 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
         case 'align-items':
           // normal | stretch | <baseline-position> | <overflow-position>? <self-position>
           return baseline || self.test(pos) || (!ovf && /^(normal|stretch)$/.test(pos));
+        case 'justify-items':
+          // normal | stretch | <baseline-position> | <overflow-position>? [ <self-position> | left | right ] | legacy | legacy && [ left | right | center ] (§7.1)
+          return baseline || self.test(pos) || /^(left|right)$/.test(pos) || (!ovf && /^(normal|stretch|legacy)$/.test(pos)) || (ws.length === 2 && ws.includes('legacy') && ws.some((w) => /^(left|right|center)$/.test(w)));
+        case 'justify-self':
+          // auto | normal | stretch | <baseline-position> | <overflow-position>? [ <self-position> | left | right ] (§6.1)
+          return baseline || self.test(pos) || /^(left|right)$/.test(pos) || (!ovf && /^(auto|normal|stretch)$/.test(pos));
         default:
           // auto | <overflow-position>? [ normal | <self-position> ] | stretch | <baseline-position>
           return baseline || self.test(pos) || pos === 'normal' || (!ovf && /^(auto|stretch)$/.test(pos));

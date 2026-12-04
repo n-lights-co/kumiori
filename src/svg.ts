@@ -596,7 +596,8 @@ export function parsePathData(d: string): Seg[] | null {
         const sweep = flag();
         const x = ox + num();
         const y = oy + num();
-        for (const c of arcToCubics(cx, cy, rx, ry, rot, large, sweep, x, y)) segs.push(c);
+        // 1 つの円弧を分けた 2 つ目からの C は、続きの印 (cont) を付ける (marker の頂点は、円弧のコマンドの終わりだけ。SVG 2 §13.7.2)
+        arcToCubics(cx, cy, rx, ry, rot, large, sweep, x, y).forEach((c, k) => segs.push(k > 0 && c.op === 'C' ? { ...c, cont: true } : c));
         cx = x;
         cy = y;
       } else return null;
@@ -2173,7 +2174,10 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           const cy = g('cy');
           const rx = name === 'circle' ? g('r') : g('rx');
           const ry = name === 'circle' ? g('r') : g('ry');
-          return rx > 0 && ry > 0 ? (parsePathData(`M${cx + rx},${cy}A${rx},${ry} 0 1 1 ${cx - rx},${cy}A${rx},${ry} 0 1 1 ${cx + rx},${cy}Z`) ?? []) : [];
+          // 等価なパス (SVG 2 §10.3・§10.4): 3 時の点から時計回りに 4 分の 1 の円弧を 4 つ。marker の頂点は、その 4 つの円弧の端 (§13.7.2)
+          return rx > 0 && ry > 0
+            ? (parsePathData(`M${cx + rx},${cy}A${rx},${ry} 0 0 1 ${cx},${cy + ry}A${rx},${ry} 0 0 1 ${cx - rx},${cy}A${rx},${ry} 0 0 1 ${cx},${cy - ry}A${rx},${ry} 0 0 1 ${cx + rx},${cy}Z`) ?? [])
+            : [];
         }
         case 'line':
           return [{ op: 'M', x: g('x1'), y: g('y1') }, { op: 'L', x: g('x2'), y: g('y2') }];
@@ -3636,16 +3640,19 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       if (name === 'tspan') throw new Unsupported('tspan');
       const segs = geometryOf(n, name);
       if (!segs || !segs.length) return; // 未知の要素 (メタデータ等) は描かない
-      const hasMarkers = /^(path|line|polyline|polygon)$/.test(name) && !!(s.markerStart || s.markerMid || s.markerEnd);
+      // marker は、どの形 (shapes: path と基本図形) にも付ける (SVG 2 §13.7.2 の marker-start などの「Applies to: shapes」。SVG 1.1 は
+      // path・line・polyline・polygon だけ)。rect・circle・ellipse の等価なパスの終わりの長さ 0 の closepath は、頂点に数えない (§10.1)
+      const hasMarkers = /^(path|line|polyline|polygon|rect|circle|ellipse)$/.test(name) && !!(s.markerStart || s.markerMid || s.markerEnd);
+      const basic = /^(rect|circle|ellipse)$/.test(name);
       if (!s.paintOrder) {
         pushShape(name, segs, s, mm, o, cl);
-        if (hasMarkers) markers(segs, s, mm, o, cl, depth);
+        if (hasMarkers) markers(segs, s, mm, o, cl, depth, basic);
         return;
       }
       // paint-order: 塗り・線・marker を、指定の順に描く (塗りと線は別の図形にする)
       for (const step of s.paintOrder) {
         if (step === 'markers') {
-          if (hasMarkers) markers(segs, s, mm, o, cl, depth);
+          if (hasMarkers) markers(segs, s, mm, o, cl, depth, basic);
         } else if (step === 'fill' ? s.fill : s.stroke) pushShape(name, segs, step === 'fill' ? { ...s, stroke: null } : { ...s, fill: null }, mm, o, cl);
       }
     };
@@ -3653,9 +3660,12 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     /**
      * 図形の頂点に marker を描く (始点・途中・終点)。向きは orient (auto は入る線と出る線の二等分、auto-start-reverse は始点を逆向き、
      * 角度は固定)。markerUnits が strokeWidth なら線の太さで拡大し、viewBox を markerWidth × markerHeight の枠に合わせて、refX・refY を頂点に重ねる。
-     * 中身はマーカーの要素の書式を受け継ぐ (図形の書式は受け継がない)
+     * 中身はマーカーの要素の書式を受け継ぐ (図形の書式は受け継がない)。
+     * 1 つの円弧を分けた C の続き (cont) は頂点にしない。長さ 0 の線分の向きは、前の長さのある線分の終わりの向き (SVG 2 §9.5.1)。
+     * 閉じた部分パスの始まりの頂点は、閉じる線分の終わりの向きと最初の線分の始まりの向きの間に向ける (§13.7.4: 開いた部分パスの端だけが、
+     * パスの向き)。basic (rect・circle・ellipse) は、等価なパスの終わりの長さ 0 の closepath を頂点に数えない (§10.1。最後の頂点は最初の頂点と同じ)
      */
-    const markers = (segs: Seg[], s: Style, mm: M, o: number, cl: SvgClip[], depth: number) => {
+    const markers = (segs: Seg[], s: Style, mm: M, o: number, cl: SvgClip[], depth: number, basic = false) => {
       // 頂点と、入る向き・出る向き
       const verts: Array<{ x: number; y: number; inA?: number; outA?: number }> = [];
       let sx = 0;
@@ -3674,10 +3684,34 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         const [x, y] = g.op === 'Z' ? [sx, sy] : [g.x, g.y];
         const [ax, ay] = g.op === 'C' ? (g.x1 !== px || g.y1 !== py ? [g.x1 - px, g.y1 - py] : [g.x2 - px, g.y2 - py]) : [x - px, y - py];
         const [bx, by] = g.op === 'C' ? (g.x !== g.x2 || g.y !== g.y2 ? [g.x - g.x2, g.y - g.y2] : [g.x - g.x1, g.y - g.y1]) : [x - px, y - py];
-        if (verts.length) verts[verts.length - 1].outA = Math.atan2(ay, ax);
-        const v: { x: number; y: number; inA?: number; outA?: number } = { x, y, inA: Math.atan2(by, bx) };
-        // 閉じた線の終わりの頂点は、始まりの頂点の出る向きへ続く
-        if (g.op === 'Z' && start >= 0) v.outA = verts[start].outA;
+        const last = verts[verts.length - 1];
+        const zero = !ax && !ay && !bx && !by;
+        if (g.op === 'C' && g.cont && last) {
+          // 同じ円弧の続き: 頂点を円弧の終わりへ動かす
+          last.x = x;
+          last.y = y;
+          last.inA = Math.atan2(by, bx);
+          px = x;
+          py = y;
+          continue;
+        }
+        if (g.op === 'Z' && basic && zero && last && start >= 0) {
+          // 等価なパスの終わりの長さ 0 の closepath: 頂点に数えず、前の頂点 (= 始まりの点) を閉じた終わりにする
+          last.outA = verts[start].outA;
+          verts[start].inA = last.inA;
+          px = x;
+          py = y;
+          continue;
+        }
+        // 長さ 0 の線分の向きは、前の長さのある線分の終わりの向き (前に無ければ、未定のまま)
+        const inA = zero ? last?.inA : Math.atan2(by, bx);
+        if (last && !zero) last.outA = Math.atan2(ay, ax);
+        const v: { x: number; y: number; inA?: number; outA?: number } = { x, y, ...(inA !== undefined ? { inA } : {}) };
+        // 閉じた線の終わりの頂点は、始まりの頂点の出る向きへ続き、始まりの頂点は閉じる線分から入る
+        if (g.op === 'Z' && start >= 0) {
+          v.outA = verts[start].outA;
+          if (inA !== undefined) verts[start].inA = inA;
+        }
         verts.push(v);
         px = x;
         py = y;

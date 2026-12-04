@@ -116,3 +116,18 @@ SAMPLES.push(
   { name: 'select は選んだ option だけ', css: FORM_CSS, body: `<div style="width:300px">A<select style="background:#c00000"><option>O1</option><option selected>Option2</option></select>B</div>` },
   { name: 'select は selected が無ければ最初の option', css: FORM_CSS, body: `<div style="width:300px">A<select style="background:#c00000;width:100px"><option>First</option><option>Second</option></select>B</div>` },
 );
+
+// 表は float に重ならない (CSS 2.1 §9.5): 横に入れば縮めて横に置き、入らなければ float の下へ下げる
+const TD = 'td { padding: 1px; border: 0 } table { margin: 0; border-collapse: separate; border-spacing: 2px }';
+SAMPLES.push(
+  { name: '表は float の横で縮む (幅が auto)', css: TD, body: `<div style="width:300px"><div style="float:left;width:100px;height:60px;background:#c00000"></div><table style="background:#00c000"><tr><td>aaa bbb ccc ddd eee fff ggg hhh</td></tr></table></div>` },
+  { name: '幅の決まった表は、float の横に入れば横に置く', css: TD, body: `<div style="width:300px"><div style="float:left;width:100px;height:60px;background:#c00000"></div><table style="width:150px;background:#00c000"><tr><td>x</td></tr></table></div>` },
+  { name: '幅の決まった表は、float の横に入らなければ下へ下げる', css: TD, body: `<div style="width:300px"><div style="float:left;width:100px;height:60px;background:#c00000"></div><table style="width:250px;background:#00c000"><tr><td>x</td></tr></table></div>` },
+);
+
+// 絶対配置の置換要素 (CSS 2.1 §10.3.8): 文書に直に書いた svg も、img と同じに画像の箱として置く (字下げを掛けない)
+const SV = (c, w, h, style) => `<svg width="${w}" height="${h}" style="background:${c};${style}"><rect width="${w}" height="${h}" fill="#888"/></svg>`;
+SAMPLES.push(
+  { name: '絶対配置の svg (段落の中・字下げのある段落)', body: `<div style="position:relative;width:400px;height:120px;background:#c0c000"><p style="margin:0;text-indent:2em">x ${SV('#c00000', 40, 30, 'position:absolute;left:10px;top:20px')} y</p>${SV('#00c000', 30, 40, 'position:absolute;right:20px;bottom:10px;display:block')}</div>` },
+  { name: '絶対配置の svg の viewBox と幅だけの指定', body: `<div style="position:relative;width:400px;height:120px;background:#c0c000"><svg viewBox="0 0 20 10" style="position:absolute;left:30px;top:10px;width:100px;background:#c00000"><rect width="20" height="10" fill="#888"/></svg></div>` },
+);

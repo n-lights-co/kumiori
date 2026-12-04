@@ -54,31 +54,31 @@ const gridItem = (g: string) => `<div style="display:grid;grid-template-columns:
 
 describe('上限のある minmax() と fr の列 (容器が見積もりより狭い所)', () => {
   it('110pt の flex の項目の中の minmax(100px, 500px) 1fr: 上限のある列を先に伸ばし、1fr の列は中身の幅 (幅 0 にせず、はみ出さない)', async () => {
-    // 6px の間隔は 4.5pt。110 − 4.5 = 105.5 を、1fr の列の下限 (「a1」の min-content 9.45。組むときに測った幅で、行を折り返さないための 0.01pt の余裕を含む) を残して、minmax の列が取る
+    // 6px の間隔は 4.5pt。110 − 4.5 = 105.5 を、1fr の列の下限 (「a1」の min-content 9.44 (0.01pt に切り上げた幅)) を残して、minmax の列が取る
     expect(await firstRow(flexNarrow(grid('minmax(100px, 500px) 1fr')))).toEqual([
       [250, 96.1],
-      [350.6, 9.5],
+      [350.6, 9.4],
     ]);
     // 上限が 200px でも同じ (上限 150pt に届かない)
     expect(await firstRow(flexNarrow(grid('minmax(100px, 200px) 1fr')))).toEqual([
       [250, 96.1],
-      [350.6, 9.5],
+      [350.6, 9.4],
     ]);
   });
 
   it('1fr minmax(0, 150px) 1fr: 外側の 2 列が幅 0 にならず、真ん中の列に字が重ならない', async () => {
     const row = await firstRow(flexNarrow(grid('1fr minmax(0, 150px) 1fr')));
     expect(row).toEqual([
-      [250, 9.5],
+      [250, 9.4],
       [263.9, 82.1],
-      [350.6, 9.5],
+      [350.6, 9.4],
     ]);
   });
 
-  it('grid の項目 (90pt) の中: minmax(100px, 500px) 1fr は 76.1 / 9.5', async () => {
+  it('grid の項目 (90pt) の中: minmax(100px, 500px) 1fr は 76.1 / 9.4', async () => {
     expect(await firstRow(gridItem(grid('minmax(100px, 500px) 1fr')))).toEqual([
       [0, 76.1],
-      [80.6, 9.5],
+      [80.6, 9.4],
     ]);
   });
 
@@ -98,11 +98,11 @@ describe('上限のある minmax() と fr の列 (容器が見積もりより狭
   it('float の中 (中身の幅で決まる容器): 上限のある列は上限まで、fr の列は中身の幅', async () => {
     expect(await firstRow(`<div style="float:left;width:30%">${grid('minmax(100px, 200px) 1fr')}</div>`)).toEqual([
       [0, 94.1],
-      [98.6, 9.5],
+      [98.6, 9.4],
     ]);
     expect(await firstRow(`<div style="float:left">${grid('minmax(100px, 200px) 1fr')}</div>`)).toEqual([
       [0, 150],
-      [154.5, 9.5],
+      [154.5, 9.4],
     ]);
   });
 });

@@ -914,7 +914,7 @@ interface DibSrc {
 }
 
 /** DIB → 画素 (上から下の行)、または JPEG・PNG の中身。読めなければ (文書の画素の合計の上限 out.takePixels を超えるときも) undefined */
-function dibImage(out: SvgOut, b: Uint8Array, s: DibSrc): { px: Pixels } | { mime: string; data: Uint8Array } | undefined {
+function dibImage(out: SvgOut, b: Uint8Array, s: DibSrc): { px: Pixels; bottomUp?: boolean } | { mime: string; data: Uint8Array } | undefined {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   if (s.bmi + 12 > s.end) return undefined;
   const hs = v.getUint32(s.bmi, true);
@@ -1018,7 +1018,8 @@ function dibImage(out: SvgOut, b: Uint8Array, s: DibSrc): { px: Pixels } | { mim
         for (let x = 0; x < W && r + x * 4 + 4 <= pixels.length; x++) px.rgba[(y * W + x) * 4 + 3] = Math.round((((pv.getUint32(r + x * 4, true) & am) >>> sh) * 255) / max);
       }
   }
-  return px ? { px } : undefined;
+  // bottomUp: 高さが正の DIB は、行を下から上に並べる ([MS-WMF] 2.2.2.3 BitmapInfoHeader の Height)
+  return px ? { px, ...(h > 0 ? { bottomUp: true } : {}) } : undefined;
 }
 
 /** 画素の一部 (上から下の座標の x, y, w, h) を切り出す */
@@ -1091,9 +1092,13 @@ function blendLayers(out: SvgOut, code: number, pat: [number, number, number], p
 /**
  * 画像の転送 (BITBLT・STRETCHBLT・STRETCHDIB など)。dst は描き先 (論理座標の x, y, w, h)、src は元の DIB、
  * sr は元の矩形 (画素。上から下の座標)。描き先に依る演算は blendLayers で表す。SRCAND の次に同じ所への SRCINVERT が来て、
- * マスクが白の画素で画像が黒なら、「(描き先 AND マスク) XOR 画像」は、マスクの黒の所だけ画像を置くのと同じなので、透明の部分を持つ画像 1 枚にする
+ * マスクが白の画素で画像が黒なら、「(描き先 AND マスク) XOR 画像」は、マスクの黒の所だけ画像を置くのと同じなので、透明の部分を持つ画像 1 枚にする。
+ * dibOrigin: 元の矩形の y を、DIB の原点から数える (StretchDIBits の記録: EMR_STRETCHDIBITS・META_STRETCHDIB)。Win32 の StretchDIBits は、
+ * 下から上の DIB (高さが正) の原点を左下の隅とし、元の矩形の y を下から数える (Win32 API の StretchDIBits の説明。公開の Wine の
+ * nulldrv_StretchDIBits も、下から上の DIB では src.y = 高さ − ySrc − 元の高さ)。[MS-EMF] 2.3.1.7 は xSrc・ySrc を元の矩形の左上の隅とだけ書くので、
+ * 上から下の DIB と、BITBLT・STRETCHBLT (装置の画像。原点は左上) は、これまでどおり上から数える
  */
-function blit(out: SvgOut, b: Uint8Array, rop: number, dst: [number, number, number, number], src?: DibSrc, sr?: [number, number, number, number]) {
+function blit(out: SvgOut, b: Uint8Array, rop: number, dst: [number, number, number, number], src?: DibSrc, sr?: [number, number, number, number], dibOrigin?: boolean) {
   // 記録の RasterOperation は 32 ビットの値 (Reverse Polish の列。例 SRCCOPY = 0x00CC0020・BLACKNESS = 0x00000042): 上位の語の下位のバイトが演算の番号
   const code = (rop >>> 16) & 0xff;
   const usesD = ((code >> 1) & 0x55) !== (code & 0x55);
@@ -1130,7 +1135,7 @@ function blit(out: SvgOut, b: Uint8Array, rop: number, dst: [number, number, num
     return;
   }
   let px: Pixels | undefined = img.px;
-  if (sr) px = cropPixels(px, sr[0], sr[1], Math.abs(sr[2]), Math.abs(sr[3]));
+  if (sr) px = cropPixels(px, sr[0], dibOrigin && img.bottomUp ? px.height - sr[1] - Math.abs(sr[3]) : sr[1], Math.abs(sr[2]), Math.abs(sr[3]));
   if (!px) return;
   if (usesD) {
     if (code === 0x66 && pend && out.pending === pend && sameDst && pend.px.width === px.width && pend.px.height === px.height) {
@@ -1500,7 +1505,7 @@ export function wmfToSvg(b: Uint8Array, widthPx?: number, heightPx?: number, war
           i16(a + 10),
           i16(a + 8),
           i16(a + 6),
-        ]);
+        ], true);
         break;
       case 0x0d33: {
         // SETDIBTODEV (ColorUsage, ScanCount, StartScan, yDib, xDib, height, width, yDest, xDest, DIB)
@@ -2054,6 +2059,7 @@ export function emfToSvg(b: Uint8Array, widthPx?: number, heightPx?: number, war
             usage: u32(a + 56),
           },
           [i32(a + 24), i32(a + 28), i32(a + 32), i32(a + 36)],
+          true,
         );
         break;
       case 80: // SETDIBITSTODEVICE (Bounds, xDest, yDest, xSrc, ySrc, cxSrc, cySrc, offBmiSrc, cbBmiSrc, offBitsSrc, cbBitsSrc, UsageSrc, iStartScan, cScans)

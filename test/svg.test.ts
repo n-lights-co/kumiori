@@ -308,6 +308,64 @@ describe('SVG のグラデーション・clipPath・use (O-01)', () => {
     expect(box(d.shapes[3])).toEqual([36, 22, 44, 30]);
   });
 
+  it('marker: rect・circle・ellipse にも付け、頂点は等価なパスの端 (SVG 2 §13.7.2・§10.2〜§10.4)', () => {
+    // 2×2 の中心が頂点に来る、拡大しない印
+    const mk = '<defs><marker id="u" markerWidth="2" markerHeight="2" refX="1" refY="1" markerUnits="userSpaceOnUse" style="overflow: visible"><rect width="2" height="2"/></marker></defs>';
+    const centers = (body: string) => {
+      const d = parseSvg(svg(mk + body), parse)!;
+      return d.shapes.slice(1).map((sh) => {
+        const pts = sh.segs.filter((g) => g.op !== 'Z') as Array<{ x: number; y: number }>;
+        const cx = (Math.min(...pts.map((p) => p.x)) + Math.max(...pts.map((p) => p.x))) / 2;
+        const cy = (Math.min(...pts.map((p) => p.y)) + Math.max(...pts.map((p) => p.y))) / 2;
+        return [Math.round(cx * 100) / 100, Math.round(cy * 100) / 100];
+      });
+    };
+    const all = 'marker-start="url(#u)" marker-mid="url(#u)" marker-end="url(#u)"';
+    // 角の丸めの無い rect: 左上から時計回りの 4 つの角と、終わり (= 始まり) の左上
+    expect(centers(`<rect x="10" y="10" width="30" height="20" fill="none" stroke="#000" ${all}/>`)).toEqual([
+      [10, 10],
+      [40, 10],
+      [40, 30],
+      [10, 30],
+      [10, 10],
+    ]);
+    // circle: 3 時から時計回り (6 時・9 時・12 時) と、終わりの 3 時。円弧を分けた続きは頂点にしない
+    expect(centers(`<circle cx="50" cy="50" r="20" fill="none" stroke="#000" ${all}/>`)).toEqual([
+      [70, 50],
+      [50, 70],
+      [30, 50],
+      [50, 30],
+      [70, 50],
+    ]);
+    // 角を丸めた rect: 線と円弧の端の 8 つと、終わり。終わりの長さ 0 の closepath は頂点に数えない
+    expect(centers(`<rect x="0" y="0" width="40" height="20" rx="5" fill="none" stroke="#000" ${all}/>`)).toHaveLength(9);
+    // ellipse: 4 つの円弧の端
+    expect(centers(`<ellipse cx="50" cy="50" rx="30" ry="10" fill="none" stroke="#000" ${all}/>`)).toEqual([
+      [80, 50],
+      [50, 60],
+      [20, 50],
+      [50, 40],
+      [80, 50],
+    ]);
+  });
+
+  it('marker: 閉じた部分パスの始まりは、閉じる線分と最初の線分の間に向ける (SVG 2 §13.7.4)', () => {
+    // 幅 4・高さ 2 の、向きの分かる印 (右へ伸びる)
+    const d = parseSvg(
+      svg(
+        '<defs><marker id="a" markerWidth="4" markerHeight="2" refX="0" refY="1" markerUnits="userSpaceOnUse" orient="auto" style="overflow: visible"><rect width="4" height="2"/></marker></defs>' +
+          '<path d="M10 10 L50 10 L50 50 Z" fill="none" stroke="#000" marker-start="url(#a)"/>',
+      ),
+      parse,
+    )!;
+    // 閉じる線分は左上へ (−135°)、最初の線分は右へ (0°): 間は −67.5° (右上へ)。開いた部分パスなら右 (0°) のまま。
+    // 印の中心 (頂点から向きへ 2 の所) の向きで確かめる
+    const pts = d.shapes[1].segs.filter((g) => g.op !== 'Z') as Array<{ x: number; y: number }>;
+    const mx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+    const my = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+    expect((Math.atan2(my - 10, mx - 10) * 180) / Math.PI).toBeCloseTo(-67.5, 0);
+  });
+
   it('markerOverflowVisible: overflow の指定が無い marker を切り抜かない (互換)。指定があればそれに従う', () => {
     const doc = (style: string) =>
       svg(

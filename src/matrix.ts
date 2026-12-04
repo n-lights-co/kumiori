@@ -47,7 +47,8 @@ export const isIdentity = (m: Matrix | undefined) => !m || (m[0] === 1 && m[1] =
 /** 輪郭の 1 要素: M (始点)・L (直線)・C (3 次ベジェ)・Z (閉じる) */
 export type Seg =
   | { op: 'M' | 'L'; x: number; y: number }
-  | { op: 'C'; x1: number; y1: number; x2: number; y2: number; x: number; y: number }
+  /** cont: 前の C と同じ円弧のコマンドを分けた続き (SVG の marker の頂点にしない。輪郭としては、ふつうの C) */
+  | { op: 'C'; x1: number; y1: number; x2: number; y2: number; x: number; y: number; cont?: true }
   | { op: 'Z' };
 
 /** 輪郭の点をすべて m で写す */

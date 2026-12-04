@@ -405,6 +405,17 @@ export class FootnoteCtx {
     return this.separator ? this.separator.spaceBefore + this.separator.thickness + this.separator.spaceAfter : 0;
   }
 
+  /**
+   * 脚注の領域の背景 (FootnoteOptions.areaBackground) の箱: 区切りの前の空き (spaceBefore) の後ろから、領域の終わり (高さ bsize の領域) まで。
+   * 区切りと脚注より先に置く (背面に描く)。背景の指定が無ければ null
+   */
+  makeBackground(wm: LNode['wm'], inlineSize: number, bsize: number): LNode | null {
+    const bg = this.opts.areaBackground;
+    if (!bg) return null;
+    const s0 = this.separator && !this.sepContent ? this.separator.spaceBefore : 0;
+    return newNode('block', wm, { i: 0, b: s0, isize: inlineSize, bsize: Math.max(bsize - s0, 0), bg });
+  }
+
   makeSeparator(wm: LNode['wm'], inlineSize: number): LNode | null {
     const s = this.separator;
     if (!s) return null;

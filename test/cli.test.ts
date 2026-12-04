@@ -805,13 +805,13 @@ describe('Node のコマンド', () => {
     expect(execFileSync(process.execPath, [cli, '--help'], { encoding: 'utf8', env: { ...env, LANG: '' } })).toMatch(/^使い方: kumiori/);
     // 変換の報告と警告
     const html = path.join(work, 'lang.html');
-    fs.writeFileSync(html, '<!DOCTYPE html><html><head><title>t</title><style>.g { display: grid; justify-items: center }</style></head><body><div class="g"><p>a</p></div></body></html>');
+    fs.writeFileSync(html, '<!DOCTYPE html><html><head><title>t</title><style>.g { display: grid; marker-side: match-parent }</style></head><body><div class="g"><p>a</p></div></body></html>');
     const out = path.join(work, 'lang.pdf');
     const r = spawnSync(process.execPath, [cli, html, '-o', out, '--font-dir', fontDir, '--lang', 'en'], { encoding: 'utf8', env });
     expect(r.status).toBe(0);
     expect(r.stdout).toMatch(/^lang\.pdf: 1 page \(layout \d+ms\)/);
     // 診断は 1 件 1 行: 重さ・名前・場所 (ファイル:行:列)・文
-    expect(r.stderr).toContain('  warning [css/unsupported] lang.html:1:71: ignored unsupported CSS: justify-items');
+    expect(r.stderr).toContain('  warning [css/unsupported] lang.html:1:71: ignored unsupported CSS: marker-side');
     // 使い方の誤り (--lang は、どこに書いても誤りの文に効く)
     const bad = spawnSync(process.execPath, [cli, html, '--style', 'nope', '--lang', 'en'], { encoding: 'utf8', env });
     expect(bad.status).toBe(1);
@@ -1050,6 +1050,21 @@ describe('Node のコマンド', () => {
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('組み終える前に処理が止まりました');
     expect(fs.existsSync(path.join(dir, 'a.pdf'))).toBe(false);
+  }, 120_000);
+
+  it('字形の無い字の 1 行: 上限 (200 種) を超えた後に出た、いちばん多い字も先頭に並ぶ (api.ts が多い順に足す)', () => {
+    const cli = path.join(root, 'dist-cli/cli.js');
+    const dir = fs.mkdtempSync(path.join(work, 'tofu-'));
+    const html = path.join(dir, 'a.html');
+    // エチオピア文字を 210 種 1 回ずつ並べた後に、クメール文字 ក を 50 回
+    let text = '';
+    for (let k = 0; k < 210; k++) text += String.fromCodePoint(0x1200 + k);
+    fs.writeFileSync(html, `<p>${text}${'ក'.repeat(50)}</p>`);
+    const r = spawnSync(process.execPath, [cli, html, '-o', path.join(dir, 'a.pdf'), '--font-dir', fontDir, '--no-outside-files'], { encoding: 'utf8', env: JA_ENV });
+    expect(r.status).toBe(0);
+    const line = r.stderr.split('\n').find((l) => l.includes('[font/missing-glyph]'))!;
+    expect(line).toContain('ក (U+1780 ×50)、ሀ (U+1200)');
+    expect(line).toContain('ほか 191 種');
   }, 120_000);
 
   it('--system-fonts: どの書体にも字形の無い字を OS の書体で組む。--no-outside-files とは一緒に使えない', async () => {

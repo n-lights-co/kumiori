@@ -879,6 +879,23 @@ function missingArgument(t: ContentToken): boolean {
  * 長さで書いた高さ・高さの上限・下限は、そのまま (幅から縦横比で高さを決める: CSS 2.1 §10.6.2)
  */
 /**
+ * grid の項目の、行の向きの揃えの向き (CSS Box Alignment 3 §6.1・§7.1): justify-self (auto なら容器の justify-items。legacy は normal と同じに読む)。
+ * 項目を領域の幅に広げる値 (normal・stretch) は undefined。start 側に寄せる値 (start・flex-start・self-start・baseline・書字方向の左右) は
+ * start、終わり側は end。rtl は右から左へ書く容器 (left・right を start・end に直す)
+ */
+function justifyOf(self: string, items: string, rtl: boolean): 'start' | 'center' | 'end' | undefined {
+  let v = (self || 'auto').trim().toLowerCase();
+  if (v === 'auto') v = (items || 'normal').trim().toLowerCase();
+  const w = v.split(/\s+/).filter((x) => !/^(safe|unsafe|legacy)$/.test(x));
+  const k = w.includes('baseline') ? 'start' : (w[w.length - 1] ?? 'normal');
+  if (k === 'normal' || k === 'stretch') return undefined;
+  if (k === 'center') return 'center';
+  if (k === 'left') return rtl ? 'end' : 'start';
+  if (k === 'right') return rtl ? 'start' : 'end';
+  return /^(end|flex-end|self-end)$/.test(k) ? 'end' : 'start';
+}
+
+/**
  * 置換要素そのもの (画像など) の flex・grid の項目は、項目の箱が置換要素の箱なので、項目を包むブロックの行に支柱を入れない
  * (display: block の画像と同じ。画像の下に字の下がりを空けない。Flexbox 1 §4・CSS Grid 1 §6・CSS 2.1 §10.6.2)
  */
@@ -1563,6 +1580,53 @@ function expandBoxSides(d: Record<string, string>): Record<string, string> {
       delete out[`${k}-${sd}`];
       if (x !== undefined) out[`${k}-${sd}`] = x;
     }
+  }
+  return out;
+}
+
+/**
+ * ページ文脈・余白の箱・@footnote の宣言 (書いたままの値) の、論理の名前の margin・padding・border・大きさ (margin-block-start・
+ * padding-inline・border-inline-start-width・inline-size など。CSS Logical 1 §4〜§6) を、物理の名前 (margin-top など) にする (書いた順のまま。
+ * 後の宣言が勝つ)。向きは、ページの書字方向 (根の要素の writing-mode・direction。CSS Writing Modes 4 §2: ページの箱は根の要素の書字方向を使う)。
+ * CSS Paged Media 3 §6・付録 A は、余白の箱に効く CSS 2.1 の性質だけを挙げ、ほかの性質の振る舞いを決めていない (§6 は CSS3 の性質を
+ * 足していけるように、と注記する) ので、文書の要素と同じに読む
+ */
+export function physicalPageDecls(d: Record<string, string>, wm: string, rtl: boolean): Record<string, string> {
+  if (!Object.keys(d).some((k) => /-(block|inline)(-|$)|^(inline|block)-size$|^(min|max)-(inline|block)-size$/.test(k))) return d;
+  const vert = /^(vertical|sideways)/.test(wm);
+  const lr = wm === 'vertical-lr' || wm === 'sideways-lr';
+  // 論理の辺 → 物理の辺
+  const side: Record<string, string> = vert
+    ? { 'block-start': lr ? 'left' : 'right', 'block-end': lr ? 'right' : 'left', 'inline-start': rtl !== (wm === 'sideways-lr') ? 'bottom' : 'top', 'inline-end': rtl !== (wm === 'sideways-lr') ? 'top' : 'bottom' }
+    : { 'block-start': 'top', 'block-end': 'bottom', 'inline-start': rtl ? 'right' : 'left', 'inline-end': rtl ? 'left' : 'right' };
+  const out: Record<string, string> = {};
+  const put = (k: string, v: string) => {
+    delete out[k];
+    out[k] = v;
+  };
+  for (const [k, v] of Object.entries(d)) {
+    // 大きさ (inline-size・block-size と、その min-・max-)
+    const sz = /^(min-|max-)?(inline|block)-size$/.exec(k);
+    if (sz) {
+      put(`${sz[1] ?? ''}${(sz[2] === 'inline') !== vert ? 'width' : 'height'}`, v);
+      continue;
+    }
+    // 2 つの辺の一括指定 (margin-block・padding-inline・border-block・border-inline-width など)。値は前・後ろの順 (1 つなら両方)
+    const two = /^(margin|padding|border)-(block|inline)(-(width|style|color))?$/.exec(k);
+    if (two) {
+      const ws = two[1] === 'border' && !two[3] ? [v, v] : splitWords(v.trim()).filter(Boolean);
+      const [s0 = v, e0 = s0] = ws;
+      const tail = two[3] ?? '';
+      put(`${two[1]}-${side[`${two[2]}-start`]}${tail}`, s0);
+      put(`${two[1]}-${side[`${two[2]}-end`]}${tail}`, e0);
+      continue;
+    }
+    const one = /^(margin|padding|border)-(block|inline)-(start|end)(-(width|style|color))?$/.exec(k);
+    if (one) {
+      put(`${one[1]}-${side[`${one[2]}-${one[3]}`]}${one[4] ?? ''}`, v);
+      continue;
+    }
+    put(k, v);
   }
   return out;
 }
@@ -2858,6 +2922,16 @@ class HtmlImporter {
       // 伸ばす項目には、ごく小さい最小の高さを付けて箱を作り、行の高さまで伸ばす (項目は grid の領域を埋める: CSS Grid 1 §10.4 の stretch)
       const b = n as LBlock;
       if (stretch && b.type === 'block' && !b.children.some((x) => typeof x !== 'string' || x.trim()) && (b.backgroundColor || b.backgroundImage || b.border) && b.minBlockSize === undefined) b.minBlockSize = 0.011;
+      // 行の向きの揃え (justify-self、auto なら容器の justify-items。CSS Box Alignment 3 §6.1・§7.1・CSS Grid 1 §10.3): start・center・end などの
+      // 項目は、幅の指定が無ければ中身の幅 (fit-content) にし、領域の中で寄せる (左右の余白の残りを配る: LBlock.autoMargins)。stretch・normal は
+      // 領域の幅 (幅の決まった項目・置換要素は start と同じ)。baseline は start と同じ
+      const jx = justifyOf(ic('justify-self'), c('justify-items'), c('direction') === 'rtl');
+      if (jx && jx !== 'start' && b.type === 'block' && !item.anon && !item.ps) {
+        if (!sized && !REPLACED_ITEM.test(item.el.localName) && autoOf(item.el, 'width') !== false) b.inlineSizing = { ...(b.inlineSizing ?? {}), size: 'fit-content' };
+        b.autoMargins = jx === 'center' ? 'center' : 'start';
+      } else if (jx === 'start' && b.type === 'block' && !item.anon && !item.ps && !sized && !REPLACED_ITEM.test(item.el.localName) && autoOf(item.el, 'width') !== false) {
+        b.inlineSizing = { ...(b.inlineSizing ?? {}), size: 'fit-content' };
+      }
       return { type: 'table-cell', keepEdgeSpace: true, ...(blockAlign ? { blockAlign } : {}), ...(stretch ? { stretchContent: true } : {}), ...(stretchMax !== undefined ? { stretchMax } : {}), children: [n] };
     };
     const bItems: GridBuildItem[] = items.map((it) => {
@@ -2897,6 +2971,12 @@ class HtmlImporter {
       yields: !this.opts.avoidRowOverflowAh,
       items: bItems,
     };
+    // justify-content (CSS Box Alignment 3 §5.1): 列の幅の和が容器より狭いときの、余りの配り方。normal・stretch・start 側は配らない (前に寄せる)
+    {
+      const jw = alignKeyword(c('justify-content'));
+      const j = jw === 'center' ? 'center' : /^(end|flex-end|right)$/.test(jw) ? 'end' : /^space-(between|around|evenly)$/.test(jw) ? (jw as 'space-between' | 'space-around' | 'space-evenly') : undefined;
+      if (j) spec.justify = j;
+    }
     const built = buildGrid(spec, W);
     this.report.counts.tables += built.tables.length;
     for (const [t, a] of built.avoids) this.edgeAvoids.set(t, { ...(a.before ? { before: 'all' as const } : {}), ...(a.after ? { after: 'all' as const } : {}) });
@@ -3906,8 +3986,16 @@ class HtmlImporter {
     }
     delete box.breakBefore;
     delete box.breakAfter;
-    // 画像 (<img>) は、画像そのものを箱の大きさで置く (object-fit も)
-    const src = e.localName === 'img' ? (e.getAttribute('data-kumiori-src') ?? e.getAttribute('src')) : null;
+    // 画像 (<img>) は、画像そのものを箱の大きさで置く (object-fit も)。文書に直に書いた <svg> と、画像を読み込めた <object> も、置換要素なので
+    // 同じに画像として置く (CSS 2.1 §10.3.8: 絶対配置の置換要素。前は子の要素を流れとして組み、何も描画しなかった)
+    const src =
+      e.localName === 'img'
+        ? (e.getAttribute('data-kumiori-src') ?? e.getAttribute('src'))
+        : isInlineSvg(e)
+          ? inlineSvgDataUri(e, this.src.svgStyle ? (x, root) => this.src.svgStyle!(x, root) : undefined)
+          : e.localName === 'object'
+            ? (this.objectImage(e) ?? null)
+            : null;
     const cont: LBlockContainer = {
       type: 'block-container',
       absolutePosition: true,
@@ -3915,7 +4003,8 @@ class HtmlImporter {
       ...this.paragraphStyle(e, parent),
       ...(box as Omit<LBlockContainer, 'type' | 'children'>),
       // 表 (<table>) は表として組む (中身の幅で列を配る自動レイアウト。flowChildren では行の塊になる)
-      children: src ? [this.image(e, src)] : e.localName === 'table' ? [this.table(e, parent)] : this.flowChildren(e),
+      // 画像は、行の支柱を持たないブロックに置く (置換要素の箱の高さは画像の高さ。画像の下に字の下がりを空けない。ブロックの画像と同じ)
+      children: src ? [{ type: 'block', noStrut: true, textIndent: 0, children: [this.image(e, src)] }] : e.localName === 'table' ? [this.table(e, parent)] : this.flowChildren(e),
     };
     // z-index が負の箱は、本文の背面に置く
     if ((parseInt(c('z-index'), 10) || 0) < 0) cont.layer = 'behind';
@@ -9573,7 +9662,8 @@ class HtmlImporter {
     const bodyFs = cssLen(this.cs(this.bodyEl!)('font-size')) ?? rootFs;
     if (box) {
       // 罫線の個別の指定 (border-top-width など) と、margin・padding の一括指定を、辺ごとの指定にする (読むのは辺ごとの指定)
-      const d = expandBoxSides(marginBorderDecls(box, this.cs(this.bodyEl!)('color')));
+      const rootEl = (this.bodyEl?.ownerDocument as Document | undefined)?.documentElement ?? this.bodyEl!;
+      const d = expandBoxSides(marginBorderDecls(physicalPageDecls(box, this.cs(rootEl)('writing-mode'), this.cs(rootEl)('direction') === 'rtl'), this.cs(this.bodyEl!)('color')));
       box = d;
       const fs = fontSizePt(box['font-size'], rootFs, this.rootFsPx * PT_PER_PX) ?? rootFs;
       const bt = box['border-top'] ?? box.border;
@@ -9601,6 +9691,10 @@ class HtmlImporter {
         const v = /%$/.test(mh) ? (blockArea * parseFloat(mh)) / 100 : lenEm(mh, fs);
         if (v !== undefined && v >= 0) fo.maxHeight = v;
       }
+      // 脚注の領域の背景の色 (@footnote の background-color・background の色。区切りの上の margin の内側から、領域の終わりまで)
+      const bgv = d['background-color'] ?? (d.background ? splitWords(d.background).find((t) => cssColor(t) !== undefined) : undefined);
+      const bgc = bgv ? cssColor(bgv) : undefined;
+      if (bgc && !/^transparent$/i.test(bgv!.trim())) fo.areaBackground = bgc;
       fo.separator = bsBorder && !b2 ? false : { ...(b2 ? { thickness: b2.width, color: b2.color } : {}), ...(length ? { length } : {}), spaceBefore: sp(`margin-${bs}`), spaceAfter: sp(`padding-${bs}`) };
     }
     // 文書全体の書式 (どの脚注にも使う値) は、選択子の無い規則 (::footnote-call・*::footnote-call。どの脚注の要素にも当たる) だけから作る。
@@ -9725,9 +9819,14 @@ class HtmlImporter {
     // 余白の箱は、@page (ページ文脈) に書いた受け継ぐ性質 (字の大きさ・書体・行送り・font-variant・text-transform など) を受け継ぐ
     // (CSS Page 3 §6: 余白の箱はページ文脈から受け継ぎ、ページ文脈は根の要素から受け継ぐ)。
     // 字の書式の一括指定 (font・font-variant・text-decoration) は、個別の性質に分けてから読む
-    const inherited = Object.fromEntries(Object.entries(marginTextDecls(pageDecls)).filter(([k]) => MARGIN_TEXT_PROPS.test(k) && !MARGIN_TEXT_NOT_INHERITED.test(k)));
     const rootEl = (this.bodyEl?.ownerDocument as Document | undefined)?.documentElement ?? this.bodyEl;
     const rootC = rootEl ? this.cs(rootEl) : undefined;
+    // 論理の名前の margin・padding・border・大きさは、ページの書字方向 (根の要素) で物理の名前にする (physicalPageDecls)
+    const pwm = rootC?.('writing-mode') ?? 'horizontal-tb';
+    const prtl = rootC?.('direction') === 'rtl';
+    pageDecls = physicalPageDecls(pageDecls, pwm, prtl);
+    boxes = Object.fromEntries(Object.entries(boxes).map(([k, d]) => [k, physicalPageDecls(d, pwm, prtl)]));
+    const inherited = Object.fromEntries(Object.entries(marginTextDecls(pageDecls)).filter(([k]) => MARGIN_TEXT_PROPS.test(k) && !MARGIN_TEXT_NOT_INHERITED.test(k)));
     // 罫線の色の初期値 currentcolor は、箱の字の色 (箱の color か、ページ文脈・根の要素から受け継いだ色)
     boxes = Object.fromEntries(Object.entries(boxes).map(([k, d]) => [k, marginBorderDecls(marginTextDecls(d), inherited.color ?? rootC?.('color'))]));
     const PT = 72 / 25.4;
@@ -9947,6 +10046,9 @@ class HtmlImporter {
       if (rad) box.borderRadius = rad;
       if (box.children[0] && (box.children[0] as LBlock).color) (box.children[0] as LBlock).color = fade((box.children[0] as LBlock).color);
       if (ol) box.paintEffect = { ...box.paintEffect, outline: ol };
+      // 影 (box-shadow。CSS Backgrounds 3 §7.1)。付録 A に無い性質で、§6 は振る舞いを決めていないので、文書の要素と同じに描く
+      const shadows = decls['box-shadow'] ? shadowsOf(decls['box-shadow']) : [];
+      if (shadows.length) box.boxShadow = shadows.length === 1 ? shadows[0] : shadows;
       // タグ付き PDF: 上の余白の箱はページの上の柱、下の余白の箱は下の柱 (Artifact の Pagination の Subtype Header・Footer。ISO 32000-1 §14.8.2.2.2)
       if (this.sb) box.tag = this.sb.artifact(name.startsWith('top') ? 'header' : name.startsWith('bottom') ? 'footer' : 'pagination');
       out.push(box);

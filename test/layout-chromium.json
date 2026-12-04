@@ -357,6 +357,72 @@
      [8, 0, 75, 19.5]
     ]
    }
+  },
+  {
+   "name": "表は float の横で縮む (幅が auto)",
+   "body": "<div style=\"width:300px\"><div style=\"float:left;width:100px;height:60px;background:#c00000\"></div><table style=\"background:#00c000\"><tr><td>aaa bbb ccc ddd eee fff ggg hhh</td></tr></table></div>",
+   "css": "td { padding: 1px; border: 0 } table { margin: 0; border-collapse: separate; border-spacing: 2px }",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 75, 45]
+    ],
+    "#00c000": [
+     [75, 0, 150, 34.5]
+    ]
+   }
+  },
+  {
+   "name": "幅の決まった表は、float の横に入れば横に置く",
+   "body": "<div style=\"width:300px\"><div style=\"float:left;width:100px;height:60px;background:#c00000\"></div><table style=\"width:150px;background:#00c000\"><tr><td>x</td></tr></table></div>",
+   "css": "td { padding: 1px; border: 0 } table { margin: 0; border-collapse: separate; border-spacing: 2px }",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 75, 45]
+    ],
+    "#00c000": [
+     [75, 0, 112.5, 19.5]
+    ]
+   }
+  },
+  {
+   "name": "幅の決まった表は、float の横に入らなければ下へ下げる",
+   "body": "<div style=\"width:300px\"><div style=\"float:left;width:100px;height:60px;background:#c00000\"></div><table style=\"width:250px;background:#00c000\"><tr><td>x</td></tr></table></div>",
+   "css": "td { padding: 1px; border: 0 } table { margin: 0; border-collapse: separate; border-spacing: 2px }",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 75, 45]
+    ],
+    "#00c000": [
+     [0, 45, 187.5, 19.5]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置の svg (段落の中・字下げのある段落)",
+   "body": "<div style=\"position:relative;width:400px;height:120px;background:#c0c000\"><p style=\"margin:0;text-indent:2em\">x <svg width=\"40\" height=\"30\" style=\"background:#c00000;position:absolute;left:10px;top:20px\"><rect width=\"40\" height=\"30\" fill=\"#888\"/></svg> y</p><svg width=\"30\" height=\"40\" style=\"background:#00c000;position:absolute;right:20px;bottom:10px;display:block\"><rect width=\"30\" height=\"40\" fill=\"#888\"/></svg></div>",
+   "boxes": {
+    "#c0c000": [
+     [0, 0, 300, 90]
+    ],
+    "#c00000": [
+     [7.5, 15, 30, 22.5]
+    ],
+    "#00c000": [
+     [262.5, 52.5, 22.5, 30]
+    ]
+   }
+  },
+  {
+   "name": "絶対配置の svg の viewBox と幅だけの指定",
+   "body": "<div style=\"position:relative;width:400px;height:120px;background:#c0c000\"><svg viewBox=\"0 0 20 10\" style=\"position:absolute;left:30px;top:10px;width:100px;background:#c00000\"><rect width=\"20\" height=\"10\" fill=\"#888\"/></svg></div>",
+   "boxes": {
+    "#c0c000": [
+     [0, 0, 300, 90]
+    ],
+    "#c00000": [
+     [22.5, 7.5, 75, 37.5]
+    ]
+   }
   }
  ]
 }

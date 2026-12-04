@@ -183,8 +183,9 @@ function hmtxAdvance(fk: LoadedFont['fk'], text: string): number {
 function stretchOf(font: LoadedFont, style: Pick<RunStyle, 'stretch'>, ah = false): number {
   const master = font.instanceOf?.master ?? font;
   if (master.variable?.info.axes.some((a) => a.tag === 'wdth')) return 1;
-  // アンテナハウス互換 (FontManager.widthMatchAh): 幅を持つ書体も、求める幅との比で拡縮する (Arial Narrow (75%) で ultra-condensed (50%) なら 50/75)
-  if (master.width !== undefined) return ah ? (style.stretch ?? 1) / (master.width / 100) : 1;
+  // アンテナハウス互換 (FontManager.widthMatchAh): font-stretch で幅を選んだときは、幅を持つ書体も、求める幅との比で拡縮する
+  // (Arial Narrow (75%) で ultra-condensed (50%) なら 50/75)。幅の狭いファミリーを名前で選んだだけ (font-stretch が normal) なら、拡縮しない
+  if (master.width !== undefined) return ah && style.stretch !== undefined && style.stretch !== 1 ? style.stretch / (master.width / 100) : 1;
   return style.stretch ?? 1;
 }
 

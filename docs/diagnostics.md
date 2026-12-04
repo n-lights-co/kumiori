@@ -80,6 +80,7 @@ interface Diagnostic {
 | `css/invalid-value` | warning | 知っている CSS のプロパティの、読めない値の宣言を無視した (`display: foo`・`color: notacolor` など。値のエラーか未対応。「性質: 値」ごとに 1 件)。作成者のスタイルシートと `style` 属性の宣言だけを数え、`var()`・`attr()` を含む値、接頭辞付きの値 (`-webkit-box` など)、同じ規則 (`style` 属性) に同じプロパティの読める宣言があるもの (ブラウザー向けの予備の値) は数えない | `property`・`value` |
 | `css/invalid-attr-value` | warning | `attr()` を置き換えた値が読めない宣言を無視した | — |
 | `css/unreferenced-stylesheet` | info | 文書から参照されていない CSS を当てなかった | — |
+| `css/media-page-size` | warning | 作成者の CSS の `@media` が用紙の大きさに依る条件 (`width`・`height`・`aspect-ratio`・`orientation` など) を使い、`@page` の `size` の用紙が、評価に使った用紙 (既定は A4 縦。`pageSize`・`--page-size` で変える) と違う。`@media` は、仕様のとおり `size` でなく評価に使った用紙で判定した (CSS Paged Media 3 §7.1)。`size` の用紙で判定するには、その大きさを `pageSize` に渡す (1 回の組版で 1 件) | `mediaPage`・`pageSize` |
 | `font/face-not-found` | warning | `@font-face` のフォントのファイルが見つからない (次のフォントで組む) | `font`・`url` |
 | `limit/nesting-depth` | warning | 要素の入れ子が深すぎるので、深い要素を浅い所に並べて組んだ | — |
 | `limit/css-import` | error | 読み込む CSS (`@import`) が多すぎるので、残りを読まなかった | `file` |

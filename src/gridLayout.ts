@@ -14,7 +14,7 @@ import { implicitTrackSizes, placeGridItems, type GridPlacement } from './gridPl
 import { gridNeedsItems, gridTrackPlan, gridTracks } from './gridTracks';
 import { limits, noteLimitReached } from './limits';
 import { setGridItems } from './sourceRef';
-import type { BreakKind, GridItemFloor, LBlock, LBlockLevel, LTable, LTableCell, LTableColumn, LTableRow } from './types';
+import type { BreakKind, GridItemFloor, LBlock, LBlockContainer, LBlockLevel, LTable, LTableCell, LTableColumn, LTableRow } from './types';
 import { cssLen, gridMinmaxArgs } from './cssText';
 
 /**
@@ -58,6 +58,8 @@ export interface GridBuildSpec {
   stretchRows: boolean;
   /** 右から左へ書く容器 (行の表の終わり (左) の側に、空きの列を足す) */
   rtl: boolean;
+  /** justify-content (LTable.gridTemplate.justify。start に寄せる値は省く) */
+  justify?: NonNullable<LTable['gridTemplate']>['justify'];
   /** keep-together の行が新しいページにも入らないとき、緩める (LTableRow.keepTogetherYields) */
   yields: boolean;
   items: GridBuildItem[];
@@ -110,6 +112,11 @@ function rowFn(t: string, H: number | undefined): RowFn {
 export interface GridRowFrGroup {
   tables: LTable[];
   fr: number[];
+  /**
+   * 行が 2 つ以上の帯 (行をまたぐ項目のある帯) の、表の行ごとの fr の係数 (fr でない行・行の間の間隔の行は 0) と、帯の中の決まった高さ
+   * (間隔の行と、長さの決まった行の高さの和)。1 つの行の帯は undefined
+   */
+  rows: Array<{ fr: number[]; fixed: number } | undefined>;
   gaps: number;
   height?: number;
 }
@@ -198,7 +205,7 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
     for (let k = a; k < b; k++) w += est[k] ?? 0;
     return w;
   };
-  const gridTemplate: NonNullable<LTable['gridTemplate']> = { tracks, gap: spec.colGap, ...(spec.colGapPct !== undefined ? { gapPct: spec.colGapPct } : {}), ...(collapse ? { collapse } : {}) };
+  const gridTemplate: NonNullable<LTable['gridTemplate']> = { tracks, gap: spec.colGap, ...(spec.colGapPct !== undefined ? { gapPct: spec.colGapPct } : {}), ...(collapse ? { collapse } : {}), ...(spec.justify && !spec.rtl ? { justify: spec.justify } : {}) };
   // 項目の寄与を測る列があれば (百分率の列も、中身の幅を測るときは auto: §7.2.1)、項目を組版エンジンに渡す
   const gridItems: GridItemFloor[] | undefined = !plan || gridNeedsItems(plan) || plan.fns.some((f) => f.pct) ? [] : undefined;
   if (gridItems) setGridItems(gridTemplate, gridItems);
@@ -225,7 +232,7 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
   const children: LBlockLevel[] = [];
   const tables: LTable[] = [];
   const avoids = new Map<LTable, { before?: boolean; after?: boolean }>();
-  const frGroup: GridRowFrGroup = { tables: [], fr: [], gaps: 0, ...(spec.height !== undefined ? { height: spec.height } : {}) };
+  const frGroup: GridRowFrGroup = { tables: [], fr: [], rows: [], gaps: 0, ...(spec.height !== undefined ? { height: spec.height } : {}) };
   let pending = 0;
   /** 帯の表を作る。its は帯の項目の番号 (行・列の順)、[s, e) は帯の行 */
   const band = (its: number[], s: number, e: number) => {
@@ -237,8 +244,9 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
       cuts.add(P.items[k].c1);
     }
     const xs = [...cuts].sort((a, b) => a - b);
-    // 表の列: 区切りの間ごとの列と、その間の間隔の列 (間隔が 0 で百分率でもなければ、間隔の列は作らない)
-    const withGaps = colGap > 0 || spec.colGapPct !== undefined;
+    // 表の列: 区切りの間ごとの列と、その間の間隔の列 (間隔が 0 で百分率でもなく、justify-content で列の間に余りを配りもしなければ、
+    // 間隔の列は作らない)
+    const withGaps = colGap > 0 || spec.colGapPct !== undefined || /^space-/.test(spec.justify ?? '');
     const columns: LTableColumn[] = [];
     /** 区切りの番号 → 表の列の番号 */
     const colAt = new Map<number, number>();
@@ -287,11 +295,15 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
     }
     let frSum = 0;
     let autoRow = false;
+    const rowFr: number[] = [];
+    let fixed = 0;
     for (let j = 0; j < nrows; j++) {
       const isGap = multi && spec.rowGap > 0 && j % 2 === 1;
       const r = s + (multi && spec.rowGap > 0 ? j >> 1 : j);
       const f: RowFn = isGap ? { min: spec.rowGap, max: spec.rowGap } : rowFns[r];
       if (!isGap && f.fr !== undefined) frSum += f.fr;
+      rowFr.push(!isGap && f.fr !== undefined ? f.fr : 0);
+      if (f.fr === undefined && f.min !== undefined && f.max === f.min) fixed += f.min;
       if (!isGap && f.auto) autoRow = true;
       const cells: LTableCell[] = [];
       for (let c = 0; c < ncols; ) {
@@ -330,11 +342,11 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
     frGroup.gaps += pending;
     frGroup.tables.push(t);
     frGroup.fr.push(frSum);
+    frGroup.rows.push(multi ? { fr: rowFr, fixed } : undefined);
     pending = 0;
     children.push(t);
     tables.push(t);
   };
-  // 重なる項目 (明示の配置で同じセルを占めるもの): 表のセルは重ねられないので、後ろの項目は、その行の帯のすぐ後ろの帯にする
   for (let r = 0; r < P.rows; ) {
     if (r > 0) pending += spec.rowGap;
     let e = r + 1;
@@ -348,7 +360,29 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
       continue;
     }
     its.sort((x, y) => P.items[x].r0 - P.items[y].r0 || P.items[x].c0 - P.items[y].c0 || x - y);
-    // 重なりを分ける
+    // 同じ grid の領域を占める項目 (grid-area: 1 / 1 を 2 つ書くなど): 1 つのセルに、項目を重ねて置く (CSS Grid 1 §8.5・§9.1: 項目は
+    // 重なってよく、後の項目が上に描かれる)。セルの中身は、項目を同じ所から組んで重ねる箱 (LBlockContainer.layered。高さはいちばん高い項目)。
+    // セルの揃え・伸ばしは、最初の項目のもの
+    for (let i = 0; i < its.length; i++) {
+      const a0 = P.items[its[i]];
+      const same: number[] = [];
+      for (let j = i + 1; j < its.length; j++) {
+        const b0 = P.items[its[j]];
+        if (b0.r0 === a0.r0 && b0.r1 === a0.r1 && b0.c0 === a0.c0 && b0.c1 === a0.c1) same.push(j);
+      }
+      if (!same.length) continue;
+      const k0 = its[i];
+      const group = [k0, ...same.map((j) => its[j])];
+      const first = spec.items[k0];
+      const merged: LBlockContainer = { type: 'block-container', layered: true, children: group.flatMap((k) => spec.items[k].cell.children) as LBlockLevel[] };
+      // 列の大きさへの寄与: どの項目も決まった大きさなら大きい方、そうでなければ中身を測る (書いた最小の大きさは大きい方)
+      const ss = group.map((k) => spec.items[k].sizes);
+      const floors = ss.map((x) => x.floor).filter((v): v is number => v !== undefined);
+      const sizes: GridBuildItem['sizes'] = ss.every((x) => x.size !== undefined) ? { size: Math.max(...ss.map((x) => x.size!)) } : floors.length ? { floor: Math.max(...floors) } : {};
+      spec.items[k0] = { ...first, sizes, cell: { ...first.cell, children: [merged] } };
+      for (let j = same.length - 1; j >= 0; j--) its.splice(same[j], 1);
+    }
+    // 重なりを分ける (一部だけ重なる項目: 表のセルは重ねられないので、後ろの項目は、その行の帯のすぐ後ろの帯にする)
     const layers: number[][] = [];
     for (const k of its) {
       const b = P.items[k];

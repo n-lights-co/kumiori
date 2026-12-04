@@ -580,7 +580,8 @@ describe('組版 (HTML + CSS): 可変フォントの軸', () => {
   });
   it('可変フォントを読み込んでいない文書の書体の名前には、印を付けない', async () => {
     const r = await typeset('<!DOCTYPE html><html><head><style>p { font-stretch: 75%; font-style: italic; font-variation-settings: "wght" 700 }</style></head><body><p>あA</p></body></html>', { loadFont: loadCachedFont });
-    for (const g of glyphs(r)) expect(g.fontFamily).not.toMatch(/[{}]/);
+    // 斜体の face (既定の書体のイタリック体のファイル) の印 {ital=1} のほかに、軸の印 (wdth・wght) を付けない
+    for (const g of glyphs(r)) expect(g.fontFamily.replace('{ital=1}', '')).not.toMatch(/[{}]/);
     expect(glyphs(r)[0].scaleX).toBe(0.75);
     expect(r.warnings).toEqual([]);
   });

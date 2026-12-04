@@ -487,6 +487,24 @@ export async function prepareHtml(
     pageHeightsPx.set(name, ((pg.height - pg.margins.top - pg.margins.bottom) / 25.4) * 96);
   }
   const pageHeightPx = ((page.height - page.margins.top - page.margins.bottom) / 25.4) * 96;
+  // 作成者の CSS の @media が用紙の大きさに依る条件 (width・height・aspect-ratio・orientation など) を使い、@page の size の用紙が、評価に使った用紙
+  // (既定の用紙。pageSize で変える) と違えば、1 度だけ知らせる (CSS Paged Media 3 §7.1: media query は @page の size を見ない。仕様どおりに
+  // 評価するが、作成者は size の用紙で評価されると思いがちなので)。@media を使わない文書や、用紙が同じときは知らせない
+  const mmText = (w: number, h: number) => `${Math.round(w * 10) / 10}mm × ${Math.round(h * 10) / 10}mm`;
+  if ((Math.abs(page.width - defaultPage.width) > 0.5 || Math.abs(page.height - defaultPage.height) > 0.5) && [...authorCss.matchAll(/@media\s+([^{;]+)\{/gi)].some((m) => mediaDependsOnPageSize(m[1]))) {
+    const used = mmText(defaultPage.width, defaultPage.height);
+    const size = mmText(page.width, page.height);
+    warnings.push(
+      diag(
+        'css/media-page-size',
+        msg(
+          `@media の width・height・orientation などは、@page の size の用紙 (${size}) でなく、評価に使った用紙 (${used}。既定は A4 縦) で判定しました (CSS Paged Media 3 §7.1)。size の用紙で判定するには、その大きさを pageSize (コマンドの --page-size) に渡してください`,
+          `@media width, height, orientation and the like were evaluated against the paper used for media queries (${used}; A4 portrait by default), not the @page size paper (${size}) (CSS Paged Media 3 §7.1). To evaluate them against the size paper, pass that size as pageSize (--page-size on the command line)`,
+        ),
+        { mediaPage: used, pageSize: size },
+      ),
+    );
+  }
   return { doc: parsed, css, authorCss, uaCss: base, uaSheet, authorSheet, sheet, bodyWidthPx, pageWidthsPx, pageHeightsPx, pageHeightPx, warnings };
 }
 

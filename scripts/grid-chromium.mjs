@@ -8,7 +8,6 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { chromiumLaunchOptions } from './chromium.mjs';
 import { SAMPLES } from './grid-chromium-samples.mjs';
@@ -16,6 +15,8 @@ import { SAMPLES } from './grid-chromium-samples.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const font = path.join(root, '.cache/fonts/Arimo-Regular.ttf');
 if (!fs.existsSync(font)) throw new Error(`${font} が無い (npm test を 1 度走らせると取る)`);
+// file: の URL は、setContent で組んだページからは読まれない (字が Arimo にならない) ので、data: の URL で渡す
+const fontData = fs.readFileSync(font).toString('base64');
 const W = 480;
 
 /** 見本の文書 (Kumiori と Chromium の両方で同じ) */
@@ -27,7 +28,7 @@ const browser = await chromium.launch(chromiumLaunchOptions());
 const page = await browser.newPage({ viewport: { width: W, height: 2000 } });
 const out = [];
 for (const s of SAMPLES) {
-  const html = sampleHtml(s.body).replace('<style>', `<style>@font-face { font-family: KArimo; src: url("${pathToFileURL(font).href}") } body, body * { font-family: KArimo !important }`);
+  const html = sampleHtml(s.body).replace('<style>', `<style>@font-face { font-family: KArimo; src: url("data:font/ttf;base64,${fontData}") } body, body * { font-family: KArimo !important }`);
   await page.setContent(html, { waitUntil: 'load' });
   await page.evaluate(() => document.fonts.ready);
   const boxes = await page.evaluate(() => {
