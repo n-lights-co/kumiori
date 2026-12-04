@@ -124,8 +124,14 @@ const BLEND_MODE: Record<number, string> = {
   [COMPOSITE.HSL_LUMINOSITY]: 'Luminosity',
 };
 
-/** 用意した色つきの字形の画像 (中身ごと。埋め込めない画像は、その理由。PdfColorGlyphs.prepareGlyphImages) */
-export type PreparedGlyphImages = Map<Uint8Array, PreparedImage | string>;
+/** 用意した字形の画像を、もう PDF に埋め込んだ (か、埋め込めないと知らせた) 印 (中身は PDF が持つので、用意した中身を手放す) */
+export const GLYPH_IMAGE_DONE: unique symbol = Symbol('glyph-image-done');
+
+/**
+ * 用意した色つきの字形の画像 (中身ごと。埋め込めない画像は、その理由。PdfColorGlyphs.prepareGlyphImages)。
+ * 初めて描く所で埋め込んだ (か、埋め込めないと知らせた) ものは GLYPH_IMAGE_DONE (用意してあると見る。用意し直さない)
+ */
+export type PreparedGlyphImages = Map<Uint8Array, PreparedImage | string | typeof GLYPH_IMAGE_DONE>;
 
 export class PdfColorGlyphs {
   private sets = new Map<string, GlyphSet>();
@@ -251,7 +257,7 @@ export class PdfColorGlyphs {
     }
   }
 
-  /** 字の領域 a の色つきの字形の画像が、どれも用意してあるか (組みながら描画するページで、待たずに描画できるか) */
+  /** 字の領域 a の色つきの字形の画像が、どれも用意してあるか (組みながら描画するページで、待たずに描画できるか。埋め込んだものも用意してあると見る) */
   static ready(fonts: FontManager, a: AreaNode, prepared: PreparedGlyphImages, parseXml?: (xml: string) => XmlNode): boolean {
     const found = new Map<Uint8Array, 'png' | 'jpg'>();
     PdfColorGlyphs.imageCollector(fonts, parseXml).visit(a, found);
@@ -291,17 +297,17 @@ export class PdfColorGlyphs {
     let img = this.images.get(key);
     if (img || !this.prepared) return img;
     const p = this.prepared.get(data);
-    if (p === undefined) return undefined;
+    if (p === undefined || p === GLYPH_IMAGE_DONE) return undefined;
     if (typeof p === 'string') {
       // 埋め込めない画像は、字形の中で描かない (create と同じ知らせ)
       this.warnOnce(`image:${p}`, diag('pdf/color-glyph-image', msg(`PDF: 色つきの字形の画像を埋め込めません (${p})。その画像は描画しません`, `PDF: cannot embed the image of a color glyph (${p}); that image is not drawn`)));
-      this.prepared.delete(data);
+      this.prepared.set(data, GLYPH_IMAGE_DONE);
       return undefined;
     }
     img = embedPrepared(this.pdf, p);
     this.images.set(key, img);
-    // 埋め込んだら、用意した中身は PDF が持つ
-    this.prepared.delete(data);
+    // 埋め込んだら、用意した中身は PDF が持つ (手放す)。印は残し、ready が用意してあると見て、prepareGlyphImages が用意し直さないようにする
+    this.prepared.set(data, GLYPH_IMAGE_DONE);
     return img;
   }
 

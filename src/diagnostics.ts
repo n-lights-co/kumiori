@@ -105,6 +105,7 @@ export type DiagnosticCode =
   | 'pdf/color-glyph-image'
   | 'pdf/color-glyph-svg'
   | 'pdf/color-glyph-plus'
+  | 'pdf/invalid-object-dropped'
   | 'png/image-not-drawn'
   | 'png/image-limit'
   | 'png/raster-budget'
@@ -239,6 +240,7 @@ const DIAGNOSTIC_TABLE: Record<DiagnosticCode, DiagnosticSeverity> = {
   'pdf/color-glyph-image': 'error',
   'pdf/color-glyph-svg': 'warning',
   'pdf/color-glyph-plus': 'warning',
+  'pdf/invalid-object-dropped': 'warning',
   'png/image-not-drawn': 'error',
   'png/image-limit': 'error',
   'png/raster-budget': 'error',

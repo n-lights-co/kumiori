@@ -10,7 +10,7 @@
  *   (core/parser/PDFParser.js の parseIndirectObject)。loadPdfGuarded は、読み手が読んだ流れを、解く前に、この縛りで解いた流れに替える。
  *   ObjStm の中のオブジェクトの数 (N) も、解く前に数に入れる (読む前の obj の語の数の見積もりには、ObjStm の中のオブジェクトが入らないため)
  */
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObjectCopier, PDFParser, PDFRawStream, PDFStream, decodePDFRawStream, type PDFContext, type PDFObject } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObjectCopier, PDFParser, PDFRawStream, PDFRef, PDFStream, decodePDFRawStream, type PDFContext, type PDFObject } from 'pdf-lib';
 import { rejoin, thisCall } from './callContext';
 import { inflateFast, inflatedLength } from './inflateFast';
 
@@ -164,7 +164,15 @@ export function copierWith(src: PDFContext, dest: PDFContext, replaced: WeakMap<
   const copyStream = c.copyPDFStream;
   c.copyPDFStream = (s: PDFStream) => copyStream(replaced.get(s) ?? s);
   const copyDict = c.copyPDFDict;
-  c.copyPDFDict = (d: PDFDict) => copyDict(withoutCidSet(d));
+  // 書体の辞書 (Font・CIDFont) の FontDescriptor が指す辞書は、/Type が無くても書体の記述子として扱う (ISO 32000-2 Table 120 では /Type は
+  // 要るが、書かない作成元がある)。写し手は、辞書の項目を写す前に辞書そのものを写しに来るので、書体の辞書を写す所で、指す記述子を控える
+  const descriptors = new WeakSet<PDFDict>();
+  c.copyPDFDict = (d: PDFDict) => {
+    const fd = d.get(PDFName.of('FontDescriptor'));
+    const desc = fd instanceof PDFRef ? src.lookup(fd) : fd;
+    if (desc instanceof PDFDict) descriptors.add(desc);
+    return copyDict(withoutCidSet(d, descriptors.has(d)));
+  };
   return copier;
 }
 
@@ -173,12 +181,13 @@ export function copierWith(src: PDFContext, dest: PDFContext, replaced: WeakMap<
  * PDF 2.0 では使わない項目 (deprecated)。PDF/A-2・PDF/A-3 (ISO 19005-2 §6.2.11.4.2) と PDF/UA-1 (ISO 14289-1 §7.21.4.2) は、CIDSet を
  * 書くなら書体のプログラムの CID をすべて示すことを求める。貼った PDF の書体の CIDSet は、元の文書が書いたもので、書体のプログラムと合わないことがある
  * (中身のある字形だけを示し、空の字形の枠を示さないもの) ので、写さない。CIDSet を要るのは PDF/A-1 (ISO 19005-1 §6.3.5) だけで、
- * Kumiori は PDF/A-1 を書かない (PDF/A-2b・A-3b だけ。pdfStandard.ts の pdfAOf)。PDF/A-1 を足すときは、そのときだけ元のまま写す
+ * Kumiori は PDF/A-1 を書かない (PDF/A-2b・A-3b だけ。pdfStandard.ts の pdfAOf)。PDF/A-1 を足すときは、そのときだけ元のまま写す。
+ * 記述子は、/Type が /FontDescriptor の辞書と、書体の辞書の FontDescriptor が指す辞書 (isDescriptor。/Type を書かない作成元のもの)
  */
-function withoutCidSet(d: PDFDict): PDFDict {
+function withoutCidSet(d: PDFDict, isDescriptor = false): PDFDict {
   if (d.get(PDFName.of('CIDSet')) === undefined) return d;
   const t = d.get(PDFName.of('Type'));
-  if (!(t instanceof PDFName) || t.asString() !== '/FontDescriptor') return d;
+  if (!isDescriptor && (!(t instanceof PDFName) || t.asString() !== '/FontDescriptor')) return d;
   let s = strippedDescriptors.get(d);
   if (!s) {
     s = d.clone(d.context);

@@ -3411,8 +3411,18 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     pdf.context.trailerInfo.ID = pdf.context.obj([PDFHexString.of(encryption.documentId), PDFHexString.of(encryption.documentId)]);
   }
   // 流して書く書き手 (書き終えた流れを、埋め込んだ・描いた所で書き出し先へ書く。最後に残りを書く。文書の ID は、流した塊を順に足して作る)
+  // 暗号化するとき、読めなかったオブジェクト (PDF の画像の写しに入りうる) は暗号化できないので null にする (pdfWriter.ts の seal)。その数を数えて知らせる
+  let droppedInvalid = 0;
+  const writerEncryption = encryption ? { encryption, onInvalidObjectDropped: () => void droppedInvalid++ } : {};
+  const warnDroppedInvalid = () => {
+    if (droppedInvalid)
+      warn(diag('pdf/invalid-object-dropped', msg(
+        `暗号化した PDF に、貼った PDF の図の読めなかったオブジェクト ${droppedInvalid} 個を暗号化できないので、空 (null) にしました (図の一部が欠けることがあります)`,
+        `${droppedInvalid} object(s) of a placed PDF image could not be read, so they could not be encrypted and were written as null in the encrypted PDF (part of the image may be missing)`,
+      ), { objects: droppedInvalid }));
+  };
   const streamWriter = opts.output
-    ? new PdfWriter(pdf, { ...(opts.deflate ? { deflate: opts.deflate } : {}), ...(encryption ? { encryption } : {}) }, { output: opts.output, ...(encryption ? {} : { documentId: new DocumentIdStream() }) })
+    ? new PdfWriter(pdf, { ...(opts.deflate ? { deflate: opts.deflate } : {}), ...writerEncryption }, { output: opts.output, ...(encryption ? {} : { documentId: new DocumentIdStream() }) })
     : undefined;
   /** PDF/A の知らせ (opts.pdfa.warnings があればそこに、無ければ PDF を書く途中の警告に) */
   const pdfaWarn = (d: Diagnostic) => (opts.ignoreDiagnostics?.has(d.code) ? undefined : opts.pdfa?.warnings ? (opts.pdfa.warnings.push(d.message), opts.diagnostics?.push(d)) : warn(d));
@@ -3782,8 +3792,13 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   // 圧縮の関数 (opts.deflate) は、その後で全部の圧縮する流れに当てる (しないと、いちばん大きい書体のストリームが pako のまま圧縮される)。
   // 規格の版で書く: PDF/X-4 は PDF 1.6 が元 (オブジェクトストリームは PDF 1.5 の機能 (PDF Reference の PDF 1.6 版 §3.4.6) なので使える)。PDF/X-3 (PDF 1.4) では使わない。
   // PDF/A-2・3 は PDF 1.7 が元 (ISO 19005-2 §6.1.2 は版 1.0〜1.7 を許す) なので、PDF/A だけなら 1.7・オブジェクトストリーム
-  if (streamWriter) return rejoin(thisCall(), await streamWriter.finish());
-  const bytes = rejoin(thisCall(), await writePdf(pdf, { objectStreams: std?.objectStreams ?? true, version: std ? std.header.slice(5) : '1.7', ...(opts.deflate ? { deflate: opts.deflate } : {}), ...(encryption ? { encryption } : {}) }));
+  if (streamWriter) {
+    const done = rejoin(thisCall(), await streamWriter.finish());
+    warnDroppedInvalid();
+    return done;
+  }
+  const bytes = rejoin(thisCall(), await writePdf(pdf, { objectStreams: std?.objectStreams ?? true, version: std ? std.header.slice(5) : '1.7', ...(opts.deflate ? { deflate: opts.deflate } : {}), ...writerEncryption }));
+  warnDroppedInvalid();
   // 印を探すのは、Kumiori が書いた所 (最後の相互参照の所と、XMP の流れ) だけ (画像のバイト列などの中の同じ字の並びは数えない)。
   // 暗号化した PDF は、ID を初めから書いてある (XMP は暗号化するので、後から書き換えられない)
   if (!encryption) finishDocumentId(bytes, { xmp: writtenXmpRange(bytes) });

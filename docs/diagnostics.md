@@ -151,6 +151,7 @@ interface Diagnostic {
 | `pdf/color-glyph-image` | error | 色つきの字形の画像を PDF に埋め込めなかった | — |
 | `pdf/color-glyph-svg` | warning | SVG の表の字形に、図形にできないものがある (アウトラインで描画する) | `font` |
 | `pdf/color-glyph-plus` | warning | 色つきの字形の合成 PLUS を、ふつうの重ねで描画した | — |
+| `pdf/invalid-object-dropped` | warning | 暗号化した PDF で、貼った PDF の図の読めなかったオブジェクトを暗号化できないので、空 (null) にした | `objects` (個数) |
 | `png/image-not-drawn` | error | `renderPageToPng` で、ラスタライズできない画像 (CMYK の JPEG・インターレースの PNG など) を描画しなかった | `src` (SVG の中の画像では、その画像を含む SVG の画像の `src`) |
 | `png/image-limit` | error | `renderPageToPng` で、1 ページでラスタライズする画像のピクセルの数が上限 (合わせて 4 億ピクセル) を超えたので、残りの画像を描画しなかった | `src` (SVG の中の画像では、その画像を含む SVG の画像の `src`) |
 | `png/raster-budget` | error | `renderPageToPng` で、ページをラスタライズする計算量が上限を超えたので、残りの図形・文字・画像を描画しなかった (描画しきれない SVG の画像はプレースホルダー) | — |

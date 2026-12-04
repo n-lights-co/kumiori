@@ -21,14 +21,18 @@ export const IMAGE_CACHE_DEFAULT_BYTES = 256 * 1024 * 1024;
  * 画像の中身の鍵 (種類と、中身の SHA-256。FIPS 180-4)。当たったときに中身を比べないので、別の中身が同じ鍵にならないように、
  * 暗号のハッシュにする (共有の Typesetter で、別の文書の画像と鍵が重なるように作った画像を混ぜても、別の画像を描画しない)。
  * WebCrypto (crypto.subtle.digest。ブラウザーと Node) で求め、使えないとき (安全でないコンテキストのブラウザーなど) は自前の計算 (sha256Js) にする。
- * 同じバイト列 (Uint8Array) は覚えて返す (呼ぶ側が中身を書き換えて使い回すと古い鍵が残るので、描画に渡すバイト列は書き換えない。docs/library.md)
+ * 同じバイト列 (Uint8Array) は、持ち主 (組んだ結果) ごとに覚えて返す (結果を使う間は、渡した中身を書き換えない: docs/library.md)。
+ * 覚えを結果ごとにするのは、dispose した後に呼ぶ側が同じ配列に別の画像を入れて次の文書に渡したとき、前の画像の鍵を返さないため
+ * (前は 1 つの覚えを全部の結果で分け合っていたので、前の画像を描画した)。持ち主を渡さなければ覚えない
  */
-const keyMemo = new WeakMap<Uint8Array, Promise<string>>();
-export function imageKey(b: Uint8Array, mime: string): Promise<string> {
-  let k = keyMemo.get(b);
+const keyMemo = new WeakMap<ImageCacheOwner, WeakMap<Uint8Array, Promise<string>>>();
+export function imageKey(b: Uint8Array, mime: string, owner?: ImageCacheOwner): Promise<string> {
+  let memo = owner && keyMemo.get(owner);
+  if (owner && !memo) keyMemo.set(owner, (memo = new WeakMap()));
+  let k = memo?.get(b);
   if (k === undefined) {
     k = digestHex(b);
-    keyMemo.set(b, k);
+    memo?.set(b, k);
   }
   return k.then((h) => `${mime}|${h}`);
 }
@@ -111,7 +115,7 @@ export class ImageCache {
    */
   async lease(owner: ImageCacheOwner, images: ReadonlyArray<{ bytes: Uint8Array; mime: string }>): Promise<ImageCacheLease> {
     // 鍵 (中身の SHA-256) を先にそろえる (非同期)
-    const keys = rejoin(thisCall(), await Promise.all(images.map((im) => imageKey(im.bytes, im.mime))));
+    const keys = rejoin(thisCall(), await Promise.all(images.map((im) => imageKey(im.bytes, im.mime, owner))));
     const held: Entry[] = [];
     const byKey = new Map<string, Entry>();
     const byBytes = new Map<Uint8Array, Entry>();

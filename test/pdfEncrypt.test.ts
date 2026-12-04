@@ -292,6 +292,55 @@ describe('暗号化した PDF', () => {
   });
 });
 
+describe('貼った PDF の図の読めなかったオブジェクト', () => {
+  /** ページの資源 (Properties) から、読めないオブジェクト (文字列を含む) を指す PDF。pdf-lib は読めないオブジェクトを PDFInvalidObject にする */
+  function brokenPdf(): Uint8Array {
+    const objs = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Properties << /P1 5 0 R >> >> /Contents 4 0 R >>',
+      '<< /Length 15 >>\nstream\n0 0 50 50 re f\nendstream',
+      '<< /Secret (TOPSECRET) /X ] >>',
+    ];
+    let s = '%PDF-1.7\n';
+    const off: number[] = [];
+    objs.forEach((o, i) => {
+      off.push(s.length);
+      s += `${i + 1} 0 obj\n${o}\nendobj\n`;
+    });
+    const x = s.length;
+    s += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${off.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF\n`;
+    return new TextEncoder().encode(s);
+  }
+  const html = '<!doctype html><html lang="ja"><head><title>図</title></head><body><p><img src="a.pdf" alt="図"></p></body></html>';
+  const run = (encrypt?: object) => {
+    const o = { name: 'd.html', files: [{ name: 'a.pdf', data: brokenPdf() }], loadFont: loadCachedFont };
+    return typesetToPdf(html, o, { date: DATE, ...(encrypt ? { encrypt } : {}) });
+  };
+  beforeAll(async () => {
+    await ensureFonts([...DEFAULT_FONTS.base]);
+  }, 300_000);
+
+  it('暗号化しないときは、そのまま写す', async () => {
+    const r = await run();
+    expect(Buffer.from(r.pdf).toString('latin1')).toContain('TOPSECRET');
+    expect(r.diagnostics.map((d) => d.code)).not.toContain('pdf/invalid-object-dropped');
+  });
+
+  it('暗号化するときは、暗号化できないので平文で書かずに null にし、警告を出す', async () => {
+    const r = await run({ userPassword: 'u' });
+    expect(Buffer.from(r.pdf).toString('latin1')).not.toContain('TOPSECRET');
+    const d = r.diagnostics.find((x) => x.code === 'pdf/invalid-object-dropped');
+    expect(d?.severity).toBe('warning');
+    expect(d?.args?.objects).toBe(1);
+    if (tools.qpdf) {
+      const f = await write('broken-enc.pdf', r.pdf);
+      const c = qpdf('--password=u', '--check', f);
+      expect(c.status, c.stderr + c.stdout).toBe(0);
+    }
+  });
+});
+
 describe('コマンドの選択肢', () => {
   it('--encrypt・--user-password・--owner-password・--deny', () => {
     expect(parseArgs(['a.html']).encrypt).toBeUndefined();
@@ -302,6 +351,8 @@ describe('コマンドの選択肢', () => {
       permissions: { print: false, copy: false, fillForms: false },
     });
     expect(() => parseArgs(['a.html', '--deny', 'printing'])).toThrow(UsageError);
+    // Object.prototype の名前は、権限の名前として読まない (分かりにくいエラーにならず、使えない値と知らせる)
+    for (const name of ['toString', 'constructor', '__proto__', 'hasOwnProperty']) expect(() => parseArgs(['a.html', '--deny', name])).toThrow(/--deny の値|--deny cannot be/);
     expect(() => parseArgs(['a.html', '--encrypt', '--pdfa', '2b'])).toThrow(UsageError);
     expect(() => parseArgs(['a.html', '--user-password', 'u', '--pdfx', 'x4'])).toThrow(UsageError);
     expect(() => parseArgs(['a.html', '--encrypt', '--format', 'svg'])).toThrow(UsageError);
