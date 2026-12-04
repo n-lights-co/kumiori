@@ -1301,14 +1301,15 @@ export function unquote(s: string): string {
 /**
  * アンテナハウスの拡張 (-ah-) のうち、標準の指定に読み替えるもの。値も読み替える
  *  -ah-text-autospace: none → no-autospace、それ以外 (ideograph-alpha など) → normal
- *  -ah-punctuation-trim: none → space-all、start と行末の指定 (end・allow-end・end-except-fullstop) → trim-both、start だけ → trim-start、
+ *  -ah-punctuation-trim: none → space-start space-adjacent allow-end (行頭・隣り合う約物・行末のどれも二分にしない。行末は、追込みでは詰める:
+ *    アンテナハウスの拡張は製品の動きに合わせるので、space-all (追込みでも行末を詰めない) にしない)、start と行末の指定 (end・allow-end・end-except-fullstop) → trim-both、start だけ → trim-start、
  *    それ以外 (adjacent だけなど) → normal
  *  -ah-text-autospace-width: 和欧間のアキの大きさ (そのまま)
  */
 /** -ah-punctuation-trim の値 (start・end・allow-end・end-except-fullstop・adjacent・all・none の組) を text-spacing-trim に読み替える */
 function ahPunctuationTrim(v: string): string {
   const t = v.trim().toLowerCase().split(/\s+/);
-  if (t.includes('none')) return 'space-all';
+  if (t.includes('none')) return 'space-start space-adjacent allow-end';
   if (t.includes('all')) return 'trim-all';
   const start = t.includes('start');
   const end = t.some((x) => x === 'end' || x === 'allow-end' || x === 'end-except-fullstop');

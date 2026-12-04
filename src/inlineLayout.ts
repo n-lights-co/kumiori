@@ -1837,6 +1837,8 @@ function punctAki(a: Atom): number {
  * tail は行末の atom、head は行頭の atom (行頭の始め括弧類の前のアキは「行中」ではないので詰めない。捨てるかどうかは startTrimOf)。
  * 行末で捨てたアキ (endTrimOf・和欧間・letter-spacing) は、もう詰められないので数えない。
  * アンテナハウス互換 (noSpaceSqueeze) では、0 (語間) と 5 (和欧間) は詰めない。
+ * -kumiori-line-adjust: push-out (lineAdjust) では、どの段階も詰めない (追出し)。
+ * text-spacing-trim の space-end・space-all (punctuationSpaceEnd) では、1・2 (行末) は詰めない (行末の約物は全角のまま。CSS Text 4 §8.5・§7 の no-compress の項)。
  * XSL-FO の仕様モード (wordSqueezeJustifiedOnly) では、両端揃えで組まない行の 0 (語間) は詰めない (markWordSqueeze。last = 最後の行か)
  */
 const SQUEEZE_LEVELS = 6;
@@ -1844,6 +1846,11 @@ function squeezeParts(a: Atom, tail: boolean, head: boolean, last: boolean): num
   const out = new Array<number>(SQUEEZE_LEVELS).fill(0);
   // 割注の字の送りは、2 行に割ったときの見積もり (prepareWarichu) なので、詰めない
   if (a.kind !== 'glyph' || a.wari) return out;
+  // -kumiori-line-adjust: push-out (追出し。Kumiori の拡張): 行に収まらない字は、行の中の空きを詰めて入れずに、次の行へ送る。
+  // JLREQ §3.8.2 は、行の調整を、詰める追込み処理と、行末の字を次の行へ送って行の中を空ける追出し処理に分け、§3.8.3 の詰める順
+  // (欧文間隔・約物のアキ・和欧間のアキ) は、どれも追込み処理のもの。追出し処理では、どれも詰めない。
+  // -ah-text-justify-trim の指定より強い (push-out の所は、-ah-text-justify-trim によらず詰めない)
+  if (a.st.lineAdjust === 'push-out') return out;
   out[0] = wordSpaceSqueeze(a, last);
   // letter-spacing.minimum (XSL 1.1 §7.17.2): 両端揃えの行では、字間を .optimum − .minimum まで詰めてよい (語間と同じ段階)。
   // 行末の字の後ろの字間は捨てるので数えない
@@ -1856,11 +1863,12 @@ function squeezeParts(a: Atom, tail: boolean, head: boolean, last: boolean): num
     // 約物のアキは詰めない
   } else if (closingAt(a, a.last)) {
     const aki = punctAki(a);
-    if (tail) out[1] = Math.max(aki - endTrimOf(a), 0);
+    // text-spacing-trim の space-end・space-all (punctuationSpaceEnd): 行末の約物は全角のまま (詰めない)
+    if (tail) out[1] = a.st.punctuationSpaceEnd ? 0 : Math.max(aki - endTrimOf(a), 0);
     // 行中の句点類の後ろは詰めない (JLREQ §3.8.3 の注)。-ah-text-justify-trim: punctuation は句点類も詰める (fullStop。見本の PDF)
     else if (!isFullStop(a.last) || jt?.fullStop) out[4] = aki;
   } else if (isOpeningPunct(a.first)) out[4] = head ? 0 : punctAki(a);
-  else if (middleAt(a, a.first) && jt?.middleDot !== false) out[tail ? 2 : 3] = punctAki(a);
+  else if (middleAt(a, a.first) && jt?.middleDot !== false && !(tail && a.st.punctuationSpaceEnd)) out[tail ? 2 : 3] = punctAki(a);
   if (a.trail && !tail && !noSpaceSqueeze(a)) out[5] = Math.max(a.trail - fs / 8, 0);
   return out;
 }

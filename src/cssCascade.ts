@@ -632,6 +632,8 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   // 割注 (Kumiori の拡張。htmlImport.ts の warichuOf): none | auto、括弧は auto | none | <string> <string>。どちらも受け継がない
   '-kumiori-warichu': [false, 'none', 'raw'],
   '-kumiori-warichu-brackets': [false, 'auto', 'raw'],
+  // 行の調整の方式 (Kumiori の拡張。htmlImport.ts の textStyle): push-in (追込み。初期値) | push-out (追出し)。受け継ぐ
+  '-kumiori-line-adjust': [true, 'push-in', 'raw'],
   'list-style-type': [true, 'disc', 'raw'],
   'list-style-position': [true, 'outside', 'raw'],
   // 外側の記号を置く側 (CSS Lists 3 §3.7)
