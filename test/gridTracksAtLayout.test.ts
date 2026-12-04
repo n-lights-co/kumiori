@@ -107,7 +107,7 @@ describe('上限のある minmax() と fr の列 (容器が見積もりより狭
   });
 });
 
-describe('auto-fill の列 (回数は見積もりの幅で決まる)', () => {
+describe('auto-fill の列 (回数は、組むときの容器の幅で決まる: CSS Grid 1 §7.2.3.2)', () => {
   it('110pt の flex の項目の中の 200px repeat(auto-fill, minmax(60px, 1fr)): どの列も 45pt (minmax の最小) で、幅 0 にして重ねない', async () => {
     const row = await firstRow(flexNarrow(grid('200px repeat(auto-fill, minmax(60px, 1fr))')));
     expect(row[0]).toEqual([250, 150]);
@@ -115,10 +115,9 @@ describe('auto-fill の列 (回数は見積もりの幅で決まる)', () => {
     for (let k = 1; k < row.length; k++) expect(row[k][0]).toBeGreaterThanOrEqual(row[k - 1][0] + row[k - 1][1]);
   });
 
-  it('grid の項目の中の repeat(auto-fill, minmax(100px, 1fr)): 列は 75pt (最小の大きさ) より狭くならない', async () => {
+  it('grid の項目 (90pt) の中の repeat(auto-fill, minmax(100px, 1fr)): 回数は 90pt に入る 1 回で、列は 90pt (はみ出さない。Chromium も同じ)', async () => {
     const row = await firstRow(gridItem(grid('repeat(auto-fill, minmax(100px, 1fr))', 8)));
-    expect(row.length).toBeGreaterThan(1);
-    for (const [, w] of row) expect(w).toBe(75);
+    expect(row).toEqual([[0, 90]]);
   });
 });
 
@@ -224,7 +223,7 @@ describe('でたらめな並びの性質', () => {
       // 決まるので、行に並んだ項目の数の列で数える
       const perRow = Math.max(...[...rows.values()].map((r) => r.length));
       const plan = gridTrackPlan(tpl, cont.w, gapPt, () => 16);
-      const mins = plan ? plan.toks.map((_t, k) => plan.fixed[k] ?? plan.b[k]) : [0];
+      const mins = plan ? plan.fns.map((f) => (f.min.k === 'fixed' ? f.min.v : f.max.k === 'fixed' ? Math.min(16, f.max.v) : 16)) : [0];
       // (容器の幅で数えたより多くの列が並べば、増えた列は、いちばん狭い列の最小で数える)
       const extra = /auto-(fill|fit)/.test(tpl) ? Math.max(perRow - mins.length, 0) : 0;
       const minSum = mins.reduce((a, b) => a + b, 0) + extra * Math.min(...mins) + gapPt * (mins.length + extra - 1);

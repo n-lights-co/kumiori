@@ -19,6 +19,7 @@ import type { Matrix, Seg } from './matrix';
 import { apply, mul } from './matrix';
 import { msg } from './messages';
 import { fontNotice } from './fontSanity';
+import { parseColor as parseCssColor } from './cssText';
 
 /** 色 (0〜1 の RGB) */
 export type Rgb = [number, number, number];
@@ -104,7 +105,15 @@ export interface FontPaletteRule {
  * 書式の font-palette の値 (CSS Fonts 4 §9.1)。normal・light・dark か、名前 (--名前) に当たる @font-palette-values の規則の並び
  * (書いた順。同じ名前の規則が、書体のファミリーごとにあってよい)
  */
-export type FontPaletteStyle = 'normal' | 'light' | 'dark' | FontPaletteRule[];
+export type FontPaletteStyle = 'normal' | 'light' | 'dark' | FontPaletteRule[] | FontPaletteMix;
+
+/**
+ * palette-mix() (CSS Fonts 4 §9.1): 2 つのパレットを、色の番号ごとに、補間の色空間 (in の後ろ。color-mix() と同じ書き方) で混ぜる。
+ * pa・pb は百分率 (省けば、color-mix() と同じに残りを分ける)
+ */
+export interface FontPaletteMix {
+  mix: { method: string; a: FontPaletteStyle; pa?: number; b: FontPaletteStyle; pb?: number };
+}
 
 /** font-family の名前の照合用の形 (大文字小文字と前後の空白・引用符の違いを無視する) */
 const familyKey = (n: string) => n.trim().replace(/^["']|["']$/g, '').trim().toLowerCase();
@@ -118,6 +127,7 @@ export function paletteForFont(style: FontPaletteStyle | undefined, font: { fami
   if (!style || style === 'normal') return undefined;
   const cf = colorFontOf(font);
   if (!cf || !cf.paletteCount) return undefined;
+  if (!Array.isArray(style) && typeof style === 'object') return mixedPalette(style.mix, font, cf);
   let sel: FontPalette | undefined;
   if (style === 'light' || style === 'dark') sel = { base: style };
   else {
@@ -135,6 +145,25 @@ export function paletteForFont(style: FontPaletteStyle | undefined, font: { fami
   const colors = sel.colors?.filter(([i]) => i >= 0 && i < cf.paletteEntries);
   if (index === 0 && !colors?.length) return undefined;
   return { ...(index ? { base: index } : {}), ...(colors?.length ? { colors } : {}) };
+}
+
+/**
+ * palette-mix() のパレット: 両側のパレットを書体に当てて、色の番号ごとに color-mix() で混ぜた色の差し替えにする (CSS Fonts 4 §9.1。
+ * 混ぜ方は CSS Color 5 §3 の color-mix())。入れ子の palette-mix() も同じ
+ */
+function mixedPalette(m: FontPaletteMix['mix'], font: Parameters<typeof paletteForFont>[1], cf: ColorFont, depth = 0): FontPalette | undefined {
+  if (depth > 8) return undefined;
+  const side = (s: FontPaletteStyle) => (!Array.isArray(s) && typeof s === 'object' ? mixedPalette(s.mix, font, cf, depth + 1) : paletteForFont(s, font));
+  const pa = cf.palette(side(m.a));
+  const pb = cf.palette(side(m.b));
+  const css = (c: readonly number[]) => `rgb(${c.slice(0, 3).map((v) => Math.round(v * 255)).join(' ')} / ${+c[3].toFixed(4)})`;
+  const hex = (v: number) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0');
+  const colors: Array<[number, string]> = [];
+  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+    const mixed = parseCssColor(`color-mix(${m.method}, ${css(pa[i])}${m.pa !== undefined ? ` ${m.pa}%` : ''}, ${css(pb[i])}${m.pb !== undefined ? ` ${m.pb}%` : ''})`);
+    if (Array.isArray(mixed)) colors.push([i, `#${hex(mixed[0])}${hex(mixed[1])}${hex(mixed[2])}${hex(mixed[3] * 255)}`]);
+  }
+  return colors.length ? { colors } : undefined;
 }
 
 /** パレットの鍵 (覚えるときの名前)。既定のパレットは '' */

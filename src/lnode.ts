@@ -49,8 +49,12 @@ export interface LNode {
   bg?: string;
   /** 背景画像 (大きさは解決済み) */
   bgImage?: import('./types').BackgroundImage & { width: number; height: number };
+  /** 罫線の画像 (Area.borderImage) */
+  borderImage?: import('./types').BorderImage;
+  /** 背景を字の形で切り抜く行内の要素の枠の番号 (Area.textClip) */
+  textClip?: number;
   /** 背景の色を塗る範囲 (Area の backgroundClip) */
-  bgClip?: 'padding-box' | 'content-box';
+  bgClip?: 'padding-box' | 'content-box' | 'text';
   children: LNode[];
   src?: string;
   /** page-number-citation の字 (参照の引数の鍵)。2 回目の組版で、番号の幅が同じなら字だけ差し替える */

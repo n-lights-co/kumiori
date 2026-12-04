@@ -478,6 +478,35 @@ export const DEEP_SHAPES = {
 };
 export const DEEP_SIZES = { deepli: 2000, deeptd: 1000, deeptable: 10000 };
 
+/**
+ * 大きな grid の HTML (組版の時間の比べ: npm run perf:compare の --doc gen:grid。書き出す一揃い・指標の試験には入れない)。n 個の節に、
+ * 名前の付いた領域の段組 (auto 1fr の列・行をまたぐ項目)、auto-fill のカードの並び、auto・min-content・fit-content() の列と列をまたぐ項目、
+ * fr の行、入れ子の grid を並べる (ページをまたぐ)
+ */
+export function gridHtml(n, seed = 21) {
+  const { r, int, text } = tools(seed);
+  let s = '';
+  for (let i = 0; i < n; i++) {
+    const k = i % 4;
+    if (k === 0)
+      s += `<div class="layout"><div class="hd">${text(int(10, 30))}</div><div class="nav">${text(int(20, 60))}</div><div class="main">${Array.from({ length: int(2, 5) }, () => `<p>${text(int(40, 160))}</p>`).join('')}</div><div class="ft">${text(int(10, 30))}</div></div>`;
+    else if (k === 1) s += `<div class="cards">${Array.from({ length: int(4, 12) }, () => `<div class="card"><b>${text(int(4, 10))}</b> ${text(int(10, 80))}</div>`).join('')}</div>`;
+    else if (k === 2)
+      s += `<div class="sized">${Array.from({ length: int(6, 16) }, (_, j) => `<div${r() < 0.2 ? ' style="grid-column: span 2"' : ''}>${text(int(2, j % 3 === 0 ? 40 : 12))}</div>`).join('')}</div>`;
+    else
+      s += `<div class="rows">${Array.from({ length: int(3, 8) }, () => `<div>${r() < 0.3 ? `<div class="inner">${Array.from({ length: 4 }, () => `<div>${text(int(3, 12))}</div>`).join('')}</div>` : text(int(5, 60))}</div>`).join('')}</div>`;
+  }
+  return page(
+    '.layout { display: grid; grid-template-columns: auto 1fr; grid-template-areas: "hd hd" "nav main" "ft ft"; gap: 3pt; margin-bottom: 6pt } .hd { grid-area: hd } .nav { grid-area: nav; max-width: 30mm } .main { grid-area: main } .ft { grid-area: ft }' +
+      ' .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(28mm, 1fr)); gap: 2pt; margin-bottom: 6pt } .card { border: 0.5pt solid #888; padding: 2pt }' +
+      ' .sized { display: grid; grid-template-columns: auto min-content fit-content(30mm) 1fr; gap: 2pt; margin-bottom: 6pt } .sized > div { background: #eee }' +
+      ' .rows { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 2pt; margin-bottom: 6pt } .inner { display: grid; grid-template-columns: repeat(2, auto) } p { margin: 0 0 2pt }',
+    s,
+  );
+}
+export const GRID_SHAPES = { grid: { make: gridHtml, ext: 'html' } };
+export const GRID_SIZES = { grid: 300 };
+
 /** 続きから組む作りの確かめに使う形 (SHAPES と同じ形。書き出す一揃い・指標の試験には入れない)。大きさは RESUME_SIZES */
 export const RESUME_SHAPES = {
   sidewidth: { make: sideWidthHtml, ext: 'html' },

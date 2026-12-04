@@ -2524,9 +2524,11 @@ class Importer {
     // font-stretch: キーワード (CSS の比率)・百分率・wider / narrower (1 段ずつ)
     const fsr = this.attrInh(el, 'font-stretch');
     if (fsr) {
-      // 互換モード: 1 段ごとに 1.2 倍 (expanded の字送りが 1.44 倍、ultra-expanded が 2.07 倍、
-      // ultra-condensed が 0.48 倍。仮名・欧文とも)。仕様モードは CSS の比率
-      const steps = this.spec ? [0.5, 0.625, 0.75, 0.875, 1, 1.125, 1.25, 1.5, 2] : [-4, -3, -2, -1, 0, 1, 2, 3, 4].map((k) => 1.2 ** k);
+      // どのモードも CSS の比率 (CSS Fonts 4 §2.3 の表)。互換モードも同じ: アンテナハウスのサンプル FO 集の font-stretch-1 の見本の PDF の
+      // 語の幅は、Times New Roman の「World.」が 50・62.5・75・87.5・100・112.5・125・150・200% (wider・narrower も 1 段ずつ同じ比)。
+      // 前は互換モードで 1 段ごとに 1.2 倍 (ultra-expanded が 2.07 倍) にしていた。幅を持つ書体 (Arial Narrow) の選び方と拡縮は
+      // FontManager.widthMatchAh
+      const steps = [0.5, 0.625, 0.75, 0.875, 1, 1.125, 1.25, 1.5, 2];
       const KEYS = ['ultra-condensed', 'extra-condensed', 'condensed', 'semi-condensed', 'normal', 'semi-expanded', 'expanded', 'extra-expanded', 'ultra-expanded'];
       const named: Record<string, number> = Object.assign(Object.create(null), Object.fromEntries(KEYS.map((k, i) => [k, steps[i]])));
       const cur = ctx.inh?.fontStretch ?? 1;
@@ -3198,7 +3200,7 @@ class Importer {
    * 破線・点線・鎖線・二重線・波線か、半透明や透明の色の辺がある) の背景の色に、
    * 塗る範囲 = padding の箱 (backgroundClip) を付ける。背景の画像は、組版がいつも padding の箱に置いて切り抜く (BackgroundImage.clip の既定)
    */
-  private clipBackground(o: { backgroundColor?: string; border?: BorderInput; backgroundClip?: 'padding-box' | 'content-box' }) {
+  private clipBackground(o: { backgroundColor?: string; border?: BorderInput; backgroundClip?: 'padding-box' | 'content-box' | 'text' }) {
     if (!o.backgroundColor || !o.border) return;
     const b = normBorder(o.border);
     const seeThrough = (['top', 'right', 'bottom', 'left'] as const).some((k) => {

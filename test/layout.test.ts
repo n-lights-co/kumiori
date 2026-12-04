@@ -3127,13 +3127,19 @@ describe('行分割・コンテナ: ハイフン・語間・和欧間アキ・�
     expect(t.sheets.length).toBeGreaterThan(1);
   });
 
-  it('collapse モデルの表は、外枠の罫線の半分が表の外 (余白の側) へ出る', () => {
-    const t = (collapse: 'collapse' | 'separate') =>
-      E.engine.layout(doc([{ type: 'block', children: ['前'] }, { type: 'table', borderCollapse: collapse, margin: { top: 10 }, columns: [], body: { type: 'table-body', rows: [{ type: 'table-row', cells: [{ type: 'table-cell', border: { top: { width: 4, color: '#000000' }, left: { width: 4, color: '#000000' } }, children: [{ type: 'block', children: ['a'] }] }] }] } } as never]));
-    const c = kids(t('collapse'))[1];
-    const s = kids(t('separate'))[1];
+  it('collapse モデルの表: XSL-FO の文書は外枠の罫線の半分が表の外 (余白の側) へ出る。CSS の文書は表の箱に入る (CSS 2.1 §17.6.2・CSS Tables 3)', () => {
+    const t = (collapse: 'collapse' | 'separate', xsl: boolean) => {
+      const d = doc([{ type: 'block', children: ['前'] }, { type: 'table', borderCollapse: collapse, margin: { top: 10 }, columns: [], body: { type: 'table-body', rows: [{ type: 'table-row', cells: [{ type: 'table-cell', border: { top: { width: 4, color: '#000000' }, left: { width: 4, color: '#000000' } }, children: [{ type: 'block', children: ['a'] }] }] }] } } as never]);
+      return E.engine.layout(xsl ? { ...d, spaceResolution: 'xsl' } : d);
+    };
+    const c = kids(t('collapse', true))[1];
+    const s = kids(t('separate', true))[1];
     expect(c.x).toBeCloseTo(s.x - 2, 3);
     expect(c.y).toBeCloseTo(s.y - 2, 3);
+    const cc = kids(t('collapse', false))[1];
+    const cs = kids(t('separate', false))[1];
+    expect(cc.x).toBeCloseTo(cs.x, 3);
+    expect(cc.y).toBeCloseTo(cs.y, 3);
   });
 
   it('lineStackingStrategy="line-height" の行は、字面より小さい line-height でも、その高さにする', () => {

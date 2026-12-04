@@ -115,8 +115,8 @@ describe('幅の違うページへまたぐ箱の auto の余白', () => {
   it('長さの幅の箱・表', async () => {
     expect(await page2('width:200pt;margin:0 auto')).toEqual([[130, 200], [100, 200]]);
     expect(await page2('width:200pt;margin-left:auto')).toEqual([[180, 200], [180, 200]]);
-    // 表 (既定の罫線をつぶす表。外枠の罫線の半分が外へ出る): 続きの断片も、1 ページ目と同じく中央に
-    expect(await page2('width:200pt;margin:0 auto', 'table')).toEqual([[129.7, 200.5], [99.7, 200.5]]);
+    // 表 (既定の罫線をつぶす表。表の箱は外枠の罫線の外の縁まで。CSS 2.1 §17.6.2): 続きの断片も、1 ページ目と同じく中央に
+    expect(await page2('width:200pt;margin:0 auto', 'table')).toEqual([[130, 200], [100, 200]]);
   });
 });
 

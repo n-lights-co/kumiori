@@ -515,7 +515,8 @@ describe('自前のカスケードからの読み込み', () => {
     const doc = parse('<p><ruby>東<rt>とう</rt>京<rt>きょう</rt><rtc>Tokyo</rtc></ruby></p><div style="background: rgba(255, 0, 0, 0.5)">x</div>');
     const s = cascadeStyles(doc, '', { viewport: { width: 600, height: 800 } });
     const flow = JSON.stringify(importHtml(doc, s).document.sequences[0].flow);
-    expect(flow).toContain('{"type":"ruby","baseText":"東京","rubyText":"とうきょう","rubyTextUnder":"Tokyo"}');
+    // rubyFeatures は rt の UA の既定 (font-variant-east-asian: ruby。CSS Ruby 1 付録 A.1)
+    expect(flow).toContain('{"type":"ruby","baseText":"東京","rubyText":"とうきょう","rubyTextUnder":"Tokyo","rubyFeatures":["ruby"]}');
     expect(flow).toContain('"backgroundColor":"#ff000080"');
   });
 

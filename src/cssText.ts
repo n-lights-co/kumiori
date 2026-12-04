@@ -9,7 +9,7 @@
  * cssCascade・htmlPaged・htmlImport・cssGradient・cssSelector が使う (それぞれが持っていた同じ役割の関数を寄せたもの)
  */
 import { NAMED_COLORS } from './color';
-import { hasNoneComponent, isColorFunction, parseColorFunction } from './cssColorFunctions';
+import { hasNoneComponent, isColorFunction, needsColorFunction, parseColorFunction } from './cssColorFunctions';
 
 // ───────────────────────── 区切り ─────────────────────────
 
@@ -108,11 +108,18 @@ export const UNIT_PX: Record<string, number> = { px: 1, pt: 4 / 3, pc: 16, in: 9
 /** 絶対の長さの単位 → pt (Kumiori の長さ) */
 export const UNIT_PT: Record<string, number> = { px: 0.75, pt: 1, pc: 12, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, q: 72 / 25.4 / 4 };
 
-/** 計算値の長さ (px。pt・mm・cm・in・pc・q も読む。単位の無い数は px) → pt。読めなければ undefined */
+/** cssLen が返す長さの絶対値の上限 (pt)。範囲を超える値 (1e400px は Infinity に読める) は、実装の扱える範囲に収める (CSS Values 4 §10.9・§5.1) */
+const MAX_LEN_PT = 1e7;
+
+/**
+ * 計算値の長さ (px。pt・mm・cm・in・pc・q も読む。単位の無い数は px) → pt。読めなければ undefined。
+ * 数は CSS の数の書き方 (CSS Syntax 3 §4.3.12: 符号の + -、小数、指数 e±n)。とても大きい値は ±MAX_LEN_PT に収める
+ */
 export function cssLen(v: string | undefined): number | undefined {
-  const m = /^(-?[\d.]+)(px|pt|mm|cm|in|pc|q)?$/i.exec((v ?? '').trim());
+  const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(px|pt|mm|cm|in|pc|q)?$/i.exec((v ?? '').trim());
   if (!m) return undefined;
-  return parseFloat(m[1]) * UNIT_PT[(m[2] ?? 'px').toLowerCase()];
+  const x = parseFloat(m[1]) * UNIT_PT[(m[2] ?? 'px').toLowerCase()];
+  return Number.isNaN(x) ? undefined : Math.max(-MAX_LEN_PT, Math.min(x, MAX_LEN_PT));
 }
 
 // ───────────────────────── 色 ─────────────────────────
@@ -149,7 +156,8 @@ export function parseColor(v: string, current?: RGBA): RGBA | 'current' | undefi
     return l === undefined || d === undefined ? undefined : l;
   }
   // none の成分 (Color 4 §4.4。新しい構文だけ) を書いた rgb()・hsl() は、Color 4 の関数と同じに読む (欠けた成分は 0)
-  if (hasNoneComponent(s)) return parseColorFunction(s, (x) => parseColor(x), current ?? [0, 0, 0, 1]);
+  // 相対色 (Color 5 §4) と、成分に数学の関数 (calc() など) を書いた rgb()・hsl() も同じ
+  if (hasNoneComponent(s) || needsColorFunction(s)) return parseColorFunction(s, (x) => parseColor(x), current ?? [0, 0, 0, 1]);
   // 括弧の中の前の空白は、下の split で落とす (\s* と [^)]* を並べると、閉じ括弧の無い長い空白で時間が 2 乗に伸びる)
   const m = /^(rgba?|hsla?)\(([^)]*)\)$/.exec(s);
   if (!m) return isColorFunction(s) ? parseColorFunction(s, (x) => parseColor(x), current ?? [0, 0, 0, 1]) : undefined;
@@ -248,7 +256,7 @@ export function cssColor(v: string): string | undefined {
   if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
   if (/^#[0-9a-f]{3}$/i.test(s)) return `#${[...s.slice(1)].map((c) => c + c).join('')}`.toLowerCase();
   // 計算値を通らない値 (ページの文脈の宣言など) の、Color 4・5 の色の関数は、ここで sRGB にする
-  if (isColorFunction(s.toLowerCase())) {
+  if (isColorFunction(s.toLowerCase()) || needsColorFunction(s.toLowerCase())) {
     const fc = parseColor(s);
     if (Array.isArray(fc)) return cssColor(fmtColor(fc));
   }
@@ -321,5 +329,30 @@ export function gridTrackListInvalid(src: string, isLength: (t: string) => boole
     const mm = gridMinmaxArgs(t);
     return mm ? fixedBreadth(mm[0]) || (fixedBreadth(mm[1]) && !/fr$/i.test(mm[0])) : fixedBreadth(t);
   };
-  return negative || nested || flexMin || autoReps.length > 1 || (autoReps.length === 1 && !all.every(fixedSize));
+  // 語ごとの文法 (§7.2.1 の <track-size>: <track-breadth> | minmax(<inflexible-breadth>, <track-breadth>) | fit-content(<length-percentage [0,∞]>))。
+  // 知らない語 (masonry・1fr foo の foo)・負の fit-content() は無効。repeat() の回数は、1 以上の整数・auto-fill・auto-fit
+  // (数学の関数は、計算値の時点で整数にする: カスケードの gridRepeatCounts)。読めない repeat( (カンマの無いもの) も無効
+  const badToken = all.some((t) => !gridTrackSizeOk(t, isLength));
+  const badRepeat = top.some((t) => {
+    if (!/^repeat\(/i.test(t)) return false;
+    const m = GRID_REPEAT.exec(t);
+    if (!m) return true;
+    const n = m[1];
+    if (/^auto-(fill|fit)$/i.test(n)) return !gridTrackTokens(m[2]).length;
+    if (/^(calc|min|max|clamp|round|mod|rem|abs|sign)\(/i.test(n)) return !gridTrackTokens(m[2]).length;
+    return !/^\+?\d+$/.test(n) || !(parseInt(n, 10) >= 1) || !gridTrackTokens(m[2]).length;
+  });
+  const badNames = splitTop(src, ' ', { brackets: true }).some((t) => t.startsWith('[') && !/^\[[^\[\]]*\]$/.test(t));
+  return negative || nested || flexMin || badToken || badRepeat || badNames || autoReps.length > 1 || (autoReps.length === 1 && !all.every(fixedSize));
+}
+
+/** 1 つの列 (行) の大きさ (CSS Grid 1 §7.2.1 の <track-size>) として読めるか。isLength は、語が長さ・百分率か */
+export function gridTrackSizeOk(t: string, isLength: (t: string) => boolean): boolean {
+  const breadth = (x: string, flex: boolean) => /^(auto|min-content|max-content)$/i.test(x) || (flex && /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?fr$/i.test(x) && !(parseFloat(x) < 0)) || (!/fr$/i.test(x) && isLength(x));
+  const mm = gridMinmaxArgs(t);
+  if (mm) return breadth(mm[0], false) && breadth(mm[1], true);
+  if (/^minmax\(/i.test(t)) return false;
+  const fc = /^fit-content\(([\s\S]*)\)$/i.exec(t);
+  if (fc) return isLength(fc[1].trim()) && !(/^-/.test(fc[1].trim()) && parseFloat(fc[1].trim()) !== 0);
+  return breadth(t, true);
 }

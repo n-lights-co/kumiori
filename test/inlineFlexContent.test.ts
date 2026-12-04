@@ -384,3 +384,25 @@ describe('inline-flex・inline-grid の文字の並びを、コメントなど�
     expect(t).toBeLessThan(Math.max(base, 200) * 3);
   }, 120000);
 });
+
+describe('flex・grid の容器の直下の display: contents の字 (CSS Display 3 §2.5)', () => {
+  it('display: flex・grid: display: contents の要素の字は、前後の字と 1 つの無名の項目 (直す前は「x」「c」「y」の 3 つの項目)', async () => {
+    for (const d of ['flex', 'grid']) {
+      const a = await run(`<div style="display:${d}"><div>A</div>x <span style="display:contents">c</span> y<div>B</div></div>`);
+      expect(a.lines, d).toEqual(['A', 'x c y', 'B']);
+      // 入れ子の display: contents も
+      const b = await run(`<div style="display:${d}"><div>A</div>x <span style="display:contents"><b style="display:contents">c</b> d</span> y<div>B</div></div>`);
+      expect(b.lines, d).toEqual(['A', 'x c d y', 'B']);
+    }
+  });
+  it('display: flex: display: contents の中の要素は項目で、字は前後の並びにつながる (「x c」「d」「y」)', async () => {
+    const a = await run('<div style="display:flex"><div>A</div>x <span style="display:contents">c<b>d</b></span> y<div>B</div></div>');
+    expect(a.lines).toEqual(['A', 'x c', 'd', 'y', 'B']);
+  });
+  it('inline-flex: 中に要素を持つ display: contents の字も、前後の並びにつながる (直す前は、display: contents の要素が 1 つの行内の項目)', async () => {
+    const a = await run('<p><span style="display:inline-flex"><div>A</div>x <span style="display:contents">c<b>d</b></span> y<div>B</div></span></p>');
+    expect(a.lines[0]).toBe('Ax cdyB');
+    // 「x c」と「y」は無名の項目 (ブロックの箱)。行内の要素 b は、これまでどおり行の中に組む
+    expect(a.boxes).toBe(4);
+  });
+});

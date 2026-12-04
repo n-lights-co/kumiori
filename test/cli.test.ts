@@ -805,13 +805,13 @@ describe('Node のコマンド', () => {
     expect(execFileSync(process.execPath, [cli, '--help'], { encoding: 'utf8', env: { ...env, LANG: '' } })).toMatch(/^使い方: kumiori/);
     // 変換の報告と警告
     const html = path.join(work, 'lang.html');
-    fs.writeFileSync(html, '<!DOCTYPE html><html><head><title>t</title><style>.g { display: grid; grid-template-areas: "a b" }</style></head><body><div class="g"><p>a</p></div></body></html>');
+    fs.writeFileSync(html, '<!DOCTYPE html><html><head><title>t</title><style>.g { display: grid; justify-items: center }</style></head><body><div class="g"><p>a</p></div></body></html>');
     const out = path.join(work, 'lang.pdf');
     const r = spawnSync(process.execPath, [cli, html, '-o', out, '--font-dir', fontDir, '--lang', 'en'], { encoding: 'utf8', env });
     expect(r.status).toBe(0);
     expect(r.stdout).toMatch(/^lang\.pdf: 1 page \(layout \d+ms\)/);
     // 診断は 1 件 1 行: 重さ・名前・場所 (ファイル:行:列)・文
-    expect(r.stderr).toContain('  warning [css/unsupported] lang.html:1:71: ignored unsupported CSS: grid-template-areas');
+    expect(r.stderr).toContain('  warning [css/unsupported] lang.html:1:71: ignored unsupported CSS: justify-items');
     // 使い方の誤り (--lang は、どこに書いても誤りの文に効く)
     const bad = spawnSync(process.execPath, [cli, html, '--style', 'nope', '--lang', 'en'], { encoding: 'utf8', env });
     expect(bad.status).toBe(1);

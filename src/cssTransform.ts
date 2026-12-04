@@ -4,8 +4,10 @@
  * 仕様: CSS Transforms 1 (https://www.w3.org/TR/css-transforms-1/ 、W3C Candidate Recommendation 2019-02-14。2026-11-10 取得) の
  * §4 (transform)・§5 (transform-origin)・§9.1 (2D の変換の関数)、CSS Transforms 2 (https://www.w3.org/TR/css-transforms-2/ 、
  * W3C Working Draft 2021-11-09。同日取得) の §5 (translate・rotate・scale) と §6 (行列の作り方)・§12 (関数の書き方)。
- * 読むのは 2D の変換だけ。3D の関数 (matrix3d・translate3d・translateZ・scale3d・scaleZ・rotate3d・rotateX・rotateY・perspective) と、
- * 3D になる translate・rotate・scale の値は読まない (読めなかった関数の名前を返し、呼び手が未対応の値として知らせる)。
+ * 3D の関数 (matrix3d・translate3d・translateZ・scale3d・scaleZ・rotate3d・rotateX・rotateY) と、3D になる translate・rotate・scale の値も読む。
+ * 描くときは、4 × 4 の行列を合成してから、z = 0 の面へ正射影して平らにする (paintEffect.ts の transformMatrix。透視の無い 3D の変換は、
+ * 平らな箱の点 (z = 0) を x・y へ写す 2D の変換になる。CSS Transforms 2 §6・§16)。透視 (perspective() と、透視の成分を持つ matrix3d()) は
+ * 平らにできないので読まない (読めなかった関数の名前を返し、呼び手が未対応の値として知らせる)。
  * 長さは計算値 (絶対の長さ。カスケードが em などを px にしてある) か百分率。calc() に百分率が残る式は読まない
  */
 import { cssLen } from './cssText';
@@ -107,6 +109,55 @@ export function parseTransformList(value: string): TransformFunction[] | Transfo
         out.push(name === 'skewy' ? { fn: 'skew', x: 0, y: d[0]! } : { fn: 'skew', x: d[0]!, y: d[1] ?? 0 });
         break;
       }
+      // 3D の関数 (CSS Transforms 2 §12)
+      case 'matrix3d': {
+        const n = a.map(num);
+        if (n.length !== 16 || n.some((x) => x === undefined)) return bad;
+        const k = n as number[];
+        // 透視の成分 (4 行目。列ごとの順の 4・8・12・16 番目) が 0 0 0 1 でなければ、平らにできない
+        if (k[3] !== 0 || k[7] !== 0 || k[11] !== 0 || k[15] !== 1) return bad;
+        out.push({ fn: 'matrix3d', m: k.map((x, i) => (i === 12 || i === 13 || i === 14 ? x * PT_PER_PX : x)) });
+        break;
+      }
+      case 'translate3d': {
+        const l = a.slice(0, 2).map(lenPct);
+        const z = a[2] !== undefined && !/%$/.test(a[2]) ? cssLen(a[2]) : undefined;
+        if (a.length !== 3 || l.some((x) => x === undefined) || z === undefined) return bad;
+        out.push({ fn: 'translate', x: l[0]!, y: l[1]!, z });
+        break;
+      }
+      case 'translatez': {
+        const z = a.length === 1 && !/%$/.test(a[0]) ? cssLen(a[0]) : undefined;
+        if (z === undefined) return bad;
+        out.push({ fn: 'translate', x: 0, y: 0, z });
+        break;
+      }
+      case 'scale3d': {
+        const n = a.map(numPct);
+        if (n.length !== 3 || n.some((x) => x === undefined || Number.isNaN(x))) return bad;
+        out.push({ fn: 'scale', x: n[0]!, y: n[1]!, z: n[2]! });
+        break;
+      }
+      case 'scalez': {
+        const n = a.length === 1 ? numPct(a[0]) : undefined;
+        if (n === undefined || Number.isNaN(n)) return bad;
+        out.push({ fn: 'scale', x: 1, y: 1, z: n });
+        break;
+      }
+      case 'rotatex':
+      case 'rotatey': {
+        const d = a.length === 1 ? angle(a[0]) : undefined;
+        if (d === undefined) return bad;
+        out.push({ fn: 'rotate3d', x: name === 'rotatex' ? 1 : 0, y: name === 'rotatey' ? 1 : 0, z: 0, deg: d });
+        break;
+      }
+      case 'rotate3d': {
+        const n = a.slice(0, 3).map(num);
+        const d = a.length === 4 ? angle(a[3]) : undefined;
+        if (n.some((x) => x === undefined) || d === undefined) return bad;
+        out.push(rotateAxis(n[0]!, n[1]!, n[2]!, d));
+        break;
+      }
       default:
         return bad;
     }
@@ -114,9 +165,16 @@ export function parseTransformList(value: string): TransformFunction[] | Transfo
   return pos === v.length && out.length ? out : { miss: v.replace(/\s+/g, ' ').slice(0, 40) };
 }
 
+/** 軸 (x, y, z) のまわりの回転。z の軸 (0 0 正の数) は 2D の回転にする (Transforms 2 §5・§12)。長さ 0 の軸は回さない (§12.3 の rotate3d: 単位ベクトルにできない) */
+function rotateAxis(x: number, y: number, z: number, deg: number): TransformFunction {
+  if (x === 0 && y === 0 && z > 0) return { fn: 'rotate', deg };
+  if (x === 0 && y === 0 && z === 0) return { fn: 'rotate', deg: 0 };
+  return { fn: 'rotate3d', x, y, z, deg };
+}
+
 /**
  * translate・rotate・scale (Transforms 2 §5) の計算値を、変換の関数にする。none は undefined。
- * 3D になる値 (translate の 3 つ目が 0 でない・rotate の軸が z でない・scale の 3 つ目が 1 でない) は読まない
+ * 3D になる値 (translate の 3 つ目・rotate の z でない軸・scale の 3 つ目) は 3D の関数にする
  */
 export function parseIndividualTransform(prop: 'translate' | 'rotate' | 'scale', value: string): TransformFunction | undefined | TransformMiss {
   const v = value.trim().toLowerCase();
@@ -126,14 +184,14 @@ export function parseIndividualTransform(prop: 'translate' | 'rotate' | 'scale',
   if (prop === 'translate') {
     const l = t.slice(0, 2).map(lenPct);
     if (t.length > 3 || l.some((x) => x === undefined)) return bad;
-    if (t[2] !== undefined && cssLen(t[2]) !== 0) return bad;
-    return { fn: 'translate', x: l[0]!, y: l[1] ?? 0 };
+    const z = t[2] !== undefined ? cssLen(t[2]) : 0;
+    if (z === undefined) return bad;
+    return { fn: 'translate', x: l[0]!, y: l[1] ?? 0, ...(z ? { z } : {}) };
   }
   if (prop === 'scale') {
     const n = t.map(numPct);
     if (t.length > 3 || n.some((x) => x === undefined || Number.isNaN(x))) return bad;
-    if (n[2] !== undefined && n[2] !== 1) return bad;
-    return { fn: 'scale', x: n[0]!, y: n[1] ?? n[0]! };
+    return { fn: 'scale', x: n[0]!, y: n[1] ?? n[0]!, ...(n[2] !== undefined && n[2] !== 1 ? { z: n[2] } : {}) };
   }
   // rotate: <angle> | [ x | y | z | <number>{3} ] && <angle>。z の軸 (z・「0 0 正の数」) は 2D の回転 (§5)。角度は先頭か末尾
   if (t.length === 1) {
@@ -144,8 +202,9 @@ export function parseIndividualTransform(prop: 'translate' | 'rotate' | 'scale',
   const d = angle(first ? t[0] : t[t.length - 1]);
   const axis = first ? t.slice(1) : t.slice(0, -1);
   if (d === undefined) return bad;
-  const z = (axis.length === 1 && axis[0] === 'z') || (axis.length === 3 && axis.every((x) => NUM.test(x)) && +axis[0] === 0 && +axis[1] === 0 && +axis[2] > 0);
-  return z ? { fn: 'rotate', deg: d } : bad;
+  if (axis.length === 1 && /^[xyz]$/.test(axis[0])) return rotateAxis(+(axis[0] === 'x'), +(axis[0] === 'y'), +(axis[0] === 'z'), d);
+  if (axis.length === 3 && axis.every((x) => NUM.test(x))) return rotateAxis(+axis[0], +axis[1], +axis[2], d);
+  return bad;
 }
 
 /**
@@ -179,19 +238,14 @@ export function parseTransformOrigin(value: string): [TransformLength, Transform
 }
 
 /**
- * 3D の変換になる値か (読まない値。@supports には、対応していないと答える): transform の 3D の関数、rotate の z でない軸、
- * translate・scale の 3 つ目が 0・1 でない値
+ * 平らにできない 3D の変換の値か (読まない値。@supports には、対応していないと答える): transform の perspective() と、
+ * 透視の成分を持つ matrix3d()
  */
 export function is3dTransformValue(prop: string, value: string): boolean {
   const v = value.trim().toLowerCase();
-  if (prop === 'transform') return /\b(matrix3d|translate3d|translatez|scale3d|scalez|rotate3d|rotatex|rotatey|perspective)\(/.test(v);
-  if (prop === 'rotate' || prop === 'scale') {
-    const r = parseIndividualTransform(prop, v);
-    return !!r && 'miss' in r;
-  }
-  if (prop === 'translate') {
-    const t = v.split(/\s+/);
-    return t.length === 3 && !/^[+-]?0(\.0*)?[a-z]*$/.test(t[2]);
-  }
-  return false;
+  if (prop !== 'transform') return false;
+  if (/\bperspective\(/.test(v)) return true;
+  if (!/\bmatrix3d\(/.test(v)) return false;
+  const r = parseTransformList(v);
+  return 'miss' in r && /^matrix3d/.test(r.miss);
 }

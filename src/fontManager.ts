@@ -495,6 +495,12 @@ function openFontkit(buffer: ArrayBuffer, notice: (m: string, kind: string) => v
 }
 
 export class FontManager {
+  /**
+   * アンテナハウス互換の幅の照合 (互換の指定のとき。api.ts が文書ごとに付ける): font-stretch で、求める幅にいちばん近い幅の書体を選び
+   * (nearestWidth)、選んだ書体の幅と求める幅の違いを、字形の水平の拡縮で埋める (measurer.ts の stretchOf)。仕様の組み方 (CSS Fonts 4 §5.2) は、
+   * 100% 以下なら狭い方から探し、選んだ書体の幅のまま組む
+   */
+  widthMatchAh = false;
   private fonts = new Map<string, LoadedFont>();
   private fallbackFamily: string | null = null;
   /** 日本語フォント → 欧文用フォント (欧文の字幅・字形を Times / Arial 系にするための、文字ごとの切り替え) */
@@ -743,7 +749,8 @@ export class FontManager {
 
   /** URL (複数ならフォールバック順) から fetch して登録 */
   async load(spec: FontSpec, onProgress?: (msg: string) => void): Promise<LoadedFont> {
-    return this.registerBuffer(spec.family, spec.weight ?? 400, rejoin(thisCall(), await this.fetchSpec(spec, onProgress)));
+    // 斜体の書体 (spec.style) は、傾きの印を付けて登録する
+    return this.registerBuffer(spec.family, spec.weight ?? 400, rejoin(thisCall(), await this.fetchSpec(spec, onProgress)), true, undefined, spec.style ? { style: spec.style } : undefined);
   }
   /** spec の書体のファイルを取る (urls を順に試す。書体のファイルらしくないものは飛ばす) */
   private async fetchSpec(spec: FontSpec, onProgress?: (msg: string) => void): Promise<ArrayBuffer> {
@@ -1205,7 +1212,7 @@ export class FontManager {
     if (!faces.some((f) => f.style || f.width !== undefined)) return faces;
     const req = this.varNow;
     const ranges = faces.map(widthRangeOf);
-    const w = matchWidth(ranges, req?.wdth ?? 100);
+    const w = this.widthMatchAh ? nearestWidth(ranges, req?.wdth ?? 100) : matchWidth(ranges, req?.wdth ?? 100);
     let set = faces.filter((_, i) => ranges[i][0] <= w && w <= ranges[i][1]);
     const order: Array<FaceStyle | undefined> = req?.ital ? ['italic', 'oblique', undefined] : req?.slnt !== undefined && req.slnt >= 11 ? ['oblique', 'italic', undefined] : [undefined, 'oblique', 'italic'];
     for (const s of order) {
@@ -1720,6 +1727,23 @@ function widthRangeOf(f: LoadedFont): [number, number] {
  *  - 求める幅を含む範囲があれば、求める幅
  *  - 無ければ: 求める幅が 100% 以下なら、狭い方を近い順 → 広い方を近い順。100% を超えるなら、広い方を近い順 → 狭い方を近い順
  */
+/**
+ * アンテナハウス互換の幅の照合 (FontManager.widthMatchAh): 求める幅にいちばん近い幅の書体。同じだけ離れていれば、標準の幅 (100%) に近い方。
+ * 選んだ書体の幅と求める幅の違いは、字形を水平に拡縮して埋める (measurer.ts の stretchOf)。アンテナハウスのサンプル FO 集の font-stretch-1
+ * (Arial と Arial Narrow を持つ sans-serif) で、semi-condensed (87.5%) は Arial を 87.5% に、ultra-condensed (50%) は Arial Narrow (75%) を
+ * 50/75 に縮めて組む (見本の PDF の語の幅で確かめた)
+ */
+export function nearestWidth(ranges: ReadonlyArray<readonly [number, number]>, width: number): number {
+  let best = width;
+  let bestD = Infinity;
+  for (const [a, b] of ranges) {
+    const v = width < a ? a : width > b ? b : width;
+    const d = Math.abs(v - width);
+    if (d < bestD - 1e-9 || (Math.abs(d - bestD) <= 1e-9 && Math.abs(v - 100) < Math.abs(best - 100))) ((best = v), (bestD = d));
+  }
+  return best;
+}
+
 export function matchWidth(ranges: ReadonlyArray<readonly [number, number]>, width: number): number {
   if (ranges.some(([a, b]) => a <= width && width <= b)) return width;
   // 範囲は求める幅を含まないので、丸ごと狭い方か広い方にある: 狭い方は上の端、広い方は下の端が最も近い値

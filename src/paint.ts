@@ -6,7 +6,7 @@
 import { diag, type Diagnostic } from './diagnostics';
 import { nestLimit, NESTING_DEPTHS } from './limits';
 import { parseColor } from './color';
-import type { Matrix, Seg } from './matrix';
+import { IDENTITY, isIdentity, mul, type Matrix, type Seg } from './matrix';
 import type { Area, BorderRadius, BorderSide, GlyphArea, ImageArea, RadiusLength, Rect, SheetArea, TateChuYokoArea } from './types';
 import { msg } from './messages';
 import { KumioriLimitError } from './errors';
@@ -109,6 +109,12 @@ export interface Painter {
   fillPath(path: PathSeg[], color: string, evenOdd?: boolean, opacity?: number): void;
   /** 図形で切り抜く (restore で戻す)。evenOdd: 偶奇規則 */
   clipPath(path: PathSeg[], evenOdd?: boolean): void;
+  /**
+   * 字の形で切り抜く (restore で戻す。CSS の background-clip: text。CSS Backgrounds 4 §2.1)。字の並びが空なら、何も見えない切り抜き。
+   * PDF は、字を描画モード 7 (切り抜きに足す。ISO 32000-1 §9.3.6) で書き、ほかの描画先は字の輪郭 (glyphOutline.ts) で切り抜く。
+   * 実装しない描画先では、字の形で切り抜く背景を描かない
+   */
+  clipGlyphs?(glyphs: readonly ClipGlyph[]): void;
   /** 図形を線で描く (角丸の罫線・波線・細い線)。dash は [線の長さ, 間隔] */
   strokePath(path: PathSeg[], width: number, color: string, dash?: [number, number]): void;
   /** リンク・注釈・フォームの欄 (a.link / a.annotation / a.formField を持つ領域)。PDF は注釈・欄を作り、Canvas は目印・欄の見本を描く */
@@ -130,6 +136,60 @@ export interface Painter {
    */
   line?(open: boolean): void;
 }
+
+/** 背景を切り抜く字 (Painter.clipGlyphs): 字の領域と、その左上の座標 (x, y)。m は、その座標から描く座標への、箱の中の変換 (transform など。無ければ恒等) */
+export interface ClipGlyph {
+  g: GlyphArea;
+  x: number;
+  y: number;
+  m?: Matrix;
+}
+
+/** 字を集めている間か (collectClipGlyphs。見えない色の字も集め、字の形で切り抜く背景の入れ子を集め直さない) */
+let collecting = false;
+
+/**
+ * 背景を字の形で切り抜く箱の字を集める (CSS Backgrounds 4 §2.1: 箱とその流れの中・回り込みの子孫の字)。roots を、描くのと同じ座標の計算で
+ * たどり、字の領域と位置を返す (変換の中の字は、その変換を m に持つ)
+ */
+function collectClipGlyphs(roots: readonly Area[], ox: number, oy: number): ClipGlyph[] {
+  const out: ClipGlyph[] = [];
+  let cur: Matrix = IDENTITY;
+  const noop = () => undefined;
+  const c: Painter = {
+    fillRect: noop,
+    drawGlyph: (g, x, y) => {
+      out.push(isIdentity(cur) ? { g, x, y } : { g, x, y, m: cur });
+    },
+    drawImage: noop,
+    transform: (m, draw) => {
+      const prev = cur;
+      cur = mul(cur, m);
+      try {
+        draw();
+      } finally {
+        cur = prev;
+      }
+    },
+    strokeLine: noop,
+    clipRect: noop,
+    restore: noop,
+    fillPath: noop,
+    clipPath: noop,
+    strokePath: noop,
+  };
+  const prev = collecting;
+  collecting = true;
+  try {
+    for (const r of roots) paintArea(r, ox, oy, c);
+  } finally {
+    collecting = prev;
+  }
+  return out;
+}
+
+/** 箱の背景のどれか (色・画像の層) を、字の形で切り抜くか */
+const clipsToText = (a: Area) => a.backgroundClip === 'text' || (!!a.backgroundImage && [a.backgroundImage, ...(a.backgroundImage.under ?? [])].some((l) => l.clip === 'text'));
 
 /** タグ付き PDF の印 (Painter.tag) */
 export type PaintTag = 'decor' | TagCtx;
@@ -154,6 +214,8 @@ function tagCtxOf(a: Area, up: TagCtx | undefined): TagCtx {
  */
 const EDGE_SNAP = 2;
 let edgeSnap: Rect | undefined;
+/** 描いている用紙のページボックス (仕上がりの領域。Sheet の座標)。ページに固定する背景 (background-attachment: fixed) の基準 */
+let fixedBox: Rect | undefined;
 /** 矩形の、紙の端に接する辺を EDGE_SNAP だけ外へ伸ばす (edgeSnap が無ければそのまま) */
 function snapToEdge(r: Rect): Rect {
   const s = edgeSnap;
@@ -173,6 +235,7 @@ function snapToEdge(r: Rect): Rect {
 export function paintSheet(sheet: SheetArea, p: Painter, opts: { guides?: boolean } = {}) {
   // 紙の端まで塗る箱・画像の辺を、端の外へ少し伸ばす (塗り足し (bleedBox) が用紙そのものの (トンボの無い) ときだけ)
   const bb = sheet.bleedBox;
+  fixedBox = sheet.trimBox;
   edgeSnap = !sheet.trimMarks && Math.abs(bb.x) < 0.02 && Math.abs(bb.y) < 0.02 && Math.abs(bb.width - sheet.width) < 0.02 && Math.abs(bb.height - sheet.height) < 0.02 ? bb : undefined;
   // 用紙の背景・トンボは飾り
   p.tag?.('decor');
@@ -200,6 +263,7 @@ export function paintSheet(sheet: SheetArea, p: Painter, opts: { guides?: boolea
   paintArea(sheet.page, 0, 0, p);
   p.restore();
   edgeSnap = undefined;
+  fixedBox = undefined;
   p.tag?.('decor');
   // 3) トンボ
   if (sheet.trimMarks) for (const l of trimMarkLines(sheet)) p.strokeLine(l, sheet.trimMarkLineWidth ?? TRIM_MARK_WIDTH);
@@ -364,7 +428,7 @@ export function paintArea(a: Area, ox: number, oy: number, p: Painter, phase: Pa
       continue;
     }
     const k = top.i++;
-    const child = openArea(top.kids[k], top.cx, top.cy, p, top.phases ? top.phases[k] : 'all', top.tc);
+    const child = openArea(top.kids[k], top.cx, top.cy, p, top.phases ? top.phases[k] : 'all', top.tc, top.kids);
     if (child) {
       if (child.a.type === 'line') p.line?.(true);
       stack.push(child);
@@ -376,7 +440,7 @@ export function paintArea(a: Area, ox: number, oy: number, p: Painter, phase: Pa
  * 領域の、子より前に描くもの (影・背景・切り抜きの始まり) を描く。子を持つ領域なら、続き (子と、子より後に描く罫線) のための
  * OpenBox を返す。子の無い領域 (字・画像) と、この段では描かない領域は、ここで描き終えて undefined を返す
  */
-function openArea(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase, up?: TagCtx): OpenBox | undefined {
+function openArea(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase, up?: TagCtx, siblings?: readonly Area[]): OpenBox | undefined {
   const tc = p.tag ? tagCtxOf(a, up) : undefined;
   if (a.transform || a.opacity !== undefined) {
     // 変換・不透明度の付いた箱 (CSS の transform・opacity) は、重ね合わせの文脈を作る (Transforms 1 §3・Color 4 §3.3):
@@ -424,8 +488,9 @@ function openArea(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase
   // 中身の段では、箱の影・背景・罫線は描かない (背景の段で描いた)
   const box = phase !== 'fg';
   if (a.type === 'glyph') {
-    // 見えない字 (CSS の visibility: hidden。色が transparent) は描かない
-    if (a.color !== 'transparent') {
+    // 見えない字 (CSS の visibility: hidden。色が transparent) は描かない。背景を切り抜く字を集めるときは、見えない色の字も集める
+    // (background-clip: text の箱の字は、ふつう color: transparent)
+    if (a.color !== 'transparent' || collecting) {
       if (tc) p.tag!(tc);
       p.drawGlyph(a, x, y);
     }
@@ -517,7 +582,17 @@ function openArea(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase
   }
   // 半透明の背景 (#rrggbbaa): 下の色と重ねて塗る
   const bgA = a.backgroundColor && /^#[0-9a-f]{8}$/i.test(a.backgroundColor) ? parseInt(a.backgroundColor.slice(7), 16) / 255 : undefined;
-  if (box && a.backgroundColor && a.backgroundClip && a.backgroundColor !== 'transparent') {
+  // 字の形で切り抜く背景 (background-clip: text。CSS Backgrounds 4 §2.1): 箱とその子孫の字 (行内の要素の枠の箱は、同じ番号 textClip の
+  // 兄弟の中の字) を集める。字を集めている途中 (入れ子の箱) では、背景を描かないので集めない
+  const textGlyphs = box && !collecting && clipsToText(a) ? (a.textClip !== undefined ? collectClipGlyphs((siblings ?? []).filter((k) => k !== a && k.textClip === a.textClip), ox, oy) : collectClipGlyphs([{ ...a, backgroundColor: undefined, backgroundImage: undefined, boxShadow: undefined, outline: undefined, link: undefined, annotation: undefined, formField: undefined, clipRect: undefined } as Area], ox, oy)) : undefined;
+  if (box && a.backgroundClip === 'text') {
+    // 背景の色: border の箱 (角丸の箱はその形) と字の形の重なりに塗る
+    if (!collecting && a.backgroundColor && a.backgroundColor !== 'transparent' && textGlyphs?.length && p.clipGlyphs) {
+      p.clipGlyphs(textGlyphs);
+      p.fillPath(shape(x, y, a.width, a.height), bgA !== undefined ? a.backgroundColor.slice(0, 7) : a.backgroundColor, false, bgA ?? 1);
+      p.restore();
+    }
+  } else if (box && a.backgroundColor && a.backgroundClip && a.backgroundColor !== 'transparent') {
     // 背景の色を塗る範囲 (background-clip。CSS Backgrounds 3 §2.2・§2.7): padding の箱か内容の箱。角丸は、その箱の角丸 (§4.2)
     const k = a.backgroundClip === 'content-box' ? 1 : 0;
     const l = (a.border.left?.width ?? 0) + k * a.padding.left;
@@ -538,7 +613,7 @@ function openArea(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase
       p.fillRect(r.x, r.y, r.width, r.height, a.backgroundColor);
     }
   }
-  if (box && a.backgroundImage) paintBackgroundImage(a, x, y, p);
+  if (box && a.backgroundImage) paintBackgroundImage(a, x, y, p, textGlyphs);
   const bt = a.border.top?.width ?? 0;
   const br = a.border.right?.width ?? 0;
   const bb = a.border.bottom?.width ?? 0;
@@ -650,6 +725,12 @@ function closeArea(o: OpenBox, p: Painter) {
   if (a.clip) p.restore();
   if (!box) return;
   p.tag?.('decor');
+  // 罫線の画像 (border-image。CSS Backgrounds 3 §6): 描けるときは、罫線の線種の代わりに描く (§6: 罫線の線種は描かない)
+  if (a.borderImage?.src && a.borderImage.width && a.borderImage.height) {
+    paintBorderImage(a, x, y, p);
+    paintDiagonals(a, x, y, p);
+    return;
+  }
   // 半透明の罫線 (色が #rrggbbaa。CSS の rgba() の border-color): 同じ濃さの辺をまとめて、不透明の色で描いたものを、その濃さで重ねる
   // (Painter.group。角で辺が重なっても濃くならない)。濃さごとに、ほかの辺は描かない辺 (transparent) にして描く
   const alphaOf = (sd: BorderSide | undefined) => (sd && /^#[0-9a-f]{8}$/i.test(sd.color) ? parseInt(sd.color.slice(7), 16) / 255 : 1);
@@ -1194,20 +1275,129 @@ function paintBorderSide(
 }
 
 /**
+ * 罫線の画像 (CSS Backgrounds 3 §6) を描く。(x, y) は border の箱の左上。
+ *  - 罫線の画像の領域 (§6.4): border の箱を outset だけ外へ広げたもの
+ *  - 切り分け (§6.2): 画像を上・右・下・左の slice の線で 9 つに分ける。slice は画像の大きさを超えない
+ *  - 幅 (§6.3): 罫線の太さの倍数・長さ・領域の割合・auto (切り分けた画像の大きさ)。向かい合う幅の和が領域より大きければ、すべてを同じ比で縮める
+ *  - 描き方 (§6.7): 角は角の領域にそのまま伸縮して描く。辺は、辺の幅 (罫線の画像の幅) に合わせて縦横の比を保って伸縮した画像を、
+ *    border-image-repeat (§6.5) で並べる: stretch は辺いっぱいに伸ばす、repeat は中央からそのまま並べる (端は切る)、
+ *    round は整数個に収まるよう伸縮する、space は整数個を、すき間を均等にして並べる。中 (fill のとき) は、上 (無ければ下) の辺と
+ *    同じ比で横を、左 (無ければ右) の辺と同じ比で縦を伸縮して並べる
+ * 画像の一部を描く命令は、描く範囲で切り抜き、画像の全体を、その一部が範囲に重なる位置と大きさで描く
+ */
+function paintBorderImage(a: Area, x: number, y: number, p: Painter) {
+  const bi = a.borderImage!;
+  const W = bi.width!;
+  const H = bi.height!;
+  const bw = [a.border.top?.width ?? 0, a.border.right?.width ?? 0, a.border.bottom?.width ?? 0, a.border.left?.width ?? 0];
+  // 画像の座標は pt (画像本来の大きさ W × H)。slice の数は画像の画素 (CSS px) なので 0.75 倍
+  const sl = bi.slice.map((v, k) => {
+    const ref = k % 2 === 0 ? H : W;
+    return Math.min(ref, Math.max(0, typeof v === 'number' ? v * 0.75 : (parseFloat(v) / 100) * ref));
+  });
+  const out = bi.outset.map((o, k) => Math.max(0, typeof o === 'number' ? o : o.mul * bw[k]));
+  const ax = x - out[3];
+  const ay = y - out[0];
+  const aw = a.width + out[1] + out[3];
+  const ah = a.height + out[0] + out[2];
+  if (!(aw > 0) || !(ah > 0)) return;
+  let w = bi.widths.map((v, k) => {
+    const ref = k % 2 === 0 ? ah : aw;
+    if (v === 'auto') return sl[k];
+    if (typeof v === 'number') return Math.max(0, v);
+    if (typeof v === 'string') return Math.max(0, (parseFloat(v) / 100) * ref);
+    return Math.max(0, v.mul * bw[k]);
+  });
+  // 向かい合う幅の和が領域より大きければ、すべての幅を同じ比で縮める (§6.3)
+  const f = Math.min(1, w[1] + w[3] > 0 ? aw / (w[1] + w[3]) : 1, w[0] + w[2] > 0 ? ah / (w[0] + w[2]) : 1);
+  if (f < 1) w = w.map((v) => v * f);
+  const [wt, wr, wb, wl] = w;
+  const [st, sr, sb, sL] = sl;
+  const tile = { type: 'image', src: bi.src, missing: false, x: 0, y: 0, width: W, height: H, margin: a.margin, padding: a.padding, border: {}, writingMode: a.writingMode } as ImageArea;
+  /** 画像の一部 (sx, sy, sw, sh) を、範囲 (dx, dy, dw, dh) に伸縮して描く */
+  const part = (sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number) => {
+    if (!(sw > 0 && sh > 0 && dw > 0 && dh > 0)) return;
+    const kx = dw / sw;
+    const ky = dh / sh;
+    p.clipRect({ x: dx, y: dy, width: dw, height: dh });
+    p.drawImage({ ...tile, width: W * kx, height: H * ky }, dx - sx * kx, dy - sy * ky);
+    p.restore();
+  };
+  /** 長さ len の範囲に、大きさ size の片を mode で並べたときの、片の大きさと始まりの位置 (§6.5) */
+  const tiles = (mode: string, len: number, size: number): { size: number; at: number[] } => {
+    if (!(len > 0) || !(size > 0) || mode === 'stretch') return { size: len, at: len > 0 ? [0] : [] };
+    if (mode === 'round') {
+      const n = Math.max(1, Math.round(len / size));
+      return { size: len / n, at: Array.from({ length: n }, (_v, i) => (i * len) / n) };
+    }
+    if (mode === 'space') {
+      const n = Math.floor(len / size + 1e-9);
+      if (!n) return { size, at: [] };
+      const gap = (len - n * size) / (n + 1);
+      return { size, at: Array.from({ length: n }, (_v, i) => gap + i * (size + gap)) };
+    }
+    // repeat: 中央に 1 枚を置き、両側へ並べる (端の片は切る)
+    const start = (len - size) / 2 - Math.ceil((len - size) / 2 / size) * size;
+    const at: number[] = [];
+    for (let t = start; t < len - 1e-9 && at.length < 10000; t += size) at.push(t);
+    return { size, at };
+  };
+  /** 辺 (または中) を描く: 画像の部分 (sx, sy, sw, sh) を、範囲 (dx, dy, dw, dh) に、片の大きさ (tw, th) で並べる */
+  // 横の並べ方は上・中・下に、縦の並べ方は左・中・右に当てる (§6.5)
+  const edge = (sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number, tw: number, th: number, hm: string, vm: string) => {
+    if (!(sw > 0 && sh > 0 && dw > 0 && dh > 0)) return;
+    const hx = tiles(hm, dw, tw);
+    const vy = tiles(vm, dh, th);
+    if (!hx.at.length || !vy.at.length) return;
+    p.clipRect({ x: dx, y: dy, width: dw, height: dh });
+    for (const ty of vy.at) for (const tx of hx.at) part(sx, sy, sw, sh, dx + tx, dy + ty, hx.size, vy.size);
+    p.restore();
+  };
+  const mw = W - sL - sr;
+  const mh = H - st - sb;
+  const iw = aw - wl - wr;
+  const ih = ah - wt - wb;
+  // 角
+  part(0, 0, sL, st, ax, ay, wl, wt);
+  part(W - sr, 0, sr, st, ax + aw - wr, ay, wr, wt);
+  part(W - sr, H - sb, sr, sb, ax + aw - wr, ay + ah - wb, wr, wb);
+  part(0, H - sb, sL, sb, ax, ay + ah - wb, wl, wb);
+  // 辺: 辺の幅に合わせて、縦横の比を保って伸縮した片の大きさ
+  const kTop = st > 0 ? wt / st : 0;
+  const kBottom = sb > 0 ? wb / sb : 0;
+  const kLeft = sL > 0 ? wl / sL : 0;
+  const kRight = sr > 0 ? wr / sr : 0;
+  const [rx, ry] = bi.repeat;
+  edge(sL, 0, mw, st, ax + wl, ay, iw, wt, mw * kTop, wt, rx, 'stretch');
+  edge(sL, H - sb, mw, sb, ax + wl, ay + ah - wb, iw, wb, mw * kBottom, wb, rx, 'stretch');
+  edge(0, st, sL, mh, ax, ay + wt, wl, ih, wl, mh * kLeft, 'stretch', ry);
+  edge(W - sr, st, sr, mh, ax + aw - wr, ay + wt, wr, ih, wr, mh * kRight, 'stretch', ry);
+  // 中 (fill)。横は上 (無ければ下) の辺の比、縦は左 (無ければ右) の辺の比。どちらも無ければ伸縮しない
+  if (bi.fill) {
+    const kx = kTop || kBottom || 1;
+    const ky = kLeft || kRight || 1;
+    edge(sL, st, mw, mh, ax + wl, ay + wt, iw, ih, mw * kx, mh * ky, rx, ry);
+  }
+}
+
+/**
  * 背景画像。複数の背景 (CSS Backgrounds 3 §2.1) は、後ろの層 (under の後ろのもの) から順に描く (最初の画像がいちばん手前)
  */
-function paintBackgroundImage(a: Area, x: number, y: number, p: Painter) {
+function paintBackgroundImage(a: Area, x: number, y: number, p: Painter, textGlyphs?: readonly ClipGlyph[]) {
   const top = a.backgroundImage!;
-  if (top.under) for (let k = top.under.length - 1; k >= 0; k--) paintBackgroundLayer(a, top.under[k] as NonNullable<Area['backgroundImage']>, x, y, p);
-  paintBackgroundLayer(a, top, x, y, p);
+  if (top.under) for (let k = top.under.length - 1; k >= 0; k--) paintBackgroundLayer(a, top.under[k] as NonNullable<Area['backgroundImage']>, x, y, p, textGlyphs);
+  paintBackgroundLayer(a, top, x, y, p, textGlyphs);
 }
 
 /**
  * 背景画像 1 枚: 位置の基準の領域 (background-origin。無ければ padding の箱) に、位置と繰り返しの指定どおりに並べ、
- * 描く範囲 (background-clip。無ければ padding の箱) で切り抜く (CSS Backgrounds 3 §2.7・§2.8)
+ * 描く範囲 (background-clip。無ければ padding の箱) で切り抜く (CSS Backgrounds 3 §2.7・§2.8)。
+ * 描く範囲が text なら、border の箱と、字の形 (textGlyphs) の重なりで切り抜く (CSS Backgrounds 4 §2.1)
  */
-function paintBackgroundLayer(a: Area, layer: NonNullable<Area['backgroundImage']>, x: number, y: number, p: Painter) {
+function paintBackgroundLayer(a: Area, layer: NonNullable<Area['backgroundImage']>, x: number, y: number, p: Painter, textGlyphs?: readonly ClipGlyph[]) {
   const bi = { ...layer };
+  const toText = bi.clip === 'text';
+  if (toText && (collecting || !textGlyphs?.length || !p.clipGlyphs)) return;
   const bl = a.border.left?.width ?? 0;
   const br = a.border.right?.width ?? 0;
   const bt = a.border.top?.width ?? 0;
@@ -1221,8 +1411,22 @@ function paintBackgroundLayer(a: Area, layer: NonNullable<Area['backgroundImage'
     return { x: x + l, y: y + t, width: Math.max(a.width - l - r, 0), height: Math.max(a.height - t - b, 0) };
   };
   const posK = bi.origin === 'border-box' ? 0 : bi.origin === 'content-box' ? 2 : 1;
-  const clipK = bi.clip === 'border-box' ? 0 : bi.clip === 'content-box' ? 2 : 1;
-  const posR = boxOf(posK);
+  const clipK = bi.clip === 'border-box' || bi.clip === 'text' ? 0 : bi.clip === 'content-box' ? 2 : 1;
+  // ページに固定する背景 (background-attachment: fixed。CSS Backgrounds 3 §2.5: ページの媒体では、背景をページボックスに固定する):
+  // 位置と大きさの基準の領域を、いま描いている用紙のページボックス (仕上がりの領域。@page の背景の fixed と同じ基準。CSS Paged Media 3 §3.1)
+  // にし、描く範囲 (background-clip) は箱のまま。ページをまたぐ箱は、ページごとに、そのページのボックスに対して置く
+  const fixed = bi.attachment === 'fixed' && !!fixedBox;
+  const posR = fixed ? fixedBox! : boxOf(posK);
+  if (fixed && (bi.widthPct !== undefined || bi.heightPct !== undefined)) {
+    // 百分率の大きさは、ページボックスに対して (組版は、箱に対して決めずに残している。layoutEngine.ts の areaBackground)
+    const ar = bi.aspect && bi.aspect > 0 ? bi.aspect : bi.width / bi.height || 1;
+    let w = bi.widthPct !== undefined ? posR.width * bi.widthPct + (bi.widthOffset ?? 0) : bi.width;
+    let h = bi.heightPct !== undefined ? posR.height * bi.heightPct + (bi.heightOffset ?? 0) : bi.height;
+    if (bi.pctAuto === 'height') h = w / ar;
+    else if (bi.pctAuto === 'width') w = h * ar;
+    bi.width = Math.max(w, 0);
+    bi.height = Math.max(h, 0);
+  }
   const clip0 = boxOf(clipK);
   const W0 = posR.width;
   const H0 = posR.height;
@@ -1257,7 +1461,7 @@ function paintBackgroundLayer(a: Area, layer: NonNullable<Area['backgroundImage'
   const rx = bi.repeat === undefined || bi.repeat === 'repeat' || bi.repeat === 'repeat-x';
   const ry = bi.repeat === undefined || bi.repeat === 'repeat' || bi.repeat === 'repeat-y';
   // 並べる範囲 (位置の基準の領域の左上から): 描く範囲が基準の領域と違うとき (origin・clip の指定) は、描く範囲を覆うまで並べる
-  const same = posK === 1 && clipK === 1;
+  const same = posK === 1 && clipK === 1 && !fixed;
   const minX = same ? 0 : clip0.x - bx;
   const minY = same ? 0 : clip0.y - by;
   const maxX = same ? W : clip0.x + clip0.width - bx;
@@ -1269,10 +1473,15 @@ function paintBackgroundLayer(a: Area, layer: NonNullable<Area['backgroundImage'
   // 角丸の箱の背景画像は、描く範囲の箱の角丸 (padding の箱なら、外側の半径 − 罫線の太さ) で切り抜く (CSS Backgrounds 3 §4.2・§4.3)
   if (a.borderRadius) p.clipPath(radiusShape(a.borderRadius, a.width, a.height)(clipR.x, clipR.y, clipR.width, clipR.height, clipK === 0 ? 0 : clipK === 1 ? bt : bt + a.padding.top));
   else p.clipRect(clipR);
+  if (toText) p.clipGlyphs!(textGlyphs!);
+  const done = () => {
+    if (toText) p.restore();
+    p.restore();
+  };
   // 繰り返す方向だけ箱いっぱいに、繰り返さない方向は 1 枚の幅だけの範囲を、1 つの模様で埋める (タイルの数だけ命令を出さない)
   const region: Rect = { x: rx ? clipR.x : bx + startX, y: ry ? clipR.y : by + startY, width: rx ? clipR.width : bi.width, height: ry ? clipR.height : bi.height };
   if ((rx || ry) && p.drawImageTiled?.(tile, bx + startX, by + startY, region)) {
-    p.restore();
+    done();
     return;
   }
   for (let ty = startY; ty < maxY - 1e-6; ty += bi.height) {
@@ -1282,7 +1491,7 @@ function paintBackgroundLayer(a: Area, layer: NonNullable<Area['backgroundImage'
     }
     if (!ry) break;
   }
-  p.restore();
+  done();
 }
 
 /**

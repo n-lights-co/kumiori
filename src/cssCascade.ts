@@ -11,8 +11,9 @@
  * 百分率の幅・余白は、包含ブロックの幅を親から順に見積もって px にする。
  */
 import { cssNestLimit, limits, limitsKey } from './limits';
-import { MAX_VAR_LENGTH, parseCss, parseSpacingTrim, setSupportsDecl, serializeCssString, splitDecls, unescapeCss, type ParsedCss } from './htmlPaged';
-import { fmtColor, gridTrackListInvalid, parseColor, replaceUrls, resolveLightDark, splitTop, stripImportant, UNIT_PX, type RGBA } from './cssText';
+import { MAX_VAR_LENGTH, parseCss, parseSpacingTrim, setSupportsDecl, serializeCssString, splitDecls, unescapeCss, validPagedValue, type ParsedCss } from './htmlPaged';
+import { parseGridAreas, parseGridLine } from './gridPlacement';
+import { fmtColor, GRID_REPEAT, gridTrackListInvalid, parseColor, replaceUrls, resolveLightDark, splitTop, stripImportant, UNIT_PX, type RGBA } from './cssText';
 import { parseVariationSettings } from './fontVariation';
 import { UNSUPPORTED_CSS_PROPERTIES, UNSUPPORTED_CSS_VALUES } from './cssUnsupported';
 import { is3dTransformValue } from './cssTransform';
@@ -473,6 +474,12 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   // 層ごとの、位置の基準の領域・描く範囲・固定 (Backgrounds 3 §2.8・§2.7・§2.5)。背景の性質は、どれも層ごとの値のコンマ区切りの並び (§2.1)
   'background-origin': [false, 'padding-box', 'raw'],
   'background-clip': [false, 'border-box', 'raw'],
+  // 罫線の画像 (CSS Backgrounds 3 §6.1〜§6.6)
+  'border-image-source': [false, 'none', 'raw'],
+  'border-image-slice': [false, '100%', 'raw'],
+  'border-image-width': [false, '1', 'raw'],
+  'border-image-outset': [false, '0', 'raw'],
+  'border-image-repeat': [false, 'stretch', 'raw'],
   'background-attachment': [false, 'scroll', 'raw'],
   display: [false, 'inline', 'raw'],
   position: [false, 'static', 'raw'],
@@ -544,6 +551,8 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   'font-feature-settings': [true, 'normal', 'raw'],
   // font-palette (CSS Fonts 4 §9.1): 継承する。font の一括指定では戻らない (§3.7 の「Cascaded Independently」)
   'font-palette': [true, 'normal', 'raw'],
+  // 絵文字の表示 (CSS Fonts 4 §6.12)
+  'font-variant-emoji': [true, 'normal', 'raw'],
   'line-height': [true, 'normal', 'raw'],
   'letter-spacing': [true, 'normal', 'len-normal'],
   'word-spacing': [true, '0px', 'len-normal'],
@@ -583,6 +592,9 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   'text-combine-upright': [true, 'none', 'raw'],
   'text-emphasis-style': [true, 'none', 'raw'],
   'text-emphasis-color': [true, 'currentcolor', 'color'],
+  // 字の塗りの色 (WHATWG Compatibility Standard の -webkit-text-fill-color。background-clip: text と一緒に広く使われている)。
+  // currentcolor は語のまま継承する (子の color で決まる。CSS Color 4 §15.5)ので、指定のまま運ぶ
+  '-webkit-text-fill-color': [true, 'currentcolor', 'raw'],
   'text-emphasis-position': [true, 'over right', 'raw'],
   'text-spacing-trim': [true, 'normal', 'raw'],
   // 要素の色の組 (CSS Color Adjust 1 §2.2)。light-dark() の色を選ぶ (CSS Color 5 §7)
@@ -644,8 +656,17 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   'flex-basis': [false, 'auto', 'len-auto'],
   order: [false, '0', 'raw'],
   'grid-template-columns': [false, 'none', 'raw'],
+  // 行の並び・名前の付いた領域・暗黙の列と行の大きさ・自動の配置の向き (CSS Grid 1 §7.2・§7.3・§7.6・§7.7)
+  'grid-template-rows': [false, 'none', 'raw'],
+  'grid-template-areas': [false, 'none', 'raw'],
+  'grid-auto-columns': [false, 'auto', 'raw'],
+  'grid-auto-rows': [false, 'auto', 'raw'],
+  'grid-auto-flow': [false, 'row', 'raw'],
+  // 項目の線 (CSS Grid 1 §8.3)
   'grid-column-start': [false, 'auto', 'raw'],
   'grid-column-end': [false, 'auto', 'raw'],
+  'grid-row-start': [false, 'auto', 'raw'],
+  'grid-row-end': [false, 'auto', 'raw'],
   'justify-content': [false, 'normal', 'raw'],
   'align-items': [false, 'normal', 'raw'],
   'align-self': [false, 'auto', 'raw'],
@@ -705,12 +726,12 @@ export { parseColor } from './cssText';
 const fmtPx = (n: number) => `${+n.toFixed(4)}px`;
 
 /**
- * 色を読む。color-mix() の中の currentcolor は、current (計算値の色。rgb() の形) にする。
+ * 色を読む。color-mix() の中と、相対色の元の色 (rgb(from currentcolor …)。Color 5 §4) の currentcolor は、current (計算値の色。rgb() の形) にする。
  * 計算値は混ぜた結果の色にする (Color 5 §10.1 では、currentcolor を含む color-mix() の計算値は関数のままで、継承先の color で決め直す。
  * Kumiori は宣言した要素の色で決める)
  */
 const parseColorWith = (raw: string, current: string | undefined) => {
-  const cur = current !== undefined && /color-mix\(/i.test(raw) && /currentcolor/i.test(raw) ? parseColor(current) : undefined;
+  const cur = current !== undefined && /color-mix\(|\(\s*from\s/i.test(raw) && /currentcolor/i.test(raw) ? parseColor(current) : undefined;
   return parseColor(raw, Array.isArray(cur) ? (cur as RGBA) : undefined);
 };
 
@@ -1004,6 +1025,26 @@ export function percentPlusLength(v: string, ctx: LenCtx = { fs: 16, rootFs: 16,
   return { pct: +(at100 - px).toFixed(6), px };
 }
 
+/**
+ * 列の並びの repeat() の回数に書いた数学の関数 (repeat(calc(1 + 1), 10px)) を、整数にする (CSS Values 4 §10.9: <integer> の位置の
+ * 計算の結果は、いちばん近い整数に丸める。CSS Grid 1 §7.2.3 の回数は 1 以上なので、1 より小さければ 1)。読めなければそのまま
+ */
+function gridRepeatCounts(raw: string, ctx: LenCtx): string {
+  if (!/repeat\(\s*(calc|min|max|clamp|round|mod|rem|abs|sign)\(/i.test(raw)) return raw;
+  return splitTop(raw, ' ', { brackets: true })
+    .map((t) => {
+      const m = GRID_REPEAT.exec(t);
+      if (!m || !HAS_MATH_FUNCTION.test(m[1])) return t;
+      // (calc() の中の calc() は、括弧と同じ。CSS Values 4 §10.1)
+      const px = lengthPx(`calc((${m[1].replace(/\bcalc\(/gi, '(')}) * 1px)`, { ...ctx, pct: undefined });
+      return px !== undefined && Number.isFinite(px) ? `repeat(${Math.max(1, Math.round(px))}, ${m[2]})` : t;
+    })
+    .join(' ');
+}
+
+/** var() の呼び出し (名前の一部でない var(。-var( や my-var( は、ほかの名前の関数) */
+const VAR_FN = /(?<![\w-])var\(/i;
+
 /** 値を語に分ける (括弧・文字列の外の空白で) */
 const tokens = (v: string) => splitTop(v, ' ');
 
@@ -1236,14 +1277,13 @@ export function supportsCssDeclaration(prop: string, value: string, ah: AhFlags 
     if (UNSUPPORTED_CSS_PROPERTIES.has(lp)) return !longhandOfShorthand || !(t === (PROPS[lp]?.[1] ?? '').toLowerCase() || /^(inherit|initial|unset|revert|revert-layer)$/.test(t));
     // 3D の変換 (transform の 3D の関数など) は読まない
     if (is3dTransformValue(lp, t)) return true;
-    // ページに固定する背景 (background-attachment: fixed) は、箱に付く背景として描く (読まない値)
-    if (lp === 'background-attachment' && /\bfixed\b/.test(t)) return true;
     return !!UNSUPPORTED_CSS_VALUES[lp]?.includes(t);
   };
   if (unsupported(p, v, false)) return false;
   // var() を含む値は、性質を知っているかを、var() の無い仮の値で見る (一括指定は、値が無いと分けられない)
   // attr() を含む値も、置き換えた後に構文を調べるので、ここでは有効とみなす (CSS Values 5 §7.7。content などは attr() を自前で読むので除く)
-  const hasVar = /var\(/i.test(v) || (substitutesAttr(p) && ATTR_FN_RE.test(v));
+  // (var() は、名前の一部でない var( だけ。-var( は、名前 -var の関数で、var() ではない: CSS Syntax 3 §4.3.4・CSS Variables 1 §3)
+  const hasVar = VAR_FN.test(v) || (substitutesAttr(p) && ATTR_FN_RE.test(v));
   if (!isKnownCssProperty(p, v, ah) && !(hasVar && isKnownCssProperty(p, 'initial'))) return false;
   if (hasVar) return true;
   const parts = expand(p, v, ah);
@@ -1272,7 +1312,7 @@ setSupportsDecl(supportsCssDeclaration);
 export function isDroppedCssDeclaration(prop: string, value: string, ah: AhFlags = NO_AH): boolean {
   const p = prop.toLowerCase();
   const v = stripImportant(value);
-  if (/var\(/i.test(v) || (substitutesAttr(p) && ATTR_FN_RE.test(v))) return false;
+  if (VAR_FN.test(v) || (substitutesAttr(p) && ATTR_FN_RE.test(v))) return false;
   if (!v) return true;
   const parts = expand(p, v, ah);
   return !parts.length || parts.some(([lp, lv]) => !valid(lp, lv, ANY_CTX, ah));
@@ -1323,7 +1363,7 @@ const borderShorthand: Expander = (prop, v, global, ah) => {
  * 固定を、それぞれの性質のコンマ区切りの並びにする (§2.1)。色は最後の層にだけ書ける。
  * 箱の語 (<visual-box>) は、1 つなら background-origin と background-clip の両方、2 つなら 1 つ目が origin、2 つ目が clip (§2.10)。
  * どの種類にも当たらない語 (-webkit-linear-gradient() など、読めない値) があれば、宣言ごと読めない (空を返す。前の宣言を消さない。
- * CSS 2.1 §4.2: 読めない値の宣言は無視する)。Backgrounds 4 の text (描く範囲) は読み飛ばす
+ * CSS 2.1 §4.2: 読めない値の宣言は無視する)。Backgrounds 4 の text (描く範囲) は background-clip だけを text にする
  */
 const backgroundShorthand: Expander = (_prop, v, global, ah) => {
   const props = ['background-color', 'background-image', 'background-repeat', 'background-position-x', 'background-position-y', 'background-size', 'background-origin', 'background-clip', 'background-attachment'];
@@ -1351,6 +1391,7 @@ const backgroundShorthand: Expander = (_prop, v, global, ah) => {
     let lSize: string | undefined;
     let lAttachment: string | undefined;
     const lBoxes: string[] = [];
+    let lText = false;
     for (let k = 0; k < ts.length; k++) {
       const t = ts[k];
       const tl = t.toLowerCase();
@@ -1364,7 +1405,8 @@ const backgroundShorthand: Expander = (_prop, v, global, ah) => {
       } else if (/^(left|right|top|bottom|center)$/.test(tl) || isLenLike(t)) lPos.push(t);
       else if (/^(scroll|fixed|local)$/.test(tl)) lAttachment = tl;
       else if (/^(border-box|padding-box|content-box)$/.test(tl)) lBoxes.push(tl);
-      else if (tl === 'text') continue;
+      // 描く範囲の text (CSS Backgrounds 4 §2.1 の <bg-clip>): background-clip だけを text にする (background-origin は変えない)
+      else if (tl === 'text' && !lText) lText = true;
       else if (isColorLike(t)) {
         // 色は最後の層だけ。var() は何になるか分からないので通す (色としては使わない)
         if (/^var\(/i.test(t)) continue;
@@ -1375,7 +1417,7 @@ const backgroundShorthand: Expander = (_prop, v, global, ah) => {
         if (!isLast) return [];
       } else return [];
     }
-    if (lBoxes.length > 2) return [];
+    if (lBoxes.length > 2 || (lText && lBoxes.length > 1)) return [];
     const [px, py] = positionXY(lPos);
     images.push(lImage ?? 'none');
     repeats.push(lRepeat ?? 'repeat');
@@ -1383,7 +1425,7 @@ const backgroundShorthand: Expander = (_prop, v, global, ah) => {
     ys.push(py);
     sizes.push(lSize ?? 'auto');
     origins.push(lBoxes[0] ?? 'padding-box');
-    clips.push(lBoxes[1] ?? lBoxes[0] ?? 'border-box');
+    clips.push(lText ? 'text' : (lBoxes[1] ?? lBoxes[0] ?? 'border-box'));
     attachments.push(lAttachment ?? 'scroll');
   }
   const list = (a: string[]) => a.join(', ');
@@ -1530,6 +1572,110 @@ const flexShorthand: Expander = (_prop, v, global) => {
 };
 
 /**
+ * grid の配置の一括指定の値を、括弧・文字列の外の「/」で分ける (CSS Grid 1 §8.4)。max より多い・空の部分があれば [undefined]
+ */
+function gridLineHalves(v: string, max: number): Array<string | undefined> {
+  const parts = splitTop(v, '/', { keepEmpty: true });
+  if (!parts.length || parts.length > max || parts.some((x) => !x)) return [undefined];
+  return parts;
+}
+
+/** 省いた <grid-line> の値 (§8.4): 対になる値が <custom-ident> だけなら、その名前。ほかは auto */
+function gridLineDefault(a: string): string {
+  return parseGridLine(a)?.kind === 'ident' ? a.trim() : 'auto';
+}
+
+/**
+ * grid-template の一括指定 (CSS Grid 1 §7.4) を、行・列・領域の値に分ける。読めなければ undefined。
+ *  - none: どれも none
+ *  - <'grid-template-rows'> / <'grid-template-columns'>: 領域は none
+ *  - [ <line-names>? <string> <track-size>? <line-names>? ]+ [ / <explicit-track-list> ]?: 文字列が領域、文字列の後ろの大きさ
+ *    (無ければ auto) が行の大きさ、前後の線の名前が行の線の名前 (隣り合う名前はつなぐ)。列は「/」の後ろ (無ければ none)
+ */
+function gridTemplateShorthand(v: string): { rows: string; columns: string; areas: string } | undefined {
+  if (/^none$/i.test(v.trim())) return { rows: 'none', columns: 'none', areas: 'none' };
+  const parts = splitTop(v, '/', { keepEmpty: true });
+  if (parts.length > 2 || parts.some((x) => !x)) return undefined;
+  const left = splitTop(parts[0], ' ', { brackets: true });
+  if (!left.some((t) => /^["']/.test(t))) {
+    if (parts.length !== 2) return undefined;
+    return { rows: parts[0], columns: parts[1], areas: 'none' };
+  }
+  // 領域の書き方: 列の並びは、auto-fill・auto-fit の repeat() を書けない (<explicit-track-list>)
+  if (parts[1] !== undefined && /repeat\(\s*auto-(fill|fit)/i.test(parts[1])) return undefined;
+  const strs: string[] = [];
+  const rows: string[] = [];
+  let names: string[] = [];
+  let state: 'start' | 'string' | 'size' | 'after' | 'before' = 'start';
+  const flushNames = () => {
+    if (names.length) rows.push(`[${names.join(' ')}]`);
+    names = [];
+  };
+  for (const t of left) {
+    if (t.startsWith('[')) {
+      if (!t.endsWith(']')) return undefined;
+      // 行の後ろの名前と、次の行 (文字列) の前の名前は、つないで 1 つの線の名前にする。行と行の間に書ける名前の並びは、その 2 つまで
+      if (state === 'before' || (state === 'start' && names.length)) return undefined;
+      if (state === 'string') rows.push('auto');
+      names.push(...t.slice(1, -1).trim().split(/\s+/).filter(Boolean));
+      const was = state as 'start' | 'string' | 'size' | 'after' | 'before';
+      state = was === 'string' || was === 'size' ? 'after' : was === 'after' ? 'before' : was;
+      continue;
+    }
+    if (/^["']/.test(t)) {
+      if (state === 'string') rows.push('auto');
+      flushNames();
+      strs.push(t);
+      state = 'string';
+      continue;
+    }
+    // 大きさ (repeat() は書けない: <track-size>)
+    if (state !== 'string' || /^repeat\(/i.test(t)) return undefined;
+    rows.push(t);
+    state = 'size';
+  }
+  if (state === 'string') rows.push('auto');
+  flushNames();
+  if (!strs.length) return undefined;
+  return { rows: rows.join(' '), columns: parts[1] ?? 'none', areas: strs.join(' ') };
+}
+
+/**
+ * grid の一括指定 (CSS Grid 1 §7.8) を分ける。読めなければ undefined。
+ *  - <'grid-template'>: 暗黙の大きさは auto、流れは row
+ *  - <'grid-template-rows'> / [ auto-flow && dense? ] <'grid-auto-columns'>?: 流れは column
+ *  - [ auto-flow && dense? ] <'grid-auto-rows'>? / <'grid-template-columns'>: 流れは row
+ */
+function gridShorthand(v: string): { rows: string; columns: string; areas: string; autoRows: string; autoColumns: string; flow: string } | undefined {
+  const parts = splitTop(v, '/', { keepEmpty: true });
+  const hasFlow = (x: string) => splitTop(x, ' ', { brackets: true }).some((t) => /^auto-flow$/i.test(t));
+  if (!parts.some(hasFlow)) {
+    const t = gridTemplateShorthand(v);
+    return t ? { ...t, autoRows: 'auto', autoColumns: 'auto', flow: 'row' } : undefined;
+  }
+  if (parts.length !== 2 || parts.some((x) => !x) || (hasFlow(parts[0]) && hasFlow(parts[1]))) return undefined;
+  const side = hasFlow(parts[0]) ? 0 : 1;
+  const ts = splitTop(parts[side], ' ', { brackets: true });
+  // auto-flow && dense? は、並びの先頭 (順は問わない)。残りが暗黙の大きさ
+  let k = 0;
+  let dense = false;
+  let flow = 0;
+  while (k < ts.length && /^(auto-flow|dense)$/i.test(ts[k])) {
+    if (/^dense$/i.test(ts[k])) {
+      if (dense) return undefined;
+      dense = true;
+    } else if (flow++) return undefined;
+    k++;
+  }
+  if (!flow) return undefined;
+  const sizes = ts.slice(k).join(' ') || 'auto';
+  const f = `${side === 0 ? 'row' : 'column'}${dense ? ' dense' : ''}`;
+  return side === 0
+    ? { rows: 'none', columns: parts[1], areas: 'none', autoRows: sizes, autoColumns: 'auto', flow: f }
+    : { rows: parts[0], columns: 'none', areas: 'none', autoRows: 'auto', autoColumns: sizes, flow: f };
+}
+
+/**
  * 一括指定ごとの、個別の性質への分け方の表 (ここに無い性質はそのまま 1 つの宣言)。
  * 論理的な性質 (margin-block など) は論理的な名前のまま持ち、要素の書字方向が決まってから物理的な性質に写す (Logical 1 §4。logicalToPhysical)
  */
@@ -1563,7 +1709,66 @@ shorthand(['margin-block', 'padding-block', 'margin-inline', 'padding-inline'], 
   const [base, axis] = prop.split('-');
   return startEnd(`${base}-${axis}-start`, `${base}-${axis}-end`, v, global);
 });
-shorthand(['border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'column-rule'], borderShorthand);
+shorthand(['border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'column-rule'], (prop, v, global, ah) => {
+  const out = borderShorthand(prop, v, global, ah);
+  // border の一括指定は、border-image を初期値に戻す (CSS Backgrounds 3 §3.6: border は border-image の個別の性質を書けず、初期値にする)
+  if (prop === 'border' && out.length) out.push(...(BORDER_IMAGE_PROPS.map((p) => [p, global ? v : PROPS[p][1]]) as Longhands));
+  return out;
+});
+const BORDER_IMAGE_PROPS = ['border-image-source', 'border-image-slice', 'border-image-width', 'border-image-outset', 'border-image-repeat'];
+/**
+ * border-image の一括指定 (CSS Backgrounds 3 §6.6): <'border-image-source'> || <'border-image-slice'> [ / <'border-image-width'> | / <'border-image-width'>? / <'border-image-outset'> ]? || <'border-image-repeat'>。
+ * 書いていない性質は初期値。構文に合わなければ空 (宣言を捨てる)
+ */
+shorthand(['border-image'], (_p, v, global) => {
+  if (global) return each(BORDER_IMAGE_PROPS, v);
+  // / は括弧の外のものだけを区切りにする
+  let depth = 0;
+  const spaced = [...v].map((ch) => (ch === '(' ? (depth++, ch) : ch === ')' ? (depth--, ch) : ch === '/' && depth === 0 ? ' / ' : ch)).join('');
+  const ts = tokens(spaced);
+  let source: string | undefined;
+  let repeat: string[] | undefined;
+  const slice: string[] = [];
+  let width: string[] | undefined;
+  let outset: string[] | undefined;
+  let k = 0;
+  const isNumPct = (t: string) => /^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?%?$/i.test(t) || /^fill$/i.test(t);
+  while (k < ts.length) {
+    const t = ts[k];
+    const tl = t.toLowerCase();
+    if (source === undefined && (tl === 'none' || /^(url|(repeating-)?(linear|radial|conic)-gradient|image-set)\(/i.test(t))) {
+      source = t;
+      k++;
+    } else if (repeat === undefined && /^(stretch|repeat|round|space)$/.test(tl)) {
+      repeat = [tl];
+      if (/^(stretch|repeat|round|space)$/i.test(ts[k + 1] ?? '')) repeat.push(ts[++k].toLowerCase());
+      k++;
+    } else if (!slice.length && isNumPct(t)) {
+      while (k < ts.length && isNumPct(ts[k])) slice.push(ts[k++]);
+      // / の後ろは width、さらに / の後ろは outset (width は省ける)
+      if (ts[k] === '/') {
+        k++;
+        const w: string[] = [];
+        while (k < ts.length && ts[k] !== '/' && (isLenLike(ts[k]) || /^auto$/i.test(ts[k]))) w.push(ts[k++]);
+        if (w.length) width = w;
+        if (ts[k] === '/') {
+          k++;
+          const o: string[] = [];
+          while (k < ts.length && isLenLike(ts[k])) o.push(ts[k++]);
+          if (!o.length) return [];
+          outset = o;
+        } else if (!w.length) return [];
+      }
+    } else return [];
+  }
+  return [
+    ['border-image-source', source ?? 'none'],
+    ['border-image-slice', slice.length ? slice.join(' ') : '100%'],
+    ['border-image-width', width ? width.join(' ') : '1'],
+    ['border-image-outset', outset ? outset.join(' ') : '0'],
+    ['border-image-repeat', repeat ? repeat.join(' ') : 'stretch'],
+  ];
+});
 /**
  * clip の rect() の 4 つの値 (top・right・bottom・left) を取り出す。CSS 2.1 §11.1.2: 値はコンマで区切る。コンマ無し (空白区切り) の書き方も
  * 受け付けるが、混ぜた書き方は受け付けない (コンマ区切りは必須、コンマ無しは任意で、両者を混ぜた書き方は認めない)。rect() でない・値が 4 つでないなら undefined
@@ -1632,6 +1837,8 @@ shorthand(['-ah-border-radius'], (_p, v, _g, ah) => expand('border-radius', v, a
 shorthand(['-webkit-initial-letter'], (_p, v) => [['initial-letter', v]]);
 // -webkit-box-decoration-break (接頭辞付きの古い書き方) は、box-decoration-break と同じに読む
 shorthand(['-webkit-box-decoration-break'], (_p, v) => [['box-decoration-break', v]]);
+// -webkit-background-clip (接頭辞付きの古い書き方。background-clip: text の書き方として広く使われている) は、background-clip と同じに読む
+shorthand(['-webkit-background-clip'], (_p, v) => [['background-clip', v]]);
 // アンテナハウスの拡張の -ah-text-align・-ah-text-align-last (text-align・text-align-last と同じに読む)・角の丸み
 shorthand(['-ah-text-align', '-ah-text-align-last', '-ah-border-top-left-radius', '-ah-border-top-right-radius', '-ah-border-bottom-right-radius', '-ah-border-bottom-left-radius'], (prop, v) => [[prop.slice(4), v]]);
 // アンテナハウスの拡張の飾り線 (-ah-text-decoration-line・-style・-color と、線の太さの -ah-text-line-width) は、CSS Text Decoration の
@@ -1687,9 +1894,35 @@ shorthand(['gap'], (_p, v) => {
   return [['row-gap', a], ['column-gap', b]];
 });
 shorthand(['flex'], flexShorthand);
-shorthand(['grid-column'], (_p, v) => {
-  const [a, b = 'auto'] = v.split('/').map((x) => x.trim());
-  return [['grid-column-start', a], ['grid-column-end', b]];
+// grid-row・grid-column (CSS Grid 1 §8.4): <grid-line> [ / <grid-line> ]?。後ろを省くと、前が <custom-ident> ならその名前、ほかは auto
+shorthand(['grid-row', 'grid-column'], (p, v, global) => {
+  const [a, b] = global ? [v, v] : gridLineHalves(v, 2);
+  if (a === undefined) return [];
+  return [[`${p}-start`, a], [`${p}-end`, b ?? gridLineDefault(a)]];
+});
+// grid-area (§8.4): <grid-line> [ / <grid-line> ]{0,3}。row-start / column-start / row-end / column-end の順。省いた値は、対になる値が
+// <custom-ident> ならその名前 (column-start は row-start の名前)、ほかは auto
+shorthand(['grid-area'], (_p, v, global) => {
+  if (global) return each(['grid-row-start', 'grid-column-start', 'grid-row-end', 'grid-column-end'], v);
+  const h = gridLineHalves(v, 4);
+  if (h[0] === undefined) return [];
+  const rs = h[0];
+  const cs = h[1] ?? gridLineDefault(rs);
+  const re = h[2] ?? gridLineDefault(rs);
+  const ce = h[3] ?? gridLineDefault(cs);
+  return [['grid-row-start', rs], ['grid-column-start', cs], ['grid-row-end', re], ['grid-column-end', ce]];
+});
+// grid-template (§7.4) と grid (§7.8)
+shorthand(['grid-template'], (_p, v, global) => {
+  if (global) return each(['grid-template-rows', 'grid-template-columns', 'grid-template-areas'], v);
+  const t = gridTemplateShorthand(v);
+  return t ? [['grid-template-rows', t.rows], ['grid-template-columns', t.columns], ['grid-template-areas', t.areas]] : [];
+});
+shorthand(['grid'], (_p, v, global) => {
+  const props = ['grid-template-rows', 'grid-template-columns', 'grid-template-areas', 'grid-auto-rows', 'grid-auto-columns', 'grid-auto-flow'];
+  if (global) return each(props, v);
+  const g = gridShorthand(v);
+  return g ? props.map((q, k) => [q, [g.rows, g.columns, g.areas, g.autoRows, g.autoColumns, g.flow][k]] as [string, string]) : [];
 });
 shorthand(['flex-flow'], (_p, v) => {
   let dir = 'row';
@@ -2787,7 +3020,10 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     const rank = new Map<string, number>();
     let svgFrom: Map<string, DeclaredValue> | undefined;
     let sizeFrom: Map<string, SizeOrigin> | undefined;
+    // line-height を決めた宣言が既定のスタイルのものか (下の、ブロックにした等幅の要素の扱い)
+    let lineHeightUa = false;
     const noteSvg = (p: string, d: DeclaredValue) => {
+      if (p === 'line-height') lineHeightUa = isUa(d.rank);
       if (SVG_STYLE_PROPS[p] || p === 'color' || p === 'opacity') (svgFrom ??= new Map()).set(p, d);
       // 大きさの性質の出どころ: 既定のスタイル (UA)・HTML の属性による指定 (作成者の出どころの、詳細度 -1 の規則として足したもの)・作成者
       // 論理の名前 (inline-size・max-inline-size など) も覚え、論理→物理 (mapLogical) で、写した物理の名前の出どころにする
@@ -2848,6 +3084,13 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
         rank.set(p, rank.size);
         noteSvg(p, d);
       }
+    }
+    // 既定のスタイルの、行内の等幅の要素 (code・kbd・samp・tt) の line-height (Kumiori の本の既定のスタイルの line-height: 1。htmlPrepare.ts の
+    // KUMIORI_BOOK_CSS) は、行内の箱の高さを本文の支柱に収めるためのもの。作成者が display でブロック (block・list-item・flex・grid・table など) にした
+    // 要素は、自分の行を組むので、親の line-height を受け継ぐ (規則の無いときと同じ。作成者の line-height はそのまま勝つ)
+    if (lineHeightUa && /^(code|kbd|samp|tt)$/.test((el.localName ?? el.nodeName).toLowerCase())) {
+      const d = (cascaded.get('display') ?? '').trim().toLowerCase();
+      if (d && !/^(inline\b|ruby|contents|none)/.test(d) && !/^(inline|revert|revert-layer|unset|initial|inherit)$/.test(d)) cascaded.set('line-height', 'inherit');
     }
     return { cascaded, rank, ...(svgFrom ? { svgFrom } : {}), ...(sizeFrom ? { sizeFrom } : {}) };
   };
@@ -3396,6 +3639,8 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     const color = c.v.get('color') ?? 'rgb(0, 0, 0)';
     if (fromSheet(cf) || (isRoot && !cf && color !== 'rgb(0, 0, 0)')) out.push(['color', color]);
     if (fromSheet(c.svgFrom?.get('opacity'))) out.push(['opacity', opacityNumber(c.v.get('opacity') ?? '1')]);
+    // 色の組 (CSS Color Adjust 1 §2.2): 外の要素の色の組が dark だけなら、根元に書く (SVG の中の light-dark() を、外の色の組で選ぶ。CSS Color 5 §7)
+    if (isRoot && usedColorScheme(c.v.get('color-scheme') ?? 'normal', pageColorScheme()) === 'dark') out.push(['color-scheme', 'dark']);
     return out;
   };
 
@@ -3630,6 +3875,61 @@ export function usedColorScheme(element: string, page: string): 'light' | 'dark'
  * 値の検査が無かった性質の、値の文法。どれも、それぞれの仕様の値の定義のとおり。この関数が扱わない性質は undefined
  * (lv は小文字にした値、ws はその語)
  */
+/** 数か百分率 (CSS Values 4 §5.4・§5.5) */
+const CSS_NUMBER_OR_PCT = /^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?%?$/;
+/** <angle> (CSS Values 4 §7.1。0 は単位を省いてよい)。数学の関数も受け付ける */
+const isCssAngle = (t: string) => /^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?(deg|grad|rad|turn)$/.test(t) || /^[+-]?0+(\.0*)?$/.test(t) || HAS_MATH_FUNCTION.test(t);
+/** <image> (CSS Images 3 §2.1・Images 4 §2.2): url()・グラデーション・image-set() など。小文字にした値 */
+const isCssImage = (t: string) => /^(url|image-set|-webkit-image-set|image|cross-fade|element|(repeating-)?(linear|radial|conic)-gradient|-webkit-(repeating-)?(linear|radial)-gradient)\([^]*\)$/.test(t.trim());
+/**
+ * <position> (CSS Values 4 §9.1。小文字にした語の並び)。four: 端の語と距離の組の 3〜4 語の書き方 (object-position などの <position>) も読む。
+ * 1 語 (語か <length-percentage>)、2 語 (横と縦。どちらも語なら順は問わない)、3〜4 語 (端の語の後ろに距離。center には距離を付けない)
+ */
+function isCssPosition(ws: string[], lenPct: (t: string, nonNegative: boolean) => boolean, four: boolean): boolean {
+  const H = /^(left|right)$/;
+  const V = /^(top|bottom)$/;
+  const kw = (t: string) => /^(left|right|top|bottom|center)$/.test(t);
+  if (ws.length === 1) return kw(ws[0]) || lenPct(ws[0], false);
+  if (ws.length === 2) {
+    const [a, b] = ws;
+    if (kw(a) && kw(b)) return !((H.test(a) && H.test(b)) || (V.test(a) && V.test(b)));
+    return (H.test(a) || a === 'center' || lenPct(a, false)) && (V.test(b) || b === 'center' || lenPct(b, false));
+  }
+  if (!four || ws.length > 4) return false;
+  // 端の語と距離の組に分ける (語の後ろの距離は省ける。center には付けない)
+  const groups: Array<[string, string | undefined]> = [];
+  for (let k = 0; k < ws.length; k++) {
+    if (!kw(ws[k])) return false;
+    const off = k + 1 < ws.length && !kw(ws[k + 1]) ? ws[++k] : undefined;
+    if (off !== undefined && (ws[k - 1] === 'center' || !lenPct(off, false))) return false;
+    groups.push([off !== undefined ? ws[k - 1] : ws[k], off]);
+  }
+  if (groups.length !== 2) return false;
+  const [[a], [b]] = groups;
+  return !((H.test(a) && H.test(b)) || (V.test(a) && V.test(b)));
+}
+/** <shadow> (Backgrounds 3 §7.1) の語の並び。inset: inset を受け付けるか (text-shadow は受け付けない) */
+function isCssShadow(ws: string[], lenPct: (t: string, nonNegative: boolean) => boolean, inset: boolean): boolean {
+  let insets = 0;
+  let colors = 0;
+  const lens: number[] = [];
+  for (let k = 0; k < ws.length; k++) {
+    const t = ws[k];
+    if (t === 'inset') {
+      if (!inset || ++insets > 1) return false;
+    } else if (!/%/.test(t) && lenPct(t, false)) {
+      // 長さは続けて書く (間に色や inset を挟まない)
+      if (lens.length && lens[lens.length - 1] !== k - 1) return false;
+      lens.push(k);
+    } else if (parseColor(t) !== undefined || /^(device-cmyk|light-dark|color-mix|color)\(/.test(t)) {
+      if (++colors > 1) return false;
+    } else return false;
+  }
+  if (lens.length < 2 || lens.length > (inset ? 4 : 3)) return false;
+  // ぼかしの半径 (3 つ目) は負にできない
+  return lens.length < 3 || !/^-/.test(ws[lens[2]]);
+}
+
 function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): boolean | undefined {
   const lenPct = (t: string, nonNegative: boolean) => {
     if (HAS_MATH_FUNCTION.test(t)) return true;
@@ -3639,10 +3939,99 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
   switch (prop) {
     case 'color-scheme':
       return validColorScheme(lv);
+    case 'background-image':
+    case 'list-style-image':
+      // <bg-image># = none | <image> (Backgrounds 3 §2.2)・list-style-image: <image> | none (Lists 3 §3.3。カンマで並べない)
+      return prop === 'list-style-image' ? lv === 'none' || isCssImage(lv) : splitTop(lv, ',', { keepEmpty: true }).every((t) => t === 'none' || isCssImage(t));
+    case 'background-repeat':
+      // <repeat-style># = repeat-x | repeat-y | [ repeat | space | round | no-repeat ]{1,2} (Backgrounds 3 §2.4)
+      return splitTop(lv, ',', { keepEmpty: true }).every((t) => /^(repeat-x|repeat-y|(repeat|space|round|no-repeat)(\s+(repeat|space|round|no-repeat))?)$/.test(t));
+    case 'background-position-x':
+    case 'background-position-y': {
+      // [ center | [ [ left | right | x-start | x-end ]? <length-percentage>? ]! ]# (Backgrounds 4 §2.3。縦は top・bottom・y-start・y-end)
+      const edge = prop === 'background-position-x' ? /^(left|right|x-start|x-end)$/ : /^(top|bottom|y-start|y-end)$/;
+      return splitTop(lv, ',', { keepEmpty: true }).every((t) => {
+        const w = tokens(t);
+        if (w.length === 1) return w[0] === 'center' || edge.test(w[0]) || lenPct(w[0], false);
+        return w.length === 2 && edge.test(w[0]) && lenPct(w[1], false);
+      });
+    }
+    case 'object-position':
+      // <position> (CSS Images 3 §4.6・Values 4 §9.1)
+      return isCssPosition(ws, lenPct, true);
+    case 'transform-origin': {
+      // [ left | center | right | top | bottom | <length-percentage> ] | [ <x> && <y> ] <length>? (Transforms 1 §6。3 つ目は長さだけ)
+      if (ws.length === 3) return isCssPosition(ws.slice(0, 2), lenPct, false) && !/%/.test(ws[2]) && lenPct(ws[2], false);
+      return (ws.length === 1 && (/^(left|center|right|top|bottom)$/.test(ws[0]) || lenPct(ws[0], false))) || (ws.length === 2 && isCssPosition(ws, lenPct, false));
+    }
+    case 'translate':
+      // none | <length-percentage> [ <length-percentage> <length>? ]? (Transforms 2 §5.1)
+      return lv === 'none' || (ws.length >= 1 && ws.length <= 3 && ws.every((t, k) => lenPct(t, false) && !(k === 2 && /%/.test(t))));
+    case 'scale':
+      // none | [ <number> | <percentage> ]{1,3} (Transforms 2 §5.3)
+      return lv === 'none' || (ws.length >= 1 && ws.length <= 3 && ws.every((t) => CSS_NUMBER_OR_PCT.test(t) || HAS_MATH_FUNCTION.test(t)));
+    case 'rotate': {
+      // none | <angle> | [ x | y | z | <number>{3} ] && <angle> (Transforms 2 §5.2)
+      if (lv === 'none') return true;
+      // 単位の無い 0 の角度は、ほかに角度が無いときだけ (rotate: 0。軸の数の 0 と区別する)
+      const unit = (t: string) => isCssAngle(t) && !CSS_NUMBER.test(t);
+      if (!ws.some(unit)) return ws.length === 1 && isCssAngle(ws[0]);
+      if (ws.filter(unit).length !== 1) return false;
+      const rest = ws.filter((t) => !unit(t));
+      return rest.length === 0 || (rest.length === 1 && /^[xyz]$/.test(rest[0])) || (rest.length === 3 && rest.every((t) => CSS_NUMBER.test(t)));
+    }
+    case 'box-shadow':
+      // none | <shadow># (Backgrounds 3 §7.1): <color>? && [ <length>{2} <length [0,∞]>? <length>? ] && inset?
+      return lv === 'none' || splitTop(lv, ',', { keepEmpty: true }).every((t) => isCssShadow(tokens(t), lenPct, true));
+    case 'filter': {
+      // none | <filter-value-list> (Filter Effects 1 §5): フィルターの関数か url() の並び
+      if (lv === 'none') return true;
+      return ws.length > 0 && ws.every((t) => /^url\(/.test(t) || /^(blur|brightness|contrast|drop-shadow|grayscale|hue-rotate|invert|opacity|saturate|sepia)\([^]*\)$/.test(t));
+    }
+    case 'font-feature-settings':
+      // normal | <feature-tag-value># (Fonts 4 §6.12): <opentype-tag> [ <integer [0,∞]> | on | off ]?。札は ASCII の印字できる字 4 つの文字列
+      return (
+        lv === 'normal' ||
+        splitTop(lv, ',', { keepEmpty: true }).every((t) => {
+          const w = tokens(t);
+          return w.length >= 1 && w.length <= 2 && /^("[\x20-\x7e]{4}"|'[\x20-\x7e]{4}')$/.test(w[0]) && (w.length === 1 || /^(on|off|\+?\d+)$/.test(w[1]));
+        })
+      );
+    case 'font-palette':
+      // normal | light | dark | <palette-identifier> (--名前) | <palette-mix()> (Fonts 4 §9.1)
+      return /^(normal|light|dark)$/.test(lv) || /^--[-\w\u0080-\uffff]+$/.test(lv) || /^palette-mix\(.*\)$/.test(lv);
+    case 'string-set':
+      // none | [ <custom-ident> <content-list> ]# (CSS GCPM 3 §1.1.1。自前の読み取りと同じ検査)
+      return validPagedValue('string-set', lv);
+    case '-webkit-text-fill-color':
+      // <color> (Compatibility §5.2)
+      return parseColor(lv) !== undefined;
     case 'grid-template-columns':
+    case 'grid-template-rows':
       // none | <track-list> | <auto-track-list> (CSS Grid 1 §7.2)。無効な並び (minmax(1fr, 2fr)・負の大きさ・入れ子の repeat() など) の宣言は捨てる
       // (前の宣言が残る。CSS 2.1 §4.2)。語の読み方は、列の幅を決める gridTrackPlan と同じ (gridTrackListInvalid)
       return lv === 'none' || !gridTrackListInvalid(lv, (t) => HAS_MATH_FUNCTION.test(t) || lengthPx(t, { ...ctx, pct: 100 }) !== undefined);
+    case 'grid-auto-columns':
+    case 'grid-auto-rows': {
+      // <track-size>+ (CSS Grid 1 §7.6。repeat()・線の名前は書けない)
+      const ts = splitTop(lv, ' ', { brackets: true });
+      return ts.length > 0 && ts.every((t) => !t.startsWith('[') && !/^repeat\(/i.test(t)) && !gridTrackListInvalid(lv, (t) => HAS_MATH_FUNCTION.test(t) || lengthPx(t, { ...ctx, pct: 100 }) !== undefined);
+    }
+    case 'grid-template-areas':
+      // none | <string>+ (CSS Grid 1 §7.3。行ごとのセルの数が同じで、名前の付いた領域が長方形)
+      return lv === 'none' || !!parseGridAreas(lv);
+    case 'grid-row-start':
+    case 'grid-row-end':
+    case 'grid-column-start':
+    case 'grid-column-end':
+      // <grid-line> (CSS Grid 1 §8.3。0 の整数・0 以下の span は無効)
+      return parseGridLine(lv) !== undefined;
+    case 'grid-auto-flow': {
+      // [ row | column ] || dense (CSS Grid 1 §7.7)
+      const axis = ws.filter((w) => w === 'row' || w === 'column').length;
+      const dense = ws.filter((w) => w === 'dense').length;
+      return ws.length > 0 && axis <= 1 && dense <= 1 && axis + dense === ws.length;
+    }
     case 'text-spacing-trim':
       // <spacing-trim> | auto (CSS Text 4 §8.5。位置ごとの語の組 trim-start trim-end なども。htmlPaged の parseSpacingTrim)
       return lv === 'auto' || parseSpacingTrim(lv) !== undefined;
@@ -3822,7 +4211,8 @@ function validUncached(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boole
   if (prop === 'initial-letter-align') return /^(border-box(\s+(alphabetic|ideographic|hanging|leading))?|alphabetic|ideographic|hanging|leading)$/i.test(v.trim());
   if (prop === 'content') {
     // ブラウザが知らない関数 (leader()・target-counter() など) を含む content は読めない (自前の読み取り htmlPaged で扱う)
-    const bare = v.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '"s"');
+    // (文字列の中の「\」と改行 (CSS Syntax 3 §4.3.5 の読み捨てる改行) も、文字列の一部)
+    const bare = v.replace(/"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'/g, '"s"');
     // 名前の先頭からだけ探す (名前の途中から始めても、同じ「(」で終わる短い名前になるだけで、先頭からの照合が先に取る。
     // 途中からも探すと、「(」の続かない名前の字の長い並びで、長さの 2 乗の時間がかかった)
     const fns = [...bare.matchAll(/(?<![a-z-])([a-z-]+)\(/gi)].map((m) => m[1].toLowerCase());
@@ -3843,7 +4233,11 @@ function validUncached(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boole
           : args.length >= 2 && args.length <= 3 && ident.test(args[0]) && args[1] === '"s"' && (args.length < 3 || ident.test(args[2]));
       if (!ok) return false;
     }
-    return true;
+    // 関数と文字列の外の語は、content の語だけ (CSS Content 3 §2.1: normal | none | [ <content-replacement> | <content-list> ] [ / … ]?。
+    // <content-list> の語は <quote> と contents)。知らない語 (content: zzz) を含む値は読めない
+    let rest = bare;
+    for (let k = 0; k < 8 && /\(/.test(rest); k++) rest = rest.replace(/[a-z-]+\([^()]*\)/gi, ' "s" ');
+    return tokens(rest.replace(/\//g, ' ')).every((w) => w === '"s"' || /^(normal|none|open-quote|close-quote|no-open-quote|no-close-quote|contents)$/i.test(w));
   }
   if (ah.ahBorderStyles && /^(border-(top|right|bottom|left)|column-rule)-style$/.test(prop) && AH_BORDER_STYLES.test(v.trim().toLowerCase())) return true;
   const kw = KEYWORDS[prop];
@@ -3869,9 +4263,37 @@ function validUncached(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boole
     case 'opacity':
       return num.test(s0) || /^[+-]?(\d+(?:\.\d*)?|\.\d+)%$/.test(s0);
     case 'background-origin':
-    case 'background-clip':
-      // <visual-box># (Backgrounds 3 §2.7・§2.8: border-box | padding-box | content-box)
+      // <visual-box># (Backgrounds 3 §2.8: border-box | padding-box | content-box)
       return splitTop(s0, ',').every((t) => /^(border-box|padding-box|content-box)$/.test(t.trim()));
+    case 'background-clip':
+      // <bg-clip># (Backgrounds 3 §2.7 の <visual-box> と、Backgrounds 4 §2.1 の text)
+      return splitTop(s0, ',').every((t) => /^(border-box|padding-box|content-box|text)$/.test(t.trim()));
+    case 'font-variant-emoji':
+      // normal | text | emoji | unicode (Fonts 4 §6.12)
+      return /^(normal|text|emoji|unicode)$/.test(s0);
+    case 'border-image-source':
+      // none | <image> (Backgrounds 3 §6.1)
+      return s0 === 'none' || /^(url|(repeating-)?(linear|radial|conic)-gradient)\(/.test(s0);
+    case 'border-image-slice': {
+      // [<number [0,∞]> | <percentage [0,∞]>]{1,4} && fill? (§6.2)
+      const ws = s0.split(/\s+/);
+      const fill = ws.filter((w) => w === 'fill').length;
+      const ns = ws.filter((w) => w !== 'fill');
+      return fill <= 1 && (ws[0] === 'fill' || ws[ws.length - 1] === 'fill' || !fill) && ns.length >= 1 && ns.length <= 4 && ns.every((w) => /^(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?%?$/.test(w));
+    }
+    case 'border-image-width': {
+      // [<length-percentage [0,∞]> | <number [0,∞]> | auto]{1,4} (§6.3)
+      const ws = splitTop(s0, ' ');
+      return ws.length >= 1 && ws.length <= 4 && ws.every((w) => w === 'auto' || (/^(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?(%|[a-z]+)?$/.test(w) && !w.startsWith('-')) || /^(calc|min|max|clamp)\(/.test(w));
+    }
+    case 'border-image-outset': {
+      // [<length [0,∞]> | <number [0,∞]>]{1,4} (§6.4)
+      const ws = splitTop(s0, ' ');
+      return ws.length >= 1 && ws.length <= 4 && ws.every((w) => /^(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?([a-z]+)?$/.test(w) || /^(calc|min|max|clamp)\(/.test(w));
+    }
+    case 'border-image-repeat':
+      // [stretch | repeat | round | space]{1,2} (§6.5)
+      return /^(stretch|repeat|round|space)(\s+(stretch|repeat|round|space))?$/.test(s0);
     case 'background-attachment':
       // <attachment># (Backgrounds 3 §2.5: scroll | fixed | local)
       return splitTop(s0, ',').every((t) => /^(scroll|fixed|local)$/.test(t.trim()));
@@ -4095,11 +4517,18 @@ function computeKeyword(p: string, raw: string, parent: Computed | undefined, ct
       return ts.length === 1 && !/^(auto|cover|contain)$/i.test(ts[0]) ? `${ts[0]} auto` : ts.join(' ');
     }
     case 'grid-template-columns':
+    case 'grid-template-rows':
+    case 'grid-auto-columns':
+    case 'grid-auto-rows':
       // 計算値は、指定のまま、長さを絶対の長さにしたもの (CSS Grid 1 §7.2 の Computed value: “as specified, with lengths made absolute”)。
       // repeat()・minmax()・fit-content() の中の長さも。百分率・fr・語・線の名前はそのまま (読み手 gridTracks は px と百分率を読む)。
       // 列の大きさは負にならないので、min(10px, -5px) などの負の結果は 0px にする (CSS Grid 1 §7.2.1・CSS Values 4 §10.12。負のまま渡すと、
       // 読み手が負の大きさの無効な並びとして捨てる)
-      return lv === 'none' ? 'none' : absoluteLengths(raw, ctx, true);
+      return lv === 'none' ? 'none' : absoluteLengths(gridRepeatCounts(raw, ctx), ctx, true);
+    case 'border-image-width':
+    case 'border-image-outset':
+      // 計算値は、長さを絶対の長さにしたもの (Backgrounds 3 §6.3・§6.4: “as specified, with lengths made absolute”)。数・百分率・auto はそのまま
+      return absoluteLengths(raw, ctx);
     case 'box-shadow':
     case 'filter':
       // 計算値は、長さを絶対の長さにしたもの (Backgrounds 3 §6.1 の box-shadow: “any <length> made absolute”。Filter Effects 1 §5 の
@@ -4107,7 +4536,9 @@ function computeKeyword(p: string, raw: string, parent: Computed | undefined, ct
       return lv === 'none' ? 'none' : absoluteLengths(raw, ctx);
     case 'background-image':
     case 'list-style-image':
-      return replaceUrls(raw, (u) => `url("${u}")`);
+      // 計算値の url は引用符で囲む。中身に " があれば ' で囲み (data:image/svg+xml,<svg xmlns="…"> など)、両方あれば " を %22 にする
+      // (URL の中の " は %22 と同じ。RFC 3986 §2.1)。中の " を囲みの " のまま並べると、読み手が中身の途中で url() を閉じ、背景が描かれなかった
+      return replaceUrls(raw, (u) => (!u.includes('"') ? `url("${u}")` : !u.includes("'") ? `url('${u}')` : `url("${u.replace(/"/g, '%22')}")`));
     case 'text-align':
       // match-parent: 親の計算値を継ぐ。親の start・end は、親の direction で left・right にする (Text 3 §6.1)
       if (lv === 'match-parent') {

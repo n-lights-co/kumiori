@@ -21,13 +21,15 @@
  */
 import { nestLimit, limits, noteLimitReached } from './limits';
 import { firstGradient } from './cssGradient';
-import { applyTextTransform } from './textTransform';
+import type { FontPaletteStyle } from './colorGlyph';
+import { applyEmojiVariant, applyTextTransform } from './textTransform';
 import type {
   BreakKind,
   LinkTarget,
   BorderInput,
   EdgesInput,
   BackgroundImage,
+  BorderImage,
   LInlineContainer,
   LBookmark,
   FootnoteOptions,
@@ -61,7 +63,6 @@ import type {
   LTableCell,
   LTableColumn,
   LFlexItemColumn,
-  GridItemFloor,
   LTableRow,
   PageMaster,
   TextDecorationStyle,
@@ -78,10 +79,9 @@ import { parseIndividualTransform, parseTransformList, parseTransformOrigin } fr
 import type { ImportReport, ImportResult } from './xslfoImport';
 import { backgroundPdfSrc, normalizeSrc } from './assets';
 import { constrainReplaced } from './geometry';
-import { gridTrackPlan, gridTracks } from './gridTracks';
-import { setGridItems } from './sourceRef';
+import { buildGrid, mergeBreaks, setGridReflow, type GridBuildItem, type GridBuildSpec } from './gridLayout';
 import { countDroppedLink, judgeExternalLink, type LinkPolicy } from './linkPolicy';
-import { ALL_AH, expand, lengthPx, parseInitialLetter, percentPlusLength, positionXY, splitTextIndent } from './cssCascade';
+import { ALL_AH, expand, isDroppedCssDeclaration, lengthPx, parseInitialLetter, percentPlusLength, positionXY, splitTextIndent } from './cssCascade';
 import { parseVariationSettings } from './fontVariation';
 import { inlineSvgDataUri, isInlineSvg } from './htmlSvg';
 import { isColorName } from './color';
@@ -878,6 +878,14 @@ function missingArgument(t: ContentToken): boolean {
  * flex の容器 (CSS Flexbox 1 §9.2・CSS 2.1 §10.2)。画像の百分率を、包むブロックの幅で解き直すと、百分率が 2 度掛かる。
  * 長さで書いた高さ・高さの上限・下限は、そのまま (幅から縦横比で高さを決める: CSS 2.1 §10.6.2)
  */
+/**
+ * 置換要素そのもの (画像など) の flex・grid の項目は、項目の箱が置換要素の箱なので、項目を包むブロックの行に支柱を入れない
+ * (display: block の画像と同じ。画像の下に字の下がりを空けない。Flexbox 1 §4・CSS Grid 1 §6・CSS 2.1 §10.6.2)
+ */
+function replacedItemNoStrut(node: LBlockLevel, el: Element): void {
+  if (node.type === 'block' && /^(img|svg|object|video|canvas)$/.test(el.localName)) (node as LBlock).noStrut = true;
+}
+
 function imageFillsItem(node: LBlockLevel, el: Element, widthOnly = false, sizedByItem = false, edge = 0): void {
   if (!/^(img|object)$/.test(el.localName) || node.type !== 'block') return;
   const visit = (list: ReadonlyArray<LBlockLevel | LInlineLevel>, depth: number) => {
@@ -1312,6 +1320,14 @@ function flexCross(v: string, reverse: boolean): 'start' | 'end' | 'center' | 'b
 }
 
 /** 名前付きページの切り替えの印 (flowChildren が body の直下に置き、run で分ける) */
+/** 置換要素と、置換要素のように組む要素 (grid の項目で、書いた width を項目の幅として残さないもの: gridNoRect) */
+const REPLACED_ITEM = /^(img|svg|object|embed|video|canvas|iframe|picture|input|select|textarea|button|math|audio)$/i;
+/**
+ * flex・grid の容器の項目 (flexNoRect・gridNoRect): 子の要素か ::before・::after (ps)、文字の並びの無名の項目 (anon。text は元の字)。
+ * node は組んだ中身 (文書の順に組む: カウンターの値が文書の順になるように)。order は order の値、collapse は visibility: collapse の flex の項目、
+ * fit は中身の幅で決まる flex の項目の列、ortho は書字方向が容器と直交する flex の項目
+ */
+type FlexGridItem = { el: Element; ps?: '::before' | '::after'; anon?: boolean; node: LBlockLevel; text?: string; order: number; collapse?: boolean; fit?: boolean; ortho?: boolean };
 /** 流し込みの途中の項目 (block は、ブロックの箱として並ぶもの) */
 type FlowItem = { v: LBlockLevel | LInlineLevel; block: boolean };
 /** 行内の flex・grid の容器の直下の、続いた文字の並び: 組んだ項目 (items) と、空白の処理・字の変換の前の元の字 (raw) */
@@ -1880,7 +1896,10 @@ class HtmlImporter {
           const [p, val] = al ? [al.prop, al.value(val0)] : [p0, val0];
           const cur = win.get(p);
           if (cur?.imp && !imp) continue;
-          win.set(p, { v: val, imp: !!imp, ok: isPagedDecl(p0, val0) || p0 === 'content' });
+          const ok = isPagedDecl(p0, val0) || p0 === 'content';
+          // カスケードも読めない値 (color: bogus など) の宣言は、無いものとして捨てる (CSS 2.1 §4.2)。規則から当てた値 (印刷の色など) は残す
+          if (!ok && isDroppedCssDeclaration(p, val, this.opts.ahCssExtensions ? ALL_AH : undefined)) continue;
+          win.set(p, { v: val, imp: !!imp, ok });
         }
         if (win.size && v) for (const [p, d] of win) if (!d.ok && p in v) (v = { ...v }), delete v[p];
         const own = [...win].filter(([, d]) => d.ok).map(([p, d]): [string, string] => [p, d.v]);
@@ -2058,9 +2077,9 @@ class HtmlImporter {
     return out;
   }
 
-  /** text-transform (uppercase・lowercase・capitalize・full-width) */
+  /** text-transform (uppercase・lowercase・capitalize・full-width) と、font-variant-emoji (CSS Fonts 4 §6.12) の表示の指定 */
   private transformText(t: string, el: Element): string {
-    return applyTextTransform(t, this.cs(el)('text-transform'));
+    return applyEmojiVariant(applyTextTransform(t, this.cs(el)('text-transform')), this.cs(el)('font-variant-emoji'));
   }
 
   /**
@@ -2292,14 +2311,18 @@ class HtmlImporter {
     const srcs = this.flexItemSources(el);
     const extra: LBlockLevel[] = [];
     /** 項目: 子の要素か ::before・::after (ps)。node は組んだ中身 (文書の順に組む: カウンターの値が文書の順になるように) */
-    type Item = { el: Element; ps?: '::before' | '::after'; anon?: boolean; node: LBlockLevel; text?: string; order: number; collapse?: boolean; fit?: boolean; ortho?: boolean };
+    type Item = FlexGridItem;
     const items: Item[] = [];
     let pseudoSeen = false;
     for (const src of srcs) {
       const k = src.el;
       if (src.text !== undefined) {
-        // 無名の項目: 文字の並びを包むブロック。字の書式は持ち主から受け継ぐ (持ち主が容器なら、容器の箱が持つ)
-        const fi: FlowItem[] = this.decorateText(this.text(src.text, k), k).map((v) => ({ v, block: false }));
+        // 無名の項目: 文字の並びを包むブロック。字の書式は持ち主から受け継ぐ (持ち主が容器なら、容器の箱が持つ)。
+        // ほかの要素 (display: contents の子) の字を含む並び (segs) は、その字を、持ち主の書式の行内の箱にする
+        const fi: FlowItem[] = (src.segs ?? [{ el: k, text: src.text }]).flatMap((sg): FlowItem[] => {
+          const vs = this.decorateText(this.text(sg.text, sg.el), sg.el);
+          return sg.el === k ? vs.map((v) => ({ v, block: false })) : [{ v: { type: 'inline', ...this.textStyle(sg.el, k), children: vs } as LInline, block: false }];
+        });
         const children = this.collapseFlowWhitespace(fi, this.cs(k)('white-space'));
         items.push({ el: k, anon: true, node: { type: 'block', ...(k !== el ? this.textStyle(k, el) : {}), children } as LBlock, text: src.text, order: 0 });
         continue;
@@ -2337,6 +2360,7 @@ class HtmlImporter {
       // 画像そのものが flex の項目: 百分率の幅・上限・下限は、項目のセルの幅を決めるときに、容器の幅で解いてある。画像は、そのセルの幅で描く
       // (セルの幅で、百分率をもう 1 度解かない。Flexbox 1 §9.2・CSS 2.1 §10.2: 基準は flex の容器)
       if (!isGrid) imageFillsItem(node, k, false, parseFloat(kc('flex-grow')) > 0 || /%/.test(kc('flex-basis')));
+      replacedItemNoStrut(node, k);
       // visibility: collapse の flex の項目 (Flexbox 1 §4.4): 主軸の大きさを 0 にして、交差軸の大きさだけを支柱として残す (下の行の組み立て)。
       // grid の項目の collapse は hidden と同じ (場所を残す。CSS 2.1 §11.2)
       // 書字方向が容器と直交する項目 (横書きの行の中の縦書きの箱など。block() が writingMode を付けたブロック): 主軸の大きさは項目の block の大きさ
@@ -2351,13 +2375,15 @@ class HtmlImporter {
       const base = it.anon ? (n: string) => HtmlImporter.ANON_ITEM[n] ?? (/^(margin|padding|border)-/.test(n) ? '0' : this.cs(it.el)(n)) : this.cs(it.el, it.ps);
       return (n) => base(L(n));
     };
-    const rowReverse = !isGrid && c('flex-direction') === 'row-reverse';
+    // grid の容器は、配置と行の帯の表の組み立て (gridNoRect。項目の中身を組み終えた後に呼ぶ: 大きなスタックフレームを、中身を読む間に積まない)
+    if (isGrid) return this.gridNoRect(el, parent, items, extra, W, vert ? L : undefined);
+    const rowReverse = c('flex-direction') === 'row-reverse';
     // 右から左へ書く容器 (direction: rtl): 主軸 (行の向き) の始めは右 (Flexbox 1 §2.1)。行の表も右から左に列を並べる (CSS 2.1 §17.5) ので、
     // 列は主軸の始めからの順のままでよい。表が容器いっぱいになるように、伸びる列が無い行には終わりの側 (左) に空きの列を足す
     const rtl = c('direction') === 'rtl';
     if (rowReverse) items.reverse();
     // wrap-reverse: 交差軸の始めと終わりを入れ替える (行は下から上へ積む。Flexbox 1 §5.2)
-    const crossReverse = !isGrid && c('flex-wrap') === 'wrap-reverse';
+    const crossReverse = c('flex-wrap') === 'wrap-reverse';
     const fixed = autoOf(el, 'height') === false;
     const len = (v: string, base: number) => (/%$/.test(v) ? (parseFloat(v) * base) / 100 : cssLen(v));
     const colGap = len(c('column-gap'), W) ?? 0;
@@ -2370,90 +2396,13 @@ class HtmlImporter {
       return p('margin-left') + p('margin-right') + (kc('box-sizing') === 'border-box' ? 0 : p('padding-left') + p('padding-right') + p('border-left-width') + p('border-right-width'));
     };
     /**
-     * 行の 1 列: 項目 (el) か空き。w は固定の幅 (pt)、star があれば比例の列 (組版時の容器の幅の余りを star の比で分け、w を足す。表の 'N*' + widthExtra)。
-     * grid の行の列は、占める grid の列の範囲 (span) か、間隔の列 (gap)。幅は、組版エンジンが、表を置くときの内容の幅で決める (w は見積もりの幅での値)
+     * 行の 1 列: 項目 (el) か空き。w は固定の幅 (pt)、star があれば比例の列 (組版時の容器の幅の余りを star の比で分け、w を足す。表の 'N*' + widthExtra)
      */
     /** collapse の項目の支柱のもと: 畳む前の組みで同じ行にあった項目と、その幅 (同じ行の支柱どうしで分け合う) */
     type StrutLine = Array<{ el: Item; w: number }>;
-    type Cell = { el?: Item; w: number; star?: number; strut?: StrutLine; flex?: LFlexItemColumn; late?: LFlexItemColumn; pct?: LTableColumn['percentWidth']; span?: [number, number]; gap?: boolean };
+    type Cell = { el?: Item; w: number; star?: number; strut?: StrutLine; flex?: LFlexItemColumn; late?: LFlexItemColumn; pct?: LTableColumn['percentWidth'] };
     const lines: Cell[][] = [];
-    let gridTemplate: LTable['gridTemplate'];
-    /** grid の項目の、列の下限への寄与のもと (floorOf。行の表を作るときに、項目のセルと一緒に gridTemplate.items に入れる) */
-    let itemFloors: Map<Item, Omit<GridItemFloor, 'col' | 'cell'>> | undefined;
-    /** gridTemplate.items (列挙しない性質: setGridItems) */
-    let gridItems: GridItemFloor[] | undefined;
-    if (isGrid) {
-      const tpl = c('grid-template-columns');
-      const count = gridTracks(tpl, W, colGap).length;
-      const spanOf = (k: Item) => Math.min(count, parseInt(/span\s+(\d+)/.exec(ics(k)('grid-column-start') + ' ' + ics(k)('grid-column-end'))?.[1] ?? '1', 10) || 1);
-      // 項目の自動の最小の大きさ (CSS Grid 1 §6.6) を、列の下限 (0fr の列の幅と、最小の大きさが auto の列 (fr・auto・minmax(auto, …) など) の
-      // 基準の大きさ: §12.5・§12.7.1。容器が狭くても、列を中身より狭くして字を重ねない) に使うか。決まった幅の列だけなら使わない。
-      // 下限は、組版エンジンが、組むときと同じ折り返しで、項目の中身を測って決める (LTable.gridTemplate.items。ここでの見積もりは、
-      // 空白でしか折らず、百分率の幅を見積もりの幅で解くので、使わない)
-      const wantFloor = /(^|[\s(])0*\.?0*fr\b/.test(tpl) || !!gridTrackPlan(tpl, W, colGap)?.fixed.some((x) => x === undefined);
-      /**
-       * 項目の、測らずに決まる下限・上限 (外側の幅。CSS Grid 1 §6.6): min-width の指定があれば、それ。overflow が visible でない項目
-       * (スクロールの容器) の自動の最小の大きさは 0。width が長さで決まっていれば、その幅 (specified size suggestion)。
-       * どれでもなければ、中身を測る (content size suggestion = min-content)。max-width の長さは、どちらも抑える
-       */
-      const floorOf = (k: Item): Omit<GridItemFloor, 'col' | 'cell'> => {
-        const kc = ics(k);
-        const o = outer(k);
-        // 百分率の width・min-width・max-width (計算値は、見積もりの幅で長さにしてある: isPercent) は、列の大きさを決める間は基準 (grid の領域) が
-        // 決まらないので auto (上限は none) と同じ (CSS Sizing 3 §5.2.1)
-        const pct = (p: 'width' | 'min-width' | 'max-width') => /%/.test(kc(p)) || (!k.anon && !k.ps && !!this.src.isPercent?.(k.el, p));
-        const mw = kc('min-width');
-        if (mw && mw !== 'auto' && !pct('min-width')) return { floor: (len(mw, W) ?? 0) + o };
-        if (!/^(visible|clip)?$/.test(kc('overflow-x') || kc('overflow'))) return { floor: o };
-        const mx = pct('max-width') ? undefined : cssLen(kc('max-width'));
-        const cap = mx !== undefined ? mx + o : undefined;
-        const wv = kc('width');
-        const wl = wv && wv !== 'auto' && !pct('width') ? cssLen(wv) : undefined;
-        // 項目そのものが縮められる置換要素 (img・object) で、max-width が百分率 (既定の img { max-width: 100% } も): 大きさの提案は max-width で
-        // 抑えるが (§6.6 の終わり)、その百分率は、列の大きさを決める間は 0 で解く (CSS Sizing 3 §5.2.2) ので、決まった幅 (属性の幅も) を下限に
-        // しない。中身を測る (画像の min-content の寄与は、同じく 0)
-        const shrinkable = !k.anon && !k.ps && /^(img|object)$/.test(k.el.localName) && pct('max-width');
-        if (wl !== undefined && !shrinkable) return { floor: Math.min(wl + o, cap ?? Infinity) };
-        return cap !== undefined ? { cap } : {};
-      };
-      itemFloors = wantFloor ? new Map<Item, Omit<GridItemFloor, 'col' | 'cell'>>(items.map((k) => [k, floorOf(k)])) : undefined;
-      // repeat(auto-fill | auto-fit, …) の回数は、ここで見た W (読み込みのときの、容器の内容の幅の見積もり) で 1 度だけ決める
-      // (CSS Grid 1 §7.2.3.2)。行に何個の項目を並べるかは、ここで決まるので、組むときに容器の幅が見積もりと違っても、回数は変えない
-      const rep: { times?: number } = {};
-      const tracks = gridTracks(tpl, W, colGap, undefined, rep);
-      // 列の幅は、組版エンジンが、行の表を置くときの内容の幅 (容器の実際の内容の幅) で gridTracks を呼んで決める (LTable.gridTemplate)。
-      // 容器の幅が W なら、ここで見た tracks と同じ幅。float・inline-block・flex の項目・表のセルの中のように、容器の幅が W と違っても、
-      // 列は、その幅で分け直す (fr の列は、容器の幅の余りを分け、minmax() の最小の大きさより狭くならず、最大の大きさより広がらない。
-      // 百分率の列は、容器の幅 × 比。CSS Grid 1 §7.2.1・§12)。間隔の百分率も、組むときの幅で解く (CSS Box Alignment 3 §8.1)
-      const gapPct = /^[\d.]+%$/.test(c('column-gap').trim()) ? parseFloat(c('column-gap')) / 100 : undefined;
-      gridTemplate = { tracks: tpl, gap: colGap, ...(gapPct !== undefined ? { gapPct } : {}), ...(rep.times !== undefined ? { repeat: rep.times } : {}) };
-      if (itemFloors) setGridItems(gridTemplate, (gridItems = []));
-      /**
-       * 列 [from, to) を 1 つのセルにした列 (w は、見積もりの幅での幅)。幅の和は範囲ごとに 1 度だけ足す
-       * (列は上限 MAX_GRID_REPEAT まであり、多くの項目が広い範囲を占めると、項目の数 × 範囲の列の数の手間になる。足す順は同じ)
-       */
-      const spanW = new Map<string, number>();
-      const span1 = (from: number, to: number): Cell => {
-        const key = `${from},${to}`;
-        let w = spanW.get(key);
-        if (w === undefined) spanW.set(key, (w = tracks.slice(from, to).reduce((a, b) => a + b, 0) + colGap * Math.max(to - from - 1, 0)));
-        return { w, span: [from, to] };
-      };
-      let line: Cell[] = [];
-      let col = 0;
-      for (const k of items) {
-        const span = spanOf(k);
-        if (col + span > tracks.length) {
-          lines.push(line);
-          line = [];
-          col = 0;
-        }
-        if (line.length && (colGap > 0 || gapPct)) line.push({ w: colGap, gap: true });
-        line.push({ el: k, ...span1(col, col + span) });
-        col += span;
-      }
-      if (line.length) lines.push(line);
-    } else {
+    {
       /**
        * 項目の百分率 (calc の線形の和も) の max-width (既定のスタイルの img { max-width: 100% } も): 比 (f) と、外側の幅に足す分 (edge。
        * 余白・枠・内側の余白と、長さの部分)。百分率の基準は flex の容器の内容の幅なので、組むときに、実際の容器の幅で解く (CSS 2.1 §10.4)。
@@ -2533,7 +2482,9 @@ class HtmlImporter {
           inner === undefined && k.ortho
             ? Math.min(this.orthogonalItemEstimate(k.el, kc, autoOf(k.el, 'height') !== false), max ?? Infinity, W)
             : inner === undefined
-            ? Math.min(k.anon ? measure(() => this.textWidth((k.text ?? '').replace(CSS_WS, ' '), k.el)) : k.ps ? measure(() => this.pseudoMaxContentWidth(k.el, k.ps!, k.text ?? '')) : measure(() => this.maxContentWidth(k.el)), max ?? Infinity, W)
+            ? // 画像そのものの項目の基準の大きさは、本来の幅 (容器の幅で抑えない。Flexbox 1 §9.2 の 3 の E: max-content の大きさ)。容器より広い 2 つの画像は、
+              // 縮める比が基準の大きさの比になる (§9.7)。抑えると、どちらも容器の幅になり、等しく縮んでいた
+              Math.min(k.anon ? measure(() => this.textWidth((k.text ?? '').replace(CSS_WS, ' '), k.el)) : k.ps ? measure(() => this.pseudoMaxContentWidth(k.el, k.ps!, k.text ?? '')) : measure(() => this.maxContentWidth(k.el)), max ?? Infinity, !k.anon && !k.ps && k.el.localName === 'img' ? Infinity : W)
             : undefined;
         // 見積もりは枠・内側の余白を含むので、足すのは外側の余白だけ
         const margins = (cssLen(kc('margin-left')) ?? 0) + (cssLen(kc('margin-right')) ?? 0);
@@ -2730,7 +2681,7 @@ class HtmlImporter {
     const innerH = fixed && cssLen(c('height')) !== undefined ? cssLen(c('height'))! - (c('box-sizing') === 'border-box' ? pb('padding-top') + pb('padding-bottom') + pb('border-top-width') + pb('border-bottom-width') : 0) : undefined;
     const ac0 = alignKeyword(c('align-content'));
     // WeasyPrint の組み方 (flexSingleLineFullWp): 折り返しの容器の 1 つだけの行も、align-content に関わらず容器の高さにする
-    const fullLine = !isGrid && lines.length === 1 && innerH !== undefined && innerH > 0 && (c('flex-wrap') === 'nowrap' || ac0 === 'normal' || ac0 === 'stretch' || !!this.opts.flexSingleLineFullWp);
+    const fullLine = lines.length === 1 && innerH !== undefined && innerH > 0 && (c('flex-wrap') === 'nowrap' || ac0 === 'normal' || ac0 === 'stretch' || !!this.opts.flexSingleLineFullWp);
     // 高さの決まった複数行の容器の align-content: stretch (normal も同じ): 余った高さを行に等しく分ける (Flexbox 1 §8.4・§9.4 の 15)。
     // 行の表に伸ばす比 1 を付け、組版エンジンが行とセルを伸ばす
     const stretchLines = fixed && lines.length > 1 && (ac0 === 'normal' || ac0 === 'stretch');
@@ -2786,8 +2737,6 @@ class HtmlImporter {
         ...(cell.flex ? { flexItem: cell.flex } : {}),
         ...(cell.late ? { flexLate: cell.late } : {}),
         ...(cell.pct ? { percentWidth: cell.pct } : {}),
-        ...(cell.span ? { gridSpan: cell.span } : {}),
-        ...(cell.gap ? { gridGap: true as const } : {}),
       }));
       const cells: LTableCell[] = line.map((cell) => {
         if (!cell.el) return { type: 'table-cell', children: [] };
@@ -2799,14 +2748,10 @@ class HtmlImporter {
           const { table, total } = strutTable(cell.strut);
           return { type: 'table-cell', keepEdgeSpace: true, children: [{ type: 'block', phantom: true, [L('width')]: total, ...(ids.length ? { phantomIds: ids } : {}), children: [table] } as LBlock] };
         }
-        const ic = itemCell(cell.el);
-        // 1 列だけを占める項目は、その列の下限に数える (LTable.gridTemplate.items)
-        const fl = itemFloors?.get(cell.el);
-        if (fl && cell.span && cell.span[1] - cell.span[0] === 1) gridItems!.push({ col: cell.span[0], cell: ic, ...fl });
-        return ic;
+        return itemCell(cell.el);
       });
       this.report.counts.tables++;
-      const lineTable = { type: 'table', columns, ...(gridTemplate ? { gridTemplate } : { flexLine: true }), ...(stretchLines ? { flexGrow: 1 } : {}), ...(k > 0 && rowGap > 0 ? { margin: { top: rowGap } } : {}), body: { type: 'table-body', rows: [{ type: 'table-row', ...(fullLine ? { minHeight: innerH } : {}), cells }] } } as LTable;
+      const lineTable = { type: 'table', columns, flexLine: true, ...(stretchLines ? { flexGrow: 1 } : {}), ...(k > 0 && rowGap > 0 ? { margin: { top: rowGap } } : {}), body: { type: 'table-body', rows: [{ type: 'table-row', ...(fullLine ? { minHeight: innerH } : {}), cells }] } } as LTable;
       this.flexLineBreaks(lineTable, cells.filter((_, j) => !!line[j].el && !line[j].strut));
       children.push(lineTable);
     });
@@ -2818,7 +2763,7 @@ class HtmlImporter {
     const ai = flexCross(c('align-items'), crossReverse);
     const acx = /^space-(between|around|evenly)$/.test(ac) ? (ac as 'space-between' | 'space-around' | 'space-evenly') : flexCross(ac, crossReverse);
     // 折り返しの容器 (flex-wrap: wrap・wrap-reverse) は複数行の容器なので、行が 1 つでも align-content で揃える (§8.4)
-    const multiLine = lines.length > 1 || (!isGrid && c('flex-wrap') !== 'nowrap' && innerH !== undefined);
+    const multiLine = lines.length > 1 || (c('flex-wrap') !== 'nowrap' && innerH !== undefined);
     const blockAlign: LBlockContainer['blockAlign'] = !fixed || fullLine
       ? undefined
       : multiLine
@@ -2833,6 +2778,137 @@ class HtmlImporter {
     // 外の float に重ならず、その横の幅に縮む (CSS 2.1 §9.5。前は float の下に重ねて組んでいた)
     if (!fixed) out.bfc = true;
     this.flexContainerBreaks(out, children);
+    return out;
+  }
+
+  /**
+   * ブラウザの配置 (rect) を使わない grid の容器 (flexNoRect から、項目を組み終えた後に呼ぶ)。項目のセルと配置の性質・列の大きさへの寄与のもと・
+   * 区切りの値を集め、配置と行の帯の表の組み立て (gridLayout の buildGrid。CSS Grid 1 §8.5・§12) に渡す。列の幅は、組版エンジンが、組むときの
+   * 容器の幅で決める (LTable.gridTemplate。§11)。repeat(auto-fill | auto-fit, …) の回数は、ここで見た幅の見積もり W で数え、組むときの容器の
+   * 幅で回数が変われば、組版エンジンが組み立て直す (setGridReflow)。L は縦書きの容器の性質の名前の読み替え
+   */
+  private gridNoRect(el: Element, parent: Element, items: FlexGridItem[], extra: LBlockLevel[], W: number, L0: ((n: string) => string) | undefined): LBlock {
+    const L = L0 ?? ((n: string) => n);
+    const c0 = this.cs(el);
+    const c = (n: string) => c0(L(n));
+    const autoOf = (e: Element, p: 'width' | 'height') => this.src.isAuto?.(e, L(p) as 'width' | 'height');
+    const ics = (it: FlexGridItem): ((n: string) => string) => {
+      const base = it.anon ? (n: string) => HtmlImporter.ANON_ITEM[n] ?? (/^(margin|padding|border)-/.test(n) ? '0' : this.cs(it.el)(n)) : this.cs(it.el, it.ps);
+      return (n) => base(L(n));
+    };
+    const fixed = autoOf(el, 'height') === false;
+    const len = (v: string, base: number) => (/%$/.test(v) ? (parseFloat(v) * base) / 100 : cssLen(v));
+    const colGap = len(c('column-gap'), W) ?? 0;
+    const pb = (n: string) => cssLen(c(n)) ?? 0;
+    // 容器の内容の高さ (決まっていれば): 行の百分率・fr の行・auto の行を伸ばす基準
+    const innerH = fixed && cssLen(c('height')) !== undefined ? Math.max(cssLen(c('height'))! - (c('box-sizing') === 'border-box' ? pb('padding-top') + pb('padding-bottom') + pb('border-top-width') + pb('border-bottom-width') : 0), 0) : undefined;
+    // row-gap の % は内容の高さに対する割合で、高さが決まっていなければ 0 (CSS Box Alignment 3 §8.1)
+    const rowGap = (/%$/.test(c('row-gap')) ? (innerH !== undefined ? len(c('row-gap'), innerH) : 0) : cssLen(c('row-gap'))) ?? 0;
+    const gapPct = /^[\d.]+%$/.test(c('column-gap').trim()) ? parseFloat(c('column-gap')) / 100 : undefined;
+    // 項目の外側の幅のうち、内容の幅以外 (左右の余白・枠・内側の余白)
+    const outer = (k: FlexGridItem) => {
+      const kc = ics(k);
+      const p = (n: string) => cssLen(kc(n)) ?? 0;
+      return p('margin-left') + p('margin-right') + (kc('box-sizing') === 'border-box' ? 0 : p('padding-left') + p('padding-right') + p('border-left-width') + p('border-right-width'));
+    };
+    /**
+     * 項目の、測らずに決まる寄与 (外側の幅。CSS Grid 1 §6.6・§11.5): width が長さで決まっていれば、その幅 (size。min-width・max-width で抑える。
+     * 好みの大きさが決まった項目の最小の寄与は min-content の寄与 = その幅)。min-width の長さ (と、overflow が visible でない項目 (スクロールの
+     * 容器) の 0) は、書いた最小の大きさ (floor。中身による最小の大きさは使わない)。max-width の長さは上限 (cap)。どれでもなければ、組版エンジンが中身を測る
+     */
+    const sizesOf = (k: FlexGridItem): GridBuildItem['sizes'] => {
+      const kc = ics(k);
+      const o = outer(k);
+      // 百分率の width・min-width・max-width (計算値は、見積もりの幅で長さにしてある: isPercent) は、列の大きさを決める間は基準 (grid の領域) が
+      // 決まらないので auto (上限は none) と同じ (CSS Sizing 3 §5.2.1)
+      const pct = (p: 'width' | 'min-width' | 'max-width') => /%/.test(kc(p)) || (!k.anon && !k.ps && !!this.src.isPercent?.(k.el, p));
+      const mw = kc('min-width');
+      const floor = mw && mw !== 'auto' && !pct('min-width') ? (len(mw, W) ?? 0) + o : !/^(visible|clip)?$/.test(kc('overflow-x') || kc('overflow')) ? o : undefined;
+      const mx = pct('max-width') ? undefined : cssLen(kc('max-width'));
+      const cap = mx !== undefined ? mx + o : undefined;
+      const wv = kc('width');
+      const wl = wv && wv !== 'auto' && !pct('width') ? cssLen(wv) : undefined;
+      // 項目そのものが縮められる置換要素 (img・object) で、max-width が百分率 (既定の img { max-width: 100% } も): 大きさの提案は max-width で
+      // 抑えるが (§6.6 の終わり)、その百分率は、列の大きさを決める間は 0 で解く (CSS Sizing 3 §5.2.2) ので、決まった幅 (属性の幅も) を寄与に
+      // しない。中身を測る (画像の min-content の寄与は、同じく 0)
+      const shrinkable = !k.anon && !k.ps && /^(img|object)$/.test(k.el.localName) && pct('max-width');
+      if (wl !== undefined && !shrinkable) return { size: Math.max(Math.min(wl + o, cap ?? Infinity), floor ?? 0) };
+      return { ...(floor !== undefined ? { floor } : {}), ...(cap !== undefined ? { cap } : {}) };
+    };
+    /**
+     * 項目のセル: 行の中の縦の揃え・伸ばしを付ける (CSS Grid 1 §10.4 の align-self)。長さで決まった width の項目 (置換要素でないもの) は、
+     * その幅のまま (justify-self: normal は、幅の決まった項目では start と同じ: §10.3)。ほかの項目の width (百分率・置換要素の幅) は消し、
+     * 項目の領域 (セル) の幅にする (百分率は、組むときにセルの幅で解く)
+     */
+    const itemCell = (item: FlexGridItem, sized: boolean): LTableCell => {
+      const n = item.node;
+      if (!sized) delete (n as LBlock)[L('width') as 'width' | 'height'];
+      const ic = ics(item);
+      const as = ic('align-self');
+      const mt = ic('margin-top') === 'auto';
+      const mb = ic('margin-bottom') === 'auto';
+      const x = mt && mb ? 'center' : mt ? 'end' : mb ? 'start' : flexCross(as && as !== 'auto' ? as : c('align-items'), false);
+      const blockAlign = x === 'center' || x === 'end' || x === 'baseline' || x === 'last-baseline' ? x : undefined;
+      // stretch (既定の normal も): 項目を行の高さまで伸ばす。高さの決まった項目は伸ばさない。max-height があれば、そこで止める
+      const auto = item.ps || item.anon ? !/\d/.test(ic('height')) || ic('height') === 'auto' : autoOf(item.el, 'height') !== false;
+      const stretch = x === 'stretch' && auto;
+      const mh = stretch ? cssLen(ic('max-height')) : undefined;
+      const stretchMax = mh === undefined ? undefined : mh + (ic('box-sizing') === 'border-box' ? 0 : (cssLen(ic('padding-top')) ?? 0) + (cssLen(ic('padding-bottom')) ?? 0) + (cssLen(ic('border-top-width')) ?? 0) + (cssLen(ic('border-bottom-width')) ?? 0));
+      // 中身の無い項目 (背景・罫線だけのもの): 組版は、中身も高さも無いブロックの箱を作らない (余白を畳む: CSS 2.1 §8.3.1) ので、伸ばす箱が無い。
+      // 伸ばす項目には、ごく小さい最小の高さを付けて箱を作り、行の高さまで伸ばす (項目は grid の領域を埋める: CSS Grid 1 §10.4 の stretch)
+      const b = n as LBlock;
+      if (stretch && b.type === 'block' && !b.children.some((x) => typeof x !== 'string' || x.trim()) && (b.backgroundColor || b.backgroundImage || b.border) && b.minBlockSize === undefined) b.minBlockSize = 0.011;
+      return { type: 'table-cell', keepEdgeSpace: true, ...(blockAlign ? { blockAlign } : {}), ...(stretch ? { stretchContent: true } : {}), ...(stretchMax !== undefined ? { stretchMax } : {}), children: [n] };
+    };
+    const bItems: GridBuildItem[] = items.map((it) => {
+      const sizes = sizesOf(it);
+      const cell = itemCell(it, sizes.size !== undefined && !it.anon && !it.ps && !REPLACED_ITEM.test(it.el.localName) && it.node.type === 'block');
+      const kc = ics(it);
+      // 項目の break-before・break-after は、その項目の並ぶ grid の行へ伝わる (CSS Grid 1 §12)。項目からは外す (残すと、その項目だけを次の
+      // ページへ送る)。避ける値は、行の前 (後ろ) で分けない (CSS Fragmentation 3 §4.4)。break-inside の避ける値は、項目の行を分けない
+      const before = takeEdgeBreak(cell.children, 'before');
+      const after = takeEdgeBreak(cell.children, 'after');
+      const n = cell.children.find((x) => typeof x !== 'string');
+      const keepTogether = !!n && typeof n !== 'string' && (n.type === 'block' || n.type === 'table') && !!n.keepTogether;
+      const g = (p: string) => (it.anon ? 'auto' : kc(p) || 'auto');
+      return {
+        cell,
+        place: { rs: g('grid-row-start'), re: g('grid-row-end'), cs: g('grid-column-start'), ce: g('grid-column-end') },
+        sizes,
+        breaks: { ...(before ? { before } : {}), ...(after ? { after } : {}), ...(this.edgeAvoidOf(cell.children, 'before') ? { avoidBefore: true } : {}), ...(this.edgeAvoidOf(cell.children, 'after') ? { avoidAfter: true } : {}), ...(keepTogether ? { keepTogether: true } : {}) },
+      };
+    });
+    const flow = c('grid-auto-flow').toLowerCase();
+    const ac = alignKeyword(c('align-content'));
+    const spec: GridBuildSpec = {
+      columns: c0('grid-template-columns'),
+      rows: c0('grid-template-rows'),
+      areas: c0('grid-template-areas'),
+      autoColumns: c0('grid-auto-columns'),
+      autoRows: c0('grid-auto-rows'),
+      column: /\bcolumn\b/.test(flow),
+      dense: /\bdense\b/.test(flow),
+      colGap,
+      ...(gapPct !== undefined ? { colGapPct: gapPct } : {}),
+      rowGap,
+      ...(innerH !== undefined ? { height: innerH } : {}),
+      stretchRows: ac === 'normal' || ac === 'stretch',
+      rtl: c('direction') === 'rtl',
+      yields: !this.opts.avoidRowOverflowAh,
+      items: bItems,
+    };
+    const built = buildGrid(spec, W);
+    this.report.counts.tables += built.tables.length;
+    for (const [t, a] of built.avoids) this.edgeAvoids.set(t, { ...(a.before ? { before: 'all' as const } : {}), ...(a.after ? { after: 'all' as const } : {}) });
+    this.report.counts.blocks++;
+    // 高さの決まった容器の、grid 全体の揃え (align-content: center・end・space-*。CSS Grid 1 §10.5)。normal・stretch は、auto の行を伸ばす (§11.8)
+    const acx = /^space-(between|around|evenly)$/.test(ac) ? (ac as 'space-between' | 'space-around' | 'space-evenly') : flexCross(ac, false);
+    const blockAlign: LBlockContainer['blockAlign'] = fixed && (acx === 'center' || acx === 'end' || /^space-/.test(acx)) ? (acx as 'center' | 'end' | 'space-between' | 'space-around' | 'space-evenly') : undefined;
+    const out = { type: fixed ? 'block-container' : 'block', ...this.textStyle(el, parent), ...this.paragraphStyle(el, parent), ...this.boxStyle(el), ...(blockAlign ? { blockAlign } : {}), ...this.flexCbOf(el), children: [...extra, ...built.children] } as LBlock;
+    // grid の容器は、新しい整形文脈を作る (CSS Grid 1 §5.1・CSS Display 3 §2.6): 外の float に重ならず、その横の幅に縮む (CSS 2.1 §9.5)
+    if (!fixed) out.bfc = true;
+    this.flexContainerBreaks(out, built.tables);
+    setGridReflow(out, spec, built);
     return out;
   }
 
@@ -2899,35 +2975,54 @@ class HtmlImporter {
   /**
    * flex・grid の容器の項目の元 (文書の順): 子の要素と、中身のある ::before・::after (Flexbox 1 §4。疑似要素も項目になる)。
    * display: contents の子は自分の箱を作らないので、その子と疑似要素が項目になる (CSS Display 3 §2.5)。display: none は除く。
-   * 直下の続いた文字の並び (display: contents の子の直下のものも) は、無名の項目 (text) にする
+   * 直下の続いた文字の並びは、無名の項目 (text) にする。display: contents の子の中の字も、容器の直下の字として、前後の字と 1 つの並びになる
+   * (§2.5: 箱を作らない要素の中身は、親の子として扱う。前は display: contents の要素ごとに並びを切り、「x」「c」「y」の 3 つの項目にしていた)。
+   * 並びの字が、ほかの要素 (display: contents の子) の字を含むときは、segs に持ち主ごとの字を入れる (持ち主の字の書式で組む)。el は並びの持ち主
+   * (含むときは容器)
    */
-  private flexItemSources(el: Element): Array<{ el: Element; ps?: '::before' | '::after'; text?: string; collapse?: boolean }> {
-    const out: Array<{ el: Element; ps?: '::before' | '::after'; text?: string; collapse?: boolean }> = [];
+  private flexItemSources(el: Element): Array<{ el: Element; ps?: '::before' | '::after'; text?: string; segs?: Array<{ el: Element; text: string }>; collapse?: boolean }> {
+    const out: Array<{ el: Element; ps?: '::before' | '::after'; text?: string; segs?: Array<{ el: Element; text: string }>; collapse?: boolean }> = [];
+    // 続いた文字の並び (空白だけのものは除く)。持ち主ごとの字
+    let segs: Array<{ el: Element; text: string }> = [];
+    const flush = () => {
+      const run = segs.map((x) => x.text).join('');
+      if (segs.length && !DOC_WS_ONLY.test(run)) {
+        const owners = new Set(segs.map((x) => x.el));
+        out.push(owners.size === 1 ? { el: segs[0].el, text: run } : { el, text: run, segs });
+      }
+      segs = [];
+    };
     const walk = (e: Element): void => {
-      if (this.hasPseudoContent(e, '::before')) out.push({ el: e, ps: '::before' });
-      // 続いた文字の並び (空白だけのものは除く) は、無名の項目 (Flexbox 1 §4)。el は文字の持ち主 (display: contents の子の中ならその要素)
-      let run = '';
-      const flush = () => {
-        if (!DOC_WS_ONLY.test(run)) out.push({ el: e, text: run });
-        run = '';
-      };
+      if (this.hasPseudoContent(e, '::before')) {
+        flush();
+        out.push({ el: e, ps: '::before' });
+      }
       for (const n of Array.from(e.childNodes)) {
         if (n.nodeType === 3 || n.nodeType === 4) {
-          run += n.textContent ?? '';
+          const t = n.textContent ?? '';
+          const last = segs[segs.length - 1];
+          if (last && last.el === e) last.text += t;
+          else segs.push({ el: e, text: t });
           continue;
         }
         if (n.nodeType !== 1) continue;
         const k = n as Element;
         const d = this.display(k);
         if (d === 'none') continue;
+        if (d === 'contents') {
+          walk(k);
+          continue;
+        }
         flush();
-        if (d === 'contents') walk(k);
-        else out.push({ el: k, ...(this.cs(k)('visibility') === 'collapse' ? { collapse: true } : {}) });
+        out.push({ el: k, ...(this.cs(k)('visibility') === 'collapse' ? { collapse: true } : {}) });
       }
-      flush();
-      if (this.hasPseudoContent(e, '::after')) out.push({ el: e, ps: '::after' });
+      if (this.hasPseudoContent(e, '::after')) {
+        flush();
+        out.push({ el: e, ps: '::after' });
+      }
     };
     walk(el);
+    flush();
     return out;
   }
 
@@ -3082,7 +3177,8 @@ class HtmlImporter {
       return cw * PT_PER_PX + pad;
     }
     if (/^(inline-)?table$/.test(this.display(el))) return this.tableMaxContentWidth(el);
-    const pre = /^pre/.test(c('white-space'));
+    // 空白を残す white-space (pre・pre-wrap・pre-line・break-spaces。CSS Text 3 §3)
+    const pre = /^(pre|break-spaces)/.test(c('white-space'));
     // 中のブロックは、いちばん広いもの。続く文字と行内の要素は、1 行につなげた幅 (改行を残すなら行ごと)
     let widest = 0;
     let line = 0;
@@ -4395,7 +4491,9 @@ class HtmlImporter {
         const which = t.args[0] ?? 'text';
         if (which === 'before' || which === 'after') {
           const c = this.pagedPseudo.get(el)?.[`::${which}`]?.content ?? this.cs(el, `::${which}`)('content');
-          text += this.evalContent(el, parseContent(c)).filter((x): x is string => typeof x === 'string').join('');
+          // content(before)・content(after) の値は、white-space: normal とみなして作る (CSS GCPM 3 §1.1.1.1)。「\A」の改行は、前後が和文なら消し、
+          // それ以外は空白にする (余白の箱で強制改行にしない。本文の ::before と同じ決まり。whiteSpaceText)
+          text += whiteSpaceText(this.evalContent(el, parseContent(c)).filter((x): x is string => typeof x === 'string').join(''), 'normal', false);
         } else text += this.plainText(el);
       } else if (t.kind === 'fn') text += this.evalContent(el, [t]).filter((x): x is string => typeof x === 'string').join('');
     }
@@ -4465,6 +4563,48 @@ class HtmlImporter {
       return RUBY_VALUES[prop].test(v) ? v : '';
     }
     return '';
+  }
+
+  /**
+   * 熟語ルビ (ruby-merge: auto。CSS Ruby 1 §4.2 の auto は、処理系の決める組み方で、JLREQ §3.3 の熟語ルビを例に挙げる) で、
+   * 区切りの注釈をまとめるか。親文字ごとの注釈の幅が、どれも親文字の幅以下なら、親文字ごとに置く (モノルビと同じ。まとめない)。
+   * どれかが親文字より長ければ、区切りの全体をまとめた注釈にする (JLREQ §3.3.6 の熟語ルビで、はみ出した注釈を同じ熟語の
+   * ほかの親文字の上に掛ける組み方を、熟語の全体に掛けるグループルビで行う)。幅は、要素の書体・字の大きさで測る (textWidth)
+   */
+  private jukugoMerges(items: Array<{ base: string; rt: string; baseEl?: Element; rtEl?: Node }>, ruby: Element): boolean {
+    return items.some((it) => {
+      const rtEl = it.rtEl && it.rtEl.nodeType === 1 ? (it.rtEl as Element) : ruby;
+      return this.textWidth(it.rt, rtEl) > this.textWidth(it.base, it.baseEl ?? ruby) + 0.01;
+    });
+  }
+
+  /**
+   * font-palette の値 → パレットの選び方 (CSS Fonts 4 §9.1)。palette-mix(<補間の色空間>, <パレット> <百分率>?, <パレット> <百分率>?) は、
+   * 両側のパレット (normal・light・dark・名前・入れ子の palette-mix()) を色の番号ごとに混ぜる。読めない値は normal
+   */
+  private paletteStyle(fp: string, depth = 0): FontPaletteStyle {
+    if (/^(light|dark)$/i.test(fp)) return fp.toLowerCase() as 'light' | 'dark';
+    if (/^--/.test(fp)) {
+      const rules = (this.sheet.fontPaletteValues ?? []).filter((r) => r.name === fp);
+      return rules.length ? rules : 'normal';
+    }
+    const m = /^palette-mix\((.*)\)$/is.exec(fp);
+    if (!m || depth > 8) return 'normal';
+    const args = splitTop(m[1], ',').map((a) => a.trim());
+    if (args.length !== 3 || !/^in\s/i.test(args[0])) return 'normal';
+    const side = (a: string): { s: FontPaletteStyle; p?: number } | undefined => {
+      const ws = splitTop(a, ' ').filter(Boolean);
+      const pct = ws.filter((w) => /^(\d+(\.\d*)?|\.\d+)%$/.test(w));
+      const rest = ws.filter((w) => !/^(\d+(\.\d*)?|\.\d+)%$/.test(w));
+      if (pct.length > 1 || rest.length !== 1) return undefined;
+      const p = pct.length ? parseFloat(pct[0]) : undefined;
+      if (p !== undefined && p > 100) return undefined;
+      return { s: /^normal$/i.test(rest[0]) ? 'normal' : this.paletteStyle(rest[0], depth + 1), ...(p !== undefined ? { p } : {}) };
+    };
+    const a = side(args[1]);
+    const b = side(args[2]);
+    if (!a || !b) return 'normal';
+    return { mix: { method: args[0].toLowerCase(), a: a.s, ...(a.p !== undefined ? { pa: a.p } : {}), b: b.s, ...(b.p !== undefined ? { pb: b.p } : {}) } };
   }
 
   private miss(what: string) {
@@ -4657,10 +4797,14 @@ class HtmlImporter {
     const pdecl = pseudo === '::before' || pseudo === '::after' || pseudo === '::marker' ? this.pagedPseudo.get(el)?.[pseudo] : pseudo ? undefined : this.pg(el);
     const pcol = pdecl ? this.printOf(pdecl, 'color') : undefined;
     if (pcol) s.color = pcol;
-    else if (diff('color')) {
+    else if (diff('color') || diff('-webkit-text-fill-color')) {
       // 半透明の字の色 (rgba() など) は、透明度つき (#rrggbbaa) のまま持ち、描くときにその濃さで重ねる (CSS Color 4 §4.1。
       // 前は白い紙に重ねた不透明の色にしていたので、下に背景があると色が違った)
-      const col = textColorOf(c('color'));
+      // -webkit-text-fill-color (WHATWG Compatibility Standard): currentcolor (初期値) でなければ、字の塗りの色。飾り線は color の色のまま
+      // (decoColor)。読めない色は、指定の無いものとする
+      const fill = c('-webkit-text-fill-color')?.trim();
+      const fc = fill && !/^currentcolor$/i.test(fill) ? parseCssColor(fill) : undefined;
+      const col = Array.isArray(fc) ? textColorOf(fmtColor(fc)) : textColorOf(c('color'));
       if (col) s.color = col;
     }
     // visibility (CSS 2.1 §11.2・CSS Display 3 §4): hidden・collapse の要素は、場所を残して描かない。字の色を transparent にして運び、
@@ -4693,7 +4837,13 @@ class HtmlImporter {
     // 折り返すかは text-wrap-mode (CSS Text 4 §5.1。white-space の nowrap・pre は、その一括指定で nowrap になる: §3)。行内要素でも効く。
     // 子の wrap などで打ち消せる。空白の扱いは white-space の値
     if (diff('text-wrap-mode')) s.noWrap = c('text-wrap-mode') === 'nowrap';
-    if (diff('white-space')) s.collapseSpaces = /^(normal|nowrap|pre-line)$/.test(c('white-space') || 'normal');
+    if (diff('white-space')) {
+      const ws = c('white-space') || 'normal';
+      s.collapseSpaces = /^(normal|nowrap|pre-line)$/.test(ws);
+      // 行末の空白 (CSS Text 3 §4.1.3): pre・break-spaces は残して字として置く (背景・揃えの位置・中身の幅に数える)。
+      // pre-wrap はぶら下げる (行の長さに数えない) ので、いまの捨て方と見た目が同じ。normal・nowrap・pre-line は捨てる
+      s.keepLineEndSpace = /^(pre|break-spaces)$/.test(ws);
+    }
     // 行の並べ方の選び方 (CSS Text 4 §5.4)。stable は auto と同じ組み方、avoid-short-last-line は pretty と同じ扱い (inlineLayout の rewrap)
     if (diff('text-wrap-style')) {
       const ws = c('text-wrap-style');
@@ -4817,13 +4967,9 @@ class HtmlImporter {
       }
       s.fontFeatures = feats;
     }
-    // font-palette (CSS Fonts 4 §9.1): normal・light・dark か、@font-palette-values の名前 (--名前。当たる規則が無ければ normal)。
-    // palette-mix() は読まない (normal として組む)
-    if (diff('font-palette')) {
-      const fp = c('font-palette').trim();
-      const rules = /^--/.test(fp) ? (this.sheet.fontPaletteValues ?? []).filter((r) => r.name === fp) : [];
-      s.fontPalette = /^(light|dark)$/i.test(fp) ? (fp.toLowerCase() as 'light' | 'dark') : rules.length ? rules : 'normal';
-    }
+    // font-palette (CSS Fonts 4 §9.1): normal・light・dark か、@font-palette-values の名前 (--名前。当たる規則が無ければ normal) か、
+    // palette-mix() (2 つのパレットを混ぜる)
+    if (diff('font-palette')) s.fontPalette = this.paletteStyle(c('font-palette').trim());
     // text-orientation (Writing Modes 3 §5.1)。sideways-right は sideways と同じ。
     // writing-mode: sideways-rl の中では、字の組み方が横書きなので、字はすべて横倒し (Writing Modes 4 §3.2)
     if (diff('text-orientation') || diff('writing-mode')) {
@@ -5209,6 +5355,9 @@ class HtmlImporter {
       };
     }
     if (Object.keys(border).length) o.border = border;
+    // 罫線の画像 (border-image。CSS Backgrounds 3 §6)
+    const bimg = this.borderImageOf(c);
+    if (bimg) o.borderImage = bimg;
     const bg = (pseudo ? undefined : this.printOf(this.pg(el), 'background-color', 'background')) ?? cssColorAlpha(c('background-color'));
     if (bg) o.backgroundColor = bg;
     // 背景画像 (位置は百分率・長さ・キーワード、大きさは長さ・百分率・cover・contain)。グラデーションは組版で箱の大きさから画像にする。
@@ -5253,16 +5402,17 @@ class HtmlImporter {
       // 初期値は border の箱: 罫線の下にも描く)。計算値どおりに渡す。組版エンジンの既定 (clip の欄なし) は padding の箱で、
       // XSL-FO の背景 (XSL 1.1 §4.9.4: 背景は padding の矩形に描く) がそれを使う
       if (L.origin === 'border-box' || L.origin === 'content-box') img.origin = L.origin;
-      if (L.clip === 'content-box' || L.clip === 'border-box') img.clip = L.clip;
-      // ページに固定する背景 (background-attachment: fixed。§2.5) は、箱に付く背景 (scroll) として描き、未対応として知らせる
-      if (L.attachment === 'fixed') this.miss('background-attachment: fixed');
+      if (L.clip === 'content-box' || L.clip === 'border-box' || L.clip === 'text') img.clip = L.clip;
+      // ページに固定する背景 (background-attachment: fixed。§2.5: ページの媒体では、ページボックスに固定する): 位置と大きさの基準を、
+      // 箱の置かれたページのページボックス (@page の背景の fixed と同じ基準) にし、描く範囲は箱のまま (描画の paint.ts)
+      if (L.attachment === 'fixed') img.attachment = 'fixed';
       imgs.push(img);
       if (!grad) this.report.images.push(img.src);
     }
     if (imgs.length) o.backgroundImage = imgs.length > 1 ? { ...imgs[0], under: imgs.slice(1) } : imgs[0];
     // 背景の色を塗る範囲は、いちばん後ろの層の background-clip (§2.2)。初期値 border-box は border の箱 (これまでどおり)
     const colorClip = layers[layers.length - 1]?.clip;
-    if (bg && (colorClip === 'padding-box' || colorClip === 'content-box')) o.backgroundClip = colorClip;
+    if (bg && (colorClip === 'padding-box' || colorClip === 'content-box' || colorClip === 'text')) o.backgroundClip = colorClip;
     for (const prop of ['width', 'height'] as const) {
       if (pseudo ? c(prop) === 'auto' || !c(prop) : this.src.isAuto?.(el, prop) !== false) continue;
       const v = cssLen(c(prop));
@@ -5629,6 +5779,7 @@ class HtmlImporter {
       // 画像そのものが項目: 項目を包むブロックが、画像の幅・上限・下限 (百分率は容器の幅で解く) を持つので、画像はその幅で描く
       // (包むブロックの幅で、百分率をもう 1 度解かない。Flexbox 1 §9.2・CSS 2.1 §10.2)
       imageFillsItem(node, k);
+      replacedItemNoStrut(node, k);
       items.push({ v: this.withFlexGrow(node, k, el), block: true });
     }
     flush();
@@ -5750,17 +5901,23 @@ class HtmlImporter {
   /** ブロックの中身: 文字列・インライン・ブロックを並べ、ブロック境界の空白を除く */
   /**
    * flex・grid の容器の子のうち display: contents のものを、その子に置き換える (CSS Display 3 §2.5: 箱を作らず、子が項目になる)。
-   * 直下に文字があるもの、::before・::after のあるものは、置き換えない (受け継ぐ書式と疑似要素を失わないように)
+   * ::before・::after のあるものは、置き換えない (疑似要素を失わないように)。直下に文字があるものは、mixed (行内の flex・grid の容器) のときだけ、
+   * 中に要素もあれば置き換え、中の字の節の持ち主を textOwner に入れる (字は、まわりの字と 1 つの並びになり、持ち主の書式で組む。
+   * 中の要素は項目になる)。字だけを持つものは置き換えない (flowChildren が、まわりの並びにつなぐ: contentsText)
    */
-  private expandContents(kids: Node[]): Node[] {
+  private expandContents(kids: Node[], mixed = false): Node[] {
     return kids.flatMap((n) => {
       const e = n.nodeType === 1 ? (n as Element) : undefined;
       if (!e || this.display(e) !== 'contents') return [n];
-      if (Array.from(e.childNodes).some((x) => (x.nodeType === 3 || x.nodeType === 4) && !DOC_WS_ONLY.test(x.textContent ?? ''))) return [n];
       if (this.hasPseudoContent(e, '::before') || this.hasPseudoContent(e, '::after')) return [n];
-      return this.expandContents(Array.from(e.childNodes));
+      const text = Array.from(e.childNodes).some((x) => (x.nodeType === 3 || x.nodeType === 4) && !DOC_WS_ONLY.test(x.textContent ?? ''));
+      if (text && (!mixed || this.contentsText(e) !== undefined)) return [n];
+      if (text) for (const x of Array.from(e.childNodes)) if (isTextNode(x) && !this.textOwner.has(x)) this.textOwner.set(x, e);
+      return this.expandContents(Array.from(e.childNodes), mixed);
     });
   }
+  /** 置き換えた display: contents の要素 (expandContents) の中の字の節 → その持ち主 */
+  private textOwner = new WeakMap<Node, Element>();
 
   /**
    * 字だけを持つ display: contents の要素 e の、元の字 (空白の処理の前)。子が文字の節・コメント・処理命令・display: none の要素・
@@ -5822,8 +5979,8 @@ class HtmlImporter {
    * 境目をまたいだ前後の字で、空白にするか消す (§4.1.3。resolveSegmentBreaks)。white-space が空白を残す要素 (pre・pre-wrap・break-spaces)
    * では空白は消さず、中の空白を詰める行内の要素の、節の端の改行だけを決める
    */
-  private asBlockContent(list: Array<LBlockLevel | LInlineLevel>, e: Element): Array<LBlockLevel | LInlineLevel> {
-    if (/^(normal|nowrap|pre-line)$/.test(this.cs(e)('white-space') || 'normal')) collapseAcrossInlines(list);
+  private asBlockContent(list: Array<LBlockLevel | LInlineLevel>, e: Element, keepLead = false): Array<LBlockLevel | LInlineLevel> {
+    if (/^(normal|nowrap|pre-line)$/.test(this.cs(e)('white-space') || 'normal')) collapseAcrossInlines(list, true, keepLead);
     else resolveSegmentBreaks(list, false);
     return list;
   }
@@ -5961,7 +6118,7 @@ class HtmlImporter {
       kids = sum ? [sum] : [];
     }
     // display: contents の子 (直下に文字が無く、::before・::after も無いもの) は、その子を項目として並べる (CSS Display 3 §2.5)
-    if (flexBox) kids = this.expandContents(kids) as ChildNode[];
+    if (flexBox) kids = this.expandContents(kids, inlineFlex) as ChildNode[];
     kids = joinTextAcrossComments(kids);
     let listStarted = false;
     for (let i = 0; i < kids.length; i++) {
@@ -5992,13 +6149,17 @@ class HtmlImporter {
           // 空白を全角の空白にする。CSS Text 3 §2.1: 字の変換は、空白の処理の詰める段 (§4.1.1) の後)
           const r = runOf();
           r.raw += n.textContent ?? '';
-          const t = this.text(n.textContent ?? '', el);
-          if (t)
-            for (const v of this.decorateText(t, el)) {
+          // 置き換えた display: contents の要素の中の字は、持ち主の書式の行内の箱にする (expandContents)
+          const own = this.textOwner.get(n) ?? el;
+          const t = this.text(n.textContent ?? '', own);
+          if (t) {
+            const vs = this.decorateText(t, own);
+            for (const v of own === el ? vs : [{ type: 'inline', ...this.textStyle(own, el), children: vs } as LInline]) {
               const it: FlowItem = { v, block: false };
               items.push(it);
               r.items.push(it);
             }
+          }
           continue;
         }
         const t = this.text(n.textContent ?? '', el);
@@ -6112,6 +6273,7 @@ class HtmlImporter {
         const bw = (sd: 'left' | 'right') => ((node.border as Record<string, { width?: number } | undefined> | undefined)?.[sd]?.width ?? 0);
         const edge = colFlex ? ed(node.margin, 'left') + ed(node.margin, 'right') + ed(node.padding, 'left') + ed(node.padding, 'right') + bw('left') + bw('right') : 0;
         imageFillsItem(node, e, true, false, edge);
+        replacedItemNoStrut(node, e);
         items.push({ v: this.withFlexGrow(node, e, el), block: true });
       } else {
         // 中にブロックを持つ行内の要素 (<span><p>…</p></span>・<a><div>…</div></a> など) は、ブロックの前後で分ける (CSS 2.1 §9.2.1.1)
@@ -6515,7 +6677,7 @@ class HtmlImporter {
     this.report.counts.footnotes++;
     // 脚注の本文は、要素の書式 (字の大きさ・行送り・揃え) で組む (書式は脚注に付ける。本文の前に番号が付く)
     // 段落の書式 (揃え・字下げ) は親と比べずに全部渡す (脚注の領域の既定は始め揃えなので、親と同じ両端揃えでも渡す)
-    const fn: LFootnote = { type: 'footnote', ...this.textStyle(e, parent), ...this.paragraphStyle(e, undefined), children: this.asBlockContent(this.ownFloatsIn(e, e, true, () => this.flowChildren(e, true)), e) };
+    const fn: LFootnote = { type: 'footnote', ...this.textStyle(e, parent), ...this.paragraphStyle(e, undefined), children: this.asBlockContent(this.ownFloatsIn(e, e, true, () => this.flowChildren(e, true)), e, !!this.opts.ahCssExtensions) };
     // 参照番号 (::footnote-call) は、脚注の要素の場所に差し込む擬似要素 (GCPM 3 §2.2・§2.6)。元の脚注の要素から受け継ぐと読み、字の大きさ・太さは脚注の要素の値を
     // ::footnote-call の規則で上書きする (見出しの中の脚注でも、見出しの太字・字の大きさにはならない)
     Object.assign(fn, this.footnoteCallStyle(e, parent));
@@ -6714,12 +6876,13 @@ class HtmlImporter {
   }
 
   /**
-   * 隣り合う文字列をつなぎ (つなぎ目の空白は joinTextItems が詰める)、ブロック境界の空白を除く (ws は white-space の値。pre* は空白をそのまま残す)。
+   * 隣り合う文字列をつなぎ (つなぎ目の空白は joinTextItems が詰める)、ブロック境界の空白を除く (ws は white-space の値。pre*・break-spaces は空白をそのまま残す)。
    * inline: 行内の要素の中身の並び。並びの端は要素の境目で、行の頭・終わりではないので、端の空白は残す (CSS Text 3 §4.1.1: 空白を詰めるのは、
    * 要素の境目をまたいだ並びで行う。行の頭・終わりの空白は §4.1.2 で行を組むときに消す)。消すと「word <b>bold </b>word」が「boldword」になる
    */
   private collapseFlowWhitespace(items: FlowItem[], ws: string, inline = false): Array<LBlockLevel | LInlineLevel> {
-    const pre = /^pre/.test(ws);
+    // break-spaces も pre・pre-wrap と同じく空白を残す (CSS Text 3 §3)
+    const pre = /^(pre|break-spaces)/.test(ws);
     const merged = joinTextItems(items, ws);
     const out: Array<LBlockLevel | LInlineLevel> = [];
     merged.forEach((it, k) => {
@@ -6752,17 +6915,72 @@ class HtmlImporter {
     });
     // ブロックの中身の並び (行内の要素の中身でないもの) では、行内の要素の境目をまたいで空白を詰める。white-space が空白を残すブロックでも、
     // 中の空白を詰める行内の要素の、節の端の改行は決める (直下の字は空白も字として数える)
-    if (!inline && !pre) collapseAcrossInlines(out);
-    else if (!inline) resolveSegmentBreaks(out, false);
+    // 空白を残すブロック (pre など) の中の、空白を詰める行内の要素 (white-space: normal の span) も、その要素の境目をまたいで詰める
+    // (<pre>x <span style="white-space:normal">a <b>b </b> c</span></pre> の「b  c」の 2 つの空白は 1 つになる。§4.1.1。直下の字は変えない)
+    if (!inline) collapseAcrossInlines(out, !pre);
     return out;
   }
 
-  /** display: contents の要素が、ブロックになる子 (入れ子の display: contents の中も見る) を持つか */
+  /**
+   * display: contents の要素が、ブロックになる子 (入れ子の display: contents の中も見る) を持つか。
+   * 流れの外の子 (回り込み・脚注・絶対配置・running()) は数えない: 計算値の display は block になる (CSS 2.1 §9.7) が、箱は流れの外にあり
+   * (§9.5・§9.6)、display: contents の要素は箱を作らない (CSS Display 3 §2.5) ので、行を分けない
+   */
   private hasBlockChild(e: Element): boolean {
     return Array.from(e.children).some((k) => {
       const d = this.display(k);
+      if (d !== 'contents' && d !== 'none' && this.outOfFlow(k)) return false;
       return d === 'contents' ? this.hasBlockChild(k) : d !== 'none' && this.isBlock(d, k);
     });
+  }
+
+  /**
+   * フォームの部品の中身 (scripting の無い文書の、いまの値の描き方):
+   *  - 文字を入れる input (text・search・tel・url・email・password・number と日時の型。HTML §4.10.5.1): value の属性の値 (改行は除く。
+   *    §4.10.5.1.2 の値の整え方)。空なら placeholder の文字を、薄い色 (Chromium の既定の ::placeholder と同じ #757575) で描く (§4.10.5.3.10)。
+   *    password は、字の数だけ「•」にする。1 行で折り返さず、空白を詰めない。幅の指定が無ければ、size の属性 (既定 20。§4.10.5.3.2) の
+   *    字の数の幅 (fieldSize。組版エンジンが、フォントの平均の字の幅で決める)
+   *  - ボタンの input (submit・reset・button。§4.10.5.1.18〜20): value の値、無ければ submit は「Submit」、reset は「Reset」
+   *  - select (§4.10.7・§15.5.15): multiple の無い、表示の大きさ (size) 1 のもの (ドロップダウンの形) は、選んだ option (selected の
+   *    属性のある最後のもの。無ければ、無効でない最初の option。§4.10.7 の selectedness setting algorithm) の文字だけを描く。幅の指定が
+   *    無ければ、いちばん広い option の文字の幅。multiple・size が 2 以上のもの (リストボックス) は、これまでどおり option を並べる
+   * 中身を作らない部品 (checkbox・radio など、select のリストボックス、input 以外の要素) は undefined
+   */
+  private formControlContent(el: Element): { children: Array<LBlockLevel | LInlineLevel>; fieldSize?: number; width?: number } | undefined {
+    const name = el.localName;
+    if (name === 'input') {
+      const type = (el.getAttribute('type') ?? 'text').trim().toLowerCase();
+      const textual = /^(|text|search|tel|url|email|password|number|date|month|week|time|datetime-local)$/.test(type);
+      const button = /^(submit|reset|button)$/.test(type);
+      if (!textual && !button) {
+        // 知らない型は text と同じ (§4.10.5: 無効な値の type は text の状態)
+        if (/^(checkbox|radio|file|image|range|color|hidden)$/.test(type)) return undefined;
+      }
+      let text = (el.getAttribute('value') ?? '').replace(/[\r\n]/g, '');
+      let placeholder = false;
+      if (button) {
+        if (!el.hasAttribute('value')) text = type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : '';
+      } else if (!text) {
+        const ph = (el.getAttribute('placeholder') ?? '').replace(/[\r\n]/g, '');
+        if (ph) ((text = ph), (placeholder = true));
+      } else if (type === 'password') text = '\u2022'.repeat([...text].length);
+      // 空の欄も、1 行分の高さと基線を持つ (幅の無い空白 U+200B の行)
+      const run: LInline = { type: 'inline', noWrap: true, collapseSpaces: false, ...(placeholder ? { color: '#757575' } : {}), children: [text || '\u200b'] };
+      const size = parseInt(el.getAttribute('size') ?? '', 10);
+      return { children: [run], ...(button ? {} : { fieldSize: size > 0 ? size : 20 }) };
+    }
+    if (name === 'select') {
+      const size = parseInt(el.getAttribute('size') ?? '', 10);
+      if (el.hasAttribute('multiple') || size > 1) return undefined;
+      const options = Array.from(el.getElementsByTagName('option'));
+      if (!options.length) return { children: [{ type: 'inline', noWrap: true, children: ['\u200b'] } as LInline] };
+      const label = (o: Element) => (o.getAttribute('label') ?? o.textContent ?? '').replace(/[\t\n\f\r ]+/g, ' ').trim();
+      const chosen = [...options].reverse().find((o) => o.hasAttribute('selected')) ?? options.find((o) => !o.hasAttribute('disabled')) ?? options[0];
+      // (px に切り上げる。Chromium も、option の文字の幅を整数の px に切り上げる)
+      const width = Math.ceil(Math.max(...options.map((o) => this.textWidth(label(o), el))) / PT_PER_PX - 1e-6) * PT_PER_PX;
+      return { children: [{ type: 'inline', noWrap: true, collapseSpaces: false, children: [label(chosen) || '\u200b'] } as LInline], width };
+    }
+    return undefined;
   }
 
   private isBlock(d: string, e: Element): boolean {
@@ -7425,6 +7643,36 @@ class HtmlImporter {
   }
 
   /** 背景の画像の参照 (互換の指定の pdfRangeFirstPage のとき、PDF のページの範囲は最初のページにする。assets.ts の backgroundPdfSrc) */
+  /**
+   * 罫線の画像 (CSS Backgrounds 3 §6) の計算値 → BorderImage。border-image-source が none なら undefined。値の並び (1〜4 個) は、
+   * margin と同じに上・右・下・左へ広げる (§6.2〜§6.4)
+   */
+  private borderImageOf(c: (p: string) => string): BorderImage | undefined {
+    const source = c('border-image-source')?.trim() ?? 'none';
+    if (!source || source === 'none') return undefined;
+    const u = firstCssUrl(source);
+    const grad = u ? undefined : firstGradient(source);
+    if (!u && !grad) return undefined;
+    const four = <T,>(xs: T[]): T[] => [xs[0], xs[1] ?? xs[0], xs[2] ?? xs[0], xs[3] ?? xs[1] ?? xs[0]];
+    const sliceWords = (c('border-image-slice') || '100%').trim().split(/\s+/);
+    const slice = four(sliceWords.filter((w) => w !== 'fill').map((w) => (w.endsWith('%') ? (`${parseFloat(w)}%` as `${number}%`) : parseFloat(w))));
+    const lenOrMul = (w: string) => (/^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i.test(w) ? { mul: parseFloat(w) } : (cssLen(w) ?? 0));
+    const widths = four(splitWords(c('border-image-width') || '1').map((w): BorderImage['widths'][number] => (w === 'auto' ? 'auto' : w.endsWith('%') ? (`${parseFloat(w)}%` as `${number}%`) : lenOrMul(w))));
+    const outset = four(splitWords(c('border-image-outset') || '0').map((w) => lenOrMul(w)));
+    const rep = (c('border-image-repeat') || 'stretch').trim().split(/\s+/) as BorderImage['repeat'];
+    const src = u ? this.bgSrc(u[1]) : '';
+    if (u) this.report.images.push(src);
+    return {
+      src,
+      ...(grad ? { gradient: grad, gradientFontSize: cssLen(c('font-size')) ?? 12 } : {}),
+      slice,
+      ...(sliceWords.includes('fill') ? { fill: true } : {}),
+      widths,
+      outset,
+      repeat: [rep[0], rep[1] ?? rep[0]],
+    };
+  }
+
   private bgSrc(raw: string): string {
     const src = normalizeSrc(raw);
     return this.opts.pdfRangeFirstPage ? backgroundPdfSrc(src) : src;
@@ -7755,8 +8003,14 @@ class HtmlImporter {
           // ruby-merge: merge (CSS Ruby 1 §4.2): 区切りの中の注釈をつなげて、親文字すべてに掛かる 1 つの注釈にする (グループルビ)。
           // 段の入れ物 (rtc。無名の入れ物は ruby) の値。2 つの段の片方だけが merge で、もう片方が親文字ごとの注釈のときは、
           // 組を分けたまま (separate) にして、未対応として知らせる
-          const mergeOf = (l: Level | undefined) => !!l && !l.anon && nb > 1 && this.rubyDecl(conOf(l), 'ruby-merge') === 'merge';
+          // ruby-merge: auto (§4.2) は熟語ルビ (JLREQ §3.3): 親文字ごとの注釈が、どれも親文字の幅に収まれば親文字ごと (モノルビと同じ)、
+          // どれかがはみ出せば、区切りの全体に掛けるまとめた注釈 (merge と同じ) にする (jukugoMerges)
+          const autoOf = (l: Level | undefined) => !!l && !l.anon && nb > 1 && this.rubyDecl(conOf(l), 'ruby-merge') === 'auto';
+          const jukugo = (l: Level | undefined) => autoOf(l) && this.jukugoMerges(sg.bases.map((b, k) => ({ base: b, baseEl: sg.baseEls[k], rt: per(l, k), rtEl: l!.nodes[Math.min(k, l!.nodes.length - 1)] })), el);
+          const mergeOf = (l: Level | undefined) => !!l && !l.anon && nb > 1 && (this.rubyDecl(conOf(l), 'ruby-merge') === 'merge' || jukugo(l));
           let [m1, m2] = [mergeOf(l1), mergeOf(l2)];
+          // 熟語ルビの 2 段は、片方がまとまれば、もう片方もまとめる (片方だけをまとめた組は作れない)
+          if (m1 !== m2 && l1 && l2 && (autoOf(l1) || autoOf(l2)) && !l1.anon && !l2.anon) m1 = m2 = true;
           if ((m1 && l2 && !l2.anon && !m2) || (m2 && l1 && !l1.anon && !m1)) {
             this.miss(msg('ruby-merge: merge (片方の段だけ)', 'ruby-merge: merge (on one level only)'));
             m1 = m2 = false;
@@ -7786,12 +8040,24 @@ class HtmlImporter {
         }
         // 対になるルビの無い親文字は、ふつうの字
         if (base.trim()) pairs.push({ base, rt: '' });
+        // rb を使わない書き方の、続いた親文字と rt (rtc の無いもの) は 1 つの区切り (CSS Ruby 1 §2.2 の無名の箱)。ruby-merge (§4.2) の
+        // merge は、区切りの注釈をつなげて親文字すべてに掛ける 1 つの注釈にし、auto は熟語ルビ (JLREQ §3.3。jukugoMerges) にする
+        const merge = this.rubyDecl(el, 'ruby-merge');
+        const plain = pairs.length > 1 && pairs.every((p) => p.base.trim() && p.rt.trim() && !p.con && p.under === undefined);
+        if (plain && (merge === 'merge' || (merge === 'auto' && this.jukugoMerges(pairs.map((p) => ({ base: p.base.trim(), rt: p.rt.trim(), rtEl: p.rtEl })), el)))) {
+          const group = pairs.splice(0, pairs.length);
+          pairs.push({ base: group.map((g) => g.base.trim()).join(''), rt: group.map((g) => g.rt.trim()).join(''), rtEl: group[0].rtEl, merged: true });
+        }
       }
       // ルビの字の大きさ: 最初の rt (無ければ rtc) の計算値の、ruby の字の大きさに対する比 (UA の既定は 50%。CSS Ruby 1 付録 A.1)
       const firstRt = kids.find((n) => isEl(n, 'rt')) ?? kids.find((n) => isEl(n, 'rtc'));
       const rfs = cssLen(this.cs(el)('font-size'));
       const tfs = firstRt ? cssLen(this.cs(firstRt as Element)('font-size')) : undefined;
       const scale = rfs && tfs ? tfs / rfs : undefined;
+      // ルビの字を組む OpenType の機能: 最初の rt (無ければ rtc) の機能 (font-variant-east-asian: ruby・font-feature-settings など。
+      // CSS Fonts 4 §6.10・§7)。ruby の機能と同じなら付けない
+      const featsOf = (e: Element) => (this.textStyle(e, undefined).fontFeatures ?? []).join(',');
+      const rtFeats = firstRt && featsOf(firstRt as Element) !== featsOf(el) ? (this.textStyle(firstRt as Element, undefined).fontFeatures ?? []) : undefined;
       // ルビの字の色: 注釈の要素 (rt・rtc) の color (印刷の色の指定も読む)。ruby の字の色と同じなら付けない
       const rubyColor = visibleColorOf(this.cs(el)('color'));
       const colorOf = (n: Node | undefined) => {
@@ -7850,6 +8116,7 @@ class HtmlImporter {
           ...(a2 ? { rubyAlignUnder: a2 } : {}),
           ...(ab ? { rubyAlignBase: ab } : {}),
           ...(oh ? { rubyOverhang: oh === 'auto' } : {}),
+          ...(rtFeats ? { rubyFeatures: rtFeats } : {}),
         } as LRuby);
       }
       // タグ付き PDF: 親文字とルビの組ごとに Ruby (RB・RT。ISO 32000-1 §14.8.4.3.5)。rp (括弧) は描かないので書かない
@@ -7889,14 +8156,19 @@ class HtmlImporter {
       const box = this.boxStyle(el);
       delete box.breakBefore;
       delete box.breakAfter;
+      // フォームの部品 (input・select): 中身は、部品の値の文字 (formControlContent)
+      const control = this.formControlContent(el);
       const ic: LInlineContainer = {
         type: 'inline-container',
         decorateBox: false,
         ...this.textStyle(el, parent),
         ...this.paragraphStyle(el, parent),
         ...(box as Omit<LInlineContainer, 'type' | 'children'>),
-        children: this.flowChildren(el),
+        children: control ? control.children : this.flowChildren(el),
       };
+      if (control?.fieldSize !== undefined && this.src.isAuto?.(el, 'width') !== false) ic.fieldSize = control.fieldSize;
+      // (幅の指定の無い select は、いちばん広い option の文字の幅を中身の幅にする。box-sizing は、幅を指定したときだけ効くので、中身の幅として置く)
+      if (control?.width !== undefined && this.src.isAuto?.(el, 'width') !== false && ic.width === undefined) Object.assign(ic, { width: control.width, boxSizing: 'content-box' });
       // 親と違う書字方向 (縦書きの行の中の横書きの inline-block。縦中横など) は、箱の中をその向きで組む (Writing Modes 3 §7 の直交フロー)
       const icWm = this.wm(c('writing-mode'));
       if (icWm && icWm !== this.wm(this.cs(parent)('writing-mode'))) ic.writingMode = icWm;
@@ -8084,6 +8356,10 @@ class HtmlImporter {
     const bg = (pseudo ? undefined : this.printOf(this.pg(el), 'background-color', 'background')) ?? cssColor(c('background-color'));
     if (bg) inl.backgroundColor = bg;
     const box = this.boxStyle(el, pseudo);
+    // 背景画像 (行で分かれた断片ごとに、その断片の箱に置く。box-decoration-break: clone と同じ置き方) と、背景を字の形で切り抜く
+    // 指定 (background-clip: text。CSS Backgrounds 4 §2.1)
+    if (box.backgroundImage) inl.backgroundImage = box.backgroundImage;
+    if (box.backgroundClip === 'text') inl.backgroundClip = 'text';
     if (box.border) inl.border = box.border;
     if (box.padding) inl.padding = box.padding;
     // initial-letter は ::first-letter だけ (行の最初の行内の箱への指定 (CSS Inline 3 §7.3.1) は未対応。知らせる)
@@ -8468,7 +8744,9 @@ class HtmlImporter {
     // 行のセルの並びの 1 つ: セルの要素か、無名のセルに包む中身 (表の部分でない節の並び。CSS 2.1 §17.2.1 の「欠けた子を包む」:
     // 表・行グループの直下の、表の子でない節の並びは無名の行に、行の直下の、セルでない節の並びは無名のセルに包む)
     type CellPart = Element | Node[];
-    const isCell = (e: Element) => /^table-cell$/.test(this.display(e)) || /^t[dh]$/.test(e.localName);
+    // 回り込み・脚注・絶対配置・running() のセルの要素は、セルにならない (CSS 2.1 §9.7: display は block になり、流れの外の箱になる)。
+    // 行の直下の、セルでない箱として無名のセルに包む (§17.2.1)
+    const isCell = (e: Element) => (/^table-cell$/.test(this.display(e)) || /^t[dh]$/.test(e.localName)) && !this.outOfFlow(e);
     /** 行 tr の子を、セルと、無名のセルに包む並びに分ける (セルの間の、空白だけの文字は捨てる。§17.2.1 の「関係の無い箱を除く」) */
     const rowParts = (tr: Element): CellPart[] => {
       const out: CellPart[] = [];
@@ -8690,8 +8968,9 @@ class HtmlImporter {
           loose = undefined;
           continue;
         }
-        // 表の子 (行・行グループ・列・列グループ・caption) でない要素は、無名のセルの中身
-        if (!/^table-(row|row-group|header-group|footer-group|column|column-group|caption)$/.test(d) && !/^(tr|thead|tbody|tfoot|col|colgroup|caption)$/.test(ch.localName)) {
+        // 表の子 (行・行グループ・列・列グループ・caption) でない要素は、無名のセルの中身。回り込み・脚注・絶対配置の行・caption なども、
+        // 表の部分でなくなる (CSS 2.1 §9.7: display は block になる) ので、無名のセルに包む (§17.2.1)
+        if ((!/^table-(row|row-group|header-group|footer-group|column|column-group|caption)$/.test(d) && !/^(tr|thead|tbody|tfoot|col|colgroup|caption)$/.test(ch.localName)) || this.outOfFlow(ch)) {
           if (loose) loose.push(ch);
           else pend.push((loose = [ch]));
           continue;
@@ -10101,17 +10380,6 @@ function shiftInline(n: LInlineLevel | LBlockLevel, x: number, y: number) {
   if (n.type === 'inline') for (const k of n.children) shiftInline(k, x, y);
 }
 
-/**
- * 同じ区切りに当たる 2 つの強制の区切りの値を合わせる (CSS Fragmentation 3 §4.3: すべての種類の区切りを満たす。左右のページの指定は、
- * 流れの中で後ろの要素の値が勝つ)。a が流れの中で前の要素の値、b が後ろの要素の値
- */
-function mergeBreaks(a: BreakKind | undefined, b: BreakKind | undefined): BreakKind | undefined {
-  const side = (k: BreakKind | undefined) => k === 'odd-page' || k === 'even-page';
-  if (side(b)) return b;
-  if (side(a)) return a;
-  return a === 'page' || b === 'page' ? 'page' : (a ?? b);
-}
-
 /** 通常の流れの子か (区切りの値が伝わる子を探すとき。マーカー・回り込み・絶対配置の箱は飛ばす。字は流れの中) */
 function inFlowChild(c: LBlockLevel | LInlineLevel): boolean {
   return typeof c === 'string' || (c.type !== 'marker' && c.type !== 'float' && !(c.type === 'block-container' && c.absolutePosition));
@@ -10471,14 +10739,17 @@ function joinTextItems(items: FlowItem[], ws: string): FlowItem[] {
  * 要素の境目は関係しない)。行の頭 (ブロックの始め・強制改行の後・中のブロックの後) と行の終わりの空白も消す (§4.1.2 の 1・3)。
  * 行内の要素の中身は、端の空白を残して読む (collapseFlowWhitespace の inline) ので、「word <b> bold</b>」の二重の空白、
  * 「<p><b> bold </b></p>」の行の頭・終わりの空白は、ここで消す。white-space が空白を残す要素 (collapseSpaces: false) の中の字は変えず、字として数える。
- * 画像・inline-block などの行内の箱は字と同じに数え、回り込み・マーカー・絶対配置の箱は飛ばす。空になった文字列は並びから除く
+ * 画像・inline-block などの行内の箱は字と同じに数え、回り込み・マーカー・絶対配置の箱は飛ばす。空になった文字列は並びから除く。
+ * root: 並びの直下の字の white-space が空白を詰めるか (pre などのブロックでは false にし、中の空白を詰める行内の要素だけを詰める)。
+ * keepLead: 並びの頭の空白を (1 つに詰めて) 残す。互換の指定 (--style ah) の脚注の本体: アンテナハウスは、空白で始まる脚注の本体の頭の空白を
+ * 残して組む (『CSSページ組版入門』第 4 版の見本の脚注。仕様どおりの組み方では、外に置く番号の後ろの頭の空白は行の頭の空白として消える。CSS Text 3 §4.1.2)
  */
-function collapseAcrossInlines(list: Array<LBlockLevel | LInlineLevel>): void {
+function collapseAcrossInlines(list: Array<LBlockLevel | LInlineLevel>, root = true, keepLead = false): void {
   type Arr = Array<LBlockLevel | LInlineLevel>;
   // 節の端の改行を、境目をまたいだ前後の字で、空白にするか消す (空白を詰める前に。CSS Text 3 §4.1.1 の 2 は 4 より前)
-  resolveSegmentBreaks(list);
-  // 行の頭か、直前の字が詰める空白か
-  let prevSpace = true;
+  resolveSegmentBreaks(list, root);
+  // 行の頭か、直前の字が詰める空白か (keepLead: 並びの頭の空白を 1 つ残す。--style ah の脚注の本体)
+  let prevSpace = !keepLead;
   // 末尾が空白の、直前の文字列 (行の終わりなら、その空白を消す)
   let tail: { arr: Arr; i: number } | undefined;
   const touched = new Set<Arr>();
@@ -10540,7 +10811,7 @@ function collapseAcrossInlines(list: Array<LBlockLevel | LInlineLevel>): void {
       tail = undefined;
     }
   };
-  walk(list, true);
+  walk(list, root);
   endLine();
   for (const arr of touched) dropEmptyStrings(arr);
 }

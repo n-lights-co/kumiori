@@ -186,16 +186,17 @@ describe('PKG-16 @supports の答え (Conditional 3 §6.1)', () => {
   it('対応している性質の、読まない値は、対応していないと答える (!important・大文字も同じ)', () => {
     for (const c of ['position: sticky', 'display: run-in', 'writing-mode: sideways-lr', 'position: sticky !important', 'POSITION: STICKY']) expect(matchSupports(`(${c})`), c).toBe(false);
     for (const c of ['position: relative', 'display: block', 'writing-mode: vertical-rl', 'position: absolute !important']) expect(matchSupports(`(${c})`), c).toBe(true);
-    // 変換は 2D だけを読む: 3D の関数・3D になる rotate・translate・scale は偽
-    for (const c of ['transform: rotateX(10deg)', 'transform: translate(1px) perspective(10px)', 'transform: matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1)', 'rotate: x 10deg', 'translate: 1px 2px 3px', 'scale: 1 1 2']) expect(matchSupports(`(${c})`), c).toBe(false);
+    // 変換: 透視 (perspective()・透視の成分を持つ matrix3d()) は偽。透視の無い 3D の関数・3D になる rotate・translate・scale は平らにして描くので真
+    for (const c of ['transform: translate(1px) perspective(10px)', 'transform: matrix3d(1,0,0,0.5,0,1,0,0,0,0,1,0,0,0,0,1)']) expect(matchSupports(`(${c})`), c).toBe(false);
+    for (const c of ['transform: rotateX(10deg)', 'transform: matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1)', 'rotate: x 10deg', 'translate: 1px 2px 3px', 'scale: 1 1 2']) expect(matchSupports(`(${c})`), c).toBe(true);
     for (const c of ['transform: rotate(5deg)', 'transform: translate(1em, 50%) scale(2) skewX(10deg)', 'transform: rotateZ(10deg)', 'transform: none', 'opacity: .5', 'opacity: 50%', 'transform-origin: left top', 'transform-box: content-box', 'rotate: 10deg', 'rotate: z 10deg', 'translate: 1px 2px', 'scale: 2 3'])
       expect(matchSupports(`(${c})`), c).toBe(true);
     for (const c of ['transform: foo(1)', 'transform: 10px', 'transform-box: padding-box', 'opacity: red']) expect(matchSupports(`(${c})`), c).toBe(false);
   });
 
   it('一括指定は、未対応の性質に初期値でない値を入れるものだけ偽にする', () => {
-    // text-decoration の一括指定に、未対応の text-decoration-skip-ink は入らない。border-image の一括指定は、どれも未対応の性質
-    expect(matchSupports('(border-image: url(a.png) 30)')).toBe(false);
+    // text-decoration の一括指定に、未対応の text-decoration-skip-ink は入らない。border-image の一括指定は、どれも対応した性質
+    expect(matchSupports('(border-image: url(a.png) 30)')).toBe(true);
     expect(matchSupports('(list-style: url(a.png) inside)')).toBe(true);
     expect(matchSupports('(text-decoration: underline)')).toBe(true);
     expect(matchSupports('(text-decoration: underline wavy)')).toBe(true);
@@ -209,7 +210,7 @@ describe('PKG-16 @supports の答え (Conditional 3 §6.1)', () => {
     for (const c of ['display: grid', 'display: flex', 'grid-template-columns: 1fr 1fr', 'gap: 1em', 'columns: 2', 'hanging-punctuation: first', 'aspect-ratio: 1', 'object-fit: cover', 'inset: 0', 'margin-inline: auto', 'text-emphasis: dot', 'filter: blur(1px)', 'break-inside: avoid', 'string-set: a "x"', 'bookmark-level: 1', 'float: footnote', '--x: 1', '--色: 1', 'text-wrap: balance', 'text-wrap-style: pretty', 'text-wrap-mode: nowrap'])
       expect(matchSupports(`(${c})`), c).toBe(true);
     // 知らない性質・印刷に関わらない性質 (読まない) は、これまでどおり偽
-    for (const c of ['foo: bar', 'cursor: pointer', 'animation-name: x', 'transition: all 1s', 'scroll-behavior: smooth', 'user-select: none', 'grid-template-areas: "a"', 'text-wrap: balance pretty'])
+    for (const c of ['foo: bar', 'cursor: pointer', 'animation-name: x', 'transition: all 1s', 'scroll-behavior: smooth', 'user-select: none', 'text-wrap: balance pretty'])
       expect(matchSupports(`(${c})`), c).toBe(false);
   });
 

@@ -6,7 +6,8 @@ import { limits } from './limits';
 import type { FontManager } from './fontManager';
 import { uprightPositions } from './areaResources';
 import { toCss } from './color';
-import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, pdfPlaceholderDiagnostic, type Line, type Matrix, type Painter, type PathSeg } from './paint';
+import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, pdfPlaceholderDiagnostic, type Line, type Matrix, type Painter, type PathSeg, type ClipGlyph } from './paint';
+import { clipGlyphsOutline } from './glyphOutline';
 import type { AssetStore, ImageAsset } from './assets';
 import { readGradientSvg, type GradientPaint } from './cssGradient';
 import { colorFontOf } from './colorGlyph';
@@ -87,6 +88,8 @@ export function deferredImagesOf(sheet: SheetArea, assets: AssetStore): Array<{ 
     const bgi = a.backgroundImage;
     if (bgi) visit(bgi.src);
     for (const l of bgi?.under ?? []) visit(l.src);
+    // 罫線の画像 (border-image)
+    if (a.borderImage?.src) visit(a.borderImage.src);
   });
   return [...out].map(([bytes, mime]) => ({ bytes, mime }));
 }
@@ -937,6 +940,10 @@ class CanvasPainter implements Painter {
     ctx.moveTo(l.x1, l.y1);
     ctx.lineTo(l.x2, l.y2);
     ctx.stroke();
+  }
+  /** 字の形で切り抜く (background-clip: text): 字の輪郭で切り抜く (glyphOutline.ts) */
+  clipGlyphs(glyphs: readonly ClipGlyph[]) {
+    this.clipPath(clipGlyphsOutline(this.fonts, glyphs));
   }
   clipPath(path: PathSeg[], evenOdd?: boolean) {
     this.ctx.save();

@@ -48,11 +48,11 @@ export type { SnapshotOptions, DocumentSnapshot } from './snapshot';
 export { DRAWIO_MIME, isDrawio, createDrawioStencilRegistry } from './drawio/index';
 export type { DrawioOptions, DrawioFile, DrawioFileData, DrawioStencilFetcher, DrawioStencilRegistry } from './drawio/index';
 
-import { EMOJI_SPEC, FONT_SPECS, LATIN_SPECS, MATH_SPEC, MONO_SPECS, SYMBOL_SPEC } from './fontMapping';
+import { EMOJI_SPEC, FONT_SPECS, LATIN_ITALIC_SPECS, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC } from './fontMapping';
 import type { FontSpec } from './types';
 /**
  * 既定で使うフォント (TypesetOptions.loadFont に渡される spec)。base は毎回使う本文のフォント、ほかは文書に必要なときだけ読む
- * (math: MathML、mono: 等幅の指定、symbol: 本文のフォントに無い記号、emoji: 記号のフォントにも無い絵文字)
+ * (math: MathML、mono: 等幅の指定、italic: 斜体の文字 (mono の斜体は、等幅の指定もあるとき)、symbol: 本文のフォントに無い記号、emoji: 記号のフォントにも無い絵文字)
  */
 export const DEFAULT_FONTS: {
   /** 本文のフォント (和文と欧文。毎回使う) */
@@ -61,6 +61,8 @@ export const DEFAULT_FONTS: {
   math: FontSpec;
   /** 等幅のフォント */
   mono: readonly FontSpec[];
+  /** 欧文と等幅のフォントの斜体 (Italic・Bold Italic。斜体の文字があるときだけ読む。読めなければ立体を傾けて描く) */
+  italic: readonly FontSpec[];
   /** 本文のフォントに無い記号のフォント */
   symbol: FontSpec;
   /** 記号のフォントにも無い絵文字のフォント */
@@ -69,6 +71,7 @@ export const DEFAULT_FONTS: {
   base: [...FONT_SPECS, ...LATIN_SPECS],
   math: MATH_SPEC,
   mono: [...MONO_SPECS],
+  italic: [...LATIN_ITALIC_SPECS, ...MONO_ITALIC_SPECS],
   symbol: SYMBOL_SPEC,
   emoji: EMOJI_SPEC,
 };
@@ -98,6 +101,7 @@ export type {
   LinkTarget,
   FormField,
   BackgroundImage,
+  BorderImage,
   BorderStyle,
   BorderSide,
   BorderLineStyle,

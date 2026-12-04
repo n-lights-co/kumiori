@@ -80,8 +80,8 @@ describe('組んだ結果: 名前付きのページの中の百分率の幅', ()
     const one = async (body: string) => (await redBoxes(body)).boxes;
     expect(await one('<p>a</p><div class="r" style="float: left; page: wide; width: 50%">x</div><p>b</p>')).toEqual([{ page: 0, x: 50, w: 150 }]);
     expect((await one('<p>a <span class="r" style="display: inline-block; page: wide; width: 50%">x</span></p>')).map((b) => b.w)).toEqual([150]);
-    // セルの内容の幅 (299.5pt) の 100% (幅が auto のブロックと同じ幅)
-    expect((await one('<p>a</p><table style="width: 100%; border-spacing: 0"><tr><td style="padding: 0"><div class="r" style="page: wide; width: 100%">x</div></td></tr></table>')).map((b) => [b.page, b.w])).toEqual([[0, 299.5]]);
+    // セルの内容の幅 (299pt: 表の幅 300pt から、既定のスタイルのつぶした 0.5pt の罫線を左右とも引く。CSS 2.1 §17.6.2) の 100% (幅が auto のブロックと同じ幅)
+    expect((await one('<p>a</p><table style="width: 100%; border-spacing: 0"><tr><td style="padding: 0"><div class="r" style="page: wide; width: 100%">x</div></td></tr></table>')).map((b) => [b.page, b.w])).toEqual([[0, 299]]);
     expect(await one('<p>a</p><div class="r" style="position: fixed; top: 0; left: 0; page: wide; width: 100%">x</div><p>b</p>')).toEqual([{ page: 0, x: 50, w: 300 }]);
     // 段組の中の箱の包含ブロックは段の箱 (CSS Multi-column 1 §2): 段の幅 (300pt − 段の間 1em) の半分
     expect(await one('<p>a</p><div style="column-count: 2"><section style="page: wide"><div class="r" style="width: 100%">x</div></section></div>')).toEqual([{ page: 0, x: 50, w: 145 }]);

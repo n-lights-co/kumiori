@@ -47,6 +47,48 @@ export const LATIN_SPECS: FontSpec[] = [
 ];
 
 /**
+ * 欧文の既定の書体の斜体 (Tinos・Arimo の Italic・Bold Italic。Apache License 2.0)。斜体の字 (font-style: italic・oblique) のある文書のときだけ
+ * 読み込む (usedItalicWeights)。読み込まなければ、これまでどおり立体を傾けて描く (CSS Fonts 4 §5.2 の後の、斜体の合成 (font-synthesis-style))。
+ * URL は Google Fonts の CSS (family=Tinos:ital,wght@1,400;1,700 など) が返したもの (2026-11-27 に取得できることを確認)
+ */
+export const LATIN_ITALIC_SPECS: FontSpec[] = [
+  { family: 'Tinos', weight: 400, style: 'italic', urls: ['https://fonts.gstatic.com/s/tinos/v26/buE2poGnedXvwjX-fmE.ttf', '/fonts/Tinos-Italic.ttf'] },
+  { family: 'Tinos', weight: 700, style: 'italic', urls: ['https://fonts.gstatic.com/s/tinos/v26/buEzpoGnedXvwjX-Rt1s0Co.ttf', '/fonts/Tinos-BoldItalic.ttf'] },
+  { family: 'Arimo', weight: 400, style: 'italic', urls: ['https://fonts.gstatic.com/s/arimo/v36/P5sdzZCDf9_T_10c3i9MeUcyat4iJY-ERBrE.ttf', '/fonts/Arimo-Italic.ttf'] },
+  { family: 'Arimo', weight: 700, style: 'italic', urls: ['https://fonts.gstatic.com/s/arimo/v36/P5sdzZCDf9_T_10c3i9MeUcyat4iJY9jQxrE.ttf', '/fonts/Arimo-BoldItalic.ttf'] },
+];
+
+/** 等幅の書体の斜体 (Cousine の Italic・Bold Italic)。等幅の指定と斜体の字の両方のある文書のときだけ読み込む */
+export const MONO_ITALIC_SPECS: FontSpec[] = [
+  { family: 'Cousine', weight: 400, style: 'italic', urls: ['https://fonts.gstatic.com/s/cousine/v31/d6lKkaiiRdih4SpP_SEvyQ.ttf', '/fonts/Cousine-Italic.ttf'] },
+  { family: 'Cousine', weight: 700, style: 'italic', urls: ['https://fonts.gstatic.com/s/cousine/v31/d6lPkaiiRdih4SpP_SEXdTvM1w.ttf', '/fonts/Cousine-BoldItalic.ttf'] },
+];
+
+/**
+ * 文書の中の斜体の字 (fontStyle: italic の所の字) の太さの組: 400 (立体の太さ) と 700 (太字。font-weight が 600 以上)。
+ * 斜体の既定の書体 (LATIN_ITALIC_SPECS・MONO_ITALIC_SPECS) のうち、読み込むものを決める。書体の指定 (fontStyle・fontWeight) は、
+ * 子が書かなければ親のものを受け継ぐ (missingCharKinds と同じ所の字を見る)
+ */
+export function usedItalicWeights(doc: LDocument): Set<400 | 700> {
+  const TEXT = new Set(['children', 'text', 'baseText', 'rubyText', 'rubyTextUnder', 'label']);
+  const out = new Set<400 | 700>();
+  const walk = (v: unknown, key: string, italic: boolean, weight: number) => {
+    if (out.size === 2) return;
+    if (typeof v === 'string') {
+      if (italic && TEXT.has(key) && v.trim()) out.add(weight >= 600 ? 700 : 400);
+    } else if (Array.isArray(v)) for (const x of v) walk(x, key, italic, weight);
+    else if (v && typeof v === 'object') {
+      const o = v as { fontStyle?: string; fontWeight?: number };
+      const it = o.fontStyle === undefined ? italic : o.fontStyle === 'italic';
+      const w = typeof o.fontWeight === 'number' ? o.fontWeight : weight;
+      for (const [k, x] of Object.entries(v)) if (k !== 'fontStyle' && k !== 'fontWeight') walk(x, k, it, w);
+    }
+  };
+  walk(doc, '', false, 400);
+  return out;
+}
+
+/**
  * 等幅の書体 (Courier New と字幅互換)。monospace・Courier などの指定がある文書のときだけ読み込む。
  * 欧文はこの書体、和文は Noto Sans JP で組む
  */

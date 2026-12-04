@@ -227,11 +227,11 @@ describe("表: 中身に合わせた幅の collapse の表", () => {
   it("最後の列と外枠の罫線の間に空きを作らない (表が外枠の罫線を持つ辺は、外へ出る半分を中身の幅に足さない)", () => {
     const { tableA, cells } = geom(table());
     const last = cells[cells.length - 1];
-    // セルの位置は表の中身の箱から。表の箱は外枠の罫線 2pt を両側に持ち、外へ出る半分 (1pt) だけ左へずれる
+    // セルの位置は表の中身の箱から。表の箱は外枠の罫線 2pt を両側に持ち、余白の縁から始まる (CSS 2.1 §17.6.2。前は外へ出る半分 (1pt) だけ左へずれた)
     expect(Math.abs(last.x + last.width + 2 * 2 - tableA.width)).toBeLessThan(
       0.05,
     );
-    expect(tableA.x).toBeCloseTo(-1, 3);
+    expect(tableA.x).toBeCloseTo(0, 3);
   });
   it("左右の余白が auto (autoMargins: center) なら、置く場所の中央に寄せる (CSS 2.1 §10.3.3)", () => {
     const { tableA, bodyW } = geom(table({ autoMargins: "center" }));
@@ -240,7 +240,7 @@ describe("表: 中身に合わせた幅の collapse の表", () => {
     ).toBeLessThan(0.05);
     const end = geom(table({ autoMargins: "start" }));
     expect(
-      Math.abs(end.tableA.x + end.tableA.width - (end.bodyW + 1)),
+      Math.abs(end.tableA.x + end.tableA.width - end.bodyW),
     ).toBeLessThan(0.05);
   });
 });

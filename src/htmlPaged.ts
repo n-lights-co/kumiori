@@ -1192,12 +1192,74 @@ export function validPagedValue(prop: string, value: string): boolean {
     case 'text-combine-upright':
       // none | all | [ digits <integer [2,4]>? ] (CSS Writing Modes 4 §9.1: 2〜4 の外の整数は不正)
       return v === 'none' || v === 'all' || (ws[0] === 'digits' && (ws.length === 1 || (ws.length === 2 && /^\+?[234]$/.test(ws[1]))));
+    case 'string-set':
+      // none | [ <custom-ident> <content-list> ]# (CSS GCPM 3 §1.1.1)
+      return v === 'none' || splitTopLevelCommas(stripImportant(value)).every((part) => {
+        const w = contentWords(part);
+        return w.length >= 2 && /^-?[a-z_\u0080-\uffff][-\w\u0080-\uffff]*$/i.test(w[0]) && w[0].toLowerCase() !== 'none' && w.slice(1).every(contentListWord);
+      });
+    case 'bookmark-label': {
+      // <content-list> (CSS GCPM 3 §5.2・CSS Content 3 §6.2)
+      const w = contentWords(stripImportant(value));
+      return w.length > 0 && w.every(contentListWord);
+    }
+    case 'image-resolution':
+      // [ from-image || <resolution> ] && snap? (CSS Images 4 §6.1)
+      return oneOfEach(ws, [/^from-image$/, /^(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?(dpi|dpcm|dppx|x)$/, /^snap$/]) && ws.some((w) => w !== 'snap');
+    case 'line-height-shift-adjustment':
+      // consider-shifts | disregard-shifts (CSS Inline 3 の旧案・XSL 1.1 §7.16.6)
+      return /^(consider-shifts|disregard-shifts)$/.test(v);
     case 'alignment-baseline':
       // baseline | text-bottom | alphabetic | ideographic | middle | central | mathematical | text-top (CSS Inline 3 §4.2.2)。
       // SVG 1.1 §10.9.2 の値 (auto・before-edge・text-before-edge・after-edge・text-after-edge・hanging) も、古い値として受け付ける
       return /^(baseline|text-bottom|alphabetic|ideographic|middle|central|mathematical|text-top|auto|before-edge|text-before-edge|after-edge|text-after-edge|hanging)$/.test(v);
   }
   return true;
+}
+
+/** 値をカンマで分ける (括弧・文字列の中では分けない) */
+function splitTopLevelCommas(value: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (let k = 0; k < value.length; k++) {
+    const c = value[k];
+    if (c === '"' || c === "'") {
+      let j = k + 1;
+      while (j < value.length && value[j] !== c) j += value[j] === '\\' ? 2 : 1;
+      cur += value.slice(k, j + 1);
+      k = j;
+    } else if (c === '(') (depth++, (cur += c));
+    else if (c === ')') (depth--, (cur += c));
+    else if (c === ',' && depth <= 0) (out.push(cur.trim()), (cur = ''));
+    else cur += c;
+  }
+  out.push(cur.trim());
+  return out;
+}
+/** 値を語 (文字列・関数・語) に分ける (括弧・文字列の中では分けない) */
+function contentWords(value: string): string[] {
+  const out: string[] = [];
+  const re = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[-\w\u0080-\uffff]+\((?:[^()"']|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\([^()]*\))*\)|[^\s"'()]+|\S/gy;
+  const s = value.trim();
+  for (let k = 0; k < s.length; ) {
+    if (/\s/.test(s[k])) {
+      k++;
+      continue;
+    }
+    re.lastIndex = k;
+    const m = re.exec(s);
+    if (!m) return ['('];
+    out.push(m[0]);
+    k = re.lastIndex;
+  }
+  return out;
+}
+/** <content-list> の 1 つの語 (CSS GCPM 3 §1.1.1・CSS Content 3 §2.1): 文字列・counter()・counters()・content()・attr()・string() と引用符の語 */
+function contentListWord(w: string): boolean {
+  if (/^["']/.test(w)) return w.length >= 2 && w[w.length - 1] === w[0];
+  if (/^(open-quote|close-quote|no-open-quote|no-close-quote)$/i.test(w)) return true;
+  return /^(counter|counters|content|attr|string|target-counter|target-counters|target-text|leader)\(.*\)$/is.test(w);
 }
 
 /** float の値が、自前で読む語 (footnote と、アンテナハウスの拡張の語) だけから成るか */
@@ -1229,8 +1291,7 @@ export function isPagedDecl(prop: string, value: string): boolean {
   // 和文組版の指定 (ブラウザによっては知らない。継承するので、祖先をたどって読む)
   if (prop === 'text-autospace' || prop === 'text-spacing-trim' || prop === 'text-spacing' || prop === 'hanging-punctuation') return true;
   // ルビの配置 (CSS Ruby 1 §4・§5.1。指定の有無を見分けるために、自前で読む。継承するので、祖先をたどって読む)
-  // ruby-merge: auto は未対応 (読まない値。@supports にも対応していないと答える)
-  if (prop === 'ruby-position' || prop === 'ruby-align' || prop === 'ruby-merge' || prop === 'ruby-overhang') return !(prop === 'ruby-merge' && /^auto$/i.test(value.trim()));
+  if (prop === 'ruby-position' || prop === 'ruby-align' || prop === 'ruby-merge' || prop === 'ruby-overhang') return true;
   // ブラウザが読めない色 (印刷の CMYK・特色)
   if ((prop === 'color' || prop === 'background-color' || prop === 'background') && /(?:\b(device-cmyk|rgb-icc)|(?<![\w-])cmyk)\(/i.test(value)) return true;
   // 罫線の印刷の色 (border・border-color・border-<辺>・border-<辺>-color)

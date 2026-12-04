@@ -9,7 +9,7 @@
  */
 import { limits, noteLimitReached } from './limits';
 import type { Annotation, LinkTarget, LFootnote, LFootnoteCitation, LImage, LIndexPageCitationList, LInline, LInlineContainer, LLeader, LPageNumberCitation, LRuby, LTateChuYoko, RubyAlign } from './types';
-import type { GlyphMetrics, Measurer, RubyMetrics, TateChuYokoMetrics } from './measurer';
+import { featuresOfFont, type GlyphMetrics, type Measurer, type RubyMetrics, type TateChuYokoMetrics } from './measurer';
 import { autospaceNonIdeographic, isAutospaceIdeograph, isClosingPunct, isHangable, isLatinAlnum, isLineEndProhibited, isLineHeadProhibited, isMiddlePunct, isOpeningPunct } from './jis';
 import { kernablePair } from './orthographicSyllable';
 import { complexContextBreaks, lineBreakActions, type LineBreakOptions } from './lineBreak';
@@ -112,6 +112,8 @@ export interface Atom {
   r?: RubyMetrics;
   /** ルビの字の色 [上側, 下側] (LRuby.rubyColor・rubyColorUnder。rubyPosition: 'under' なら入れ替えたもの)。無ければ字の色 */
   rubyColors?: [string | undefined, string | undefined];
+  /** ルビの字を組む OpenType の機能 (LRuby.rubyFeatures)。無ければ親文字と同じ */
+  rubyFeatures?: string[];
   /** 字の配り方 [上側のルビ, 下側のルビ, 親文字] (LRuby.rubyAlign・rubyAlignUnder・rubyAlignBase)。無ければ、これまでの配り方 (distribute) */
   rubyAligns?: [RubyAlign | undefined, RubyAlign | undefined, RubyAlign | undefined];
   t?: TateChuYokoMetrics;
@@ -221,7 +223,11 @@ export interface InlineFrame {
   padding: Edges;
   bg?: string;
   /** 背景の色を塗る範囲 (無ければ border の箱。LInline.backgroundClip) */
-  bgClip?: 'padding-box' | 'content-box';
+  bgClip?: 'padding-box' | 'content-box' | 'text';
+  /** 背景画像 (LInline.backgroundImage。行で分かれた断片ごとに、その断片の箱に置く) */
+  bgImage?: import('./lnode').LNode['bgImage'];
+  /** 背景を字の形で切り抜く枠 (background-clip: text) の番号 (枠の id)。枠の箱と、枠の中の字の並びの箱に付ける (Area.textClip) */
+  textClip?: number;
   /** 角丸 (border-radius)。枠の罫線と背景を丸め、中の画像も丸めて切り抜く */
   radius?: BorderRadius;
   /** 描くときだけの効果 (transform・opacity)。枠の Area に印を付け、組み終えてから中身とまとめて付ける (paintEffect.ts) */
@@ -292,6 +298,8 @@ export interface FlattenState {
   /** 画像 / inline-container を、行内の箱に組む (Flow が与える) */
   image?: (c: LImage, st: ResolvedStyle) => BoxSpec;
   inlineBox?: (c: LInlineContainer, st: ResolvedStyle) => BoxSpec;
+  /** 行内の要素の背景画像の、画像本来の大きさを決める (Flow が与える。ブロックの背景と同じ決め方)。描けない画像は undefined */
+  bgImage?: (bi: import('./types').BackgroundImage) => import('./lnode').LNode['bgImage'];
   /** 行を置く領域の inline 方向の寸法 (leader-length の百分率の基準) */
   containerI?: number;
   /** 中身の長さを測っている (表の自動レイアウト)。百分率の長さは決められない */
@@ -2492,6 +2500,18 @@ export function positionLine(raw: RawLine, L: number, style: ResolvedStyle, meas
 
 // ───────────────────────── 行 → LNode ─────────────────────────
 
+/**
+ * ルビの字を組む書式: ルビの字の機能 (LRuby.rubyFeatures。rt の font-variant-east-asian: ruby など) のうち、字の書体が持つものだけを付ける
+ * (書体に無い機能は字形を変えない。CSS Fonts 4 §7.2。持たない書体の字に機能の名前を付けて、エリアツリーを変えないように)
+ */
+function rubyGlyphStyle(a: Atom, g: GlyphMetrics): ResolvedStyle {
+  if (!a.rubyFeatures) return a.st;
+  const av = featuresOfFont(g.font);
+  const f = a.rubyFeatures.filter((x) => av.has(x));
+  if (!f.length && !a.st.fontFeatures?.length) return a.st;
+  return { ...a.st, fontFeatures: f.length ? f : undefined };
+}
+
 /** OpenType の機能による字の位置のずれ (書体の単位)。書体・字・機能の組ごとに覚える */
 const featureOffsets = new WeakMap<GlyphMetrics['font'], Map<string, { x: number; y: number } | null>>();
 function featureOffset(font: GlyphMetrics['font'], text: string, features: string[]): { x: number; y: number } | null {
@@ -2828,6 +2848,9 @@ export function buildLineNode(
       line.children.unshift(newNode('block', wm, { i: gStart, b: ext.top, isize: span, bsize: ext.size, bg, ...(group[0].a.ref !== undefined ? { fxRef: group[0].a.ref } : {}) }));
     }
     const inline = newNode('inline', wm, { i: gStart, b: emTop, isize: span, bsize: lm.em });
+    // 背景を字の形で切り抜く枠 (background-clip: text) の中の字の並び: いちばん内側の枠の番号を付ける (枠の箱が、この並びの字で切り抜く)
+    const clipFrames = group[0].a.frames?.filter((f) => f.textClip !== undefined);
+    if (clipFrames?.length) inline.textClip = clipFrames[clipFrames.length - 1].textClip;
     for (const { a, off, w, ov, dx } of group) {
       // 字は、その字の書体の基線の位置で置く (代わりの書体の字も、行の基線にそろえる)
       const ab = atomAboveBelow(a.primaryRatio === undefined ? a : { ...a, primaryRatio: undefined }, wm);
@@ -2878,7 +2901,7 @@ export function buildLineNode(
         });
         const rubyOff = rubyOffsets(r.rubyGlyphs, r.advance, a.rubyAligns?.[0]);
         r.rubyGlyphs.forEach((g, idx) => {
-          const gn = glyphNode(g, a.st, wm, g.ch, r.rubySize, a.rubyColors?.[0] ?? a.st.color);
+          const gn = glyphNode(g, rubyGlyphStyle(a, g), wm, g.ch, r.rubySize, a.rubyColors?.[0] ?? a.st.color);
           gn.i = rubyOff[idx];
           gn.b = 0;
           if (a.rubyRefs?.text !== undefined) gn.ref = a.rubyRefs.text;
@@ -2888,7 +2911,7 @@ export function buildLineNode(
         if (r.underGlyphs) {
           const underOff = rubyOffsets(r.underGlyphs, r.advance, a.rubyAligns?.[1]);
           r.underGlyphs.forEach((g, idx) => {
-            const gn = glyphNode(g, a.st, wm, g.ch, r.rubySize, a.rubyColors?.[1] ?? a.st.color);
+            const gn = glyphNode(g, rubyGlyphStyle(a, g), wm, g.ch, r.rubySize, a.rubyColors?.[1] ?? a.st.color);
             gn.i = underOff[idx];
             gn.b = r.rubyExtent + a.st.fontSize;
             if (a.rubyRefs?.text !== undefined) gn.ref = a.rubyRefs.text;
@@ -3041,6 +3064,8 @@ function drawInlineFrames(line: LNode, entries: { a: Atom; off: number; w: numbe
         border,
         bg: f.bg,
         ...(f.bgClip ? { bgClip: f.bgClip } : {}),
+        ...(f.bgImage ? { bgImage: f.bgImage } : {}),
+        ...(f.textClip !== undefined ? { textClip: f.textClip } : {}),
         ...(f.radius ? { radius: f.radius } : {}),
         ...(f.fx ? { fx: f.fx } : {}),
       }),

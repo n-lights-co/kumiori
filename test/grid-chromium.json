@@ -1,0 +1,523 @@
+{
+ "note": "scripts/grid-chromium.mjs が Chromium で測った、grid の見本の項目の箱 (背景の色ごとの [x, y, 幅, 高さ]。pt)",
+ "width": 480,
+ "samples": [
+  {
+   "name": "行の大きさ: 決まった長さ・minmax()・auto",
+   "body": "<div style=\"display:grid;grid-template-columns:100px 1fr;grid-template-rows:50px minmax(30px, auto) auto;gap:4px 8px\"><div style=\"background:#c00000;\">x0</div><div style=\"background:#00c000;\">x1</div><div style=\"background:#0000c0;\">x2</div><div style=\"background:#c0c000;\"><i style=\"display:block;width:40px;height:60px\"></i></div><div style=\"background:#c000c0;\">x4</div><div style=\"background:#00c0c0;\">x5</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 75, 37.5]
+    ],
+    "#00c000": [
+     [81, 0, 279, 37.5]
+    ],
+    "#0000c0": [
+     [0, 40.5, 75, 45]
+    ],
+    "#c0c000": [
+     [81, 40.5, 279, 45]
+    ],
+    "#c000c0": [
+     [0, 88.5, 75, 15]
+    ],
+    "#00c0c0": [
+     [81, 88.5, 279, 15]
+    ]
+   }
+  },
+  {
+   "name": "名前の付いた領域 (grid-template-areas・grid-area)",
+   "body": "<div style=\"display:grid;grid-template-columns:120px 1fr 80px;grid-template-areas:'head head head' 'nav main side' 'foot foot foot';gap:6px\"><div style=\"background:#c00000;grid-area:head\">H</div><div style=\"background:#00c000;grid-area:foot\">F</div><div style=\"background:#0000c0;grid-area:main\"><i style=\"display:block;width:30px;height:80px\"></i></div><div style=\"background:#c0c000;grid-area:nav\">N</div><div style=\"background:#c000c0;grid-area:side\">S</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 15]
+    ],
+    "#00c000": [
+     [0, 84, 360, 15]
+    ],
+    "#0000c0": [
+     [94.5, 19.5, 201, 60]
+    ],
+    "#c0c000": [
+     [0, 19.5, 90, 60]
+    ],
+    "#c000c0": [
+     [300, 19.5, 60, 60]
+    ]
+   }
+  },
+  {
+   "name": "暗黙の行 (grid-auto-rows) と、行をまたぐ項目",
+   "body": "<div style=\"display:grid;grid-template-columns:repeat(3, 1fr);grid-auto-rows:40px;gap:5px\"><div style=\"background:#c00000;\">x0</div><div style=\"background:#00c000;grid-row:span 2\">x1</div><div style=\"background:#0000c0;\">x2</div><div style=\"background:#c0c000;\">x3</div><div style=\"background:#c000c0;grid-column:span 2\">x4</div><div style=\"background:#00c0c0;\">x5</div><div style=\"background:#804000;\">x6</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 117.49, 30]
+    ],
+    "#00c000": [
+     [121.24, 0, 117.5, 63.75]
+    ],
+    "#0000c0": [
+     [242.5, 0, 117.5, 30]
+    ],
+    "#c0c000": [
+     [0, 33.75, 117.49, 30]
+    ],
+    "#c000c0": [
+     [0, 67.5, 238.75, 30]
+    ],
+    "#00c0c0": [
+     [242.5, 67.5, 117.5, 30]
+    ],
+    "#804000": [
+     [0, 101.25, 117.49, 30]
+    ]
+   }
+  },
+  {
+   "name": "線の番号での配置 (1 / -1、負の線、span)",
+   "body": "<div style=\"display:grid;grid-template-columns:repeat(4, 60px);gap:4px\"><div style=\"background:#c00000;grid-column:1 / -1\">x0</div><div style=\"background:#00c000;grid-column:-2 / -1;grid-row:2\">x1</div><div style=\"background:#0000c0;grid-column:2 / span 2\">x2</div><div style=\"background:#c0c000;\">x3</div><div style=\"background:#c000c0;grid-row:3;grid-column:1 / 3\">x4</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 189, 15]
+    ],
+    "#00c000": [
+     [144, 18, 45, 15]
+    ],
+    "#0000c0": [
+     [48, 18, 93, 15]
+    ],
+    "#c0c000": [
+     [96, 36, 45, 15]
+    ],
+    "#c000c0": [
+     [0, 36, 93, 15]
+    ]
+   }
+  },
+  {
+   "name": "auto 1fr: auto の列は項目の max-content",
+   "body": "<div style=\"display:grid;grid-template-columns:auto 1fr;gap:10px\"><div style=\"background:#c00000;\"><i style=\"display:inline-block;width:130px;height:12px;vertical-align:top\"></i></div><div style=\"background:#00c000;\">x</div><div style=\"background:#0000c0;\"><i style=\"display:inline-block;width:70px;height:12px;vertical-align:top\"></i></div><div style=\"background:#c0c000;\">x</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 97.5, 15]
+    ],
+    "#00c000": [
+     [105, 0, 255, 15]
+    ],
+    "#0000c0": [
+     [0, 22.5, 97.5, 15]
+    ],
+    "#c0c000": [
+     [105, 22.5, 255, 15]
+    ]
+   }
+  },
+  {
+   "name": "auto auto: 余りを auto の列に等しく配る",
+   "body": "<div style=\"display:grid;grid-template-columns:auto auto\"><div style=\"background:#c00000;\"><i style=\"display:inline-block;width:50px;height:12px;vertical-align:top\"></i></div><div style=\"background:#00c000;\"><i style=\"display:inline-block;width:150px;height:12px;vertical-align:top\"></i></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 142.5, 15]
+    ],
+    "#00c000": [
+     [142.5, 0, 217.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "min-content・max-content・fit-content() の列",
+   "body": "<div style=\"display:grid;grid-template-columns:min-content max-content fit-content(100px) 1fr\"><div style=\"background:#c00000;\"><i style=\"display:inline-block;width:40px;height:12px;vertical-align:top\"></i>​<i style=\"display:inline-block;width:50px;height:12px;vertical-align:top\"></i>​<i style=\"display:inline-block;width:60px;height:12px;vertical-align:top\"></i></div><div style=\"background:#00c000;\"><i style=\"display:inline-block;width:40px;height:12px;vertical-align:top\"></i>​<i style=\"display:inline-block;width:50px;height:12px;vertical-align:top\"></i>​<i style=\"display:inline-block;width:60px;height:12px;vertical-align:top\"></i></div><div style=\"background:#0000c0;\"><i style=\"display:inline-block;width:40px;height:12px;vertical-align:top\"></i>​<i style=\"display:inline-block;width:50px;height:12px;vertical-align:top\"></i>​<i style=\"display:inline-block;width:60px;height:12px;vertical-align:top\"></i></div><div style=\"background:#c0c000;\"><i style=\"display:inline-block;width:40px;height:12px;vertical-align:top\"></i>​<i style=\"display:inline-block;width:50px;height:12px;vertical-align:top\"></i>​<i style=\"display:inline-block;width:60px;height:12px;vertical-align:top\"></i></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 45, 45]
+    ],
+    "#00c000": [
+     [45, 0, 112.5, 45]
+    ],
+    "#0000c0": [
+     [157.5, 0, 75, 45]
+    ],
+    "#c0c000": [
+     [232.5, 0, 127.5, 45]
+    ]
+   }
+  },
+  {
+   "name": "auto-fit は項目の無い列を畳む",
+   "body": "<div style=\"display:grid;grid-template-columns:repeat(auto-fit, minmax(100px, 1fr));gap:10px\"><div style=\"background:#c00000;\">x0</div><div style=\"background:#00c000;\">x1</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 176.25, 15]
+    ],
+    "#00c000": [
+     [183.75, 0, 176.25, 15]
+    ]
+   }
+  },
+  {
+   "name": "auto-fill は項目の無い列も残す",
+   "body": "<div style=\"display:grid;grid-template-columns:repeat(auto-fill, minmax(100px, 1fr));gap:10px\"><div style=\"background:#c00000;\">x0</div><div style=\"background:#00c000;\">x1</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 84.38, 15]
+    ],
+    "#00c000": [
+     [91.88, 0, 84.38, 15]
+    ]
+   }
+  },
+  {
+   "name": "狭い容器の中の auto-fill (回数を減らす)",
+   "body": "<div style=\"display:flex\"><div style=\"width:300px;flex:none;background:#eee\">s</div><div style=\"flex:1;min-width:0\"><div style=\"display:grid;grid-template-columns:repeat(auto-fill, minmax(70px, 1fr));gap:4px\"><div style=\"background:#c00000;\">x0</div><div style=\"background:#00c000;\">x1</div><div style=\"background:#0000c0;\">x2</div><div style=\"background:#c0c000;\">x3</div><div style=\"background:#c000c0;\">x4</div></div></div></div>",
+   "boxes": {
+    "#eeeeee": [
+     [0, 0, 225, 51]
+    ],
+    "#c00000": [
+     [225, 0, 66, 15]
+    ],
+    "#00c000": [
+     [294, 0, 66, 15]
+    ],
+    "#0000c0": [
+     [225, 18, 66, 15]
+    ],
+    "#c0c000": [
+     [294, 18, 66, 15]
+    ],
+    "#c000c0": [
+     [225, 36, 66, 15]
+    ]
+   }
+  },
+  {
+   "name": "高さの決まった容器の fr の行",
+   "body": "<div style=\"display:grid;height:300px;grid-template-rows:1fr 2fr;grid-template-columns:1fr 1fr;gap:6px\"><div style=\"background:#c00000;\">x0</div><div style=\"background:#00c000;\">x1</div><div style=\"background:#0000c0;\">x2</div><div style=\"background:#c0c000;\">x3</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 177.75, 73.5]
+    ],
+    "#00c000": [
+     [182.25, 0, 177.75, 73.5]
+    ],
+    "#0000c0": [
+     [0, 78, 177.75, 147]
+    ],
+    "#c0c000": [
+     [182.25, 78, 177.75, 147]
+    ]
+   }
+  },
+  {
+   "name": "高さの決まらない容器の fr の行 (同じ高さの行)",
+   "body": "<div style=\"display:grid;grid-auto-rows:1fr;grid-template-columns:1fr 1fr\"><div style=\"background:#c00000;\">x0</div><div style=\"background:#00c000;\"><i style=\"display:block;width:20px;height:70px\"></i></div><div style=\"background:#0000c0;\">x2</div><div style=\"background:#c0c000;\">x3</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 180, 52.5]
+    ],
+    "#00c000": [
+     [180, 0, 180, 52.5]
+    ],
+    "#0000c0": [
+     [0, 52.5, 180, 52.5]
+    ],
+    "#c0c000": [
+     [180, 52.5, 180, 52.5]
+    ]
+   }
+  },
+  {
+   "name": "高さの決まった容器の auto の行を伸ばす",
+   "body": "<div style=\"display:grid;height:200px;grid-template-columns:1fr 1fr;row-gap:10px\"><div style=\"background:#c00000;\">x0</div><div style=\"background:#00c000;\">x1</div><div style=\"background:#0000c0;\">x2</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 180, 71.25]
+    ],
+    "#00c000": [
+     [180, 0, 180, 71.25]
+    ],
+    "#0000c0": [
+     [0, 78.75, 180, 71.25]
+    ]
+   }
+  },
+  {
+   "name": "dense の配置",
+   "body": "<div style=\"display:grid;grid-template-columns:repeat(3, 80px);grid-auto-flow:row dense;gap:4px\"><div style=\"background:#c00000;grid-column:span 2\">x0</div><div style=\"background:#00c000;grid-column:span 2\">x1</div><div style=\"background:#0000c0;\">x2</div><div style=\"background:#c0c000;\">x3</div><div style=\"background:#c000c0;\">x4</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 123, 15]
+    ],
+    "#00c000": [
+     [0, 18, 123, 15]
+    ],
+    "#0000c0": [
+     [126, 0, 60, 15]
+    ],
+    "#c0c000": [
+     [126, 18, 60, 15]
+    ],
+    "#c000c0": [
+     [0, 36, 60, 15]
+    ]
+   }
+  },
+  {
+   "name": "grid-auto-flow: column",
+   "body": "<div style=\"display:grid;grid-template-rows:40px 40px;grid-auto-columns:90px;grid-auto-flow:column;gap:4px\"><div style=\"background:#c00000;\">x0</div><div style=\"background:#00c000;\">x1</div><div style=\"background:#0000c0;\">x2</div><div style=\"background:#c0c000;\">x3</div><div style=\"background:#c000c0;\">x4</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 67.5, 30]
+    ],
+    "#00c000": [
+     [0, 33, 67.5, 30]
+    ],
+    "#0000c0": [
+     [70.5, 0, 67.5, 30]
+    ],
+    "#c0c000": [
+     [70.5, 33, 67.5, 30]
+    ],
+    "#c000c0": [
+     [141, 0, 67.5, 30]
+    ]
+   }
+  },
+  {
+   "name": "名前の付いた線",
+   "body": "<div style=\"display:grid;grid-template-columns:[a] 70px [b] 70px [c] 70px [d];gap:2px\"><div style=\"background:#c00000;grid-column:b / d\">x0</div><div style=\"background:#00c000;grid-column:a\">x1</div><div style=\"background:#0000c0;grid-column:c / span 1;grid-row:1\">x2</div></div>",
+   "boxes": {
+    "#c00000": [
+     [54, 16.5, 106.5, 15]
+    ],
+    "#00c000": [
+     [0, 33, 52.5, 15]
+    ],
+    "#0000c0": [
+     [108, 0, 52.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "列をまたぐ width: 250px の項目 (縮む容器の中)",
+   "body": "<div style=\"float:left\"><div style=\"display:grid;grid-template-columns:1fr 1fr\"><div style=\"background:#c00000;grid-column:span 2;width:250px\">x0</div><div style=\"background:#00c000;\">x1</div><div style=\"background:#0000c0;\">x2</div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 187.5, 15]
+    ],
+    "#00c000": [
+     [0, 15, 93.75, 15]
+    ],
+    "#0000c0": [
+     [93.75, 15, 93.75, 15]
+    ]
+   }
+  },
+  {
+   "name": "高さの決まった容器の align-content: center",
+   "body": "<div style=\"display:grid;height:200px;align-content:center;grid-template-columns:1fr 1fr;grid-auto-rows:30px\"><div style=\"background:#c00000;\">x0</div><div style=\"background:#00c000;\">x1</div><div style=\"background:#0000c0;\">x2</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 52.5, 180, 22.5]
+    ],
+    "#00c000": [
+     [180, 52.5, 180, 22.5]
+    ],
+    "#0000c0": [
+     [0, 75, 180, 22.5]
+    ]
+   }
+  },
+  {
+   "name": "grid-template の一括指定",
+   "body": "<div style=\"display:grid;grid-template:'a b' 40px 'c c' 60px / 150px 1fr;gap:3px\"><div style=\"background:#c00000;grid-area:a\"></div><div style=\"background:#00c000;grid-area:b\"></div><div style=\"background:#0000c0;grid-area:c\"></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 112.5, 30]
+    ],
+    "#00c000": [
+     [114.75, 0, 245.25, 30]
+    ],
+    "#0000c0": [
+     [0, 32.25, 360, 45]
+    ]
+   }
+  },
+  {
+   "name": "明示の grid の前の暗黙の列",
+   "body": "<div style=\"display:grid;grid-template-columns:100px 100px;grid-auto-columns:50px\"><div style=\"background:#c00000;grid-column:-4 / -3\">x0</div><div style=\"background:#00c000;\">x1</div><div style=\"background:#0000c0;\">x2</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 37.5, 15]
+    ],
+    "#00c000": [
+     [37.5, 0, 75, 15]
+    ],
+    "#0000c0": [
+     [112.5, 0, 75, 15]
+    ]
+   }
+  },
+  {
+   "name": "min-content の列の中の入れ子の grid",
+   "body": "<div style=\"display:grid;grid-template-columns:min-content 1fr\"><div style=\"background:#c00000;\"><div style=\"display:grid;grid-template-columns:1fr 1fr\"><div style=\"background:#0000c0;\"><i style=\"display:inline-block;width:40px;height:12px;vertical-align:top\"></i></div><div style=\"background:#c0c000;\"><i style=\"display:inline-block;width:50px;height:12px;vertical-align:top\"></i></div></div></div><div style=\"background:#00c000;\">y</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 67.5, 15]
+    ],
+    "#0000c0": [
+     [0, 0, 30, 15]
+    ],
+    "#c0c000": [
+     [30, 0, 37.5, 15]
+    ],
+    "#00c000": [
+     [67.5, 0, 292.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "repeat(auto-fill, calc(100px - 200px)): 幅 0 の列 (回数は 1px で数える)",
+   "body": "<div style=\"display:grid;grid-template-columns:repeat(auto-fill, calc(100px - 200px)) 1fr\"><div style=\"background:#c00000;\">x0</div><div style=\"background:#00c000;\">x1</div><div style=\"background:#0000c0;\">x2</div><div style=\"background:#c0c000;\">x3</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 15]
+    ],
+    "#00c000": [
+     [0, 15, 360, 15]
+    ],
+    "#0000c0": [
+     [0, 30, 360, 15]
+    ],
+    "#c0c000": [
+     [0, 45, 360, 15]
+    ]
+   }
+  },
+  {
+   "name": "min-content の列の min-width: 0 の項目",
+   "body": "<div style=\"display:grid;grid-template-columns:min-content 1fr\"><div style=\"background:#c00000;min-width:0\"><i style=\"display:inline-block;width:40px;height:12px;vertical-align:top\"></i>​<i style=\"display:inline-block;width:50px;height:12px;vertical-align:top\"></i></div><div style=\"background:#00c000;\">y</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 37.5, 30]
+    ],
+    "#00c000": [
+     [37.5, 0, 322.5, 30]
+    ]
+   }
+  },
+  {
+   "name": "列をまたぐ項目と auto の列 (§11.5.1)",
+   "body": "<div style=\"display:grid;grid-template-columns:auto auto 1fr\"><div style=\"background:#c00000;grid-column:span 2\"><i style=\"display:inline-block;width:300px;height:12px;vertical-align:top\"></i></div><div style=\"background:#00c000;\"><i style=\"display:inline-block;width:50px;height:12px;vertical-align:top\"></i></div><div style=\"background:#0000c0;\"><i style=\"display:inline-block;width:70px;height:12px;vertical-align:top\"></i></div><div style=\"background:#c0c000;\"><i style=\"display:inline-block;width:20px;height:12px;vertical-align:top\"></i></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 225, 15]
+    ],
+    "#00c000": [
+     [225, 0, 135, 15]
+    ],
+    "#0000c0": [
+     [0, 15, 131.25, 15]
+    ],
+    "#c0c000": [
+     [131.25, 15, 93.75, 15]
+    ]
+   }
+  },
+  {
+   "name": "0.5fr 0.25fr と、列をまたぐ項目",
+   "body": "<div style=\"display:grid;grid-template-columns:0.5fr 0.25fr\"><div style=\"background:#c00000;grid-column:span 2\"><i style=\"display:inline-block;width:200px;height:12px;vertical-align:top\"></i></div><div style=\"background:#00c000;\"><i style=\"display:inline-block;width:30px;height:12px;vertical-align:top\"></i></div><div style=\"background:#0000c0;\"><i style=\"display:inline-block;width:30px;height:12px;vertical-align:top\"></i></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 270, 15]
+    ],
+    "#00c000": [
+     [0, 15, 180, 15]
+    ],
+    "#0000c0": [
+     [180, 15, 90, 15]
+    ]
+   }
+  },
+  {
+   "name": "幅 80px の表のセルの中の grid の、width: 250px の項目",
+   "body": "<table style=\"border-spacing:0\"><tr><td style=\"width:80px;padding:0\"><div style=\"display:grid;\"><div style=\"background:#c00000;width:250px\">x</div></div></td><td style=\"padding:0\">y</td></tr></table>",
+   "relative": true,
+   "boxes": {
+    "#c00000": [
+     [0, 0, 187.5, 15]
+    ]
+   }
+  },
+  {
+   "name": "高さの決まった容器の fr の行と、背の高い中身",
+   "body": "<div style=\"display:grid;height:200px;grid-template-rows:1fr 1fr 1fr;grid-template-columns:1fr\"><div style=\"background:#c00000;\"><i style=\"display:block;width:20px;height:120px\"></i></div><div style=\"background:#00c000;\">x1</div><div style=\"background:#0000c0;\">x2</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 360, 90]
+    ],
+    "#00c000": [
+     [0, 90, 360, 30]
+    ],
+    "#0000c0": [
+     [0, 120, 360, 30]
+    ]
+   }
+  },
+  {
+   "name": "fit-content() の列と、それより広い中身",
+   "body": "<div style=\"display:grid;grid-template-columns:fit-content(80px) fit-content(300px) 1fr\"><div style=\"background:#c00000;\"><i style=\"display:inline-block;width:60px;height:12px;vertical-align:top\"></i>​<i style=\"display:inline-block;width:60px;height:12px;vertical-align:top\"></i></div><div style=\"background:#00c000;\"><i style=\"display:inline-block;width:60px;height:12px;vertical-align:top\"></i>​<i style=\"display:inline-block;width:60px;height:12px;vertical-align:top\"></i></div><div style=\"background:#0000c0;\"><i style=\"display:inline-block;width:60px;height:12px;vertical-align:top\"></i>​<i style=\"display:inline-block;width:60px;height:12px;vertical-align:top\"></i></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 60, 30]
+    ],
+    "#00c000": [
+     [60, 0, 90, 30]
+    ],
+    "#0000c0": [
+     [150, 0, 210, 30]
+    ]
+   }
+  },
+  {
+   "name": "minmax(auto, 100px) の列の、中身の最小の大きさ",
+   "body": "<div style=\"display:grid;grid-template-columns:minmax(auto, 100px) 1fr\"><div style=\"background:#c00000;\"><i style=\"display:inline-block;width:150px;height:12px;vertical-align:top\"></i></div><div style=\"background:#00c000;\">y</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 75, 15]
+    ],
+    "#00c000": [
+     [75, 0, 285, 15]
+    ]
+   }
+  },
+  {
+   "name": "max-content の列の float の中の grid (縮む容器)",
+   "body": "<div style=\"float:left\"><div style=\"display:grid;grid-template-columns:max-content 1fr auto;gap:4px\"><div style=\"background:#c00000;\"><i style=\"display:inline-block;width:80px;height:12px;vertical-align:top\"></i></div><div style=\"background:#00c000;\"><i style=\"display:inline-block;width:40px;height:12px;vertical-align:top\"></i></div><div style=\"background:#0000c0;\"><i style=\"display:inline-block;width:60px;height:12px;vertical-align:top\"></i></div></div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 60, 15]
+    ],
+    "#00c000": [
+     [63, 0, 30, 15]
+    ],
+    "#0000c0": [
+     [96, 0, 45, 15]
+    ]
+   }
+  },
+  {
+   "name": "項目の無い行 (決まった高さと間隔は残る)",
+   "body": "<div style=\"display:grid;grid-template-rows:30px 40px 30px 20px;grid-template-columns:1fr 1fr;row-gap:5px\"><div style=\"background:#c00000;grid-row:1\">x0</div><div style=\"background:#00c000;grid-row:3;grid-column:2\">x1</div></div>",
+   "boxes": {
+    "#c00000": [
+     [0, 0, 180, 22.5]
+    ],
+    "#00c000": [
+     [180, 60, 180, 22.5]
+    ]
+   }
+  }
+ ]
+}
