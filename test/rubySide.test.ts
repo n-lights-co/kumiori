@@ -132,7 +132,8 @@ describe('下側のルビの行の空き (CSS Ruby 1 §3.6: 注釈のある側�
     expect(a.lines.map((l) => l.height)).toEqual([20, 20].map((v) => expect.closeTo(v, 1)));
   });
   it('上下の 2 段のルビ (ruby-position: under と 2 段目): 足りない分を、上と下に、それぞれの厚さの割合で分ける', () => {
-    const a = laid('<p>前</p><p style="ruby-position: under"><ruby>東<rt>とう</rt><rtc>T</rtc></ruby></p><p>次</p>', css);
+    // rtc は親の under を受け継ぐと、1 段目と同じ側に重ねる (§4.1) ので、alternate を書いて逆の側にする
+    const a = laid('<p>前</p><p style="ruby-position: under"><ruby>東<rt>とう</rt><rtc style="ruby-position: alternate">T</rtc></ruby></p><p>次</p>', css);
     expect(a.lines[1].height).toBeCloseTo(20, 1);
     expect(a.rubies[0].base[0].y).toBeCloseTo(a.lines[1].y + 5 + EM, 1);
   });

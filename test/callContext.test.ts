@@ -20,7 +20,7 @@ beforeAll(async () => {
 // 警告の出る文書: 未対応・知らない CSS、読めない画像 (resolveResource で await を挟む)
 // 外の CSS (resolveResource で読む。知らないプロパティ)・@font-face の壊れた書体・壊れた SVG の画像も
 const html =
-  '<!DOCTYPE html><html><head><link rel="stylesheet" href="ext.css"><style>.g { display: grid; marker-side: match-parent } p { colr: red }' +
+  '<!DOCTYPE html><html><head><link rel="stylesheet" href="ext.css"><style>.g { display: grid; font: caption } p { colr: red }' +
   ' @font-face { font-family: Broken; src: url(broken.woff2) } .b { font-family: Broken }</style></head>' +
   '<body><div class="g"><p>a</p></div><p class="b">b <img src="missing.png"> <img src="broken.png"> <img src="bad.svg"></p></body></html>';
 const resolveResource = async (url: string) => {

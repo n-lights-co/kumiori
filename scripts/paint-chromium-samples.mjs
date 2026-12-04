@@ -9,6 +9,7 @@ import { deflateSync } from 'node:zlib';
 
 export const W = 400;
 
+
 /** 幅 w・高さ h の PNG (RGBA。px(x, y) が [r, g, b, a] を返す) の data: URL */
 function pngDataUrl(w, h, px) {
   const crcTable = Array.from({ length: 256 }, (_v, n) => {
@@ -207,5 +208,46 @@ SAMPLES.push(
     name: 'image-rendering: pixelated (拡大の画素をぼかさない)',
     h: 120,
     body: `<img src="${CHECKER}" style="position:absolute;left:20px;top:10px;width:200px;height:100px;image-rendering:pixelated">`,
+  },
+  {
+    name: 'writing-mode: sideways-lr (行は左から右へ、行の中は下から上へ、字は反時計回りに横倒し)',
+    h: 220,
+    body: box(
+      'writing-mode:sideways-lr;text-align:start;height:200px;margin:10px;font-size:24px;line-height:40px;color:#202020;background:#f0f0d0',
+      '<span style="background:#c03030;color:#fff">Hello</span> world <span style="background:#3030c0;color:#fff">line two</span> text',
+    ),
+  },
+  {
+    name: 'writing-mode: sideways-rl (行は右から左へ、行の中は上から下へ、字は時計回りに横倒し)',
+    h: 220,
+    body: box(
+      'writing-mode:sideways-rl;text-align:start;height:200px;margin:10px;font-size:24px;line-height:40px;color:#202020;background:#f0f0d0',
+      '<span style="background:#c03030;color:#fff">Hello</span> world <span style="background:#3030c0;color:#fff">line two</span> 日本',
+    ),
+  },
+  {
+    name: 'text-overflow: 文字列と clip (行の終わりの字を省いて文字列を置く。ellipsis の「…」は書体の選び方が Chromium と違うので test/textOverflow.test.ts)',
+    h: 160,
+    body:
+      box('margin:10px;width:250px;white-space:nowrap;overflow:hidden;text-overflow:\'...\';font-size:20px;line-height:40px;color:#202020;background:#f0f0d0', 'Typesetting with Kumiori engine') +
+      box('margin:10px;width:250px;white-space:nowrap;overflow:hidden;text-overflow:"[more]";font-size:20px;line-height:40px;color:#202020;background:#e0f0f0', 'Typesetting with Kumiori engine') +
+      box('margin:10px;width:250px;white-space:nowrap;overflow:hidden;text-overflow:clip;font-size:20px;line-height:40px;color:#202020;background:#f0e0f0', 'Typesetting with Kumiori engine'),
+  },
+  {
+    name: 'overflow-x: clip だけ (縦にははみ出す)・overflow-clip-margin・overflow-inline・絶対配置の箱の overflow: hidden',
+    h: 360,
+    body:
+      box('margin:10px;width:120px;height:40px;overflow-x:clip;background:#f0f0d0', '<div style="width:300px;height:100px;background:#c03030"></div>') +
+      box('margin:60px 10px 10px 200px;width:80px;height:40px;padding:10px;overflow:clip;overflow-clip-margin:content-box 5px;background:#e0f0f0', '<div style="width:300px;height:100px;background:#3030c0"></div>') +
+      box('margin:10px;width:120px;height:20px;overflow-inline:clip;background:#f0e0f0', '<div style="width:300px;height:60px;background:#30a030"></div>') +
+      box('position:absolute;left:220px;top:240px;width:100px;height:40px;overflow:hidden;background:#f0f0d0', '<div style="width:300px;height:100px;background:#a0a020"></div>'),
+  },
+  {
+    name: '透視 (親の perspective・perspective-origin と rotateY、perspective() と rotateX、透視の成分を持つ matrix3d): ボックスを画像にして射影する',
+    h: 380,
+    body:
+      box('margin:10px;padding:20px;perspective:300px;perspective-origin:30% 50%;background:#f0f0d0', '<div style="height:60px;transform:rotateY(45deg);background:#3060c0;border:6px solid #202020"></div>') +
+      box('margin:10px 40px;height:60px;transform:perspective(250px) rotateX(35deg);background:#c03030;border:6px solid #303030') +
+      box('margin:30px 60px;width:200px;height:80px;transform:matrix3d(1,0,0,0.0015,0,1,0,0,0,0,1,0,0,0,0,1);background:#30a030'),
   },
 );

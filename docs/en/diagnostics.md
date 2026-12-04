@@ -120,6 +120,8 @@ Diagnostics with the same code and text but different locations are separate dia
 | `image/pdf-dropped` | info | the annotations of a PDF image (links, notes, form fields and so on) were not carried over into the output (only the page content is placed) | `src`, `detail` |
 | `image/pdf-font` | info | a font in a PDF image is not embedded (viewers draw it with a substitute font) | `src`, `font` |
 | `image/pdf-placeholder` | error | PDF images can be drawn only in PDF output, so a placeholder frame was drawn on screen or in SVG or PNG (`output` is the output: `screen`, `SVG`, `PNG`) | `src`, `output` |
+| `image/perspective-resolution` | warning | the image of a box with a perspective transform would exceed the limit for one box (16,000,000 pixels), so it was drawn at a lower resolution | `dpi` |
+| `image/perspective-limit` | warning | the pixels rasterized in one page for boxes with perspective transforms exceeded the limit (`limits.perspectivePagePixels`), so the remaining boxes were drawn with an approximating 2D transform without perspective | — |
 | `layout/line-overflow` | error | a line does not fit on the page | — |
 | `layout/box-overflow` | error | a box is larger than the page and overflows | — |
 | `layout/float-overflow` | error | a float is larger than the page and overflows | — |

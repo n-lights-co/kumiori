@@ -122,6 +122,8 @@ export interface LNode {
   cellStretchMax?: number;
   /** 内容を padding の外端で切り抜く */
   clip?: boolean;
+  /** 切り抜きの端 (Area.clipEdge) */
+  clipEdge?: import('./types').Area['clipEdge'];
   radius?: import('./types').BorderRadius;
   /** 斜めの罫線 (Area の diagonals と同じ) */
   diag?: Array<{ kind: 'tlbr' | 'trbl'; side: import('./types').BorderSide }>;
@@ -280,6 +282,10 @@ export interface ResolvedStyle {
   fontFeatures?: string[];
   fontPalette?: import('./colorGlyph').FontPaletteStyle;
   textOrientation?: 'mixed' | 'upright' | 'sideways';
+  /** 行の中を逆の向きに進める (TextStyle.inlineReverse。writing-mode: sideways-lr) */
+  inlineReverse?: boolean;
+  /** 行の終わりではみ出した字の描き方 (TextStyle.textOverflow) */
+  textOverflow?: import('./types').TextStyle['textOverflow'];
   wordSpaceShrink?: boolean;
   lineNumber?: import('./types').LineNumbering;
   revisionBar?: import('./types').RevisionBar;
@@ -503,6 +509,8 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     fontFeatures: n.fontFeatures ?? parent.fontFeatures,
     fontPalette: n.fontPalette ?? parent.fontPalette,
     textOrientation: n.textOrientation ?? parent.textOrientation,
+    ...((n.inlineReverse ?? parent.inlineReverse) ? { inlineReverse: true } : {}),
+    ...((n.textOverflow ?? parent.textOverflow) ? { textOverflow: n.textOverflow ?? parent.textOverflow } : {}),
     wordSpaceShrink: n.wordSpaceShrink ?? parent.wordSpaceShrink,
     lineNumber: n.lineNumber ? { ...parent.lineNumber, ...n.lineNumber } : parent.lineNumber,
     revisionBar: n.revisionBar ?? parent.revisionBar,

@@ -12,6 +12,7 @@
  *      text[:<節の数>]    … 文だけの文書 (作る。既定 6,000 節で 860 ページほど。11,200 節で 1,600 ページほど)
  *      slice-text[:<節の数>] … text を背景のグラデーションの箱 (box-decoration-break: slice) で包んだ文書 (組みながら描画するときに、箱を組み終えるまで待つ形)
  *      slice-shadow[:<節の数>] … text を影 (box-shadow) の箱 (box-decoration-break: slice) で包んだ文書 (slice-text と同じく待つ形)
+ *      perspective[:<枚数>] … 透視の入る変換の箱 (カード) の多い文書 (作る。既定 400 枚。箱ごとに画像にして射影する所の確かめ)
  *      images[:<枚数>]    … 画像の多い文書 (作る。圧縮の効かない 600×600 の PNG。既定 200 枚)
  *      svg-text[:<字の数>] … 1 つの SVG の text に和字を並べた文書 (作る。既定 96,000 字。SVG の字を PDF の文字で描く所の確かめ)
  *      math[:<桁の数>]    … 長い数の数式 (mn) の文書 (作る。既定 40,000 桁。数式の字を PDF の文字で描く所の確かめ)
@@ -256,6 +257,13 @@ async function loadDoc(name) {
     const n = size ? Number(size) : 40000;
     const digits = '1234567890'.repeat(Math.ceil(n / 10)).slice(0, n);
     return { text: `<!doctype html><html lang="ja"><head><title>数式の文書</title></head><body><p><math><mn>${digits}</mn></math></p></body></html>`, setup: {}, options: {} };
+  }
+  if (kind === 'perspective') {
+    // 透視の入る変換の箱の多い文書 (箱ごとに、画素にしてから射影した画像を PDF に入れる)。1 ページに 4 枚の、字と罫線のあるカード
+    const n = size ? Number(size) : 400;
+    const card = (i) => `<div style="perspective: 600px; margin: 8mm 0"><div style="transform: rotateY(${(i % 7) * 8 - 24}deg); padding: 6mm; border: 2px solid #333; background: linear-gradient(#eef, #ccf)"><h3>カード ${i + 1}</h3><p>${'透視の入る変換の箱の中の文。'.repeat(6)}</p></div></div>`;
+    const body = Array.from({ length: n }, (_, i) => card(i)).join('\n');
+    return { text: `<!doctype html><html lang="ja"><head><title>透視の箱の多い文書</title></head><body>${body}</body></html>`, setup: {}, options: {} };
   }
   if (kind === 'images') {
     // 画像の多い文書: 圧縮の効かない (乱数の画素の) 600×600 の PNG を、1 ページに 1 枚ずつ

@@ -11,6 +11,7 @@ export interface Pixels {
   rgba: Uint8Array;
 }
 
+import { deflateSyncAny } from './imageDeflate';
 import { inflateZlib } from './imageDeflate';
 import { BMP_RLE_PIXELS_PER_BYTE, DEFLATE_MAX_RATIO, maxPixels, gifPixelBudget, pixelBudget } from './imageLimits';
 import { msg } from './messages';
@@ -421,6 +422,13 @@ export async function encodePng(px: Pixels): Promise<Uint8Array> {
   const rgb = opaque(px.rgba);
   const raw = pngRaw(px, rgb);
   const z = new Uint8Array(rejoin(thisCall(), await new Response(new Blob([raw as BlobPart]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()));
+  return pngFile(px.width, px.height, z.length, (out, at) => out.set(z, at), rgb ? 2 : 6);
+}
+
+/** 画素を PNG にする (同期版。圧縮は pako の deflate。encodePng と同じく、不透明なら RGB)。描画の途中の、待てない所で使う */
+export function encodePngSync(px: Pixels): Uint8Array {
+  const rgb = opaque(px.rgba);
+  const z = deflateSyncAny(pngRaw(px, rgb));
   return pngFile(px.width, px.height, z.length, (out, at) => out.set(z, at), rgb ? 2 : 6);
 }
 

@@ -19,6 +19,7 @@ import { fmtColor, GRID_REPEAT, splitWords, gridTrackListInvalid, parseColor, re
 import { parseVariationSettings } from './fontVariation';
 import { UNSUPPORTED_CSS_PROPERTIES, UNSUPPORTED_CSS_VALUES } from './cssUnsupported';
 import { is3dTransformValue } from './cssTransform';
+import { isShapeOutsideValue } from './shapeOutside';
 import { asciiLower, createSelectorMemo, matches, matchesAbove, matchesRightmost, namespaceKey, parentDecides, parseSelectorList, selectorIndex, setDocumentMode, splitsAtParent, type Selector } from './cssSelector';
 import type { StyleSource } from './htmlImport';
 import { addSelectorDeps, diffDomShapes, domShape, type DomShape, type SelectorDeps } from './cascadeReuse';
@@ -502,6 +503,10 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   'box-sizing': [false, 'content-box', 'raw'],
   'box-decoration-break': [false, 'slice', 'raw'],
   'initial-letter': [false, 'normal', 'raw'],
+  // 回り込みの形 (CSS Shapes 1 §6.1〜§6.3)
+  'shape-outside': [false, 'none', 'raw'],
+  'shape-margin': [false, '0px', 'len'],
+  'shape-image-threshold': [false, '0', 'raw'],
   'initial-letter-align': [true, 'alphabetic', 'raw'],
   'margin-top': [false, '0px', 'len-auto'],
   'margin-right': [false, '0px', 'len-auto'],
@@ -623,6 +628,8 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   '-kumiori-warichu-brackets': [false, 'auto', 'raw'],
   'list-style-type': [true, 'disc', 'raw'],
   'list-style-position': [true, 'outside', 'raw'],
+  // 外側の記号を置く側 (CSS Lists 3 §3.7)
+  'marker-side': [true, 'match-self', 'raw'],
   'list-style-image': [true, 'none', 'raw'],
   visibility: [true, 'visible', 'raw'],
   'content-visibility': [false, 'visible', 'raw'],
@@ -632,6 +639,13 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   overflow: [false, 'visible', 'raw'],
   'overflow-x': [false, 'visible', 'raw'],
   'overflow-y': [false, 'visible', 'raw'],
+  // 行の終わりではみ出した字の描き方 (CSS Overflow 3 §5.1・Overflow 4 の 2 つの値と文字列)
+  'text-overflow': [false, 'clip', 'raw'],
+  // overflow: clip の切り抜きの端 (CSS Overflow 4 §3.2 の overflow-clip-margin の辺ごとの値。一括指定は overflow-clip-margin)
+  'overflow-clip-margin-top': [false, '0px', 'raw'],
+  'overflow-clip-margin-right': [false, '0px', 'raw'],
+  'overflow-clip-margin-bottom': [false, '0px', 'raw'],
+  'overflow-clip-margin-left': [false, '0px', 'raw'],
   'object-fit': [false, 'fill', 'raw'],
   // 画像の向きと拡大・縮小の仕方 (CSS Images 3 §5.1・§5.2。どちらも受け継ぐ)
   'image-orientation': [true, 'from-image', 'raw'],
@@ -702,6 +716,9 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   transform: [false, 'none', 'raw'],
   // 変換の原点・基準の箱 (CSS Transforms 1 §5・§6) と、個別の変換 (CSS Transforms 2 §5)
   'transform-origin': [false, '50% 50%', 'raw'],
+  // 透視 (CSS Transforms 2 §7.1・§7.2): 子の 3D の変換に掛ける透視の距離と、その原点
+  perspective: [false, 'none', 'raw'],
+  'perspective-origin': [false, '50% 50%', 'raw'],
   'transform-box': [false, 'view-box', 'raw'],
   translate: [false, 'none', 'raw'],
   rotate: [false, 'none', 'raw'],
@@ -1279,7 +1296,7 @@ export function isKnownCssProperty(prop: string, value = '', ah: AhFlags = NO_AH
  * 受け付けても対応していると答えてもいけない。値の一部だけを実装しているものも、対応しているとは答えない。
  *  - 名前を知らない性質は偽 (印刷に関わらない性質 (animation-*・cursor など) も、読まないので偽)
  *  - 名前は読むが組版に使わない性質 (cssUnsupported の UNSUPPORTED_CSS_PROPERTIES。text-shadow・outline など) は偽
- *  - 対応している性質の、読まない値 (UNSUPPORTED_CSS_VALUES。position: sticky など。3D の変換 (transform: rotateX() など) も) は偽
+ *  - 対応している性質の、読まない値 (UNSUPPORTED_CSS_VALUES。hyphenate-limit-last: page など。3D の変換 (transform: rotateX() など) も) は偽
  *  - 一括指定は、分けた性質のどれかが上の 2 つに当たれば偽 (未対応の性質を初期値に戻すだけの一括指定は真)
  *  - 値が読めない宣言は偽 (display: foo・color: notacolor など)。カスケードが宣言を構文の誤りとして捨てるかの検査
  *    (cascadeDecls の、一括指定を分けて valid で調べる検査) と同じ判定を通す: 一括指定は、分けられない値・分けた性質のどれかが読めない値なら偽。
@@ -1926,6 +1943,10 @@ shorthand(['overflow'], (_p, v) => {
   const [a, b = a] = tokens(v);
   return [['overflow', v], ['overflow-x', a], ['overflow-y', b]];
 });
+// overflow-clip-margin (CSS Overflow 4 §3.2): 4 つの辺に同じ値。overflow-clip-margin-inline・-block は、その向きの 2 つの辺 (論理の名前のまま渡し、
+// 要素の書字方向で物理の辺に写す: logicalToPhysical)
+shorthand(['overflow-clip-margin'], (_p, v) => ['top', 'right', 'bottom', 'left'].map((s) => [`overflow-clip-margin-${s}`, v] as [string, string]));
+shorthand(['overflow-clip-margin-inline', 'overflow-clip-margin-block'], (p, v) => ['start', 'end'].map((e) => [`${p}-${e}`, v] as [string, string]));
 // place-items・place-self (CSS Box Alignment 3 §7.3・§6.3): <'align-*'> <'justify-*'>?。後ろを省くと、前と同じ値
 shorthand(['place-items', 'place-self'], (p, v) => {
   const [a, b = a] = splitTop(v, '/').length > 1 ? [] : (() => {
@@ -2046,9 +2067,12 @@ export function logicalToPhysical(prop: string, wm: string, dir: string): string
   const inlineUp = wm === 'sideways-lr';
   if (prop === 'inline-size') return vertical ? 'height' : 'width';
   if (prop === 'block-size') return vertical ? 'width' : 'height';
+  // overflow-inline・overflow-block (CSS Overflow 3 §3.1): 行の向き・ブロックの向きのはみ出し
+  if (prop === 'overflow-inline') return vertical ? 'overflow-y' : 'overflow-x';
+  if (prop === 'overflow-block') return vertical ? 'overflow-x' : 'overflow-y';
   const mm = /^(min|max)-(inline|block)-size$/.exec(prop);
   if (mm) return `${mm[1]}-${(mm[2] === 'inline') !== vertical ? 'width' : 'height'}`;
-  const m = /^(margin|padding|border|inset)-(block|inline)-(start|end)(-width|-style|-color)?$/.exec(prop);
+  const m = /^(margin|padding|border|inset|overflow-clip-margin)-(block|inline)-(start|end)(-width|-style|-color)?$/.exec(prop);
   if (!m || (m[1] === 'border') !== !!m[4]) return undefined;
   const [, base, axis, edge, sub = ''] = m;
   let side: string;
@@ -3761,8 +3785,9 @@ const KEYWORDS: Record<string, Set<string>> = Object.fromEntries(
     float: 'none left right inline-start inline-end',
     clear: 'none left right both inline-start inline-end',
     position: 'static relative absolute fixed sticky',
+    'marker-side': 'match-self match-parent',
     display:
-      'none contents block inline inline-block flow-root flow list-item table inline-table table-row-group table-header-group table-footer-group table-row table-cell table-column-group table-column table-caption flex inline-flex grid inline-grid ruby ruby-text math',
+      'none contents block inline run-in inline-block flow-root flow list-item table inline-table table-row-group table-header-group table-footer-group table-row table-cell table-column-group table-column table-caption flex inline-flex grid inline-grid ruby ruby-text math',
     'border-top-style': BORDER_STYLE,
     'border-right-style': BORDER_STYLE,
     'border-bottom-style': BORDER_STYLE,
@@ -4091,6 +4116,12 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
     case 'object-position':
       // <position> (CSS Images 3 §4.6・Values 4 §9.1)
       return isCssPosition(ws, lenPct, true);
+    case 'perspective':
+      // none | <length [0,∞]> (Transforms 2 §7.1)
+      return lv === 'none' || (lenPct(ws[0], false) && ws.length === 1 && !/%/.test(ws[0]) && !/^-/.test(ws[0]));
+    case 'perspective-origin':
+      // <position> (Transforms 2 §7.2)
+      return isCssPosition(ws, lenPct, false);
     case 'transform-origin': {
       // [ left | center | right | top | bottom | <length-percentage> ] | [ <x> && <y> ] <length>? (Transforms 1 §6。3 つ目は長さだけ)
       if (ws.length === 3) return isCssPosition(ws.slice(0, 2), lenPct, false) && !/%/.test(ws[2]) && lenPct(ws[2], false);
@@ -4142,6 +4173,8 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
     case 'grid-template-rows':
       // none | <track-list> | <auto-track-list> (CSS Grid 1 §7.2)。無効な並び (minmax(1fr, 2fr)・負の大きさ・入れ子の repeat() など) の宣言は捨てる
       // (前の宣言が残る。CSS 2.1 §4.2)。語の読み方は、列の幅を決める gridTrackPlan と同じ (gridTrackListInvalid)
+      // subgrid <line-name-list>? (CSS Grid 2 §9.1): 親の grid の線を使う。線の名前の並びは、名前だけの [ ] の並び
+      if (/^subgrid(\s*\[[^\[\]]*\])*$/i.test(lv.trim())) return true;
       return lv === 'none' || !gridTrackListInvalid(lv, (t) => HAS_MATH_FUNCTION.test(t) || lengthPx(t, { ...ctx, pct: 100 }) !== undefined);
     case 'grid-auto-columns':
     case 'grid-auto-rows': {
@@ -4312,6 +4345,21 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
     case 'ruby-position':
       // [ alternate || [ over | under ] ] | inter-character (Ruby 1 §4.1)
       return lv === 'inter-character' || oneOfEachGroup(ws, [/^alternate$/, /^(over|under)$/]);
+    case 'shape-outside':
+      // none | [ <basic-shape> || <shape-box> ] | <image> (Shapes 1 §6.1)。相対の長さは、検査のために絶対の長さに直す
+      return isShapeOutsideValue(absoluteLengths(lv, ctx));
+    case 'text-overflow':
+      // [ clip | ellipsis | <string> ]{1,2} (Overflow 3 §5.1・Overflow 4: 2 つなら行の左の端・右の端)。fade は読まない
+      return ws.length >= 1 && ws.length <= 2 && ws.every((w) => /^(clip|ellipsis)$/.test(w) || /^("(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*')$/.test(w));
+    case 'overflow-clip-margin-top':
+    case 'overflow-clip-margin-right':
+    case 'overflow-clip-margin-bottom':
+    case 'overflow-clip-margin-left':
+      // <visual-box> || <length [0,∞]> (Overflow 4 §3.2)
+      return ws.length >= 1 && ws.length <= 2 && ws.filter((w) => /^(content-box|padding-box|border-box)$/.test(w)).length <= 1 && ws.filter((w) => !/^(content-box|padding-box|border-box)$/.test(w)).every((w) => lenPct(w, true) && !/%/.test(w)) && ws.filter((w) => !/^(content-box|padding-box|border-box)$/.test(w)).length <= 1;
+    case 'shape-image-threshold':
+      // <opacity-value> (Shapes 1 §6.2: <number> | <percentage>。範囲の外は、計算値で 0〜1 に収める)
+      return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?%?$/.test(lv);
     case 'list-style-type':
       // <counter-style> | <string> | none (Lists 3 §3.4)。<counter-style> = <counter-style-name> | symbols() (Counter Styles 3 §6)
       return (ws.length === 1 && new RegExp(`^(--|-?${NAME_START})${NAME_CHAR}*$`).test(ws[0])) || /^("(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'|symbols\(.*\))$/.test(lv);
@@ -4593,6 +4641,15 @@ function computeKeyword(p: string, raw: string, parent: Computed | undefined, ct
       const px = lengthPx(raw, ctx);
       return px !== undefined ? `${+px.toFixed(4)}px` : raw;
     }
+    case 'overflow-clip-margin-top':
+    case 'overflow-clip-margin-right':
+    case 'overflow-clip-margin-bottom':
+    case 'overflow-clip-margin-left':
+      // 計算値は、箱の語と絶対の長さ (Overflow 4 §3.2)
+      return absoluteLengths(raw.trim(), ctx);
+    case 'shape-outside':
+      // 計算値は、指定のまま、長さだけを絶対の長さ (px) にする (Shapes 1 §6.1)
+      return lv === 'none' ? 'none' : absoluteLengths(raw.trim(), ctx);
     case 'object-position': {
       // <position> (CSS Images 3 §4.6。計算値は background-position と同じ): 横と縦の組にし、長さは px に。右・下の端からの距離は
       // calc(100% - 距離) (Chrome の計算値と同じ形)
@@ -4616,6 +4673,8 @@ function computeKeyword(p: string, raw: string, parent: Computed | undefined, ct
       });
     }
     case 'translate':
+    case 'perspective':
+    case 'perspective-origin':
     case 'transform-origin': {
       // 長さは px に (百分率と語はそのまま。Transforms 1 §5・Transforms 2 §5)
       if (lv === 'none') return 'none';

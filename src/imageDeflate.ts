@@ -34,6 +34,12 @@ function nodeZlib(): ZlibLike | undefined {
   }
 }
 
+/** 同期で圧縮する関数: Node の zlib があればそれ、無ければ pako (描画の途中の、待てない所で使う) */
+export function deflateSyncAny(d: Uint8Array): Uint8Array {
+  const z = nodeZlib();
+  return z ? new Uint8Array(z.deflateSync(d)) : pakoDeflate(d);
+}
+
 /** 画像の画素を圧縮する関数を決める (deflate は、選択肢の deflate) */
 export function imageDeflater(deflate?: (data: Uint8Array) => Uint8Array): ImageDeflate {
   if (deflate) return async (d) => deflate(d);

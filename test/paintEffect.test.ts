@@ -97,8 +97,12 @@ describe('transform の値を読む (cssTransform)', () => {
       { fn: 'scale', x: 1, y: 1, z: 2 },
     ]);
     expect(parseTransformList('rotate3d(0, 0, 2, 45deg)')).toEqual([{ fn: 'rotate', deg: 45 }]);
-    for (const f of ['perspective(100px)', 'matrix3d(1,0,0,0.1,0,1,0,0,0,0,1,0,0,0,0,1)', 'rotate3d(1, 1, 45deg)'])
-      expect(parseTransformList(`rotate(10deg) ${f}`)).toEqual({ miss: `${/^[a-z0-9]+/i.exec(f)![0].toLowerCase()}()` });
+    // 透視 (perspective()・透視の成分を持つ matrix3d()) も読む (描くときは画像にして射影する)。rotate3d の引数が足りなければ読まない
+    expect(parseTransformList('rotate(10deg) perspective(100px)')).toEqual([{ fn: 'rotate', deg: 10 }, { fn: 'perspective', d: 75 }]);
+    expect(parseTransformList('perspective(none)')).toEqual([{ fn: 'perspective' }]);
+    expect(parseTransformList('perspective(-1px)')).toEqual({ miss: 'perspective()' });
+    expect(parseTransformList('matrix3d(1,0,0,0.1,0,1,0,0,0,0,1,0,0,0,0,1)')).toEqual([{ fn: 'matrix3d', m: [1, 0, 0, 0.1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }]);
+    expect(parseTransformList('rotate(10deg) rotate3d(1, 1, 45deg)')).toEqual({ miss: 'rotate3d()' });
     expect(parseTransformList('rotateZ(30deg)')).toEqual([{ fn: 'rotate', deg: 30 }]);
     expect(parseTransformList('scale(1, 2, 3)')).toEqual({ miss: 'scale()' });
     expect(parseTransformList('translate(calc(50% - 10px))')).toEqual({ miss: 'translate()' });
@@ -226,10 +230,11 @@ describe('HTML の transform', () => {
     expect(pos(tr.areaTree)).toEqual(pos(rel.areaTree));
     near(pos(tr.areaTree)[0], [30, 15, 10, 5]);
   });
-  it('透視の無い 3D の変換は平らにして掛け (transform3dFlat.test.ts)、透視は未対応の値として知らせる。効果を使わない文書の Area には欄が付かない', async () => {
+  it('透視の無い 3D の変換は平らにして掛け (transform3dFlat.test.ts)、2D にできる透視も平らな変換にする。効果を使わない文書の Area には欄が付かない', async () => {
     const r = await set(page('<div class="b" style="transform: rotateX(45deg)">a</div><div class="b" style="rotate: x 10deg">b</div><div class="b" style="transform: perspective(10px) translate(1px)">c</div>'));
-    expect(areas(r.areaTree, (x) => !!x.transform).length).toBe(2);
-    expect(r.warnings.find((w) => w.startsWith('未対応の CSS を無視しました: '))).toBe('未対応の CSS を無視しました: transform: perspective()');
+    expect(areas(r.areaTree, (x) => !!x.transform).length).toBe(3);
+    expect(areas(r.areaTree, (x) => !!x.projective).length).toBe(0);
+    expect(r.warnings.filter((w) => /未対応|知らない/.test(w))).toEqual([]);
     const none = await set(page('<div class="b" style="transform: none; opacity: 1; translate: none">a</div>'));
     expect(serializeAreaTree(none.areaTree)).not.toMatch(/"transform"|"opacity"|__paint/);
     expect(none.warnings.filter((w) => /未対応|知らない/.test(w))).toEqual([]);

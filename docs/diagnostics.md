@@ -120,6 +120,8 @@ interface Diagnostic {
 | `image/pdf-dropped` | info | PDF の画像の注釈 (リンク・注記・フォームフィールドなど) を、組んだ PDF に持ち込まなかった (図の中身だけを貼る) | `src`・`detail` |
 | `image/pdf-font` | info | PDF の画像の中のフォントが埋め込まれていない (ビューアーが代わりのフォントで描画する) | `src`・`font` |
 | `image/pdf-placeholder` | error | PDF の画像は PDF の出力でだけ描画できるので、画面・SVG・PNG ではプレースホルダーで描画した (`output` は描画した出力: `screen`・`SVG`・`PNG`) | `src`・`output` |
+| `image/perspective-resolution` | warning | 透視の入る変換のボックス (perspective) の画像が、1 つのボックスの上限 (1,600 万ピクセル) を超えるので、解像度を下げて描画した | `dpi` |
+| `image/perspective-limit` | warning | 1 ページで透視の入る変換のボックスを画像にするピクセルの数の合計が上限 (`limits.perspectivePagePixels`) を超えたので、残りのボックスを、透視の無い 2D の変換で近似して描画した | — |
 | `layout/line-overflow` | error | 行がページに収まらない | — |
 | `layout/box-overflow` | error | ボックスがページより大きいので溢れる | — |
 | `layout/float-overflow` | error | float がページより大きいので溢れる | — |

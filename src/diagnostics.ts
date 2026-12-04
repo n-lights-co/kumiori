@@ -74,6 +74,8 @@ export type DiagnosticCode =
   | 'image/pdf-dropped'
   | 'image/pdf-font'
   | 'image/pdf-placeholder'
+  | 'image/perspective-resolution'
+  | 'image/perspective-limit'
   | 'layout/line-overflow'
   | 'layout/box-overflow'
   | 'layout/float-overflow'
@@ -209,6 +211,8 @@ const DIAGNOSTIC_TABLE: Record<DiagnosticCode, DiagnosticSeverity> = {
   'image/pdf-dropped': 'info',
   'image/pdf-font': 'info',
   'image/pdf-placeholder': 'error',
+  'image/perspective-resolution': 'warning',
+  'image/perspective-limit': 'warning',
   // 組版
   'layout/line-overflow': 'error',
   'layout/box-overflow': 'error',

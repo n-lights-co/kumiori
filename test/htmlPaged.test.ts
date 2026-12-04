@@ -449,7 +449,7 @@ describe('HTML: WeasyPrint のポスター・チケットの見本との比較�
     expect(p.children[1]).toMatchObject({ type: 'inline-container', alignmentBaseline: 'central' });
   });
 
-  it('右から左へ書く段落の float: start は右、位置の基準の親の中の絶対配置は親を基準にする (基準にできない親の中で、上下の指定なしなら左右の回り込み)', () => {
+  it('右から左へ書く段落の float: start は右、位置の基準の親 (ブロック・縦書き・段組) の中の絶対配置は親を基準にする', () => {
     const r = load(
       `<div data-css="direction: rtl"><span data-css="direction: rtl" class="s">始</span>本文</div>
        <div data-css="position: relative"><h1 data-css="position: absolute; right: 20px">右</h1>本文</div>
@@ -465,9 +465,9 @@ describe('HTML: WeasyPrint のポスター・チケットの見本との比較�
     // 縦書きの親も基準にする (NC-14)
     const vabs = v.children[0] as LBlockContainer;
     expect([v.containingBlock, vabs.type, vabs.positionInContainer, vabs.right]).toEqual([true, 'block-container', true, 15]);
-    // 段組の親は基準にできない: 上下の指定が無ければ、左右の回り込みで近づける
-    const f = c.children[0] as LFloat;
-    expect([f.type, f.float, (f.margin as { right: number }).right]).toEqual(['float', 'end', 15]);
+    // 位置を指定した段組の親も基準にする (0.9.0。CSS Multi-column 1: 基準は段組の容器)
+    const cabs = c.children[0] as LBlockContainer;
+    expect([c.containingBlock, cabs.type, cabs.positionInContainer, cabs.right]).toEqual([true, 'block-container', true, 15]);
   });
 
   it('line-height: normal は、normalLineHeight があればその値 (読み込んだ書体の値)', () => {

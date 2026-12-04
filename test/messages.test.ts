@@ -104,12 +104,12 @@ describe('文言の言語', () => {
     });
   }
   it('typeset の lang: 警告が英語になり、次の呼び出し (lang 無し) は日本語のまま', async () => {
-    const html = '<!DOCTYPE html><html><head><title>t</title><style>.g { display: grid; marker-side: match-parent } p { colr: red }</style></head><body><div class="g"><p>a</p></div></body></html>';
+    const html = '<!DOCTYPE html><html><head><title>t</title><style>.g { display: grid; font: caption } p { colr: red }</style></head><body><div class="g"><p>a</p></div></body></html>';
     const en = await typesetHtml(html, { name: 't.html', loadFont, lang: 'en' });
-    expect(en.warnings).toContain('ignored unsupported CSS: marker-side');
+    expect(en.warnings).toContain('ignored unsupported CSS: font: caption');
     expect(en.warnings).toContain('ignored unknown CSS properties (misspelled or unsupported): colr');
     const ja = await typesetHtml(html, { name: 't.html', loadFont });
-    expect(ja.warnings).toContain('未対応の CSS を無視しました: marker-side');
+    expect(ja.warnings).toContain('未対応の CSS を無視しました: font: caption');
     expect(ja.warnings.some((w) => /^ignored/.test(w))).toBe(false);
     // 知らない値は誤り
     await expect(typesetHtml(html, { name: 't.html', loadFont, lang: 'fr' as never })).rejects.toThrow(/lang/);

@@ -62,7 +62,8 @@ import { AssetStore, type ImageAsset } from './assets';
 import { msg } from './messages';
 import { countDroppedLink, decodePath, droppedLinkWarning, judgeExternalLink, referencePath, summarizeDroppedLinks, type DroppedLinks, type LinkPolicy } from './linkPolicy';
 import { iccRgbToCmyk, type CmykConverter } from './icc';
-import { embedCmykImage, embedJpeg, embedPngChecked, embedPrepared, prepareJpeg, preparePng, type PdfImage, type PngEmbedOptions, type PreparedImage } from './imageEmbed';
+import { embedCmykImage, embedJpeg, embedPngChecked, embedPrepared, prepareJpeg, preparePng, prepareRgbaSync, type PdfImage, type PngEmbedOptions, type PreparedImage } from './imageEmbed';
+import { PERSPECTIVE_DPI, projectedForPainter } from './pageRaster';
 import { PDF_REAL_MAX } from './pdfObjects';
 import { flushPdf, patchFontkitSubset, PdfFont, widthOfHex } from './pdfFont';
 import { PdfForm, type FormFont, type RadioGroup, type Widget } from './pdfForm';
@@ -81,6 +82,8 @@ import { hrefOfTag } from './xmlAttr';
 
 export interface PdfRenderOptions {
   title?: string;
+  /** 透視の入る変換の箱を画像にする解像度 (dpi。既定 300。TypesetOptions.perspectiveDpi) */
+  perspectiveDpi?: number;
   /**
    * 暗号化 (AES-256。pdfEncrypt.ts。ISO 32000-2 §7.6)。PDF/X・PDF/A とは一緒に使えない (エラー)。PDF/UA (pdfua) では、
    * 支援技術のための抽出の権限 (permissions.accessibility) を外せない (外そうとしたら警告して残す)
@@ -1534,6 +1537,23 @@ class PdfPainter implements Painter {
       this.imageKeys.set(img, name);
     }
     return name;
+  }
+
+  /**
+   * 透視の入る変換の箱 (Painter.projected): 画素にして射影した画像 (RGB と α の SMask) を、その場で埋め込んで描く。
+   * 透明を平らにする出力 (PDF/X の一部) と、CMYK だけの出力では描かない (paint が 2D の変換で近似する)
+   */
+  perspective?: { dpi: number; assets?: AssetStore; parseXml?: (xml: string) => XmlNode; budget: { used: number; limit: number; warned?: boolean } };
+  projected(a: Area, x: number, y: number, h: readonly number[]): boolean {
+    const o = this.perspective;
+    if (!o || this.fl || !this.fonts) return false;
+    const r = projectedForPainter(a, x, y, h, this.fonts, { dpi: o.dpi, ...(o.assets ? { assets: o.assets } : {}), ...(o.parseXml ? { parseXml: o.parseXml } : {}), warn: this.warn, budget: o.budget });
+    if (!r) return false;
+    this.syncTag();
+    this.flushText();
+    const img = embedPrepared(this.ctx, prepareRgbaSync(r.px.width, r.px.height, r.px.rgba));
+    this.page.pushOperators(pushGraphicsState(), concatTransformationMatrix(r.width, 0, 0, r.height, r.x, this.H - r.y - r.height), PDFOperator.of(Ops.DrawObject, [this.imageName(img)]), popGraphicsState());
+    return true;
   }
 
   drawImage(a: ImageArea, x: number, y: number) {
@@ -4061,6 +4081,8 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
     painter.failedFonts = failedFonts;
     painter.noNotdef = noNotdef;
     if (rgbOnly) painter.rgbOnlyOutput = rgbOnly;
+    // 透視の入る変換の箱の画像 (CMYK だけの出力・透明を平らにする出力では、2D の変換で近似する)
+    if (!cmykOf && !flatDoc) painter.perspective = { dpi: opts.perspectiveDpi ?? PERSPECTIVE_DPI, assets: opts.assets, ...(opts.parseXml ? { parseXml: opts.parseXml } : {}), budget: { used: 0, limit: limits().perspectivePagePixels } };
     painter.verticalFonts = verticalFonts;
     if (tagger) {
       tagger.addPage(painters.length, page.ref);

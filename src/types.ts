@@ -454,6 +454,17 @@ export interface TextStyle {
   fontPalette?: import('./colorGlyph').FontPaletteStyle;
   /** 縦書きの字の向き (CSS の text-orientation。Writing Modes 3 §5.1)。mixed は UAX #50 の Vertical_Orientation で決める */
   textOrientation?: 'mixed' | 'upright' | 'sideways';
+  /**
+   * 行の中を、書字方向の逆の向きに進める (CSS の writing-mode: sideways-lr。Writing Modes 4 §3.2: 行は左から右へ積み、行の中は下から上)。
+   * 縦書き (vertical-lr) に字を横倒しにして組んだ行を、行の箱ごとに 180° 回して描く。行の中の画像・行内のブロックは、向きを戻す。子へ引き継がれる
+   */
+  inlineReverse?: boolean;
+  /**
+   * 行の終わりではみ出した字の描き方 (CSS の text-overflow。CSS Overflow 3 §5.1・Overflow 4)。行の左の端 (left)・右の端 (right) ごとに、
+   * clip (切るだけ)・ellipsis (省略記号 U+2026)・文字列。ellipsis と文字列は、行の箱の端からはみ出す字を省き、その字を端に置く。
+   * はみ出しを切り抜くブロック (overflow が visible でない) の行にだけ効く。子へ引き継がれない (読み込みが要素ごとに書く)
+   */
+  textOverflow?: { left: 'clip' | 'ellipsis' | { text: string }; right: 'clip' | 'ellipsis' | { text: string } };
   /** 行の中の向き。rtl は右から左 (writing-mode="rl-tb")。欧文・数字の並びは左から右のまま。子へ引き継がれる */
   direction?: 'ltr' | 'rtl';
   /**
@@ -628,8 +639,10 @@ export type TransformFunction =
   | { fn: 'skew'; x: number; y: number }
   /** 軸 (x, y, z) のまわりの 3D の回転 (rotate3d()・rotateX()・rotateY()。CSS Transforms 2 §12)。z = 0 の面へ正射影して平らにする */
   | { fn: 'rotate3d'; x: number; y: number; z: number; deg: number }
-  /** 4 × 4 の行列 (matrix3d() の 16 の数。列ごとの順。平行移動は pt)。透視 (下の行が 0 0 0 1 でないもの) は読み込みで外す */
-  | { fn: 'matrix3d'; m: number[] };
+  /** 4 × 4 の行列 (matrix3d() の 16 の数。列ごとの順。平行移動は pt)。透視 (下の行が 0 0 0 1 でないもの) は、ボックスを画素にして射影して描く */
+  | { fn: 'matrix3d'; m: number[] }
+  /** 透視 (perspective()。CSS Transforms 2 §12.1)。d は透視の距離 (pt)。無ければ (none と 0) 単位行列 */
+  | { fn: 'perspective'; d?: number };
 
 /**
  * 輪郭線 (CSS の outline。CSS UI 4 §3)。罫線の箱の外側に、offset だけ離して (負の値は内側へ) 描く線。場所を取らず、ほかの箱を動かさない。
@@ -646,6 +659,12 @@ export interface Outline {
   offset?: number;
 }
 
+/** perspective の性質の値 (PaintEffect.perspectiveRoot): 透視の距離 d (pt) と、原点 (perspective-origin) */
+export interface PerspectiveRoot {
+  d: number;
+  origin: [TransformLength, TransformLength];
+}
+
 /** 描くときだけに効く効果 (BaseNode.paintEffect) */
 export interface PaintEffect {
   /**
@@ -653,7 +672,15 @@ export interface PaintEffect {
    * 基準の箱の左上から。無ければ中央 50% 50%)。box は基準の箱 (transform-box。無ければ border の箱)。
    * ページ・段で分かれた箱は、断片ごとに、その断片の箱を基準に変換する (CSS Fragmentation 3 §5.5)
    */
-  transform?: { functions: TransformFunction[]; origin?: [TransformLength, TransformLength]; box?: 'content-box' };
+  transform?: {
+    functions: TransformFunction[];
+    origin?: [TransformLength, TransformLength];
+    box?: 'content-box';
+    /** 親の要素の perspective の性質 (CSS Transforms 2 §6.1: 包含ブロックの透視を、変換の前に掛ける)。親の効果の perspectiveRoot と同じ物 */
+    parentPerspective?: PerspectiveRoot;
+  };
+  /** この要素の perspective の性質 (CSS Transforms 2 §7.1・§7.2)。子の変換の透視の距離 (pt) と原点 (この要素の border の箱の左上から) */
+  perspectiveRoot?: PerspectiveRoot;
   /** 不透明度 (CSS の opacity。0〜1)。箱とその中身をまとめて 1 枚の絵にしてから、この濃さで重ねる (CSS Color 4 §3.3) */
   opacity?: number;
   /**
@@ -903,6 +930,11 @@ export interface BoxStyle {
   autoMargins?: 'start' | 'center' | 'end';
   /** はみ出した内容の扱い (fo の overflow)。hidden: padding の外端で切り抜く。既定 visible */
   overflow?: 'visible' | 'hidden';
+  /**
+   * 切り抜きの端 (CSS の overflow: clip と overflow-clip-margin。CSS Overflow 3 §3.1・Overflow 4 §3.2)。padding の箱の辺から外へ広げる量 (pt。
+   * 内容の箱を基準にした指定は、負の値になる)。axis があれば、その向きだけを切り抜く (overflow-x・overflow-y の片方だけが clip)
+   */
+  clipEdge?: { top: number; right: number; bottom: number; left: number; axis?: 'x' | 'y' };
   /** width/height の基準。'border-box' なら padding・border を含めた寸法 (既定 'content-box') */
   boxSizing?: 'content-box' | 'border-box';
   /**
@@ -1512,6 +1544,16 @@ export interface LRuby extends BaseNode {
    */
   rubyPosition?: 'under';
   /**
+   * 2 段目のルビ (rubyTextUnder) を、1 段目 (rubyText) と同じ側の外に重ねて置く (CSS Ruby 1 §4.1: 段の入れ物の ruby-position が同じ側の
+   * over・under のとき、後の段を親文字から遠い側へ)。rubyPosition が 'under' なら、どちらも後ろの側 (下・縦書きの左)
+   */
+  rubySameSide?: boolean;
+  /**
+   * 横書きの ruby-position: inter-character (CSS Ruby 1 §4.1): 注釈を、親文字の右に縦に並べて置く (台湾の注音符号のルビ)。
+   * 注音符号の声調の記号 (ˊ ˇ ˋ) は列の右の最後の記号の所に、軽声の記号 (˙) は列の上に置く
+   */
+  rubyInterCharacter?: boolean;
+  /**
    * 2 段目 (rubyTextUnder)・親文字の字の配り方 (CSS Ruby 1 §4.3 の ruby-align)。注釈 (rubyText) の配り方は rubyAlign (TextStyle)。
    * 無ければ、まわりから継承した rubyAlign
    */
@@ -1818,6 +1860,51 @@ export interface LInlineContainer extends BaseNode, BoxStyle {
  * 位置は「いまの挿入点」(インライン内ならそのブロックの先頭行) を基準とし、本文領域 (入れ子ブロックではなくページ) の端に寄せる。
  * margin は本文との間隔として占有領域に含まれる。
  */
+/** 回り込みの形の長さ: pt と、基準の大きさに対する割合 (pct。0〜1) の和 (CSS の <length-percentage>。calc(50% + 10px) も表せる) */
+export interface ShapeLength {
+  pt: number;
+  pct: number;
+}
+
+/** 円・楕円の半径 (CSS Shapes 1 §4.1 の <shape-radius>) */
+export type ShapeRadius = ShapeLength | 'closest-side' | 'farthest-side';
+
+/**
+ * 基本の図形 (CSS Shapes 1 §4.1 の <basic-shape>)。座標・長さは参照の箱 (ShapeOutside.box) の左上から。割合は、横は参照の箱の幅、
+ * 縦は高さに対して (円の半径の割合は、幅と高さの二乗の和の平方根を √2 で割ったもの)。rect()・xywh() は inset に直して持つ
+ */
+export type BasicShape =
+  | {
+      kind: 'inset';
+      top: ShapeLength;
+      right: ShapeLength;
+      bottom: ShapeLength;
+      left: ShapeLength;
+      /** 角の半径 (round の後の border-radius の構文。左上・右上・右下・左下の [水平, 垂直]。割合は、内側に縮めた矩形の幅・高さに対して) */
+      radii?: Array<[ShapeLength, ShapeLength]>;
+    }
+  | { kind: 'circle'; r: ShapeRadius; at: { x: ShapeLength; y: ShapeLength } }
+  | { kind: 'ellipse'; rx: ShapeRadius; ry: ShapeRadius; at: { x: ShapeLength; y: ShapeLength } }
+  | { kind: 'polygon'; points: Array<[ShapeLength, ShapeLength]> }
+  /** SVG のパスの構文 (path()。座標は参照の箱の左上からの px) */
+  | { kind: 'path'; d: string };
+
+/** 回り込みの形 (LFloat.shapeOutside。CSS Shapes 1 §6) */
+export interface ShapeOutside {
+  /** 参照の箱 (<shape-box>。§6.1)。既定 margin-box。基本の図形が無ければ、この箱 (角丸を含む) が形になる */
+  box?: 'margin-box' | 'border-box' | 'padding-box' | 'content-box';
+  shape?: BasicShape;
+  /**
+   * 画像の不透明な所を形にする (<image>。§6.1)。src は画像の登録所の鍵、gradient は CSS のグラデーションの値。
+   * 画像は内容の箱の大きさに合わせて置く (置換要素の幅と高さに内容の箱の大きさを指定したのと同じ)
+   */
+  image?: { src: string } | { gradient: string; fontSize?: number };
+  /** 形を外へ広げる幅 (shape-margin。§6.3)。割合は包含ブロックの inline の大きさに対して */
+  margin?: ShapeLength;
+  /** 形に入れる画素の不透明度の境 (shape-image-threshold。§6.2。0〜1)。この値より大きい不透明度の画素が形に入る。既定 0 */
+  threshold?: number;
+}
+
 export interface LFloat extends BaseNode, BoxStyle {
   type: 'float';
   /** 高さの決まった float の中での、内容の block 方向の配置 (アンテナハウスの -ah-display-align。XSL 1.1 §7.14.4)。既定 start */
@@ -1865,6 +1952,12 @@ export interface LFloat extends BaseNode, BoxStyle {
      */
     width?: { pt: number; dcem: number };
   };
+  /**
+   * 回り込みの形 (CSS の shape-outside・shape-margin・shape-image-threshold。CSS Shapes 1 §6)。行の箱が避ける形 (float area) を、
+   * 箱の形 (margin box) の代わりにこの形にする。形は margin box で切り抜く (§3.1)。後の float の置き方と、ブロック整形文脈の箱の
+   * 避け方は、形に関わらず margin box のまま (§3.1: 形は行の箱の中身の回り込みにだけ効く)
+   */
+  shapeOutside?: ShapeOutside;
   /**
    * 本文に食い込まない、余白に置く注 (傍注)。float の幅は本文領域の幅になり、中身は負の margin で余白へはみ出して置く。
    * 本文の行は短くならない。続けて置く傍注は、前の傍注の下へ積む
@@ -2178,6 +2271,16 @@ export interface LBlockContainer extends BaseNode, BoxStyle {
    */
   positionInContainer?: boolean;
   /**
+   * flex・grid の容器 (基準の箱) の子の、静的な位置の揃え (CSS Flexbox 1 §4.1・CSS Grid 2 §9.2: 容器の唯一の項目として置いたときの位置)。
+   * 物理の向きごとの割合 (0 = 内容の箱の左・上、1 = 右・下。箱の大きさを引いた残りに掛ける)。位置の指定の無い向きだけに使う
+   */
+  staticAlign?: { x?: number; y?: number };
+  /**
+   * grid の容器 (基準の箱) の絶対配置の子の領域 (CSS Grid 2 §9.1)。grid の線の番号 (暗黙の grid の始めを 0)。無い側は容器の padding の端。
+   * 位置 (left など) は、この領域の端からの距離 (読み込みが、容器の padding を引いていない値に戻して渡す)
+   */
+  gridArea?: { r0?: number; r1?: number; c0?: number; c1?: number };
+  /**
    * absolutePosition の基準を、行内の箱 (同じ番号の cbKey を持つ LInline・LInlineContainer) にする (CSS の position が static でない
    * 行内の要素。CSS 2.1 §10.1 の 4)。箱は、その行内の箱と同じ行の並びの中 (行内の箱の後ろ) に置く。基準の矩形は、行内の箱の最初の断片の
    * 左上と、最後の断片の右下 (padding の箱)。left・top・right・bottom は、その矩形からの距離 (どれも無ければ、矩形の左上)
@@ -2431,6 +2534,8 @@ export interface LTableRow extends BaseNode {
    * ::marker は最初の行の行内の箱)。記号の行の、基線より下の部分が本文の最初の行より深ければ、最初の行より後ろの本文をその分だけ下げる
    */
   listMarkerRow?: boolean;
+  /** grid の帯の表の行の、grid の行の番号 (暗黙の grid の始めを 0。間隔の行には無い)。絶対配置の子の grid の領域の行の線を、組んだ行の位置から求める (CSS Grid 2 §9.1) */
+  gridRow?: number;
   /** 行をページの途中で分割しない (既定では、ページに入らない行はセルの中身を行単位で次ページへ分ける) */
   keepTogether?: boolean;
   /**
@@ -2522,7 +2627,13 @@ export interface LTable extends BaseNode, BoxStyle {
    * 列の前 (start は無し・center は半分・end は全部) か、列の間 (space-between・space-around・space-evenly) に配る。
    * rtl: 右から左へ書く grid の容器の表 (終わり (左) の側に、残りを取る空きの列がある)。列の前の余りは、右の側に空ける
    */
-  gridTemplate?: { tracks: string; gap: number; gapPct?: number; items?: GridItemFloor[]; repeat?: number; collapse?: number[]; justify?: 'center' | 'end' | 'space-between' | 'space-around' | 'space-evenly'; rtl?: boolean };
+  gridTemplate?: { tracks: string; gap: number; gapPct?: number; items?: GridItemFloor[]; repeat?: number; collapse?: number[]; justify?: 'center' | 'end' | 'space-between' | 'space-around' | 'space-evenly'; rtl?: boolean;
+    /**
+     * 絶対配置の子の grid の領域 (CSS Grid 2 §9.1) を求めるための、行の線の値: 項目の無い行 (帯の表にせず、空きに畳んだ行) の決まった高さ
+     * (暗黙の grid の始めの行から)・行の間隔・右から左へ書く容器か
+     */
+    lines?: { rowSizes: number[]; rowGap: number; rtl?: true };
+  };
   /** HTML のリスト (ul・ol と display: list-item) を組む表 (記号の列と本文の列)。中身の幅を測るとき、本文の列は置く場所いっぱいでなく、本文の中身の幅を数える (LNode.listContentI) */
   listTable?: boolean;
   type: 'table';
@@ -2691,12 +2802,23 @@ export interface AreaBase {
    */
   transform?: [number, number, number, number, number, number];
   /**
+   * 描くときの射影 (CSS の透視の入る変換: perspective()・透視の成分を持つ matrix3d()・親の perspective。CSS Transforms 2 §6)。
+   * 3 × 3 の行列 (行ごとの順): x' = (h0·x + h1·y + h2) / (h6·x + h7·y + h8)、y' = (h3·x + h4·y + h5) / (h6·x + h7·y + h8)。座標の原点は transform と同じ。
+   * 描画先は、この Area とその子孫を画素にしてから、射影して画像として描く (2D の変換にできるものは transform にしてある)
+   */
+  projective?: number[];
+  /**
    * 不透明度 (CSS の opacity。0 以上 1 未満。1 のときは欄が無い)。この Area とその子孫をまとめて 1 枚の絵にしてから、この濃さで重ねる
    * (中の重なりは濃くならない)。transform と両方あれば、変換した絵を重ねる
    */
   opacity?: number;
   /** 内容を padding の外端で切り抜く (overflow="hidden" 等) */
   clip?: boolean;
+  /**
+   * 切り抜きの端 (CSS の overflow: clip と overflow-clip-margin。CSS Overflow 3 §3.1・Overflow 4 §3.2)。padding の箱の辺から外へ広げる量 (pt。
+   * 内容の箱を基準にした指定は、負の値になる)。axis があれば、その向きだけを切り抜く (overflow-x・overflow-y の片方だけが clip)
+   */
+  clipEdge?: { top: number; right: number; bottom: number; left: number; axis?: 'x' | 'y' };
   /**
    * 輪郭線 (CSS の outline。CSS UI 4 §3)。罫線の箱 (width × height) の外側に、offset だけ離して描く。この Area の中身と罫線より後 (上) に描く。
    * 角丸 (borderRadius) の箱では、輪郭線の角も丸くなる

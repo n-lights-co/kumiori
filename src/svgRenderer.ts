@@ -32,8 +32,10 @@ import { parseSvg, resolveNonScaling, shapeSegs, type FilterRasterResult, type S
 import { rasterFilter } from './svgFilterRaster';
 import { foreignObjectShapes, outlineText, registerSvgFonts, svgLanguageTag, type PdfRenderOptions } from './pdfRenderer';
 import { base64 } from './base64';
+import { limits } from './limits';
 import { resolveRef } from './resources';
-import { decodeBmp, decodeGif, encodePng } from './pixels';
+import { decodeBmp, decodeGif, encodePng, encodePngSync } from './pixels';
+import { PERSPECTIVE_DPI, projectedForPainter } from './pageRaster';
 import { decodeWebp } from './webp';
 import { msg } from './messages';
 import { rejoin, thisCall } from './callContext';
@@ -43,6 +45,8 @@ import { diag } from './diagnostics';
 export interface SvgRenderOptions {
   /** 画像 (fo:external-graphic・img) の登録所 */
   assets?: AssetStore;
+  /** 透視の入る変換の箱を画像にする解像度 (dpi。既定 300。TypesetOptions.perspectiveDpi) */
+  perspectiveDpi?: number;
   /** SVG の画像を図形にするときの XML のパーサ (無ければ、SVG の画像は描かない) */
   parseXml?: (xml: string) => XmlNode;
   /** 仕上がり・塗り足しのガイド線 (画面確認用) */
@@ -265,6 +269,8 @@ export interface SvgImageOptions {
   typesetForeign?: PdfRenderOptions['typesetForeign'];
   /** foreignObject の中身を近似したときなどの警告を足す先 */
   warn?: (d: Diagnostic) => void;
+  /** 透視の入る変換の箱を画像にする解像度 (dpi。既定 300。TypesetOptions.perspectiveDpi) */
+  perspectiveDpi?: number;
 }
 
 /**
@@ -415,6 +421,19 @@ class SvgPainter implements Painter {
     /** 文書の id (このページの飛び先)。中で付ける id は、これとぶつからないものにする */
     private reserved: ReadonlySet<string> = new Set(),
   ) {}
+
+  /** 透視の入る変換の箱 (Painter.projected) の設定 (renderSheetToSvg が付ける) */
+  perspective?: { dpi: number; assets?: AssetStore; warn?: (d: Diagnostic) => void; budget: { used: number; limit: number; warned?: boolean } };
+  /** 透視の入る変換の箱: 画素にして射影した画像を、PNG の data: の URI の画像として書く */
+  projected(a: Area, x: number, y: number, h: readonly number[]): boolean {
+    const o = this.perspective;
+    if (!o) return false;
+    const r = projectedForPainter(a, x, y, h, this.fonts, { dpi: o.dpi, ...(o.assets ? { assets: o.assets } : {}), ...(this.parseXml ? { parseXml: this.parseXml } : {}), ...(o.warn ? { warn: o.warn } : {}), budget: o.budget });
+    if (!r) return false;
+    this.images.set(imageKey(r.area.src, ''), { kind: 'raster', uri: `data:image/png;base64,${base64(encodePngSync(r.px))}` });
+    this.drawImage(r.area, r.x, r.y);
+    return true;
+  }
 
   private id(): string {
     let id: string;
@@ -984,6 +1003,7 @@ export async function renderSheetToSvg(sheet: SheetArea, fonts: FontManager, opt
     .filter(([id, k]) => k === opts.pageIndex && XML_CHARS.test(id))
     .map(([id]) => id);
   const painter = new SvgPainter(fonts, images, pixels, prefix, opts.parseXml, opts, new Set(anchors));
+  painter.perspective = { dpi: opts.perspectiveDpi ?? PERSPECTIVE_DPI, ...(opts.assets ? { assets: opts.assets } : {}), ...(opts.warn ? { warn: opts.warn } : {}), budget: { used: 0, limit: limits().perspectivePagePixels } };
   paintSheet(sheet, painter, { guides: opts.guides });
   const { defs, body, links } = painter.result();
   const summary = summarizeDroppedLinks(painter.dropped);

@@ -10,7 +10,7 @@
  *  - 項目の break-before・break-after は、項目の行へ伝わる (§12)。帯の最初の行の前・最後の行の後ろの区切りにする
  * このモジュールは、文書の木の型と、配置・列の決め方だけに頼る (読み込みにも組版エンジンにも循環せずに import できるように)
  */
-import { implicitTrackSizes, placeGridItems, type GridPlacement } from './gridPlacement';
+import { implicitTrackSizes, placeGridItems, type GridPlacement, type GridPlacementInput } from './gridPlacement';
 import { gridNeedsItems, gridTrackPlan, gridTracks } from './gridTracks';
 import { limits, noteLimitReached } from './limits';
 import { setGridItems } from './sourceRef';
@@ -36,6 +36,21 @@ export interface GridBuildItem {
   sizes: Omit<GridItemFloor, 'col' | 'end' | 'cell'>;
   /** 項目の前後の強制の区切り・避ける区切り・項目の中で分けない (break-inside: avoid) */
   breaks?: { before?: BreakKind; after?: BreakKind; avoidBefore?: boolean; avoidAfter?: boolean; keepTogether?: boolean };
+  /** subgrid の中の項目なら、その subgrid の項目の番号 (この並びの中。subgrid は、中の項目より前に並ぶ) */
+  sub?: number;
+  /** subgrid の項目 (CSS Grid 2 §9) なら、subgrid の軸・線の名前・流れと、端の margin・border・padding の和 (pt。物理の向き) */
+  subgrid?: GridSubgrid;
+}
+
+/** subgrid の項目の値 (GridBuildItem.subgrid) */
+export interface GridSubgrid {
+  cols: boolean;
+  rows: boolean;
+  colNames: string[][];
+  rowNames: string[][];
+  column: boolean;
+  dense: boolean;
+  edges: { top: number; right: number; bottom: number; left: number };
 }
 
 /** 組み立てに渡す grid の容器の値 (計算値。長さは pt) */
@@ -69,6 +84,8 @@ export interface GridBuildSpec {
 export interface GridBuilt {
   children: LBlockLevel[];
   tables: LTable[];
+  /** 配置の入力と結果 (絶対配置の子の領域を解くため: resolveAbsGridArea) */
+  placement?: { input: GridPlacementInput; result: GridPlacement };
   avoids: Map<LTable, { before?: boolean; after?: boolean }>;
   colTimes?: number;
 }
@@ -192,7 +209,7 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
     gridTrackPlan(spec.rows, spec.height, spec.rowGap, undefined, rep);
     rowTimes = rep.times ?? 1;
   }
-  const P: GridPlacement = placeGridItems({
+  const pinp: GridPlacementInput = {
     columns: spec.columns,
     rows: spec.rows,
     areas: spec.areas,
@@ -200,9 +217,11 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
     rowTimes,
     column: spec.column,
     dense: spec.dense,
-    items: spec.items.map((it) => it.place),
+    items: spec.items.filter((it) => it.sub === undefined).map((it) => it.place),
     max,
-  });
+  };
+  const P0: GridPlacement = placeGridItems(pinp);
+  const P: GridPlacement = spec.items.some((it) => it.subgrid) ? { ...P0, items: placeSubgridItems(spec, P0, max) } : P0;
   // 列・行の並びを上限 (limits.gridTracks) で切ったら、上限に当たったことを知らせる (組版の結果の診断 limit/reached)
   if (P.capped) noteLimitReached('gridTracks');
   // 列の大きさの語の並び (暗黙の列を含む。repeat() は展開してある)
@@ -232,6 +251,7 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
   // 行の大きさ
   const rowSizes = implicitTrackSizes(spec.autoRows, P.rowsBefore, P.rowSizes, P.rows);
   const rowFns = rowSizes.map((t) => rowFn(t, spec.height));
+  gridTemplate.lines = { rowSizes: rowFns.map((f) => f.min ?? 0), rowGap: spec.rowGap, ...(spec.rtl ? { rtl: true as const } : {}) };
   const anyFr = rowFns.some((f) => f.fr !== undefined);
   // 行の境目 r (行 r − 1 と行 r の間) を、行をまたぐ項目がまたぐか (差分の並びで数える)
   const cross = new Int32Array(P.rows + 1);
@@ -320,6 +340,7 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
     for (let j = 0; j < nrows; j++) {
       const isGap = multi && spec.rowGap > 0 && j % 2 === 1;
       const r = s + (multi && spec.rowGap > 0 ? j >> 1 : j);
+      const rowIndex = isGap ? undefined : r;
       const f: RowFn = isGap ? { min: spec.rowGap, max: spec.rowGap } : rowFns[r];
       if (!isGap && f.fr !== undefined) frSum += f.fr;
       rowFr.push(!isGap && f.fr !== undefined ? f.fr : 0);
@@ -338,13 +359,15 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
         }
       }
       if (spec.rtl) cells.push({ type: 'table-cell', children: [] });
-      rows.push({
+      const row: LTableRow = {
         type: 'table-row',
         cells,
         ...(f.min !== undefined && f.min > 0 ? { minHeight: f.min } : {}),
         ...(f.max !== undefined ? { maxHeight: f.max } : {}),
         ...(keep ? { keepTogether: true, ...(spec.yields ? { keepTogetherYields: true } : {}) } : {}),
-      });
+        ...(rowIndex !== undefined ? { gridRow: rowIndex } : {}),
+      };
+      rows.push(row);
     }
     const t: LTable = {
       type: 'table',
@@ -433,5 +456,85 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
   // 最初の帯の前・最後の帯の後ろの、項目の無い行の空き
   if (pending > 0) children.push({ type: 'block', height: pending, children: [] } as LBlock);
   if (anyFr) frGroup.tables.forEach((t, index) => rowFrGroups.set(t, { group: frGroup, index }));
-  return { children, tables, avoids, ...(times !== undefined && hasAutoRepeat(spec.columns) ? { colTimes: Math.max(times, 1) } : {}) };
+  return { children, tables, avoids, placement: { input: pinp, result: P }, ...(times !== undefined && hasAutoRepeat(spec.columns) ? { colTimes: Math.max(times, 1) } : {}) };
+}
+
+/**
+ * subgrid の中の項目を置く (CSS Grid 2 §9): subgrid の領域の中を、subgrid の軸は親の線のまま、subgrid でない軸は 1 つの列・行として、
+ * 中の項目を subgrid の中の grid として置き (§8.5。subgrid には暗黙の列・行が無いので、外に出た線は subgrid の端に収める: §9.1)、
+ * 親の grid の線の番号に直す。subgrid の端の線に接する項目には、subgrid の margin・border・padding の和を、その側の margin に足す
+ * (§9.4: subgrid の余白・枠・内側の余白は、端の項目の余白として数える)。入れ子の subgrid は、外の subgrid の領域が決まってから置く
+ * (中の項目は subgrid の後ろに並ぶ)。P0 は subgrid の中でない項目の配置。返す並びは spec.items と同じ順
+ */
+function placeSubgridItems(spec: GridBuildSpec, P0: GridPlacement, max: number): GridPlacement['items'] {
+  const out: GridPlacement['items'] = new Array(spec.items.length);
+  let j = 0;
+  spec.items.forEach((it, k) => {
+    if (it.sub === undefined) out[k] = P0.items[j++];
+  });
+  /** subgrid の項目の、端に足した余白 (外の subgrid の端の分。入れ子の subgrid の中の端の項目にも足す) */
+  const carried = new Map<number, { top: number; right: number; bottom: number; left: number }>();
+  const kids = new Map<number, number[]>();
+  spec.items.forEach((it, k) => {
+    if (it.sub !== undefined) (kids.get(it.sub) ?? kids.set(it.sub, []).get(it.sub)!).push(k);
+  });
+  spec.items.forEach((it, k) => {
+    const sg = it.subgrid;
+    const area = out[k];
+    const ks = kids.get(k);
+    if (!sg || !area || !ks) return;
+    const spanC = area.c1 - area.c0;
+    const spanR = area.r1 - area.r0;
+    const tracks = (on: boolean, span: number, names: string[][]) => {
+      if (!on) return 'auto';
+      const nm = (i: number) => (names[i]?.length ? `[${names[i].join(' ')}] ` : '');
+      let v = '';
+      for (let i = 0; i < span; i++) v += `${nm(i)}auto `;
+      return (v + nm(span)).trim();
+    };
+    const L = placeGridItems({ columns: tracks(sg.cols, spanC, sg.colNames), rows: tracks(sg.rows, spanR, sg.rowNames), areas: 'none', colTimes: 1, rowTimes: 1, column: sg.column, dense: sg.dense, items: ks.map((c) => spec.items[c].place), max });
+    const fit = (a: number, b: number, before: number, span: number, on: boolean): [number, number] => {
+      if (!on) return [0, span];
+      let x = Math.max(0, Math.min(a - before, span));
+      let y = Math.max(0, Math.min(b - before, span));
+      if (y <= x) {
+        if (x >= span) x = span - 1;
+        y = x + 1;
+      }
+      return [x, y];
+    };
+    const edge = { ...sg.edges };
+    const up = carried.get(k);
+    if (up) for (const sd of ['top', 'right', 'bottom', 'left'] as const) edge[sd] += up[sd];
+    ks.forEach((c, q) => {
+      const b = L.items[q];
+      const [c0, c1] = fit(b.c0, b.c1, L.colsBefore, spanC, sg.cols);
+      const [r0, r1] = fit(b.r0, b.r1, L.rowsBefore, spanR, sg.rows);
+      out[c] = { r0: area.r0 + r0, r1: area.r0 + r1, c0: area.c0 + c0, c1: area.c0 + c1 };
+      const add = { top: r0 === 0 ? edge.top : 0, bottom: r1 === spanR ? edge.bottom : 0, left: 0, right: 0 };
+      // 列の始めの線は、右から左へ書く容器では右
+      const startSide = spec.rtl ? 'right' : 'left';
+      const endSide = spec.rtl ? 'left' : 'right';
+      if (c0 === 0) add[startSide] = edge[startSide];
+      if (c1 === spanC) add[endSide] = edge[endSide];
+      if (spec.items[c].subgrid) carried.set(c, add);
+      addItemMargins(spec.items[c], add);
+    });
+  });
+  return out;
+}
+
+/** 項目の箱の余白に、四方の値を足す (subgrid の端の分)。列の大きさへの寄与 (sizes) にも、左右の分を足す */
+function addItemMargins(it: GridBuildItem, add: { top: number; right: number; bottom: number; left: number }) {
+  if (!add.top && !add.right && !add.bottom && !add.left) return;
+  const n = it.cell.children.find((x) => typeof x !== 'string') as LBlock | undefined;
+  if (!n) return;
+  const m = { ...((n.margin ?? {}) as Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>) };
+  for (const sd of ['top', 'right', 'bottom', 'left'] as const) if (add[sd]) m[sd] = (typeof m[sd] === 'number' ? m[sd]! : 0) + add[sd];
+  (n as { margin?: unknown }).margin = m;
+  const w = add.left + add.right;
+  if (w) {
+    const z = it.sizes;
+    it.sizes = { ...z, ...(z.size !== undefined ? { size: z.size + w } : {}), ...(z.floor !== undefined ? { floor: z.floor + w } : {}), ...(z.cap !== undefined ? { cap: z.cap + w } : {}) };
+  }
 }

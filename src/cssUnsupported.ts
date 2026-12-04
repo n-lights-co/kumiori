@@ -17,17 +17,6 @@ import { msg } from './messages';
 
 /** 対応していないプロパティ (対応仕様説明書 HTML と CSS 編 16 章) */
 export const UNSUPPORTED_CSS_PROPERTIES: ReadonlySet<string> = new Set([
-  'marker-side',
-  'text-overflow',
-  'overflow-block',
-  'overflow-inline',
-  'overflow-clip-margin',
-  // 回り込みの形 (CSS Shapes 1 §6.1〜§6.3)。Kumiori の回り込みは、いつも箱の形 (margin box)
-  'shape-outside',
-  'shape-image-threshold',
-  'shape-margin',
-
-
 ]);
 
 /**
@@ -77,9 +66,6 @@ export function isPrintIrrelevantCssProperty(p: string): boolean {
 
 /** 対応しているプロパティのうち、読まない値 (16 章の 2 つ目の表のうち、値で見分けられるもの) */
 export const UNSUPPORTED_CSS_VALUES: Readonly<Record<string, readonly string[]>> = {
-  position: ['sticky'],
-  display: ['run-in'],
-  'writing-mode': ['sideways-lr'],
   'hyphenate-limit-last': ['column', 'page', 'spread'],
 };
 

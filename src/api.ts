@@ -220,6 +220,15 @@ export interface TypesetOptions {
    */
   svgLanguages?: string[];
   /**
+   * 透視の入る変換のボックス (perspective・perspective()・透視の成分を持つ matrix3d()。CSS Transforms 2 §6) を画像にする解像度 (dpi)。既定 300。
+   * PDF・画面・SVG の書き出しはこの解像度で、PNG の書き出しは、PNG の解像度 (dpi) と大きい方で描画する。1 つのボックスは 1,600 万ピクセルまで
+   * (超えるときは解像度を下げる)。画像にしたボックスの文字は、PDF から取り出せず、検索で当たらない (タグ付き PDF では、図 (Figure) と代わりの文 (Alt))
+   *
+   * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
+   * @experimental
+   */
+  perspectiveDpi?: number;
+  /**
    * 文書が http(s) の URL で参照する CSS (<link rel="stylesheet">・`@import`) と、CSS の `@font-face` が http(s) で参照するフォント (WOFF2 など。
    * unicode-range が文書の文字と重なるものだけ) をネットワークから取得するか。既定 true (取得する)。
    * 関数なら、URL ごとに決める。他人の書いた文書をサーバーで組むときは、false か、取得してよい URL だけを許す関数にする。
@@ -673,6 +682,8 @@ function checkOptions(o: TypesetOptions) {
     );
   if (o.resolveResource !== undefined && typeof o.resolveResource !== 'function') throw optionError(msg('resolveResource は関数にしてください', 'resolveResource must be a function'), 'resolveResource');
   // 言語タグ (BCP 47。RFC 5646 §2.1 の形: 2〜8 字の英字と、ハイフンで続く 1〜8 字の英数字)
+  if (o.perspectiveDpi !== undefined && !(typeof o.perspectiveDpi === 'number' && o.perspectiveDpi > 0 && o.perspectiveDpi <= 2400))
+    throw optionError(msg('perspectiveDpi は 0 より大きく 2400 以下の数にしてください', 'perspectiveDpi must be a number greater than 0 and at most 2400'), 'perspectiveDpi');
   if (o.svgLanguages !== undefined && !(Array.isArray(o.svgLanguages) && o.svgLanguages.every((l) => typeof l === 'string' && /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/.test(l))))
     throw optionError(msg('svgLanguages は言語タグ (ja・en-US など) の配列にしてください', 'svgLanguages must be an array of language tags (ja, en-US, etc.)'), 'svgLanguages');
   if (o.plugins !== undefined) {
@@ -1962,7 +1973,7 @@ async function typesetDocumentBody(
     : undefined;
   // アンテナハウス互換の幅の照合 (font-stretch で近い幅の書体を選び、残りを字形の拡縮で埋める。FontManager.widthMatchAh)
   fonts.widthMatchAh = ah;
-  let engine = new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, hyphenate: hyphenPositions, ...compatLayoutOptions(ah), ...(ignore.size ? { ignoreDiagnostics: ignore } : {}), ...(sharedLines ? { sharedLineMemo: sharedLines, layoutReuse: sharedLines.layout } : {}), ...(control ? { control } : {}), ...(options.maxPages !== undefined ? { maxPages: options.maxPages } : {}), ...(options.explainBreaks ? { explainBreaks: true } : {}) });
+  let engine = new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, parseXml: svgParse, hyphenate: hyphenPositions, ...compatLayoutOptions(ah), ...(ignore.size ? { ignoreDiagnostics: ignore } : {}), ...(sharedLines ? { sharedLineMemo: sharedLines, layoutReuse: sharedLines.layout } : {}), ...(control ? { control } : {}), ...(options.maxPages !== undefined ? { maxPages: options.maxPages } : {}), ...(options.explainBreaks ? { explainBreaks: true } : {}) });
   /**
    * SVG の foreignObject の中身 (HTML・MathML) を、本文と同じ HTML の組版で、幅 width・高さ height (CSS px) の余白の無いページとして組む
    * (SVG 2 の foreignObject: 中身は CSS の組版で、foreignObject の枠を初めの包含ブロックとして組む)。中身の文書の警告は出さない。
@@ -1979,13 +1990,13 @@ async function typesetDocumentBody(
     const r = rejoin(thisCall(), await importHtmlText(html, { ...options, unreferencedCss: 'ignore' }, 'browser', files, mapping, assets, measurer, math, false));
     // 中身の画像 (数式を描いた SVG の data: の URI など) を登録する (本文と同じ手順)
     rejoin(thisCall(), await fetchReportedImages(assets, r.report.images, allowFetch, timeout));
-    return new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, hyphenate: hyphenPositions, ...compatLayoutOptions(ah) }).layout(r.document).sheets[0];
+    return new LayoutEngine(fonts, measurer, { defaultFontFamily: SERIF, assets, parseXml: svgParse, hyphenate: hyphenPositions, ...compatLayoutOptions(ah) }).layout(r.document).sheets[0];
   };
   /**
    * ページの SVG・PNG の書き出しで SVG の画像を図形にするときも、PDF と同じく、systemLanguage を svgLanguages で照合し、
    * foreignObject の中身を本文と同じ組版で組む (SVG 2 §5.6.5・§23.2)
    */
-  const svgImageOptions = { typesetForeign, ...(options.svgLanguages ? { svgLanguages: options.svgLanguages } : {}) };
+  const svgImageOptions = { typesetForeign, ...(options.svgLanguages ? { svgLanguages: options.svgLanguages } : {}), ...(options.perspectiveDpi ? { perspectiveDpi: options.perspectiveDpi } : {}) };
   /** PDF を書く設定 (toPdf と typesetToPdf で同じもの) */
   const pdfOptions = (o: PdfOptions, pdfWarnings: string[], pdfDiagnostics: Diagnostic[]): PdfRenderOptions => ({
     ...compatPdfOptions(isFo ? 'fo' : 'html', ah),
@@ -1994,6 +2005,7 @@ async function typesetDocumentBody(
     parseXml: svgParse,
     typesetForeign,
     ...(options.svgLanguages ? { svgLanguages: options.svgLanguages } : {}),
+    ...(options.perspectiveDpi ? { perspectiveDpi: options.perspectiveDpi } : {}),
     ...(options.deflate ? { deflate: options.deflate } : {}),
     ...(options.links ? { links: options.links } : {}),
     // 既定で付けたタグは 'auto' (透明を平らにする出力では、黙って付けない)
@@ -2263,6 +2275,7 @@ async function typesetDocumentBody(
           glyphOutlines: true,
           parseXml: svgParse,
           warn: addWarning,
+          ...(options.perspectiveDpi ? { perspectiveDpi: options.perspectiveDpi } : {}),
           });
         } finally {
           lease?.done();

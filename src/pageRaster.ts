@@ -19,7 +19,7 @@
 import { limits } from './limits';
 import type { FontManager } from './fontManager';
 import { parseColor } from './color';
-import { FAKE_BOLD, ITALIC_SLANT, paintPlaceholder, paintSheet, pdfPlaceholderDiagnostic, type Line, type Painter, type PathSeg, type ClipGlyph } from './paint';
+import { FAKE_BOLD, ITALIC_SLANT, paintArea, paintPlaceholder, paintSheet, pdfPlaceholderDiagnostic, type Line, type Painter, type PathSeg, type ClipGlyph } from './paint';
 import { clipGlyphsOutline, glyphAreaOutline } from './glyphOutline';
 import type { AssetStore } from './assets';
 import { areaGlyphs, colorFontOf, COMPOSITE, plainStops, sweepSampler, type ColorFill, type ColorOp, type Rgb } from './colorGlyph';
@@ -27,12 +27,12 @@ import { ensureSvgGlyphReader } from './colorGlyphSvg';
 import { decodePng } from './colorGlyphCanvas';
 import { decodeJpeg } from './jpeg';
 import { apply, invert, mul, IDENTITY, type Matrix } from './matrix';
-import type { GlyphArea, ImageArea, Rect, SheetArea } from './types';
+import type { Area, GlyphArea, ImageArea, Rect, SheetArea } from './types';
 import { resolveNonScaling, type SvgBlend, type SvgDoc, type SvgGradient, type SvgPattern, type SvgShape, type XmlNode } from './svg';
 import { compositeOver, decodeShapeImage, gradientAt } from './svgFilterRaster';
 import { stopSearchWork, stopSpan } from './gradientStops';
 import { strokeOutline } from './strokeOutline';
-import { decodeBmp, decodeGif, encodePng, type Pixels } from './pixels';
+import { decodeBmp, decodeGif, encodePng, encodePngSync, type Pixels } from './pixels';
 import { decodeWebp } from './webp';
 import { imageKey, pageImages, svgImageDocs } from './svgRenderer';
 import type { PdfRenderOptions } from './pdfRenderer';
@@ -56,6 +56,8 @@ export interface PngRenderOptions {
   svgLanguages?: readonly string[];
   /** SVG の画像の foreignObject の中身を組む (SvgImageOptions.typesetForeign) */
   typesetForeign?: PdfRenderOptions['typesetForeign'];
+  /** 透視の入る変換の箱を画像にする解像度 (dpi。既定 300)。ページの解像度 (dpi) が高ければ、そちらを使う */
+  perspectiveDpi?: number;
 }
 
 /** 1 枚の PNG の画素の数の上限 (1 画素あたり 16 バイトの板を持つので、4,000 万画素で 640MB。A4 を 600dpi で描ける大きさ) */
@@ -979,6 +981,18 @@ class RasterPainter implements Painter {
   ) {
     this.layer = page;
     this.m = [pageScale, 0, 0, pageScale, 0, 0];
+  }
+
+  /** 透視の入る変換の箱の解像度 (PngRenderOptions.perspectiveDpi。ページの解像度と大きい方を使う) と、1 ページの勘定 */
+  perspectiveDpi = PERSPECTIVE_DPI;
+  private perspectiveBudget = { used: 0, limit: limits().perspectivePagePixels };
+
+  projected(a: Area, x: number, y: number, h: readonly number[]): boolean {
+    const r = projectedForPainter(a, x, y, h, this.fonts, { dpi: Math.max(this.perspectiveDpi, this.pageScale * 72), images: this.images, parseXml: this.shared.parseXml, warn: this.warn, budget: this.perspectiveBudget });
+    if (!r) return false;
+    this.images.set(imageKey(r.area.src, ''), { kind: 'raster', src: r.area.src, mime: 'image/png', bytes: encodePngSync(r.px) });
+    this.drawImage(r.area, r.x, r.y);
+    return true;
   }
 
   // ───────── 手間の勘定 ─────────
@@ -2152,6 +2166,7 @@ export async function renderSheetToPixels(sheet: SheetArea, fonts: FontManager, 
     clipWarned: false,
   };
   const painter = new RasterPainter(page, dpi / 72, fonts, images, warn, raster, shared);
+  if (opts.perspectiveDpi) painter.perspectiveDpi = opts.perspectiveDpi;
   try {
     paintSheet(sheet, painter, { guides: opts.guides });
   } finally {
@@ -2164,4 +2179,224 @@ export async function renderSheetToPixels(sheet: SheetArea, fonts: FontManager, 
 /** ページ (SheetArea) を PNG にする (8 ビットの RGB。紙は白) */
 export async function renderSheetToPng(sheet: SheetArea, fonts: FontManager, opts: PngRenderOptions = {}): Promise<Uint8Array> {
   return encodePng(rejoin(thisCall(), await renderSheetToPixels(sheet, fonts, opts)));
+}
+
+// ───────── 透視の入る変換の箱 (Area.projective) を画素にする ─────────
+
+/** 透視の入る変換の箱 1 つの画像の、画素の数の上限 (1,600 万画素。超えるときは解像度を下げる) */
+export const PERSPECTIVE_MAX_PIXELS = 16_000_000;
+/** 透視の入る変換の箱の画像の、既定の解像度 (dpi) */
+export const PERSPECTIVE_DPI = 300;
+
+/** rasterizeProjected の結果: 射影した画像 (RGBA 8 ビット) と、その箱の座標 (Area の左上を原点とする矩形。pt) */
+export interface ProjectedImage {
+  px: Pixels;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** 上限に合わせて解像度を下げたときの、実際の解像度 */
+  reducedDpi?: number;
+}
+
+/** rasterizeProjected の設定 */
+export interface ProjectedOptions {
+  /** 解像度 (dpi)。既定 PERSPECTIVE_DPI */
+  dpi?: number;
+  assets?: AssetStore;
+  parseXml?: (xml: string) => XmlNode;
+  warn?: (d: Diagnostic) => void;
+  /** 1 ページで画素にする画素の数の勘定 (used・limit)。超えるときは undefined を返す (呼び手は、透視の無い形で描く) */
+  budget?: { used: number; limit: number; warned?: boolean };
+  /** 用意した画像 (PNG の書き出しの描き手が、ページの画像を持つとき)。無ければ assets から用意する */
+  images?: Map<string, Prepared>;
+}
+
+/** 描画先の、透視の入る変換の箱の画像の鍵の通し番号 (描き手の画像の表の、ほかの画像の src と重ならない名前にする) */
+let projectedSeq = 0;
+export const projectedKey = () => `kumiori:perspective:${++projectedSeq}`;
+
+/**
+ * 描画先 (Painter.projected) のための rasterizeProjected: 上限を超えたときの警告 (ページに 1 度) と、解像度を下げたときの警告を出す。
+ * 返す画像の置き場所は、Sheet 座標 (箱の左上 X・Y に、射影した矩形の位置を足したもの)
+ */
+export function projectedForPainter(a: Area, X: number, Y: number, h: readonly number[], fonts: FontManager, o: ProjectedOptions): (ProjectedImage & { area: ImageArea }) | undefined {
+  const r = rasterizeProjected(a, [...h], fonts, o);
+  if (!r) {
+    if (o.budget && o.budget.used > 0 && !o.budget.warned) {
+      o.budget.warned = true;
+      o.warn?.(diag('image/perspective-limit', msg(`1 ページで透視の入る変換のボックスを画像にするピクセルの数が上限 (${o.budget.limit.toLocaleString('en')}) を超えたので、残りのボックスを、透視の無い 2D の変換で近似して描画しました`, `the pixels rasterized in one page for boxes with perspective transforms exceeded the limit (${o.budget.limit.toLocaleString('en')}), so the remaining boxes were drawn with an approximating 2D transform without perspective`)));
+    }
+    return undefined;
+  }
+  if (r.reducedDpi !== undefined) {
+    const dpi = Math.round(r.reducedDpi);
+    o.warn?.(diag('image/perspective-resolution', msg(`透視の入る変換のボックスの画像が 1 つのボックスの上限 (${PERSPECTIVE_MAX_PIXELS.toLocaleString('en')} ピクセル) を超えるので、${dpi} dpi に下げて描画しました`, `the image of a box with a perspective transform would exceed the limit for one box (${PERSPECTIVE_MAX_PIXELS.toLocaleString('en')} pixels), so it was drawn at ${dpi} dpi`), { dpi }));
+  }
+  const area: ImageArea = { type: 'image', x: 0, y: 0, width: r.width, height: r.height, margin: { top: 0, right: 0, bottom: 0, left: 0 }, padding: { top: 0, right: 0, bottom: 0, left: 0 }, border: {}, writingMode: a.writingMode, src: projectedKey(), missing: false, stretch: true, ...(a.sourceRef !== undefined ? { sourceRef: a.sourceRef } : {}) };
+  return { ...r, x: X + r.x, y: Y + r.y, area };
+}
+
+/**
+ * 透視の入る変換の箱 a (projective は h) を、画素にしてから射影する (CSS Transforms 2 §6。射影の行列は 2D の行列にできないので、
+ * 描画先の座標変換では描けない)。a とその子孫を、変換をせずに dpi の解像度で画素にし (pageRaster の RasterPainter。字・画像・罫線も)、
+ * 射影した先の矩形の画素ごとに、逆の射影で元の画素を引く (2 次の補間)。視点より後ろ (w ≦ 0) に写る所は描かない。
+ * 画素の数は、元の画像・射影した画像とも PERSPECTIVE_MAX_PIXELS まで (超えるときは解像度を下げる)。
+ * SVG の画像は、同期では図形にできないので、プレースホルダーにする
+ */
+export function rasterizeProjected(a: Area, h: number[], fonts: FontManager, o: ProjectedOptions = {}): ProjectedImage | undefined {
+  const dpi0 = o.dpi && o.dpi > 0 && Number.isFinite(o.dpi) ? o.dpi : PERSPECTIVE_DPI;
+  // 子孫の箱の範囲 (Area の左上を原点。変換は数えない)
+  const b = { x0: 0, y0: 0, x1: a.width, y1: a.height };
+  const stack: Array<{ n: Area; x: number; y: number; d: number }> = [{ n: a, x: 0, y: 0, d: 0 }];
+  const srcs = new Set<string>();
+  while (stack.length) {
+    const { n, x, y, d } = stack.pop()!;
+    b.x0 = Math.min(b.x0, x);
+    b.y0 = Math.min(b.y0, y);
+    b.x1 = Math.max(b.x1, x + n.width);
+    b.y1 = Math.max(b.y1, y + n.height);
+    if (n.type === 'image' && !n.missing) srcs.add(n.src);
+    if (n.backgroundImage) {
+      srcs.add(n.backgroundImage.src);
+      for (const l of n.backgroundImage.under ?? []) srcs.add(l.src);
+    }
+    if (n.borderImage?.src) srcs.add(n.borderImage.src);
+    if (d > 256 || n.type === 'glyph' || n.type === 'image' || n.type === 'ruby' || n.type === 'tate-chu-yoko' || n.type === 'page') continue;
+    const cx = x + (n.border.left?.width ?? 0) + n.padding.left;
+    const cy = y + (n.border.top?.width ?? 0) + n.padding.top;
+    for (const k of (n as { children?: Area[] }).children ?? []) stack.push({ n: k, x: cx + k.x, y: cy + k.y, d: d + 1 });
+  }
+  const bw = b.x1 - b.x0;
+  const bh = b.y1 - b.y0;
+  if (!(bw > 0 && bh > 0)) return undefined;
+  // 射影した先の矩形 (元の範囲の 4 つの角を写す。視点より後ろに写る角があれば、元の範囲の 4 倍までに抑える)
+  const fwd = (x: number, y: number) => {
+    const w = h[6] * x + h[7] * y + h[8];
+    return w > 1e-9 ? { x: (h[0] * x + h[1] * y + h[2]) / w, y: (h[3] * x + h[4] * y + h[5]) / w } : undefined;
+  };
+  const cs = [fwd(b.x0, b.y0), fwd(b.x1, b.y0), fwd(b.x0, b.y1), fwd(b.x1, b.y1)];
+  const seen = cs.filter((p): p is { x: number; y: number } => !!p);
+  if (!seen.length) return undefined;
+  const room = 4 * Math.max(bw, bh);
+  let dx0 = Math.min(...seen.map((p) => p.x));
+  let dy0 = Math.min(...seen.map((p) => p.y));
+  let dx1 = Math.max(...seen.map((p) => p.x));
+  let dy1 = Math.max(...seen.map((p) => p.y));
+  if (seen.length < 4) ((dx0 = Math.min(dx0, -room)), (dy0 = Math.min(dy0, -room)), (dx1 = Math.max(dx1, room)), (dy1 = Math.max(dy1, room)));
+  dx0 = Math.max(dx0, -room);
+  dy0 = Math.max(dy0, -room);
+  dx1 = Math.min(dx1, room + bw);
+  dy1 = Math.min(dy1, room + bh);
+  const dw = dx1 - dx0;
+  const dh = dy1 - dy0;
+  if (!(dw > 0 && dh > 0)) return undefined;
+  // 解像度: 元の画像と射影した画像の大きい方を、上限に収める
+  let s = dpi0 / 72;
+  const big = Math.max(bw * bh, dw * dh) * s * s;
+  if (big > PERSPECTIVE_MAX_PIXELS) s *= Math.sqrt(PERSPECTIVE_MAX_PIXELS / big);
+  const sw = Math.max(1, Math.ceil(bw * s));
+  const sh = Math.max(1, Math.ceil(bh * s));
+  const tw = Math.max(1, Math.ceil(dw * s));
+  const th = Math.max(1, Math.ceil(dh * s));
+  if (o.budget) {
+    if (o.budget.used + sw * sh + tw * th > o.budget.limit) return undefined;
+    o.budget.used += sw * sh + tw * th;
+  }
+  // 1) 変換をせずに画素にする
+  const images = o.images ?? new Map<string, Prepared>();
+  if (!o.images) for (const src of srcs) {
+    const asset = o.assets?.get(src);
+    if (!asset?.bytes || asset.drawable === false || asset.pdfSource || asset.mime === 'image/svg+xml') continue;
+    images.set(imageKey(src, ''), { kind: 'raster', src, mime: asset.mime, bytes: asset.bytes });
+  }
+  const layer = new Layer(0, 0, sw, sh);
+  const lim = limits();
+  const pixels = sw * sh;
+  const shared: RasterShared = {
+    work: { used: 0, limit: (PNG_RASTER_BASE_WORK * lim.pngRasterWork) / PNG_RASTER_WORK_PER_PIXEL + lim.pngRasterWork * pixels, over: false, inReserve: false, reserveUsed: 0, reserve: PNG_PLACEHOLDER_WORK_PER_PIXEL * pixels },
+    tiles: new Map(),
+    tilePixels: 0,
+    keys: new PatternKeys(),
+    warned: false,
+    parseXml: o.parseXml,
+    layerPixels: 0,
+    layerBlocked: Infinity,
+    layerLimit: Math.min(lim.pngLayerPixels, Math.max(PNG_LAYER_PIXELS_PER_PAGE * pixels, PNG_LAYER_MIN_PIXELS)),
+    layerWarned: false,
+    clipWarned: false,
+  };
+  const raster = new RasterImages();
+  const painter = new RasterPainter(layer, s, fonts, images, o.warn ?? (() => {}), raster, shared);
+  const { projective: _p, transform: _t, ...plain } = a;
+  try {
+    paintArea({ ...plain, x: 0, y: 0 } as Area, -b.x0, -b.y0, painter);
+  } finally {
+    raster.trim();
+  }
+  // 2) 射影: 先の画素の中心 (u, v) を、逆の射影で元の点に戻して引く
+  const inv = invert3(h);
+  if (!inv) return undefined;
+  const src = layer.d;
+  const out = new Uint8Array(tw * th * 4);
+  // 行の中では、逆の射影の分子・分母は u の 1 次式なので、1 画素ごとに足して進める
+  const du = 1 / s;
+  for (let j = 0; j < th; j++) {
+    const v = dy0 + (j + 0.5) / s;
+    const u0 = dx0 + 0.5 / s;
+    let nx = inv[0] * u0 + inv[1] * v + inv[2];
+    let ny = inv[3] * u0 + inv[4] * v + inv[5];
+    let W = inv[6] * u0 + inv[7] * v + inv[8];
+    const ax0 = inv[0] * du;
+    const ay0 = inv[3] * du;
+    const aw0 = inv[6] * du;
+    for (let i = 0; i < tw; i++, nx += ax0, ny += ay0, W += aw0) {
+      if (Math.abs(W) < 1e-12) continue;
+      const x = nx / W;
+      const y = ny / W;
+      // 元の点が、視点より前 (w > 0) に写るものだけ
+      if (!(h[6] * x + h[7] * y + h[8] > 1e-9)) continue;
+      const fx = (x - b.x0) * s - 0.5;
+      const fy = (y - b.y0) * s - 0.5;
+      if (fx < -1 || fy < -1 || fx > sw || fy > sh) continue;
+      const x0 = Math.floor(fx);
+      const y0 = Math.floor(fy);
+      const ax = fx - x0;
+      const ay = fy - y0;
+      let r = 0;
+      let g = 0;
+      let bl = 0;
+      let al = 0;
+      for (let q = 0; q < 4; q++) {
+        const xx = x0 + (q & 1);
+        const yy = y0 + (q >> 1);
+        if (xx < 0 || yy < 0 || xx >= sw || yy >= sh) continue;
+        const wgt = ((q & 1) ? ax : 1 - ax) * ((q >> 1) ? ay : 1 - ay);
+        const k = (yy * sw + xx) * 4;
+        r += src[k] * wgt;
+        g += src[k + 1] * wgt;
+        bl += src[k + 2] * wgt;
+        al += src[k + 3] * wgt;
+      }
+      if (al <= 1e-6) continue;
+      const k = (j * tw + i) * 4;
+      out[k] = Math.round(Math.min(1, r / al) * 255);
+      out[k + 1] = Math.round(Math.min(1, g / al) * 255);
+      out[k + 2] = Math.round(Math.min(1, bl / al) * 255);
+      out[k + 3] = Math.round(Math.min(1, al) * 255);
+    }
+  }
+  const real = s * 72;
+  return { px: { width: tw, height: th, rgba: out }, x: dx0, y: dy0, width: tw / s, height: th / s, ...(real < dpi0 - 1e-6 ? { reducedDpi: real } : {}) };
+}
+
+/** 3 × 3 の行列 (行ごとの順) の逆行列 (無ければ undefined) */
+function invert3(m: number[]): number[] | undefined {
+  const [a, b, c, d, e, f, g, h, i] = m;
+  const A = e * i - f * h;
+  const B = -(d * i - f * g);
+  const C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  if (!(Math.abs(det) > 1e-18)) return undefined;
+  return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det, B / det, (a * i - c * g) / det, -(a * f - c * d) / det, C / det, -(a * h - b * g) / det, (a * e - b * d) / det];
 }

@@ -132,6 +132,12 @@ export interface Painter {
    * 扱えなければ false を返し、呼び手が 1 字ずつ drawGlyph で描く
    */
   drawTateChuYoko?(a: TateChuYokoArea, x: number, y: number): boolean;
+  /**
+   * 透視の入る変換の箱 (Area.projective。CSS Transforms 2 §6) を、画素にしてから射影して、画像として描く。x・y は箱の左上の Sheet 座標
+   * (射影の原点)。h は射影の行列。描けたら true。実装しない描画先と、描けないとき (上限を超えた・座標変換の中など) は false で、
+   * paint は、箱の 3 つの角を合わせた 2D の変換で近似して描く
+   */
+  projected?(a: Area, x: number, y: number, h: readonly number[]): boolean;
   /** 座標変換 m = [a,b,c,d,e,f] (局所 → Sheet 座標, x' = a·x + c·y + e, y' = b·x + d·y + f) の中で draw を実行する */
   transform(m: Matrix, draw: () => void): void;
   /**
@@ -575,6 +581,27 @@ function skipInkClips(a: Area, cx: number, cy: number, p: Painter): void {
 
 function openArea1(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhase, up?: TagCtx, siblings?: readonly Area[]): OpenBox | undefined {
   const tc = p.tag ? tagCtxOf(a, up) : undefined;
+  if (a.projective) {
+    // 透視の入る変換の箱: 重ね合わせの文脈を作る (Transforms 2 §6.1)。中身の段でまるごと描く
+    if (phase === 'bg') return undefined;
+    const h = a.projective;
+    const { projective: _h, ...rest } = a;
+    const X = ox + a.x;
+    const Y = oy + a.y;
+    if (tc) p.tag!(tc);
+    if (p.projected?.(rest as Area, X, Y, h)) return undefined;
+    // 近似: 箱の左上・右上・左下の角を射影の先に合わせる 2D の変換
+    const at = (x: number, y: number) => {
+      const w = h[6] * x + h[7] * y + h[8];
+      return w > 1e-9 ? [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w] : undefined;
+    };
+    const p0 = at(0, 0);
+    const p1 = at(a.width, 0);
+    const p2 = at(0, a.height);
+    if (!p0 || !p1 || !p2 || !(a.width > 0) || !(a.height > 0)) return undefined;
+    const t: Matrix = [(p1[0] - p0[0]) / a.width, (p1[1] - p0[1]) / a.width, (p2[0] - p0[0]) / a.height, (p2[1] - p0[1]) / a.height, p0[0], p0[1]];
+    return openArea1({ ...rest, transform: t } as Area, ox, oy, p, phase, up, siblings);
+  }
   if (a.transform || a.opacity !== undefined) {
     // 変換・不透明度の付いた箱 (CSS の transform・opacity) は、重ね合わせの文脈を作る (Transforms 1 §3・Color 4 §3.3):
     // 背景の段と中身の段に分けず、中身の段でまるごと描く (位置指定の箱と同じく、回り込みと行内の中身より後)
@@ -747,7 +774,17 @@ function openArea1(a: Area, ox: number, oy: number, p: Painter, phase: PaintPhas
   const cy = y + bt + a.padding.top;
   // overflow="hidden": 子を padding の外端 (border の内側) で切り抜く
   // 角丸の箱は、padding の箱の角丸 (外側の半径 − 罫線の太さ) で切り抜く (CSS Backgrounds 3 §4.3)
-  if (a.clip && rad) p.clipPath(shape(x + bl, y + bt, Math.max(a.width - bl - br, 0), Math.max(a.height - bt - bb, 0), bt));
+  // overflow: clip の切り抜きの端 (clipEdge。CSS Overflow 4 §3.2 の overflow-clip-margin): padding の箱を辺ごとに広げた矩形。片方の向きだけを
+  // 切り抜くときは、もう一方の向きを十分に広げる (切り抜かない)
+  const ce = a.clip ? a.clipEdge : undefined;
+  if (ce) {
+    const far = 1e7;
+    const l = ce.axis === 'y' ? far : ce.left;
+    const r = ce.axis === 'y' ? far : ce.right;
+    const t = ce.axis === 'x' ? far : ce.top;
+    const b = ce.axis === 'x' ? far : ce.bottom;
+    p.clipRect({ x: x + bl - l, y: y + bt - t, width: Math.max(a.width - bl - br + l + r, 0), height: Math.max(a.height - bt - bb + t + b, 0) });
+  } else if (a.clip && rad) p.clipPath(shape(x + bl, y + bt, Math.max(a.width - bl - br, 0), Math.max(a.height - bt - bb, 0), bt));
   else if (a.clip) p.clipRect({ x: x + bl, y: y + bt, width: Math.max(a.width - bl - br, 0), height: Math.max(a.height - bt - bb, 0) });
   // 字の影 (CSS の text-shadow。CSS Text Decoration 3 §4・§5.1): 行内の領域の字と飾りの線の下に、先に描く
   if (a.type === 'inline' && a.textShadow?.length && phase !== 'bg' && p.glyphOutline) paintTextShadows(a, cx, cy, p);

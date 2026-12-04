@@ -41,7 +41,7 @@ describe('lang: en の警告に日本語が残らない', () => {
   it('HTML: 未対応の CSS・読めない画像・溢れ・リンク・PDF/X と GWG の検査', async () => {
     const html = `<!doctype html><html><head><style>
       @page { size: 100mm 60mm; margin: 5mm }
-      p { color: rgb-icc(#000, x, 0); position: sticky; text-wrap: balance; foo-bar: 1 }
+      p { color: rgb-icc(#000, x, 0); hyphenate-limit-last: page; text-wrap: balance; foo-bar: 1 }
       .tall { height: 2000mm }
       .ah { -ah-last-line-end-indent: 10% }
       </style></head><body>

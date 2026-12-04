@@ -224,6 +224,34 @@ function resolveAxis(ax: AxisNames, s: GridLine, e: GridLine, clamp: (n: number)
   return { def: [a, b] };
 }
 
+/**
+ * 絶対配置の grid の子の領域 (CSS Grid 2 §9.1): 配置の性質の線を、配置の結果 P の線の番号 (暗黙の grid の始めの線を 0) にする。
+ * auto の線、span の付いた側の相手が auto のもの、暗黙の grid に無い線は undefined (その側は、容器の padding の端)。
+ * 絶対配置の子は暗黙の grid の線を足さない (§9.1)
+ */
+export function resolveAbsGridArea(inp: GridPlacementInput, P: GridPlacement, place: { rs: string; re: string; cs: string; ce: string }): { r0?: number; r1?: number; c0?: number; c1?: number } {
+  const areas = parseGridAreas(inp.areas) ?? undefined;
+  const colT = expandTrackList(inp.columns, inp.colTimes, inp.max);
+  const rowT = expandTrackList(inp.rows, inp.rowTimes, inp.max);
+  const colsExplicit = Math.max(colT.sizes.length, areas?.cols ?? 0);
+  const rowsExplicit = Math.max(rowT.sizes.length, areas?.rows ?? 0);
+  const areaLines = (axis: 'r' | 'c'): Array<[string, number]> =>
+    areas ? [...areas.areas].flatMap(([n, a]): Array<[string, number]> => [[`${n}-start`, axis === 'r' ? a.r0 : a.c0], [`${n}-end`, axis === 'r' ? a.r1 : a.c1]]) : [];
+  const g = (v: string) => parseGridLine(v) ?? { kind: 'auto' as const };
+  const one = (ax: AxisNames, s: GridLine, e: GridLine, before: number, count: number): [number | undefined, number | undefined] => {
+    let a = resolveLine(ax, s, true);
+    let b = resolveLine(ax, e, false);
+    if (a !== undefined && b === undefined && e.kind === 'span') b = e.name !== undefined ? findNamed(ax, e.name, e.n, a, 1) : a + e.n;
+    if (b !== undefined && a === undefined && s.kind === 'span') a = s.name !== undefined ? findNamed(ax, s.name, s.n, b, -1) : b - s.n;
+    if (a !== undefined && b !== undefined && a > b) [a, b] = [b, a];
+    const inGrid = (x: number | undefined) => (x === undefined || x + before < 0 || x + before > count ? undefined : x + before);
+    return [inGrid(a), inGrid(b)];
+  };
+  const [r0, r1] = one(axisNames(rowT.names, rowsExplicit, areaLines('r')), g(place.rs), g(place.re), P.rowsBefore, P.rows);
+  const [c0, c1] = one(axisNames(colT.names, colsExplicit, areaLines('c')), g(place.cs), g(place.ce), P.colsBefore, P.cols);
+  return { ...(r0 !== undefined ? { r0 } : {}), ...(r1 !== undefined ? { r1 } : {}), ...(c0 !== undefined ? { c0 } : {}), ...(c1 !== undefined ? { c1 } : {}) };
+}
+
 /** 配置の入力: grid の容器 */
 export interface GridPlacementInput {
   /** grid-template-columns・grid-template-rows の計算値 */
