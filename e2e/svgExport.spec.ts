@@ -151,3 +151,46 @@ test('PNG に書き出したページ (自前で画素にしたもの) を、SVG
   expect(r.diff).toBeLessThan(0.005);
   expect(errors).toEqual([]);
 });
+
+test('3D の文脈の交わる面 (切り分けて切り抜いた面) も、画面の Canvas と SVG に同じ絵に描く', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await routeFonts(page);
+  await page.goto('/');
+  const r = await page.evaluate(async () => {
+    const src = (p: string) => import(/* @vite-ignore */ p);
+    const { typesetHtml } = (await src('/src/index.ts')) as typeof import('../src/index');
+    const html = `<!DOCTYPE html><html lang="en"><head><style>@page { size: 300px 240px; margin: 0 } body { margin: 0 }</style></head><body>
+      <div style="perspective:600px;margin:30px;width:160px"><div style="position:relative;width:160px;height:160px;transform-style:preserve-3d;transform:rotateX(15deg) rotateY(35deg)">
+      <div style="position:absolute;inset:0;background:#00b000"></div><div style="position:absolute;inset:0;background:#e0b000;transform:rotateY(70deg)"></div></div></div></body></html>`;
+    const res = await typesetHtml(html, { name: 'p3d.html' });
+    const canvas = document.createElement('canvas');
+    await res.renderPage(canvas, 0, { scale: 1, devicePixelRatio: 1 });
+    const w = canvas.width;
+    const h = canvas.height;
+    const a = canvas.getContext('2d')!.getImageData(0, 0, w, h).data;
+    const svg = await res.renderPageToSvg(0);
+    const img = new Image();
+    img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    await img.decode();
+    const c2 = document.createElement('canvas');
+    c2.width = w;
+    c2.height = h;
+    const ctx2 = c2.getContext('2d')!;
+    ctx2.drawImage(img, 0, 0, w, h);
+    const b = ctx2.getImageData(0, 0, w, h).data;
+    let diff = 0;
+    let yellow = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 32) diff++;
+      if (a[i] > 180 && a[i + 1] > 150 && a[i + 2] < 60) yellow++;
+    }
+    return { diff: diff / (w * h), yellow: yellow / (w * h), clips: (svg.match(/<clipPath/g) ?? []).length, warnings: res.warnings };
+  });
+  expect(r.warnings).toEqual([]);
+  expect(r.clips).toBeGreaterThanOrEqual(2);
+  expect(r.yellow).toBeGreaterThan(0.01);
+  // 違うのは、面の縁の塗り方 (アンチエイリアス) と、画像にした面の補間の違いだけ
+  expect(r.diff).toBeLessThan(0.02);
+  expect(errors).toEqual([]);
+});

@@ -250,4 +250,11 @@ SAMPLES.push(
       box('margin:10px 40px;height:60px;transform:perspective(250px) rotateX(35deg);background:#c03030;border:6px solid #303030') +
       box('margin:30px 60px;width:200px;height:80px;transform:matrix3d(1,0,0,0.0015,0,1,0,0,0,0,1,0,0,0,0,1);background:#30a030'),
   },
+  {
+    name: '3D の文脈 (transform-style: preserve-3d) の交わる面: 交わりで切り分けて、奥行きの順に描く',
+    h: 300,
+    body:
+      box('position:absolute;left:40px;top:40px;width:200px;height:200px;perspective:600px', '<div style="position:relative;width:200px;height:200px;transform-style:preserve-3d;transform:rotateX(15deg) rotateY(35deg)"><div style="position:absolute;inset:0;background:#20a020"></div><div style="position:absolute;inset:0;background:#d0a000;transform:rotateY(70deg)"></div></div>') +
+      box('position:absolute;left:280px;top:60px;width:100px;height:160px;perspective:400px', '<div style="position:relative;width:100px;height:160px;transform-style:preserve-3d;transform:rotateY(160deg)"><div style="position:absolute;inset:0;background:#c02020;backface-visibility:hidden"></div><div style="position:absolute;inset:0;background:#2040c0;backface-visibility:hidden;transform:rotateY(180deg)"></div></div>'),
+  },
 );

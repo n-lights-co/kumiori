@@ -2308,6 +2308,11 @@ export interface LBlockContainer extends BaseNode, BoxStyle {
     c1?: number;
     /** 線で囲む矩形を内へ寄せる量 (pt。物理の向き。負は外へ)。subgrid の padding の箱を基準にする箱 (subgrid の margin・border と、relative のずらし) */
     inset?: { top: number; right: number; bottom: number; left: number };
+    /**
+     * 行だけの subgrid の自分の列の線 (s0・s1。無い側は auto) で指定した箱: c0〜c1 (subgrid の領域) の中の、自分の列の位置を、組むときに
+     * 自分の列の幅から求める (design/subgrid-own-tracks.md の 3.3)
+     */
+    own?: { group: SubgridOwnGroup; s0?: number; s1?: number };
   };
   /**
    * absolutePosition の基準を、行内の箱 (同じ番号の cbKey を持つ LInline・LInlineContainer) にする (CSS の position が static でない
@@ -2521,12 +2526,20 @@ export interface SubgridOwnGroup {
   edgeStart: number;
   edgeEnd: number;
   flip?: boolean;
+  /** subgrid の列の始め・終わりの側の margin・border の和 (padding を除く。中の絶対配置の箱の、auto の線の側の基準は subgrid の padding の端) */
+  outerStart?: number;
+  outerEnd?: number;
   /** subgrid の justify-content (normal・stretch でないもの: auto の列を伸ばさず、余りを列の前に置く。CSS Grid 1 §11.8・CSS Box Alignment 3 §5.1) */
   justify?: 'start' | 'center' | 'end';
 }
 
 export interface LTableCell extends BaseNode, BoxStyle {
   type: 'table-cell';
+  /**
+   * grid の項目のセルで、項目の書字方向がセル (容器) と直交し、容器の行の向き (inline) に伸ばす (justify-self: normal・stretch) もの:
+   * 組んだ後に、直交する項目を、セルの内容の inline の大きさまで伸ばす (CSS Grid 1 §10.3・CSS Box Alignment 3 §6.1)
+   */
+  orthoStretch?: true;
   /** 自分の列を持つ subgrid の中の項目のセル: 組むときに、自分の列 s0〜s1 の位置を、セルの左右の内側の余白にする */
   subTrack?: { group: SubgridOwnGroup; s0: number; s1: number };
   /** 自分の列を持つ subgrid の箱のセル: 親の列への寄与を、自分の列の min-content・max-content の和にする */
@@ -2567,6 +2580,11 @@ export interface LTableCell extends BaseNode, BoxStyle {
   /** 行の高さに余りがあれば、セルの中の唯一のブロックをその分だけ伸ばす (flex の align-items: stretch。項目の背景・枠が行の高さまで広がる) */
   stretchContent?: boolean;
   /** stretchContent で伸ばすブロックの高さの上限 (pt。枠・内側の余白を含む。flex の項目の max-height) */
+  /**
+   * 伸ばす項目 (stretchContent) の block の向きの負の余白の和の大きさ (pt。subgrid の間隔が親より狭いときの、中の境の項目の余白)。
+   * 中身の高さは負の余白で縮まないので、伸ばす量にこの分を足して、項目を領域から余白を引いた大きさにする (CSS Grid 2 §9.2)
+   */
+  stretchBonus?: number;
   stretchMax?: number;
   /**
    * collapse の表で、改ページの境目の罫線を決め直すのに使う、このセルの前側・後ろ側の罫線 (セル・行・行グループの指定から選んだもの。
@@ -2682,6 +2700,11 @@ export interface LTable extends BaseNode, BoxStyle {
      * (暗黙の grid の始めの行から)・行の間隔・右から左へ書く容器か
      */
     lines?: { rowSizes: number[]; rowGap: number; rtl?: true };
+    /**
+     * 列だけの subgrid で、行を自分で持つもの (CSS Grid 2 §9。design/subgrid-own-tracks.md の 3.2): 列の幅を、親の grid の表 (from) の
+     * 組んだ列 c0〜c1 の幅にする (始めと終わりの列から、subgrid の margin・border・padding の start・end を引く)。親の列が組まれていなければ、ふつうに決める
+     */
+    inherit?: { from: object; c0: number; c1: number; start: number; end: number };
   };
   /** HTML のリスト (ul・ol と display: list-item) を組む表 (記号の列と本文の列)。中身の幅を測るとき、本文の列は置く場所いっぱいでなく、本文の中身の幅を数える (LNode.listContentI) */
   listTable?: boolean;
@@ -2861,7 +2884,16 @@ export interface AreaBase {
    * 行列を、この箱の左上を原点にした射影 (projective と同じ形)。z は箱の中央の奥行き (大きいほど手前)。hidden は、裏が見える向きの
    * backface-visibility: hidden の箱 (描かない)。この箱は、文脈の根 (sceneRoot) が、奥行きの遠い順に描く
    */
-  scene3d?: { h: number[]; z: number; hidden?: true };
+  scene3d?: {
+    h: number[];
+    z: number;
+    hidden?: true;
+    /**
+     * 交わりで切り分けた面の部分 (CSS Transforms 2 §6.2。design/preserve-3d-split.md): k は文脈の中の描く順、poly は箱の中の多角形
+     * (x, y の並び。無ければ箱の全体)。無ければ、z の順に箱の全体を描く
+     */
+    parts?: Array<{ k: number; poly?: number[] }>;
+  };
   /** 3D の文脈の根の箱。中の scene3d の箱 (自分も) を、奥行きの遠い順に、1 つずつ描く (交わる面は切り分けない) */
   sceneRoot?: true;
   /**

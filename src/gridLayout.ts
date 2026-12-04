@@ -89,6 +89,8 @@ export interface GridBuildSpec {
   vertical?: 'rl' | 'lr';
   /** justify-content (LTable.gridTemplate.justify。start に寄せる値は省く) */
   justify?: NonNullable<LTable['gridTemplate']>['justify'];
+  /** 列だけの subgrid で行を自分で持つもの: 列の幅を親の grid の列から引く (gridTemplate.inherit) */
+  inheritCols?: NonNullable<NonNullable<LTable['gridTemplate']>['inherit']>;
   /** keep-together の行が新しいページにも入らないとき、緩める (LTableRow.keepTogetherYields) */
   yields: boolean;
   items: GridBuildItem[];
@@ -99,7 +101,7 @@ export interface GridBuildSpec {
  * いちばん外の grid の線の番号に直したもの。auto の線 (と subgrid でない軸) は subgrid の領域の端の線で、inset は、その側を subgrid の
  * padding の箱まで内へ寄せる量 (subgrid の margin・border)
  */
-export type SubgridAbsArea = (place: { rs: string; re: string; cs: string; ce: string }) => { r0: number; r1: number; c0: number; c1: number; inset: { top: number; right: number; bottom: number; left: number } };
+export type SubgridAbsArea = (place: { rs: string; re: string; cs: string; ce: string }) => { r0: number; r1: number; c0: number; c1: number; inset: { top: number; right: number; bottom: number; left: number }; own?: { group: SubgridOwnGroup; s0?: number; s1?: number } };
 
 /** 組み立てた grid: 容器の子 (行の帯の表と、項目の無い行の空き)、帯の表、帯の表の前後の避ける区切り、auto-fill の回数 */
 export interface GridBuilt {
@@ -266,7 +268,7 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
     for (let k = a; k < b; k++) w += est[k] ?? 0;
     return w;
   };
-  const gridTemplate: NonNullable<LTable['gridTemplate']> = { tracks, gap: spec.colGap, ...(spec.colGapPct !== undefined ? { gapPct: spec.colGapPct } : {}), ...(collapse ? { collapse } : {}), ...(spec.justify ? { justify: spec.justify, ...(spec.rtl ? { rtl: true } : {}) } : {}) };
+  const gridTemplate: NonNullable<LTable['gridTemplate']> = { tracks, gap: spec.colGap, ...(spec.colGapPct !== undefined ? { gapPct: spec.colGapPct } : {}), ...(collapse ? { collapse } : {}), ...(spec.justify ? { justify: spec.justify, ...(spec.rtl ? { rtl: true } : {}) } : {}), ...(spec.inheritCols ? { inherit: spec.inheritCols } : {}) };
   // 項目の寄与を測る列があれば (百分率の列も、中身の幅を測るときは auto: §7.2.1)、項目を組版エンジンに渡す
   const gridItems: GridItemFloor[] | undefined = !plan || gridNeedsItems(plan) || plan.fns.some((f) => f.pct) ? [] : undefined;
   if (gridItems) setGridItems(gridTemplate, gridItems);
@@ -586,7 +588,8 @@ function placeSubgridItems(spec: GridBuildSpec, P0: GridPlacement, max: number, 
       const edge0 = { ...sg.edges };
       const upE = carried.get(k);
       if (upE) for (const sd of ['top', 'right', 'bottom', 'left'] as const) edge0[sd] += upE[sd];
-      group = { tracks: sizes.join(' '), gap: ownC.gap, items: [], edgeStart: edge0[cS], edgeEnd: edge0[cE], ...(mC.flip ? { flip: true } : {}), ...(ownC.justify ? { justify: ownC.justify } : {}) };
+      const ob = sg.outer ?? { top: 0, right: 0, bottom: 0, left: 0 };
+      group = { tracks: sizes.join(' '), gap: ownC.gap, items: [], edgeStart: edge0[cS], edgeEnd: edge0[cE], outerStart: ob[cS], outerEnd: ob[cE], ...(mC.flip ? { flip: true } : {}), ...(ownC.justify ? { justify: ownC.justify } : {}) };
       it.cell.ownGroup = group;
     }
     const fit = (a: number, b: number, before: number, span: number, subOn: boolean): [number, number] => {
@@ -628,13 +631,21 @@ function placeSubgridItems(spec: GridBuildSpec, P0: GridPlacement, max: number, 
         };
         put(sg.cols, mC, a.c0, a.c1, L.colsBefore);
         put(sg.rows, mR, a.r0, a.r1, L.rowsBefore);
+        // 自分の列の線 (行だけの subgrid): 列の位置は組むときに決まるので、線の番号を渡す (組版の placeAbsIn が、自分の列の幅から位置を求める)
+        const ownLine = (l: number | undefined) => (l === undefined ? undefined : Math.max(0, l - L.colsBefore));
+        const own = group && (a.c0 !== undefined || a.c1 !== undefined) ? { group, ...(a.c0 !== undefined ? { s0: ownLine(a.c0) } : {}), ...(a.c1 !== undefined ? { s1: ownLine(a.c1) } : {}) } : undefined;
         // auto の線は subgrid の padding の端 (領域の端から margin・border だけ内)
         const cS = spec.rtl ? 'right' : 'left';
         const cE = spec.rtl ? 'left' : 'right';
-        const inset = { top: r.r0 === undefined ? outer.top : 0, bottom: r.r1 === undefined ? outer.bottom : 0, left: 0, right: 0 };
-        inset[cS] = r.c0 === undefined ? outer[cS] : 0;
-        inset[cE] = r.c1 === undefined ? outer[cE] : 0;
-        return { r0: r.r0 ?? area.r0, r1: r.r1 ?? area.r1, c0: r.c0 ?? area.c0, c1: r.c1 ?? area.c1, inset };
+        // subgrid の端の線は、subgrid の内容の箱の端 (margin・border・padding の内。Chromium と同じ。端の項目の余白と同じ量: §9.4)
+        const inset = { top: r.r0 === undefined ? outer.top : r.r0 === area.r0 ? edge.top : 0, bottom: r.r1 === undefined ? outer.bottom : r.r1 === area.r1 ? edge.bottom : 0, left: 0, right: 0 };
+        inset[cS] = r.c0 === undefined ? outer[cS] : r.c0 === area.c0 ? edge[cS] : 0;
+        inset[cE] = r.c1 === undefined ? outer[cE] : r.c1 === area.c1 ? edge[cE] : 0;
+        if (own) {
+          inset.left = 0;
+          inset.right = 0;
+        }
+        return { r0: r.r0 ?? area.r0, r1: r.r1 ?? area.r1, c0: r.c0 ?? area.c0, c1: r.c1 ?? area.c1, inset, ...(own ? { own } : {}) };
       });
     }
     ks.forEach((c, q) => {
@@ -676,6 +687,13 @@ function addItemMargins(it: GridBuildItem, add: { top: number; right: number; bo
   const m = { ...((n.margin ?? {}) as Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>) };
   for (const sd of ['top', 'right', 'bottom', 'left'] as const) if (add[sd]) m[sd] = (typeof m[sd] === 'number' ? m[sd]! : 0) + add[sd];
   (n as { margin?: unknown }).margin = m;
+  // 伸ばす項目の block の向きの負の余白: 中身の高さは縮まないので、伸ばす量に足す (LTableCell.stretchBonus)
+  if (it.cell.stretchContent) {
+    const b0 = vertical ? 'left' : 'top';
+    const b1 = vertical ? 'right' : 'bottom';
+    const neg = Math.max(0, -(typeof m[b0] === 'number' ? m[b0]! : 0)) + Math.max(0, -(typeof m[b1] === 'number' ? m[b1]! : 0));
+    if (neg > 0) it.cell.stretchBonus = neg;
+  }
   const w = vertical ? add.top + add.bottom : add.left + add.right;
   if (w) {
     const z = it.sizes;

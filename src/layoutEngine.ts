@@ -1355,6 +1355,7 @@ interface RowGroupPlaced {
   align?: LTableCell['blockAlign'];
   stretch?: boolean;
   stretchMax?: number;
+  stretchBonus?: number;
 }
 
 /** Flow.layoutCell が組むときの記録 (Flow.cellMemoOpen) */
@@ -5016,7 +5017,10 @@ class Flow {
    * 入りきらない箱は左へはみ出す。XSL-FO の文書と縦書きは扱わない (余白の is は左の側)
    */
   private rtlEdge(desc: BoxDesc, node: { autoMargins?: unknown }, ps: ResolvedStyle): BoxDesc {
-    if (this.host.xslSpace || this.wm !== 'horizontal-tb' || ps.direction !== 'rtl' || node.autoMargins || desc.isizeExplicit == null) return desc;
+    // 行の始めが物理の終わりの側の包含ブロック: 横書きの rtl (右)、縦書きの rtl (下)、sideways-lr (下。行が下から上へ進む。rtl ならその逆)。
+    // 縦書きの余白の is は物理の上なので、横書きの左と同じに、残りを is に足す (CSS 2.1 §10.3.3・CSS Writing Modes 4 §3.2)
+    const reversed = this.wm === 'horizontal-tb' ? ps.direction === 'rtl' : (ps.direction === 'rtl') !== !!ps.inlineReverse;
+    if (this.host.xslSpace || !reversed || node.autoMargins || desc.isizeExplicit == null) return desc;
     const free = this.contentI() - desc.m.is - desc.m.ie - desc.bpI - desc.isizeExplicit;
     return Math.abs(free) > EPS ? { ...desc, m: { ...desc.m, is: desc.m.is + free } } : desc;
   }
@@ -5437,7 +5441,9 @@ class Flow {
       const h = Math.max(size.height - f.padding.top - f.padding.bottom - bw('top') - bw('bottom'), 0);
       // grid の容器の子で、配置の性質の線のあるもの (CSS Grid 2 §9.1): 線で囲む領域を基準の矩形にする
       const area = node.gridArea && grid && f.wm === 'horizontal-tb' ? gridAreaRect(f.children, grid, node.gridArea, w, h, f.padding) : undefined;
-        if (area) {
+      // 行だけの subgrid の自分の列の線で指定した箱 (gridArea.own): subgrid の領域 (area の左右) の中の、自分の列の位置にする
+      if (area && node.gridArea?.own) this.ownColumnArea(area, node.gridArea.own, it.st);
+      if (area) {
         const an = this.buildContainer(withCbPercent(node, area.h, area.w), it.st, area.w, area.h);
         const aat = an.phys ?? { x: 0, y: 0 };
         delete an.phys;
@@ -5467,7 +5473,9 @@ class Flow {
         // 縦書きの基準の箱: static position は、block 方向 (横) が見つけた所、行の向き (縦) が行の頭
         const nb = bboxOf(n);
         const x = node.left == null && node.right == null ? (f.wm === 'vertical-rl' ? w - staticB - nb.width : staticB) : at.x;
-        const y = node.top == null && node.bottom == null ? sx : at.y;
+        // 行の始めが下の基準の箱 (縦書きの rtl・sideways-lr) では、行の頭は下の端 (CSS Writing Modes 4 §3.2)
+        const up = !this.host.xslSpace && (it.st.direction === 'rtl') !== !!it.st.inlineReverse;
+        const y = node.top == null && node.bottom == null ? (up ? h - sx - nb.height : sx) : at.y;
         n.phys = { x, y };
       }
       // 流れの外の箱 (CSS 2.1 §9.3.1)。祖先の中身の幅には数えない (maxLineLength。§10.1・CSS Sizing 3 §5)
@@ -9538,6 +9546,34 @@ class Flow {
     return tracks;
   }
 
+  /**
+   * 行だけの subgrid の自分の列の線で指定した絶対配置の箱の矩形 (横書き): area の左右は subgrid の領域 (margin の端)。自分の列の線の側は
+   * 自分の列の位置 (subgrid の内容の箱の始めから。始めの線は列の始め、終わりの線は列の終わり)、auto の側は subgrid の padding の端にする
+   */
+  private ownColumnArea(area: { x: number; w: number }, own: { group: SubgridOwnGroup; s0?: number; s1?: number }, st: ResolvedStyle) {
+    const g = own.group;
+    const x0 = area.x;
+    const x1 = area.x + area.w;
+    const S = Math.max(x1 - x0 - g.edgeStart - g.edgeEnd, 0);
+    const ts = this.ownTracks(g, S, st);
+    const at = (i: number, end: boolean) => {
+      let p = 0;
+      for (let t = 0; t < i && t < ts.length; t++) p += ts[t] + g.gap;
+      return end && i > 0 ? p - g.gap : p;
+    };
+    // 始め・終わりの側 (物理の左右。自分の列が逆向きなら入れ替える)
+    let a = own.s0 !== undefined ? g.edgeStart + at(own.s0, false) : (g.outerStart ?? 0);
+    let b = own.s1 !== undefined ? g.edgeStart + at(own.s1, true) : x1 - x0 - (g.outerEnd ?? 0);
+    if (g.flip) [a, b] = [x1 - x0 - b, x1 - x0 - a];
+    area.x = x0 + a;
+    area.w = Math.max(b - a, 0);
+  }
+
+  /** subTrackCell の箱の値 (layoutCell のスタックフレームを大きくしないよう、別の関数にする) */
+  private subTrackDesc(cell: LTableCell, width: number, st: ResolvedStyle): BoxDesc {
+    return describeBox(this.wm === 'horizontal-tb' ? this.subTrackCell(cell, width, st) : cell, this.wm);
+  }
+
   /** 自分の列を持つ subgrid の中の項目のセル: 自分の列の位置を、セルの左右の内側の余白に足したセル (cell.subTrack。layoutCell) */
   private subTrackCell(cell: LTableCell, width: number, st: ResolvedStyle): LTableCell {
     const { group, s0, s1 } = cell.subTrack!;
@@ -9629,7 +9665,17 @@ class Flow {
     let byKey = gridTrackCache.get(g);
     if (!byKey) gridTrackCache.set(g, (byKey = new Map()));
     let hit = byKey.get(key);
-    if (!hit || hit.sizes !== sizes) {
+    // 列だけの subgrid で行を自分で持つもの (gridTemplate.inherit): 列の幅は、親の grid の組んだ列の幅 (始めと終わりの列から、subgrid の端の余白を引く)
+    const inh = g.inherit && !measuring ? gridGeom.get(g.inherit.from as GridTemplate) : undefined;
+    if (inh && g.inherit) {
+      const ts = inh.tracks.slice(g.inherit.c0, g.inherit.c1);
+      if (ts.length) {
+        ts[0] = Math.max(ts[0] - g.inherit.start, 0);
+        ts[ts.length - 1] = Math.max(ts[ts.length - 1] - g.inherit.end, 0);
+        hit = { sizes, tracks: ts, spans: new Map(), whole: ts.reduce((a, b) => a + b, 0) + inh.gapE * Math.max(ts.length - 1, 0) };
+      }
+    }
+    if (!hit || (hit.sizes !== sizes && !inh)) {
       const tracks = gridTracks(g.tracks, W, gap, undefined, { times: g.repeat }, { ...(sizes ? { items: sizes } : {}), ...(constraint ? { indefinite: constraint } : {}), ...(g.collapse ? { collapse: g.collapse } : {}) });
       const live = tracks.length - (g.collapse?.length ?? 0);
       hit = { sizes, tracks, spans: new Map(), whole: tracks.reduce((a, b) => a + b, 0) + gap * Math.max(live - 1, 0) };
@@ -9652,7 +9698,7 @@ class Flow {
       else if (jc === 'space-around') ((extra = free / live), (lead = extra / 2));
       else if (jc === 'space-evenly') ((extra = free / (live + 1)), (lead = extra));
     }
-    const gapE = gap + extra;
+    const gapE = (inh ? inh.gapE : gap) + extra;
     if (!measuring) gridGeom.set(g, { tracks, gapE, lead });
     return {
       columns: node.columns.map((c): LTableColumn => {
@@ -11502,7 +11548,7 @@ class Flow {
       cn.i = colStart[Math.min(col, sizes.length)] + si * (col + 1);
       this.cellCols.set(cn, { c: col, cs, ...cell.breakEdges });
       rowNodes[j].children.push(cn);
-      placed.push({ node: cn, row: j, span: rs, align: cell.blockAlign, ...(cell.stretchContent ? { stretch: true } : {}), ...(cell.stretchMax !== undefined ? { stretchMax: cell.stretchMax } : {}) });
+      placed.push({ node: cn, row: j, span: rs, align: cell.blockAlign, ...(cell.stretchContent ? { stretch: true } : {}), ...(cell.stretchMax !== undefined ? { stretchMax: cell.stretchMax } : {}), ...(cell.stretchBonus ? { stretchBonus: cell.stretchBonus } : {}) });
       if (cell.blockAlign) cn.cellAlign = cell.blockAlign;
       if (cell.stretchContent) cn.cellStretch = true;
       if (cell.stretchMax !== undefined) cn.cellStretchMax = cell.stretchMax;
@@ -11567,10 +11613,11 @@ class Flow {
         for (const c of p.node.children) c.b += off;
       }
       // flex の align-items: stretch: セルの中の唯一のブロック (項目) を行の高さまで伸ばす (背景・枠が行いっぱいに広がる)
-      if (extra > EPS && p.stretch && p.node.children.length === 1 && p.node.children[0].kind === 'block') {
+      if (extra + (p.stretchBonus ?? 0) > EPS && p.stretch && p.node.children.length === 1 && p.node.children[0].kind === 'block') {
         // max-height (stretchMax) を超えては伸ばさない
         const kid = p.node.children[0];
-        stretchCellBlock(p.node, kid, p.stretchMax !== undefined ? Math.max(0, Math.min(extra, p.stretchMax - this.extentAlongBlock(kid))) : extra);
+        const ex = extra + (p.stretchBonus ?? 0);
+        stretchCellBlock(p.node, kid, p.stretchMax !== undefined ? Math.max(0, Math.min(ex, p.stretchMax - this.extentAlongBlock(kid))) : ex);
       }
     }
     rowNodes.forEach((r, j) => (r.bsize = heights[j] + sbOf(j)));
@@ -11649,6 +11696,30 @@ class Flow {
   /** layoutCell の、セルの中身を組んだ後: 末尾の余白を決め、セルの箱を作る。trail は表の外へ出す末尾の余白 (tableTrailOut に足した値) */
   private cellNode(cell: LTableCell, width: number, sub: Flow, desc: BoxDesc): { node: LNode; trail?: number } {
     let trail: number | undefined;
+    // 直交する grid の項目を、容器の行の向きに伸ばす (LTableCell.orthoStretch): 包む節 (セルの書字方向) の inline と、中の箱の block の大きさを足す
+    if (cell.orthoStretch) {
+      const room = Math.max(width - desc.bpI, 0);
+      for (const k of sub.root.children) {
+        if (k.kind !== 'block') continue;
+        if (k.wm !== this.wm) {
+          // 直交する箱そのもの: その block の大きさが、セルの inline の向き
+          const add = room - k.i - k.bsize;
+          if (add > EPS) {
+            k.bsize += add;
+            // 直交する箱を包む節 (箱の書字方向) の中の、箱そのもの
+            const inner = k.children.length === 1 ? k.children[0] : undefined;
+            if (inner && inner.kind === 'block' && inner.wm === k.wm) inner.bsize += add;
+          }
+        } else if (k.children.length === 1 && k.children[0].kind === 'block' && k.children[0].wm !== this.wm) {
+          // 直交する箱を包む節 (セルの書字方向)
+          const add = room - k.i - k.isize;
+          if (add > EPS) {
+            k.isize += add;
+            k.children[0].bsize += add;
+          }
+        }
+      }
+    }
     // 末尾の内容の後ろの余白 (space-after) も捨てる (keepTrailingSpace・keepEdgeSpace のセルは残す)
     const fin = sub.finishWithTrailing();
     const used = fin.height + (cell.keepTrailingSpace || cell.keepEdgeSpace ? fin.after : 0);
@@ -11697,8 +11768,7 @@ class Flow {
     try {
       const cst = resolveStyle(rst, cell);
       // 自分の列を持つ subgrid の中の項目: 自分の列の位置を、セルの左右の内側の余白にする (中身は自分の列の幅で組む)
-      const lc = cell.subTrack && this.wm === 'horizontal-tb' ? this.subTrackCell(cell, width, cst) : cell;
-      const desc = describeBox(lc, this.wm);
+      const desc = cell.subTrack ? this.subTrackDesc(cell, width, cst) : describeBox(cell, this.wm);
       const contentI = Math.max(width - desc.bpI, 0);
       const abs = rec ? rec.abs : this.abs;
       // セルは参照領域: 先頭の余白 (space-before) は捨てる (XSL §4.3.1)。CSS のセル (keepEdgeSpace) は残す

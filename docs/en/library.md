@@ -812,6 +812,7 @@ The limits (also printed by `kumiori --list-limits`). A default shown as "(see t
 | `pngPageImagePixels` | 400,000,000 | raise or lower | total image pixels decoded for one PNG page |
 | `pngRasterWork` | 128 | raise or lower | work for rasterizing one PNG page (per pixel; the base 64 million scales by the same ratio) |
 | `perspectivePagePixels` | 64,000,000 | raise or lower | total pixels rasterized in one page for boxes with perspective transforms (boxes beyond it are drawn with an approximating 2D transform without perspective; one box is limited to 16,000,000 pixels, with the resolution lowered beyond that) |
+| `sceneSplits` | 4,096 | raise or lower | planes after splitting intersecting planes of a 3D rendering context (`transform-style: preserve-3d`); the smaller of 16 times the number of planes and this value (a context beyond it is drawn by the depth of plane centers without splitting, with the diagnostic `limit/reached`) |
 | `pngLayerPixels` | 64,000,000 | raise or lower | absolute limit on the pixels of layers held at once while drawing PNG (growing layers are counted by the size they grow to) |
 | `canvasSvgPixels` | 16,000,000 | raise or lower | pixels when rasterizing an SVG image for renderPage |
 | `canvasSvgWork` | 8,000,000,000 | raise or lower | work for rasterizing one SVG image for renderPage (four times this per drawing) |

@@ -812,6 +812,7 @@ const s = await typeset(html, { limits: { nestingDepth: 64, pngPixels: 4_000_000
 | `pngPageImagePixels` | 400,000,000 | 上げ下げ | PNG の 1 ページでラスタライズする画像の合計 |
 | `pngRasterWork` | 128 | 上げ下げ | PNG の 1 ページをラスタライズする計算量 (1 ピクセルあたり。基本の 6,400 万も同じ比で動かす) |
 | `perspectivePagePixels` | 64,000,000 | 上げ下げ | 透視の入る変換の箱 (perspective) を画像にするとき、1 ページで画素にするピクセルの数の合計 (超えた箱は、透視の無い 2D の変換で近似して描画する。1 つの箱は 1,600 万ピクセルまでで、超えるときは解像度を下げる) |
+| `sceneSplits` | 4,096 | 上げ下げ | 3D の文脈 (`transform-style: preserve-3d`) の交わる面を切り分けた面の数 (面の数の 16 倍とこの値の小さい方。超えた文脈は、切り分けずに面の中央の奥行きの順に描画し、診断 `limit/reached` を出す) |
 | `pngLayerPixels` | 64,000,000 | 上げ下げ | PNG を描画する間に同時に持つオフスクリーンのバッファーの大きさ (ピクセルの数) の絶対の上限 (広がるバッファーは、実際に広げた大きさで数える) |
 | `canvasSvgPixels` | 16,000,000 | 上げ下げ | 画面 (renderPage) で SVG の画像をラスタライズするときのピクセルの数 |
 | `canvasSvgWork` | 8,000,000,000 | 上げ下げ | 画面 (renderPage) で SVG の画像 1 つをラスタライズする計算量 (1 回の描画の合計は、その 4 倍) |
