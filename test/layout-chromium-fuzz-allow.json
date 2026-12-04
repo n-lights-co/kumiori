@@ -19,12 +19,113 @@
   },
   {
    "match": [
-    "writing-mode",
     "float"
    ],
    "pattern": "writing-mode:vertical-(rl|lr)\"><div style=\"[^\"]*float:",
    "reason": "横書きの中の縦書きの箱 (親と直交する箱) の最初の子が float のとき、箱の行の向きの大きさ (fit-content) の max-content: Kumiori は float と、その横の行を並べた和 (CSS Sizing 3 §5.1 の max-content)。Chromium は直交する箱だけ、float と行の大きい方にする (同じ縦書きの流れの中の float の箱では和にする)。和が小さい分、Chromium は行を float の後ろへ送る",
    "spec": "CSS Writing Modes 3 §7.3、CSS Sizing 3 §5.1"
+  },
+  {
+   "match": [
+    "columns",
+    "text"
+   ],
+   "pattern": "column-count:[^\"]*\">.*<div style=\"(?:[^\"]*;)?height:1?\\d(?:\\.\\d+)?px[^\"]*\">x",
+   "reason": "段組の中の、高さを書いた箱からはみ出した行 (箱の高さが行の高さより低い): Kumiori は箱の大きさだけで段を釣り合わせ、はみ出した行は段の外へ出す。Chromium は、はみ出した行の高さも段の高さの下限に数える (段組の箱も高くなる)。仕様は、はみ出した中身を断片に分けるかを処理系に任せ (分けてもよい)、釣り合わせは段の高さをそろえることだけを決めているので、どちらも仕様の範囲",
+   "spec": "CSS Fragmentation 3 §2、CSS Multi-column 1 §7.1、CSS 2.1 §11.1"
+  },
+  {
+   "match": [
+    "columns"
+   ],
+   "pattern": "column-count:\\d[^\"]*\"><div style=\"[^\"]*margin:[^\"]*break-inside:avoid[^\"]*\"></div></div>",
+   "reason": "段組の中の、分けない指定の箱の後ろの margin (中身の終わり): Kumiori は、段組の容器 (新しいブロック整形文脈) の高さに、最後の子の下の margin を入れる。Chromium は、釣り合わせた段の終わりで、その margin を切り詰める。中身の終わりは断片の区切りではない (CSS Fragmentation 3 §5.2 の切り詰めは区切りに接する margin) ので、Kumiori は CSS 2.1 のとおり。段組の釣り合わせ (CSS Multi-column 1 §7.1) は、この margin の扱いを決めていない",
+   "spec": "CSS 2.1 §10.6.7、CSS Fragmentation 3 §5.2、CSS Multi-column 1 §7.1"
+  },
+  {
+   "match": [
+    "columns"
+   ],
+   "pattern": "column-count:[^\"]*\">.*break-inside:avoid\"></div>(?:<div style=\"[^\"]*height:|[x ]+</div>)",
+   "reason": "段組の釣り合わせで、分けない指定の箱を前の段に入れるか後ろの段へ送るか (どの段を長くするか): Kumiori は最初の段をいちばん長くし、後ろの段ほど短くする (layoutBoxColumns の釣り合わせの方針。アンテナハウスのサンプル FO 集と『CSSページ組版入門』の見本の PDF に合わせたもの)。Chromium は段の高さが最小になるように送る。仕様は「できるだけ均等に」とだけ言い、どの段を長くするかは決めていない (方針を互換の指定のときだけにするかは、互換プロファイル (PKG-98) で扱う候補)",
+   "spec": "CSS Multi-column 1 §7.1"
+  },
+  {
+   "match": [
+    "columns"
+   ],
+   "pattern": "column-count:\\d\">[^<]*<div style=\"border:[^\"]*\"></div><div style=\"padding:[^\"]*\"><div style=\"[^\"]*height:",
+   "reason": "段組の釣り合わせで、どこで段を区切るか (釣り合わせの高さの選び方): Kumiori は、収まる最小の高さを二分探索で探し、ブロックの間 (分けない所) で区切る (1 段目 22.5pt・2 段目 30.75pt)。Chromium は、中身の高さを段の数で割った高さから伸ばしていく方法で、padding のある箱の中で区切る (段の高さ 32.25pt ほど)。仕様は、段をできるだけ均等にすることだけを決め、高さの探し方を決めていない (D-219)",
+   "spec": "CSS Multi-column 1 §7.1、CSS Fragmentation 3 §4.4"
+  },
+  {
+   "match": [
+    "columns",
+    "flex"
+   ],
+   "pattern": "column-count:\\d\"><div style=\"display:flex\"><div style=\"[^\"]*margin:\\d+px\"></div></div>",
+   "reason": "段組の中の flex の容器の、中身の無い (高さ 0 の) 項目の margin: Kumiori は flex の行を分けずに 1 段目に置く。Chromium は、項目の上下の margin を段の境目で分け、2 段目に高さのある断片を置く。flex の容器を断片に分けるか、どこで分けるかは処理系に任されている (D-219)",
+   "spec": "CSS Flexbox 1 §12、CSS Fragmentation 3 §4.4・§5.2"
+  },
+  {
+   "match": [
+    "columns",
+    "text"
+   ],
+   "pattern": "column-count:\\d+\"(?:><div style=\"[^\"]*\")?>[x ]+</div>(?:</div>)?$|column-count:\\d+\"><div style=\"[^\"]*\">[x ]+</div></div>",
+   "reason": "段組の中の、数行だけの段落 (orphans・widows を書いていない): Kumiori は orphans・widows の初期値 2 を守り、段落の頭・終わりに 2 行より少ない行を残す区切りを作らない (3 行の段落は分けずに 1 段に置く)。Chromium は段組の釣り合わせで初期値の orphans・widows を守らずに行の間で区切る。orphans・widows を 1 にすると同じ組み方になる",
+   "spec": "CSS Fragmentation 3 §3.3・§4.4"
+  },
+  {
+   "match": [
+    "table"
+   ],
+   "pattern": "border-collapse:collapse\"><tbody><tr>(?:<td[^>]*></td>){2,}</tr><tr><td style=\"border:[^\"]*\"></td></tr>",
+   "reason": "罫線を重ねる表 (border-collapse: collapse) で、後ろの行のセルが 1 行目より少なく、その行の端のセルに罫線があるとき: Kumiori は、表の左右の罫線の幅を 1 行目の端のセルの罫線から決め、後ろの行の太い罫線は margin の側へはみ出させる。Chromium は、後ろの行の端の罫線の半分も表の幅に数える",
+   "spec": "CSS 2.1 §17.6.2"
+  },
+  {
+   "match": [
+    "columns"
+   ],
+   "pattern": "column-count:\\d[^\"]*\">(?:(?!column-count).)*<div style=\"[^\"]*margin:[^\"]*\">[x ]*</div></div>(?:</div>|</td>|</tr>|</tbody>|</table>)*$",
+   "reason": "段組の中の、最後の子 (中身の無い箱・数行の段落) の下の margin (中身の終わり): Kumiori は、段組の容器 (新しいブロック整形文脈) の高さに、最後の子の下の margin を入れる。Chromium は、釣り合わせた段の終わりで、その margin を切り詰める。中身の終わりは断片の区切りではない (切り詰めるのは区切りに接する margin) ので、Kumiori は切り詰めない (分けない指定の箱の後ろの margin の項と同じ)",
+   "spec": "CSS Fragmentation 3 §5.2、CSS 2.1 §10.6.7"
+  },
+  {
+   "match": [
+    "columns",
+    "table"
+   ],
+   "pattern": "column-count:\\d[^\"]*\"><table[^>]*><tbody><tr><td>(?:[x ]*|<div style=\"[^\"]*\"></div>)</td></tr></tbody></table></div>",
+   "reason": "段組の中の、1 行だけの表 (セルの中身が数語の字か、中身の無い箱だけ): Kumiori は表を分けずに 1 つの段に置く (段の高さは表の高さ)。Chromium は、釣り合わせで、行の中の空き (最後の行の後ろの border-spacing・中身の無いセルの中) を段の境目で分ける。そこは区切ってよい所 (兄弟の箱の間・行の間・行の箱の間) ではない",
+   "spec": "CSS Fragmentation 3 §4.1、CSS 2.1 §17.6.1"
+  },
+  {
+   "match": [
+    "columns"
+   ],
+   "pattern": "column-count:\\d[^\"]*\"><div style=\"[^\"]*display:flex[^\"]*\"></div></div>",
+   "reason": "段組の中の、項目の無い flex の容器 (大きさを書いた空の箱): Kumiori は分けずに 1 つの段に置く (段からはみ出す)。Chromium は、容器の大きさ (padding を含む) を段の境目で分ける。flex の容器を分けてよい所は、項目の間・行の間・項目の中で、項目の無い容器の中の区切りは仕様が決めていない",
+   "spec": "CSS Flexbox 1 §12、CSS Fragmentation 3 §4.1"
+  },
+  {
+   "match": [
+    "columns",
+    "text"
+   ],
+   "pattern": "writing-mode:vertical-(?:rl|lr)[^\"]*\">.*column-count:\\d[^\"]*\"><div style=\"width:\\d+px\"></div><div style=\"background:[^\"]*\">x</div>[x ]+</div>",
+   "reason": "縦書きの段組の釣り合わせで、どこで段を区切るか: Kumiori は、段に収まる最小の高さ (block の向きの大きさ) で区切る (63px の箱と 1 行を 1 段目、残りの 4 行を 2 段目にして、2 つの段をほぼ同じ高さにする)。Chromium は、箱だけを 1 段目に置き、2 段目を長くする。釣り合わせは、段の高さをできるだけそろえることだけを決め、区切り方は処理系に任されている (段組の釣り合わせの高さの選び方の項と同じ)",
+   "spec": "CSS Multi-column 1 §7.1"
+  },
+  {
+   "match": [
+    "columns",
+    "text"
+   ],
+   "pattern": "column-count:\\d\"><div style=\"height:\\d+px\"></div>x<div style=\"[^\"]*height:\\d+px\"></div></div>",
+   "reason": "段組の釣り合わせで、1 行の段落を前の段に入れるか後ろの段へ送るか (どの段を長くするか): Kumiori は最初の段をいちばん長くする方針 (D-218 で利用者が確かめた) で、行を 1 段目に入れる。Chromium は行を 2 段目へ送り、2 段目を長くする。仕様は、段の高さをできるだけそろえることだけを決め、どの段を長くするかは決めていない",
+   "spec": "CSS Multi-column 1 §7.1"
   }
  ]
 }

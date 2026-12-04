@@ -450,7 +450,7 @@ describe('HTML: WeasyPrint のポスター・チケットの見本との比較�
     expect(seq.master.backgroundColor).toBe('#0a141e');
     const p = seq.flow.children[0] as LBlock;
     expect(p.children[0]).toBe('25\u202Fjuin !');
-    expect(p.children[1]).toMatchObject({ type: 'inline-container', alignmentBaseline: 'central' });
+    expect(p.children[1]).toMatchObject({ type: 'inline-container', alignmentBaseline: 'middle' });
   });
 
   it('右から左へ書く段落の float: start は右、位置の基準の親 (ブロック・縦書き・段組) の中の絶対配置は親を基準にする', () => {

@@ -40,8 +40,19 @@ export interface LNode {
   kind: LKind;
   /** 中身の幅を測る組版で、float の横に置いた新しいブロック整形文脈の箱 (max-content に、高さの重なる float の幅を足す) */
   besideFloat?: boolean;
+  /** 高さの決まらない縦に並べる flex の容器の justify-content (LBlock.flexJustifyLate)。伸ばされたときに、伸ばした分を子の前・間に配る */
+  flexJustifyLate?: 'end' | 'center' | 'space-between' | 'space-around' | 'space-evenly';
+  /** 高さの決まらない縦に並べる flex の容器の項目の flex-grow (LBlock.flexGrowLate)。容器が伸ばされたときに、伸ばした分をこの比で配る */
+  flexGrowLate?: number;
+  /** flexGrowLate の項目の flex-basis が 0 (基準の大きさ 0 から伸ばし、中身の大きさを下回らない) */
+  flexBasisZeroLate?: boolean;
   /** CSS の絶対配置の箱で、基準の箱の下の端から置いたもの (top が auto で bottom を書いた)。基準の箱が後で伸びたら一緒に下げる */
   absEndB?: boolean;
+  /**
+   * CSS の絶対配置の箱で、縦書きの基準の箱の右の端から置いたもの (left が auto で right を書いた。vertical-rl の、左右とも auto の static position の
+   * 箱も: 行の頭は右の端)。位置は物理の向き (LNode.phys)。基準の箱の物理の幅が後で伸びたら (flex・grid の項目の stretch)、一緒に右へ動かす
+   */
+  absEndX?: boolean;
   /** CSS の表の行で、高さを書いたもの (行の height・セルの height)。表の高さの余りを配らない */
   rowFixed?: boolean;
   wm: WritingMode;
@@ -82,6 +93,8 @@ export interface LNode {
   phys?: { x: number; y: number };
   /** 中身の幅を測る組版 (Flow の intrinsic) で、inline 方向の大きさの指定のある箱 (内容による大きさの計測で、箱の幅そのものを数える) */
   fixedI?: boolean;
+  /** 行の向きの大きさを書いた箱 (CSS)。直交する項目を交差軸に伸ばすとき (growFilledInline)、中のこの箱は広げない */
+  sizedI?: true;
   /**
    * 中身の幅を測る組版で、見積もりから決めた大きさを auto として組んだ箱 (BoxStyle.estimatedSize) の、inline 方向の長さの上限・下限 (border の箱)。
    * 内容による大きさの計測 (maxLineLength) で、中身の幅をこれで抑える (CSS Sizing 3 §5.1)
@@ -91,6 +104,11 @@ export interface LNode {
   multicol?: { count: number; gap: number };
   /** CSS の絶対配置の箱 (流れの外。CSS 2.1 §9.3.1)。中身の幅の計測 (maxLineLength) では、祖先の中身に数えない */
   outOfFlow?: boolean;
+  /**
+   * ページを基準にする絶対配置の箱で、上の位置が static position のもの (left・right は書いた): 表のセルの中の流れの根の子として見つけた所に
+   * 置いた箱の、ページの上の横の位置 (border の箱の左の端。pt)。ページを領域の木にするとき (buildSheetOf の fixPageX)、この位置に動かす
+   */
+  pageX?: number;
   // fragmentation
   cont?: boolean;
   contNext?: boolean;

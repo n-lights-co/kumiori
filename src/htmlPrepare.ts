@@ -33,6 +33,10 @@ import { rejoin, thisCall } from './callContext';
  * 作成者が何も書かない文書では同じ。作成者が html (:root) に書いたときは、作成者スタイルシートが既定のスタイルに勝ち (CSS Cascade 4 §6.1 の Origin and Importance・§6.2)、
  * body に既定の値が無いので、作成者の値が受け継がれる (同 §7.2 Inheritance)。body に当てていると、作成者の html { font-family: … } が body で既定の値に
  * 上書きされて、文書の中に届かなかった (ブラウザの既定のスタイルは body に書体も行揃えも当てないので、ブラウザでは作成者の値になる)
+ *
+ * 表 (table・th・td) は、本の表の組み方にする: セルに細い罫線を引き、隣り合うセルの罫線を重ねる (border-collapse: collapse。CSS 2.1 §17.6.2)。
+ * HTML の既定のスタイル (HTML Living Standard §15.3.8 Tables の table { border-collapse: separate; border-spacing: 2px }。罫線は引かない) とは違う。
+ * 仕様どおりの既定で組むときは、既定のスタイルを browser (--style browser) にする
  */
 export const KUMIORI_BOOK_CSS = `
 html { font-size: 10pt; line-height: 1.75; hanging-punctuation: allow-end; font-family: serif; text-align: justify; }

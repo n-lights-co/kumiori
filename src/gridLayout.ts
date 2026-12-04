@@ -316,6 +316,10 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
       cuts.add(P.items[k].c0);
       cuts.add(P.items[k].c1);
     }
+    // 格子の終わり: 明示の格子の列は、項目が無くてもある (CSS Grid 1 §7.1)。項目の後ろの列 (項目の無い grid は全部の列) の幅 (固定の大きさ・
+    // minmax の最小) を容器の中身の大きさに入れるため、格子の終わりでも区切る (CSS Grid 1 §12。Chromium と同じ。前は項目の端だけで区切り、
+    // 後ろの列を表の列にしなかったので、中身の幅を測ると、その列の幅が抜けた (項目の無い grid は 0))
+    if (P.cols > 0) cuts.add(P.cols);
     const xs = [...cuts].sort((a, b) => a - b);
     // 表の列: 区切りの間ごとの列と、その間の間隔の列 (間隔が 0 で百分率でもなく、justify-content で列の間に余りを配りもしなければ、
     // 間隔の列は作らない)

@@ -969,10 +969,19 @@ export function layoutCase(seed, { depth = 3 } = {}) {
         if (chance(0.5)) children.push({ tag: 'div', style: { background: color(), ...(chance(0.5) ? { clear: 'both' } : {}), height: `${int(4, 30)}px` }, children: [], feature: 'leaf' });
         s['display'] = 'flow-root';
         break;
-      case 'columns':
-        Object.assign(s, { 'column-count': String(int(2, 3)), 'column-gap': `${int(0, 20)}px` });
+      case 'columns': {
+        // orphans・widows を明示する: 初期値 (2) では、段の釣り合わせで両方を満たす区切りが無いとき、Chromium は widows を破って区切り
+        // (3 行の段落を 2 行・1 行に分ける)、Kumiori は区切らずに段を高くする。どちらも CSS Fragmentation 3 §4.4 で許される (規則を緩めて
+        // よいが、緩めなくてもよい)。値は、段の間隔の偶奇で 1 (区切ってよい) と 4 (短い段落を区切らない) に振り分ける。どちらの値でも
+        // 両方が同じに組むので、守る組み方と区切る組み方の両方を比べに残す (乱数は使わないので、ほかの文書は変わらない)
+        // (乱数を引く順は前と同じ: 段の数、段の間隔)
+        const count = int(2, 3);
+        const gap = int(0, 20);
+        const ow = gap % 2 === 0 ? '1' : '4';
+        Object.assign(s, { 'column-count': String(count), 'column-gap': `${gap}px`, orphans: ow, widows: ow });
         children = kids(d, int(2, 6)).map((c) => ({ ...c, style: { ...c.style, 'break-inside': 'avoid' } }));
         break;
+      }
       case 'table': {
         const cols = int(1, 3);
         s['border-collapse'] = pick(['collapse', 'separate']);

@@ -15,10 +15,13 @@
  * 直したら --update で基準を書き直す。基準は、種・数・深さ・許す差が同じときだけ使う。許す一覧の違いのある文書も、基準に入る)。
  *
  * 使い方:
- *   node scripts/layout-chromium-fuzz.mjs [--seed N] [--count N] [--depth N] [--tol <pt>] [--out <dir>] [--no-minimize] [--no-build] [--case <番号>] [--update] [--no-known]
+ *   node scripts/layout-chromium-fuzz.mjs [--seed N] [--count N] [--depth N] [--tol <pt>] [--out <dir>] [--no-minimize] [--no-build] [--case <番号>] [--update [--classify]] [--no-known]
  *   --count: 文書の数 (既定 300)。--depth: 入れ子の深さ (既定 2)。--tol: 許す差 (既定 1pt)
  *   --case: 1 つの文書だけを組み、両方の箱を出す (違いを見るとき)
  *   --update: 違った文書を、縮めずに、既知の違いの基準に書き直す。--no-known: 基準を使わない (どの違いも新しい違いとして縮める)
+ *   --classify (--update と一緒に): 違った文書をそれぞれ縮め、当たる許す一覧の項 (仕様の節) を、基準の reasons に文書ごとに書く。
+ *     許す一覧に当たらない文書は reasons に書かず、名前を出して、終わりの状態を 1 にする (残してよいのは、根拠つきの許す一覧に当たる違いだけ)。
+ *     --classify の無い --update は、まだ違う文書の reasons を残す
  * 結果は --out (既定 .cache/layout-chromium-fuzz) に、違いごとの縮めた文書 (.html) と report.json を置く。
  * 字の書体 .cache/fonts/Arimo-Regular.ttf が要る (無ければ npm test を 1 度走らせると取る)
  */
@@ -52,6 +55,7 @@ for (let i = 2; i < process.argv.length; i++) {
   else if (a === '--known') args.known = path.resolve(v());
   else if (a === '--no-known') args.useKnown = false;
   else if (a === '--update') args.update = true;
+  else if (a === '--classify') args.classify = true;
   else throw new Error(`知らない引数: ${a}`);
 }
 
@@ -119,6 +123,8 @@ let differing = 0;
 let stillKnown = 0;
 const fixed = [];
 const seen = {};
+/** --classify: 文書の番号 → 当たった許す一覧の項 (当たらなければ undefined) */
+const docAllowed = {};
 for (let i = 0; i < args.count; i++) {
   const { tree } = layoutCase(seedOf('layout', args.seed, i), { depth: args.depth });
   const r = await compare(tree);
@@ -129,15 +135,26 @@ for (let i = 0; i < args.count; i++) {
   differing++;
   seen[i] = r.diffs[0];
   // 基準を書き直すときは、縮めない (違った文書をすべて基準に書く)
-  if (known.has(i) || args.update) {
+  if (known.has(i) || (args.update && !args.classify)) {
     stillKnown++;
     continue;
   }
+  if (args.update) stillKnown++;
   let small = tree;
   if (args.minimize) small = (await reduceTree(tree, async (t) => (await compare(t)).diffs.length > 0, { keep: (n) => n.feature === 'root', budget: 250 })).tree;
   const features = caseFeatures(small);
   const key = features.join(' ') || '(組み方の名前なし)';
   const g = groups.get(key);
+  // 縮めた文書ごとに、許す一覧の項を当てる (同じ組み方の名前でも、pattern に当たるかは文書ごとに違う)
+  if (args.classify) docAllowed[i] = allowedBy(features, serialize(small));
+  if (g && args.classify && !docAllowed[i] !== !g.allowed) {
+    console.log(`[${i}] ${docAllowed[i] ? '許す違い' : '新しい違い'} (組み方の名前は ${g.file} と同じ): ${key}\n    ${r.diffs[0] ?? ''}`);
+    if (!docAllowed[i]) {
+      g.unallowedCases = [...(g.unallowedCases ?? []), i];
+      // 縮めた文書を残す (同じ組み方の名前の最初の文書とは違い、許す一覧に当たらない)
+      fs.writeFileSync(path.join(args.out, `case-${i}.html`), (await compare(small)).html);
+    }
+  }
   if (g) {
     g.cases.push(i);
     continue;
@@ -153,7 +170,7 @@ for (let i = 0; i < args.count; i++) {
 await browser.close();
 
 const all = [...groups.values()];
-const fresh = all.filter((g) => !g.allowed);
+const fresh = all.filter((g) => !g.allowed || g.unallowedCases?.length);
 fs.writeFileSync(path.join(args.out, 'report.json'), JSON.stringify({ seed: args.seed, count: args.count, differing, known: stillKnown, fixed, groups: all }, null, 1));
 console.log(
   `\n${args.count} 文書を比べた (${Math.round((Date.now() - t0) / 1000)} 秒。種 ${args.seed})。違った文書 ${differing} (既知の違い ${stillKnown})・` +
@@ -165,13 +182,21 @@ if (args.update) {
   const out = {
     description:
       'scripts/layout-chromium-fuzz.mjs の既知の違いの基準。Chromium と箱の位置が違う文書 (まだ直していない Kumiori の違いと、許す一覧の違いのあるもの) の番号と、その最初の違い。' +
-      'この文書は縮めずに数えるだけにし、基準に無い文書が違ったら落とす。直したら --update で書き直す',
+      'この文書は縮めずに数えるだけにし、基準に無い文書が違ったら落とす。直したら --update で書き直す。' +
+      'reasons は、文書ごとに当たる許す一覧の項 (仕様の節。--update --classify で書く)。残してよいのは、根拠つきの許す一覧に当たる違いだけ',
     seed: args.seed,
     count: args.count,
     depth: args.depth,
     tol: args.tol,
     cases: seen,
   };
+  // 文書ごとの理由 (当たった許す一覧の項の仕様の節と理由の頭)。--classify の無い --update は、まだ違う文書の理由を残す
+  const reasons = args.classify
+    ? Object.fromEntries(Object.keys(seen).filter((i) => docAllowed[i]).map((i) => [i, `許す一覧: ${docAllowed[i].spec} (${docAllowed[i].reason.split(/[:：]/)[0]})`]))
+    : Object.fromEntries(Object.entries(knownFile?.reasons ?? {}).filter(([i]) => i in seen));
+  if (Object.keys(reasons).length) out.reasons = reasons;
+  const missing = Object.keys(seen).filter((i) => !(i in reasons));
+  if (missing.length) console.log(`理由 (reasons) の無い既知の違いの文書 ${missing.length}: ${missing.join('・')} (--update --classify で許す一覧の項を当てる。当たらなければ直すか、根拠つきで許す一覧に足す)`);
   fs.writeFileSync(args.known, `${JSON.stringify(out, null, 1)}\n`);
   console.log(`${path.relative(root, args.known)} に、既知の違い ${Object.keys(seen).length} 文書を書いた`);
 }

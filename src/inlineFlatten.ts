@@ -1515,8 +1515,10 @@ function flattenInlineBox(c: LImage | LInlineContainer, cx: FlattenCtx): void {
   // 画像の下端・上端を字面の下端・上端に揃える (字面は最初に使える書体の上下)
   // vertical-align: top・bottom の inline-block (ownLineAlign) も、行の箱の上端・下端に揃える (CSS 2.1 §10.8.1: top は、揃える部分木の上端を
   // 行の箱の上端に揃える)。前は字面の上端・下端 (before-edge・after-edge) に揃え、行の高さ (line-height) が字面より高いと、半分の行間だけずれた
+  // (縦書きの行でも、inline-block の top・bottom は行の箱の上 (over。右)・下 (under。左) に揃える: CSS Writing Modes 3 §4.2。行の block の向きが
+  // 左から右の vertical-lr では、行の箱の始めの側が under なので、top・bottom を入れ替える。画像は横書きだけ)
   const lineAlign =
-    wm !== 'horizontal-tb'
+    wm !== 'horizontal-tb' && !(c.type === 'inline-container' && c.ownLineAlign)
       ? undefined
       : c.type === 'image'
         ? c.alignmentBaseline === 'line-bottom'
@@ -1524,12 +1526,10 @@ function flattenInlineBox(c: LImage | LInlineContainer, cx: FlattenCtx): void {
           : c.alignmentBaseline === 'line-top'
             ? 'top'
             : undefined
-        : c.ownLineAlign
-          ? c.alignmentBaseline === 'after-edge'
+        : c.ownLineAlign && (c.alignmentBaseline === 'after-edge' || c.alignmentBaseline === 'before-edge')
+          ? (c.alignmentBaseline === 'after-edge') !== (wm === 'vertical-lr')
             ? 'bottom'
-            : c.alignmentBaseline === 'before-edge'
-              ? 'top'
-              : undefined
+            : 'top'
           : undefined;
   if (spec && c.type === 'image' && c.alignmentBaseline && !lineAlign && wm === 'horizontal-tb') {
     // 字面は、行の基準の書体 (最初に使える書体。アンテナハウス互換の和文の行は和文の書体 = primaryChar) の em の箱。
@@ -1540,6 +1540,19 @@ function flattenInlineBox(c: LImage | LInlineContainer, cx: FlattenCtx): void {
     const below = c.alignmentBaseline === 'after-edge' ? (1 - br) * s2.fontSize : c.alignmentBaseline === 'central' ? h / 2 - (br - 0.5) * s2.fontSize : h - br * s2.fontSize;
     spec = { ...spec, above: h - below, below };
   }
+  let middleShift = 0;
+  if (spec && c.type === 'inline-container' && c.alignmentBaseline === 'middle' && !lineAlign) {
+    // vertical-align: middle (CSS 2.1 §10.8.1): 箱の上下の中央を、親の基線から親の x の高さの半分だけ上に置く。縦書きの行の基線は中央の基線
+    // (CSS Writing Modes 3 §4.2・CSS Inline 3 §4.1 の dominant-baseline の既定) で、上は over の側。x の高さは、親の最初に使える書体の
+    // OS/2 の sxHeight (無ければ 0.5em。CSS Values 4 §6.1.1 の ex と同じ)
+    const f = m.glyph(primaryChar(st), runStyle(st), wm).font;
+    const xh = (f.fk as { xHeight?: number }).xHeight;
+    const up = ((xh && xh > 0 ? xh / f.unitsPerEm : 0.5) * st.fontSize) / 2;
+    if (wm === 'horizontal-tb') {
+      const h = spec.above + spec.below;
+      spec = { ...spec, above: h / 2 + up, below: h / 2 - up };
+    } else middleShift = wm === 'vertical-lr' ? -up : up; // 縦書きの行の shift は block の始めの側が正 (vertical-lr は under の側)
+  }
   if (spec) {
     state.run++;
     // 行の中の、分けられない箱 (画像・inline-block) そのものには、飾りの線を引かない (CSS Text Decoration 3 §2。HTML の読み込みが decorateBox: false を付ける)
@@ -1547,7 +1560,7 @@ function flattenInlineBox(c: LImage | LInlineContainer, cx: FlattenCtx): void {
     // 囲む inline の背景 (bg) は、箱の所も塗る: 行内の箱 (inline) の背景は、その内容の領域に、中の分けられない箱の所も含めて続けて塗る
     // (CSS 2.1 §9.2.2・§14.2・CSS Backgrounds 3 §2.7。塗る高さは、囲む inline の内容の領域 (bgArea。flattenInlineElement が付ける) で、
     // 箱の高さではない)。箱そのものの背景は、箱が自分で描く
-    out.push({ kind: 'box', first: '\uFFFC', last: '\uFFFC', advance: spec.adv, isSpace: false, runId: state.run, st: boxSt, bg, box: spec, ...(c.type === 'image' && c.noWrapInCellMin ? { noWrapInCellMin: true } : {}), ...(lineAlign ? { lineAlign } : {}), ...(c.type === 'inline-container' && c.ownLineAlign ? { ownLineAlign: true } : {}) });
+    out.push({ kind: 'box', first: '\uFFFC', last: '\uFFFC', advance: spec.adv, isSpace: false, runId: state.run, st: boxSt, bg, box: spec, ...(c.type === 'image' && c.noWrapInCellMin ? { noWrapInCellMin: true } : {}), ...(lineAlign ? { lineAlign } : {}), ...(c.type === 'inline-container' && c.ownLineAlign ? { ownLineAlign: true } : {}), ...(middleShift ? { shift: middleShift } : {}) });
     state.run++;
   }
 }

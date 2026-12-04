@@ -73,6 +73,48 @@ export function sampleHtml(s) {
 const cb = (c, inner = 'x') => `<div style="background:${c}">${inner}</div>`;
 
 export const SAMPLES = [
+  { name: '折り返す flex: 横書きの中の縦書きの折り返す容器の高さは、項目の min-height を下回らない (1 行に並ぶ)', body: `<div><div style="writing-mode:vertical-lr;display:flex;flex-wrap:wrap"><div style="background:#3fdb20;min-height:28px"></div><div style="width:111px"></div></div></div>` },
+  { name: 'flex: 表のセルの中の flex: 2 1 40px の項目の容器の min-content は、中身の min-content (表の列の幅の配り方)', body: `<div><table style="width:210px;border-collapse:collapse"><tbody><tr><td style="background:#000031">x x</td><td><div style="width:115px"></div></td><td><div style="display:flex"><div style="background:#ce71ea;flex:2 1 40px">xxx x xxxx x xx xx</div></div></td></tr></tbody></table></div>` },
+  { name: '折り返す flex: 横書きの中の縦書きのブロックの中の容器の高さは fit-content (伸び縮みする項目の寄与は中身の大きさ) で、行に分ける', body: `<div><div style="writing-mode:vertical-lr"><div style="width:113px;display:flex;flex-wrap:wrap"><div style="flex:2 1 40px"></div><div style="background:#d8c297;height:48px"></div></div></div></div>` },
+  { name: 'flex: 幅の狭い表のセルの中の flex の min-content は、幅を書いた項目の書いた幅 (表を広げる)', body: `<div><table style="background:#30db77;width:219px;border-collapse:collapse"><tbody><tr><td><div style="display:flex"><div style="width:359px"></div></div></td></tr></tbody></table></div>` },
+  { name: 'flex: 横書きの flex の中の、幅を書いた中身の無い縦書きの flex の項目は、書いた幅より縮む', body: `<div><div style="width:250px;display:flex"><div style="flex:2 1 40px"><div style="height:44px"></div></div><div style="background:#8ceef1;writing-mode:vertical-rl;width:127px;display:flex;flex:1"></div></div></div>` },
+  { name: 'flex: 縦に並べる flex の中の、伸ばさない (align-items: center) 横並びの flex の幅は、項目の書いた幅の和 (はみ出す)', body: `<div style="width:288px"><div style="display:flex;flex-direction:column-reverse;align-items:center"><div style="display:flex"><div style="width:66px;margin:5px"></div><div style="width:119px"></div><div style="background:#e67151;width:100px"></div></div></div></div>` },
+  { name: '絶対配置の箱: grid の中の縦書きの grid の、伸ばした relative の項目の右の端から置いた箱', body: `<div><div style="display:grid"><div style="writing-mode:vertical-lr;display:grid"><div style="position:relative"><div style="background:#4273c1;width:18px;height:6px;position:absolute;right:11px"></div></div></div></div></div>` },
+  { name: '絶対配置の箱: 縦書き (vertical-rl) の inline-block の中の、right だけを書いたページを基準にする箱', body: `<div><div style="writing-mode:vertical-rl"><div style="display:inline-block"><div style="background:#9874e5;width:47px;height:26px;position:absolute;right:9px"></div></div></div></div>` },
+  { name: '絶対配置の箱: 縦書き (vertical-lr) の inline-block の中の、right だけを書いたページを基準にする箱', body: `<div><div style="writing-mode:vertical-lr"><div style="display:inline-block"><div style="background:#4a9aa6;width:49px;height:40px;position:absolute;right:54px"></div></div></div></div>` },
+  { name: '絶対配置の箱: rtl の流れの、左右が auto の箱の static position は右の端', body: `<div><div style="direction:rtl"><div style="background:#3ba94f;position:absolute">x</div></div></div>` },
+  { name: '絶対配置の箱: 表のセルの中の縦書きのブロックの中の、位置の指定の無い箱の static position', body: `<div><table style="border-collapse:collapse"><tbody><tr><td style="padding:6px"><div style="writing-mode:vertical-lr;padding:3px"><div style="background:#ba5667;width:40px;height:58px;position:absolute"></div></div></td></tr></tbody></table></div>` },
+  { name: '折り返す flex: 縦書きの grid の項目と、grid を持つ表の項目の行の分け方', body: `<div style="width:387px"><div style="display:flex;flex-wrap:wrap"><div style="writing-mode:vertical-rl;display:grid;gap:5px"><div style="width:7px"></div><div style="height:29px;margin:5px">xxxx xx x x</div><div style="padding:6px"><div style="width:19px"></div></div><div style="height:10px">xx x x xxx xx</div></div><table style="border-collapse:collapse"><tbody><tr><td><div style="display:grid"><div style="background:#edd447;width:111px;height:9px;grid-column:span 2"></div>xxx xx xxx xxxx x</div></td></tr></tbody></table></div></div>` },
+  { name: 'grid: 入れ子の grid の中の段組と、列をまたぐ段組の項目があるときの auto の列の幅 (fr の列をまたぐ項目は、中身による最小の寄与を持たない)', body: `<div><div style="display:grid;grid-template-columns:auto 1fr auto"><div style="display:grid;grid-template-columns:minmax(20px, 1fr)"><div style="background:#2b49ce;column-count:3"><div style="width:95px;height:30px"></div></div></div><div style="background:#2b49cf;column-count:3;grid-column:span 3"><div style="width:68px;height:6px"></div></div></div></div>` },
+  { name: '絶対配置の箱: relative の flex の項目の中の、right だけを書いた箱の幅は、含むブロックの左の端までで縮める', body: `<div style="display:flex;width:108px"><div style="padding:20px;position:relative;flex:1"><div style="background:#0000c1;position:absolute;right:29px">xx x x x x x x x x x x x x</div></div></div>` },
+  // flex の項目の大きさの見積もり (Flexbox 1 §4.5・§9.2・§9.4・§9.7)
+  { name: 'flex: 入れ子の flex の容器の min-content (幅を書いた項目の寄与の和) を下回って縮めない', body: `<div style="width:288px"><div style="display:flex"><div style="display:flex"><div style="width:66px;margin:5px"></div><div style="width:119px"></div><div style="background:#e67151;width:100px"></div></div></div></div>` },
+  { name: 'flex: 折り返す縦並びの中の grid の flex: 1 の項目', body: `<div style="display:flex"><div style="height:55px"></div><div style="display:flex;flex-direction:column-reverse;flex-wrap:wrap"><div style="background:#ca687e;display:grid;grid-template-columns:77px 79px 1fr;flex:1"></div></div></div>` },
+  { name: 'flex: 折り返す縦並びの容器の、容器より広い縦書きの項目 (行の交差軸の大きさ)', body: `<div style="padding:4px;display:flex;flex-direction:column-reverse;flex-wrap:wrap;align-items:center"><div style="writing-mode:vertical-lr"><div style="width:500px"></div><div style="background:#2852ad;width:52px"></div></div></div>` },
+  { name: 'flex: 縦書きの項目の flex-shrink の下限 (直交する項目の自動の最小の大きさ)', body: `<div style="width:237px;display:flex"><div style="margin:5px"></div><div style="background:#cd17e2;writing-mode:vertical-rl;width:331px"></div></div>` },
+  // 表のセル・grid の項目の中の、片側だけを書いた絶対配置の箱 (CSS 2.1 §10.1 の含むブロック・§10.3.7)
+  { name: '絶対配置の箱: セルの中の inline-block の中の、right だけを書いた箱 (含むブロックはページの領域)', body: `<div><table style="border-spacing:0"><tbody><tr><td><div style="display:inline-block"><div style="background:#ba5667;width:40px;height:58px;position:absolute;right:46px"></div></div></td></tr></tbody></table></div>` },
+  { name: '絶対配置の箱: relative の grid の項目の中の、left だけを書いた箱の幅は、含むブロックの右の端までで縮める', body: `<div><div style="display:grid;grid-template-columns:108px"><div style="padding:10px;position:relative"><div style="background:#2dccd8;position:absolute;left:59px">xxxx x</div></div></div></div>` },
+  // 絶対配置の箱の静的な位置 (CSS 2.1 §10.3.7・§10.6.4)
+  { name: '絶対配置の箱: grid の項目の中で、left だけを書いた箱の上の位置は静的な位置', body: `<div><div style="display:grid"><div style="padding:10px"><div style="background:#2dccd8;position:absolute;left:59px">x</div></div></div></div>` },
+  { name: '絶対配置の箱: 横書きの行の中の inline-block の中の、静的な位置の箱 (字の行の下)', body: `<div><div style="display:inline-block">x<div style="background:#4a9aa8;width:49px;height:40px;position:absolute"></div></div></div>` },
+  { name: '絶対配置の箱: 縦書き (vertical-lr) の行の中の inline-block の中の、静的な位置の箱', body: `<div style="writing-mode:vertical-lr"><div style="display:inline-block">x<div style="background:#4a9aa6;width:49px;height:40px;position:absolute"></div></div></div>` },
+  { name: '絶対配置の箱: 縦書き (vertical-rl) の行の中の inline-block の中の、静的な位置の箱', body: `<div style="writing-mode:vertical-rl"><div style="display:inline-block">x<div style="background:#4a9aa7;width:49px;height:40px;position:absolute"></div></div></div>` },
+  // 段組の中の、段より広い項目の、折り返す縦並びの flex の揃え (Flexbox 1 §9.4・CSS Multi-column 1 §2)
+  { name: '段組の中の折り返す縦並びの flex: 段より広い項目は、段の始めから (center でも)', body: `<div><div style="width:198px;column-count:3"><div style="display:flex;flex-direction:column-reverse;flex-wrap:wrap;align-items:center"><div style="background:#6ebab2;width:87px;height:24px"></div><div style="background:#6ebab3;width:87px;height:24px"></div><div style="background:#6ebab4;width:87px;height:24px"></div></div></div></div>` },
+  // 書いた高さ (縦書きは幅) のある表の float: 行を表の高さまで伸ばす (CSS 2.1 §17.5.3)
+  { name: '表の float: 書いた高さまで行を伸ばし、セルの中身は行の中で揃える', body: `<div><table style="float:left;height:117px;background:#00ff00;border-spacing:0"><tbody><tr><td><div style="background:#877f1c;border:2px solid #888"></div></td></tr></tbody></table></div>` },
+  { name: '表の float: 罫線のある表の書いた高さは罫線を含む', body: `<div><table style="float:left;height:117px;background:#00ff02;border:5px solid #888;border-spacing:0"><tbody><tr><td><div style="background:#877f1e;border:2px solid #888"></div></td></tr></tbody></table><div style="background:#00ff03">after</div></div>` },
+  { name: '表の float (縦書き): 書いた幅まで行を伸ばす', body: `<div style="writing-mode:vertical-rl"><table style="float:left;width:117px;background:#00ff01;border-spacing:0"><tbody><tr><td><div style="background:#877f1d;border:2px solid #888"></div></td></tr></tbody></table></div>` },
+  // 折り返す flex の、項目の大きさの見積もり (行の分け方・縦並びの列の幅)。Flexbox 1 §9.2 の 3 (仮の主軸の大きさ = max-content)・§9.3 (行に集める)
+  { name: '折り返す flex: grid の項目の max-content の幅で行を分ける', body: `<div style="width:349px"><div style="display:flex;flex-wrap:wrap"><div style="width:72px"></div><div style="display:grid;grid-template-columns:1fr minmax(20px, 1fr) 2fr minmax(20px, 1fr);gap:4px"><div style="background:#316e2b;width:54px;height:56px"></div></div></div></div>` },
+  { name: '折り返す flex: 字と、flex: 2 1 40px の枠のある項目', body: `<div style="width:301px"><div style="display:flex;flex-wrap:wrap"><div style="width:55px"></div><div style="width:43px"></div>xxxx x xxxx<div style="border:3px solid #444;flex:2 1 40px"><div style="background:#2bccbc;width:117px;height:49px"></div></div></div></div>` },
+  { name: '折り返す flex: 容器より広い子を持つ枠のある項目', body: `<div style="width:318px"><div style="display:flex;flex-wrap:wrap"><div style="height:31px"></div><div style="background:#1490b0;border:4px solid #444"><div style="width:318px"></div></div></div></div>` },
+  { name: '折り返す flex: 縦書きの項目', body: `<div><div style="width:226px;display:flex;flex-wrap:wrap;gap:9px"><div style="writing-mode:vertical-lr"><div style="width:36px;border:6px solid #888"></div>x<div style="height:19px">xx xx xxxx</div><div style="width:72px;margin:6px"></div></div><div style="background:#ddb263;padding:7px"></div></div></div>` },
+  { name: '縦並びの折り返す flex: 列の幅は項目の max-content の幅', body: `<div><div style="width:104px;display:flex;flex-direction:column;flex-wrap:wrap"><div style="background:#e97142"><div style="width:118px;height:54px"></div></div></div></div>` },
+  { name: '縦並びの折り返す flex: align-items: center', body: `<div style="width:337px"><div style="display:flex;flex-direction:column;flex-wrap:wrap;align-items:center"><div><div style="background:#7fd79c;width:83px;height:46px"></div></div><div style="width:370px"></div></div></div>` },
+  // 幅のある表の auto の列の幅の配り方 (CSS 2.1 §17.5.2.2・CSS Tables 3 §3.9.3)
+  { name: '幅のある表: auto の列に幅を配る (中身の幅の広い列と字の列)', body: `<div><table style="width:210px;border-spacing:0"><tbody><tr><td style="padding:0">x x</td><td style="padding:0"><div style="width:115px"></div></td><td style="padding:0"><div style="background:#191b99">xxx x xxxx x xx xx</div></td></tr></tbody></table></div>` },
   {
     name: '罫線を重ねる表: 幅は外周の罫線の外の縁まで (固定の配置・列をまたぐ 1 行目の太い罫線)',
     css: 'body { padding: 0 40px }',
@@ -803,10 +845,6 @@ SAMPLES.push(
     body: '<div style="column-count:2"><div style="column-count:2"><div style="background:#00a000;height:20px;break-inside:avoid"></div></div></div>',
   },
   {
-    name: '段組: 高さを書いた箱からはみ出した行も、釣り合わせた段に入れる (CSS Fragmentation 3 §4.4・CSS Multi-column 1 §7.1)',
-    body: '<div style="background:#c00000;column-count:2"><div style="height:15px">x</div></div><table style="border-spacing:0"><tbody><tr><td style="padding:0"><div style="background:#0000c0;column-count:2"><div style="height:25px">x</div></div></td></tr></tbody></table>',
-  },
-  {
     name: '段組: 段の中の縦書きの箱の行の長さは、試し組みの段の高さではなく、初期包含ブロックの大きさで決める (CSS Writing Modes 3 §7.3.1)',
     body: '<div style="column-count:3"><div style="background:#408a12;writing-mode:vertical-lr">xxxx xxx xx x</div></div><div style="background:#86a92d;column-count:2"><div style="writing-mode:vertical-rl">x xxxx xxx xxxx</div></div>',
   },
@@ -833,5 +871,125 @@ SAMPLES.push(
   {
     name: '絶対配置: flex の項目の中の、位置の指定の無い箱の静的な位置は、項目の罫線・padding の後ろ (CSS 2.1 §10.3.7・§10.6.4)',
     body: '<div style="display:flex"><div style="padding:10px;border-top:3px solid #444"><div style="background:#2dccd8;position:absolute">x</div></div></div>',
+  },
+  {
+    name: '書字方向: vertical-rl の中の vertical-lr の箱 (直交しない) の行の向きの大きさは、親いっぱい (CSS 2.1 §10.3.3)',
+    body: '<div style="writing-mode:vertical-rl"><div style="height:57px"></div><div style="writing-mode:vertical-lr;margin-top:5px;padding-bottom:4px;background:#c00000"><div style="background:#70aad1;width:23px"></div></div></div>',
+  },
+  {
+    name: 'flex: 高さの決まらない縦並びの flex の容器が項目として伸ばされたら、justify-content を当てる (Flexbox 1 §9.5)',
+    body: '<div style="display:grid;grid-template-columns:auto 1fr auto"><div style="height:35px"></div><div style="display:flex;flex-direction:column;justify-content:space-between"><div></div><div style="background:#3ba01c">x</div></div></div><div style="display:flex"><div style="height:60px"></div><div style="display:flex;flex-direction:column;justify-content:space-around"><div style="background:#c00000">x</div><div style="background:#00a000">x</div></div><div style="display:flex;flex-direction:column;justify-content:center"><div style="background:#0000c0">x</div></div></div>',
+  },
+  {
+    name: 'flex: 右から左へ書く、折り返す縦並びの flex の、容器より広い列は左へはみ出す (Flexbox 1 §9.4)',
+    body: '<div style="direction:rtl;width:73px;display:flex;flex-direction:column;flex-wrap:wrap"><div style="width:104px;background:#00a000;height:5px"></div><div style="background:#2170e7">x</div></div>',
+  },
+  {
+    name: 'grid: 項目の無い grid の中身の幅にも、明示の格子の固定の列を入れる (CSS Grid 1 §7.1・§12)',
+    body: '<div style="width:317px"><table style="border-spacing:0"><tbody><tr><td style="padding:0"><div style="width:320px"></div></td><td style="padding:0"><div style="background:#d92b3a;border:5px solid #444;display:grid;grid-template-columns:auto auto 87px 2fr"></div></td></tr></tbody></table></div>',
+  },
+  {
+    name: 'flex: 項目の min-content の寄与は、中身の min-content と書いた幅の大きい方 (Flexbox 1 §9.9.3)',
+    body: '<div style="width:min-content;background:#00a000;height:5px"><div style="display:flex"><div style="width:38px"></div><div style="width:119px;flex:1 1 0"></div></div></div><div style="width:250px;display:flex"><div style="display:flex"><div style="width:38px"></div><div style="width:119px;flex:1 1 0"></div></div><div style="background:#8bd59e;width:95px;padding:6px"></div></div>',
+  },
+  {
+    name: 'flex・grid: 伸ばす項目の表は、行の高さまで伸ばし、余りを行に配ってセルの中身を揃え直す (CSS Tables 3 §3.9.4・Flexbox 1 §9.4)',
+    body: '<div style="display:flex"><div style="height:29px;margin:5px"></div><table style="background:#00a000;border-spacing:0"><tbody><tr><td style="padding:0"><div style="background:#edd447;height:9px"></div>x</td></tr></tbody></table></div><div style="display:grid;grid-template-columns:auto auto"><div style="height:60px"></div><table style="background:#808000;border-spacing:0"><tbody><tr><td style="padding:0;background:#c00000">x</td></tr><tr><td style="padding:0;vertical-align:bottom;background:#0000c0">y</td></tr></tbody></table></div>',
+  },
+  {
+    name: 'grid: 中身の幅に、項目の後ろの列 (minmax の最小・固定の大きさ) も入れる (CSS Grid 1 §7.1・§12)',
+    body: '<div style="width:min-content"><div style="background:#68277c;display:grid;grid-template-columns:auto 1fr auto minmax(20px, 1fr)">x</div></div><div style="display:grid;grid-template-columns:50px 1fr 30px"><div style="background:#c00000">x</div></div>',
+  },
+  {
+    name: 'grid: 伸ばした縦書きの grid の項目は、行も伸ばして align-items で揃え直す (CSS Grid 1 §10.4・§11.8)',
+    body: '<div style="display:grid"><div style="writing-mode:vertical-lr;display:grid;align-items:end"><div style="background:#b9e33d;width:6px;height:54px"></div></div></div><div style="display:grid"><div style="writing-mode:vertical-lr;display:grid;align-items:center;background:#c00000"><div style="background:#00a000;width:6px;height:54px"></div></div></div>',
+  },
+  {
+    name: 'flex: 右から左へ書く縦並びの flex の、容器より広い項目の交差軸の揃え (center は両側、flex-end は左の端から右へはみ出す。CSS Box Alignment 3 §4.4)',
+    body: '<div style="width:352px"><div style="direction:rtl;display:flex;flex-direction:column;align-items:center"><div style="background:#42b244;width:388px;min-height:22px"></div></div><div style="direction:rtl;display:flex;flex-direction:column;align-items:flex-end"><div style="background:#c00000;width:388px;min-height:22px"></div></div></div>',
+  },
+  {
+    name: 'grid: 決まった大きさの列より大きい縦書きの項目は、列の大きさに縮め、中身ははみ出す (vertical-rl は左へ。CSS Grid 1 §10.4・§6.6)',
+    body: '<div style="display:grid;grid-template-columns:36px"><div style="writing-mode:vertical-rl;background:#c00000"><div style="background:#588f1e;height:28px">xx xx</div></div></div><div style="display:grid;grid-template-columns:36px"><div style="writing-mode:vertical-lr;background:#0000c0"><div style="background:#00a000;height:28px">xx xx</div></div></div>',
+  },
+  {
+    name: 'flex: 高さの決まらない縦並びの flex の容器が伸ばされたら、伸ばした分を項目の flex-grow で配る (flex-basis 0 の項目は 0 から。Flexbox 1 §9.7)',
+    body: '<div style="display:flex"><div style="height:80px"></div><div style="display:flex;flex-direction:column"><div style="background:#c00000">x</div><div style="background:#00a000;flex:2">x</div><div style="background:#0000c0;flex:0.25">x</div></div><div style="display:flex;flex-direction:column"><div style="background:#808000">x</div><div style="background:#008080;flex-grow:2">x</div><div style="background:#800080;flex-grow:1">x</div></div><div style="display:flex;flex-direction:column-reverse"><div style="background:#ca687e;display:grid;grid-template-columns:77px 79px 1fr;flex:1"></div></div></div>',
+  },
+  {
+    name: '縦書き: 行の中の inline-block の vertical-align: top・bottom は、行の箱の右 (over)・左 (under) に揃える (CSS 2.1 §10.8.1・CSS Writing Modes 3 §4.2)',
+    body: '<div style="writing-mode:vertical-lr"><div style="width:81px;display:inline-block"></div><div style="background:#e4785d;width:70px;height:38px;display:inline-block;vertical-align:top"></div></div><div style="writing-mode:vertical-rl"><div style="width:81px;display:inline-block"></div><div style="background:#0000c0;width:70px;height:38px;display:inline-block;vertical-align:bottom"></div></div>',
+  },
+  {
+    name: 'flex: 高さの決まらない縦並びの flex の、min-height を書いた項目は、flex-basis を min-height で抑えた高さにし、中身ははみ出す (Flexbox 1 §4.5・§9.2)',
+    body: '<div style="display:flex;flex-direction:column-reverse"><div style="background:#742c2e;min-height:118px;flex:2 1 40px"><div style="height:33px;padding:2px"></div><div style="height:33px;border:3px solid #888"></div><div style="height:46px"></div></div></div><div style="display:flex;flex-direction:column"><div style="background:#c00000;min-height:0;flex:1 1 20px">x<br>x<br>x</div><div style="background:#0000c0;min-height:50px;flex:1 1 20px">x</div></div>',
+  },
+  {
+    name: 'flex: 横書きの中の、幅を書いた縦書きの、折り返す縦並びの flex の justify-content (Flexbox 1 §9.5)',
+    body: '<div style="writing-mode:vertical-lr;width:76px;display:flex;flex-direction:column;flex-wrap:wrap;justify-content:flex-end"><div style="background:#548b3c;border:3px solid #888"></div></div><div style="writing-mode:vertical-lr;width:76px;display:flex;flex-direction:column;flex-wrap:wrap;justify-content:center"><div style="background:#0000c0;border:3px solid #888;width:10px"></div></div>',
+  },
+  {
+    name: '段組: 段の数が 1 の段組の容器も、新しいブロック整形文脈を作り、中の子の margin を相殺させない (CSS Multi-column 1 §2)',
+    body: '<div style="column-count:1;background:#00a000"><div style="height:43px;margin:5px"></div></div><div style="column-width:500px;background:#0000c0"><div style="height:43px;margin:5px"></div></div>',
+  },
+  {
+    name: '段組: 高さを書いた段組の column-fill: balance は、書いた高さの中で釣り合わせる (auto は順に埋める。CSS Multi-column 1 §7.1)',
+    body: '<div style="column-count:2;height:100px;background:#00a000"><div style="background:#9f3050;width:43px;height:35px"></div><div style="background:#808000;width:43px;height:35px"></div></div><div style="column-count:2;height:100px;column-fill:auto"><div style="background:#0000c0;width:43px;height:35px"></div><div style="background:#008080;width:43px;height:35px"></div></div><div style="writing-mode:vertical-rl"><div style="column-count:2;width:232px"><div style="background:#c00000;width:43px;height:35px"></div><div style="background:#800080;width:43px;height:35px"></div></div></div>',
+  },
+  {
+    name: '絶対配置: 縦書きの行の中の inline-block の中の、位置の指定の無い絶対配置の箱を消さない (CSS 2.1 §10.3.7・§10.6.4)',
+    body: '<div style="writing-mode:vertical-lr"><div style="display:inline-block"><div style="background:#4a9aa6;width:49px;height:40px;position:absolute"></div></div></div>',
+  },
+  {
+    name: '書字方向: 中身の幅を測るとき、vertical-rl の中の vertical-lr の箱の行の向きの大きさを数える (CSS Sizing 3 §5.1)',
+    body: '<table style="background:#822b21;writing-mode:vertical-rl;border-spacing:0"><tbody><tr><td style="padding:0"><div style="writing-mode:vertical-lr"><div style="height:42px"></div></div></td></tr></tbody></table><div style="writing-mode:vertical-rl"><div style="display:inline-block;background:#0000c0"><div style="writing-mode:vertical-lr"><div style="height:42px;width:5px"></div></div></div></div>',
+  },
+  {
+    name: 'float: 向きだけ逆の縦書きの float は、その書字方向の block の始めから中身を積み、高さを書いた grid の float は行を伸ばす (CSS Writing Modes 3 §2.1・CSS Grid 1 §11.8)',
+    body: '<div style="writing-mode:vertical-lr"><div style="writing-mode:vertical-rl;width:227px;float:right"><div style="background:#e02d20;width:80px;height:38px"></div></div></div><div style="clear:both"></div><div><div style="height:362px;display:grid;float:left;width:100px"><div style="background:#afbb5f;width:24px"></div></div></div>',
+  },
+  {
+    name: 'flex: 縦並びの flex の、伸ばす縦書きの表の項目は、表の幅を容器いっぱいにし、余りを行に配る (Flexbox 1 §9.4・CSS 2.1 §17.5.3)',
+    body: '<div style="display:flex;flex-direction:column"><table style="writing-mode:vertical-lr;border-spacing:0"><tbody><tr><td style="padding:0"><div style="background:#a33eb1;padding:1px"></div></td></tr></tbody></table></div><div style="display:flex;flex-direction:column"><table style="writing-mode:vertical-lr;background:#00a000;border-spacing:0"><tbody><tr><td style="padding:0;background:#c00000">x</td><td style="padding:0">y</td></tr></tbody></table></div>',
+  },
+  {
+    name: 'flex: 縦並びの flex の、高さを書いた flex・grid の項目の align-items: flex-start・center は、項目の幅を中身に合わせる (Flexbox 1 §9.4)',
+    body: '<div style="display:flex;flex-direction:column;align-items:flex-start"><div style="background:#ba2979;height:342px;display:flex"><div style="margin:4px"></div></div></div><div style="display:flex;flex-direction:column;align-items:center"><div style="background:#0000c0;height:30px;display:grid"><div style="width:40px"></div></div></div>',
+  },
+  {
+    name: '段組: 高さを書いた段組に入りきらない中身は、段を行の向きに足して置く (overflow columns。CSS Multi-column 1 §8.2)',
+    body: '<div style="column-count:2;height:20px"><div style="background:#9f3050;width:43px;height:20px"></div><div style="background:#00a000;width:43px;height:20px"></div><div style="background:#0000c0;width:43px;height:20px"></div></div>',
+  },
+  {
+    name: '行内: inline-block の vertical-align: middle は、箱の中央を、親の基線から x の高さの半分だけ上 (縦書きは中央の基線から over の側) に置く (CSS 2.1 §10.8.1)',
+    body: '<div style="font-size:40px">x<div style="background:#cf8882;width:10px;height:10px;display:inline-block;vertical-align:middle"></div></div><div style="writing-mode:vertical-rl;font-size:40px"><div style="width:82px;display:inline-block"></div>x<div style="background:#0000c0;width:10px;height:10px;display:inline-block;vertical-align:middle"></div></div><div style="writing-mode:vertical-lr;font-size:40px"><div style="width:82px;display:inline-block"></div>x<div style="background:#00a000;width:10px;height:10px;display:inline-block;vertical-align:middle"></div></div>',
+  },
+  {
+    name: '行内: 縦書きの行の高さ (行の向きの大きさ) は、字の行内の箱 (line-height) と inline-block の箱を中央の基線でそろえて囲み、字の大きさでは広げない (CSS 2.1 §10.8.1・CSS Writing Modes 3 §4.2)',
+    body: '<div style="writing-mode:vertical-rl;font-size:40px;background:#ccc">x<div style="background:#0000c0;width:10px;height:10px;display:inline-block"></div></div><div style="writing-mode:vertical-lr;font-size:40px;background:#00a000">x<div style="width:10px;height:10px;display:inline-block;vertical-align:middle"></div></div>',
+  },
+  {
+    name: 'flex: 縦並びの flex の項目の margin は、隣の項目の margin とも、中身の無い項目の上下の margin どうしとも畳まない (CSS Flexbox 1 §4.2)',
+    body: '<div style="display:flex;flex-direction:column"><div style="margin:4px"></div><div style="background:#ea4de5;width:47px;height:35px;margin:8px"></div><div style="background:#0000c0;margin:6px;height:10px"></div></div>',
+  },
+  {
+    name: 'flex: 交差軸に伸ばす縦書きの項目は、中の行の向きに広がるブロックも広げ、伸びる縦書きの項目は伸びた大きさで包む (Flexbox 1 §9.4 の 11・§9.7)',
+    body: '<div style="display:flex"><div style="height:20px"></div><div style="writing-mode:vertical-rl"><div style="background:#8c7bc3"><div style="width:19px"></div></div></div></div><div style="display:flex;height:44px"><div style="background:#8ceef1;writing-mode:vertical-rl;width:127px;flex:1"></div></div>',
+  },
+  {
+    name: 'grid: 決まった高さの行の、縦書きの項目は、行の高さまで縮める (中身ははみ出す)。縦書きの grid の項目を伸ばすと、auto の行に等しく配る (CSS Grid 1 §10.4・§11.8)',
+    body: '<div style="display:grid;grid-auto-rows:30px"><div style="background:#c66cc8;writing-mode:vertical-rl"><div style="height:44px"></div></div></div><div style="display:grid"><div style="writing-mode:vertical-lr;display:grid"><div></div><div style="background:#4273c1;height:6px"></div></div></div>',
+  },
+  {
+    name: 'flex: row-reverse の容器の min-content は、項目の前の空きを数えない。表の項目の flex-basis は表の大きさの下限 (Flexbox 1 §9.9.1・§4.5)',
+    body: '<div style="display:inline-block;width:1px"><div style="display:inline-block"><div style="background:#191b99;display:flex;flex-direction:row-reverse">xxx x xxxx x xx xx</div></div></div><div style="writing-mode:vertical-rl;display:flex;flex-direction:column-reverse"><table style="flex:2 1 40px;border-spacing:0"><tbody><tr><td style="padding:0"><div style="background:#3fc18b;width:54px;height:41px"></div></td></tr></tbody></table></div>',
+  },
+  {
+    name: '段組・flex: 縦書きの分けられない箱の下の端で段を区切る。縦書きの箱の中の折り返す flex は、中身の幅を測るときに列を伸ばさない (Multicol 1 §7.1・Flexbox 1 §9.9.1)',
+    body: '<div style="column-count:2"><div style="writing-mode:vertical-rl;min-height:120px"></div><div style="background:#4e6cae;height:54px"></div></div><div style="writing-mode:vertical-lr"><div style="width:113px;display:flex;flex-direction:column;flex-wrap:wrap"><div style="height:36px"></div><div style="background:#df1e34;flex:1 1 0"></div></div></div>',
+  },
+  {
+    name: '幅: float を含む fit-content の箱の中身の幅は、箱の右の空きを数えない。rtl の grid の決まった行の縦書きの項目は、中身を下の端にそろえて上へはみ出す (CSS Sizing 3 §5.1・CSS Writing Modes 4 §3.2)',
+    body: '<div style="display:inline-block;background:#158739"><div style="width:fit-content">z<span style="float:left">a</span></div></div><div style="direction:rtl;display:grid;grid-auto-rows:30px;margin-top:20px"><div style="writing-mode:vertical-rl"><div style="background:#cb4c6a;width:7px;height:44px"></div></div></div>',
   },
 );
