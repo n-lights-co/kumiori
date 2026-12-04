@@ -827,9 +827,11 @@ function flattenInlineElement(c: LInline, cx: FlattenCtx): void {
   // 罫線・余白つきの inline: 始端・終端に「余白 + 罫線」ぶんの空き (atom) を置き、行を作るときに枠を描く。
   // リンク・注釈つきの inline も同じ枠の仕組みで、行ごとの範囲を求める (空きは置かない)。輪郭線 (outline) も、行ごとの範囲に描く
   // (場所を取らないので、空きは置かない。CSS UI 4 §3)
-  const hasBox = !!(c.border || c.padding);
+  // 罫線の画像だけの枠も、罫線の箱を描く (border-image-width の長さは、罫線の太さが 0 でも効く。CSS Backgrounds 3 §6.4)
+  const bimg = c.borderImage ? state.borderImage?.(c.borderImage) : undefined;
+  const hasBox = !!(c.border || c.padding || bimg);
   if ((hasBox || frameBg || c.link || c.annotation || c.outline) && kids.length) {
-    const frame: InlineFrame = { id: ++frameSeq, border: normBorder(c.border), padding: normEdges(c.padding), bg: c.backgroundColor, ...(c.backgroundClip ? { bgClip: c.backgroundClip } : {}), ...(c.backgroundImage && state.bgImage?.(c.backgroundImage) ? { bgImage: state.bgImage(c.backgroundImage) } : {}), box: hasBox || frameBg, ...(c.borderRadius ? { radius: c.borderRadius } : {}), ...(hasBox && c.boxDecorationBreak === 'clone' ? { clone: true } : {}), ...(hasBox && c.paintEffect ? { fx: c.paintEffect } : {}) };
+    const frame: InlineFrame = { id: ++frameSeq, border: normBorder(c.border), padding: normEdges(c.padding), bg: c.backgroundColor, ...(c.backgroundClip ? { bgClip: c.backgroundClip } : {}), ...(c.backgroundImage && state.bgImage?.(c.backgroundImage) ? { bgImage: state.bgImage(c.backgroundImage) } : {}), ...(bimg ? { borderImage: bimg } : {}), box: hasBox || frameBg, ...(c.borderRadius ? { radius: c.borderRadius } : {}), ...(hasBox && c.boxDecorationBreak === 'clone' ? { clone: true } : {}), ...(hasBox && c.paintEffect ? { fx: c.paintEffect } : {}) };
     if (textClip) frame.textClip = frame.id;
     if (c.link) frame.link = c.link;
     if (c.annotation) frame.annot = c.annotation;

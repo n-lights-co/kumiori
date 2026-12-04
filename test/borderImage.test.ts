@@ -70,6 +70,24 @@ describe('border-image', () => {
     }
   });
 
+  it('大きな倍率の PNG でも、切り分けた部分の境に隣の部分の色を混ぜない (部分の外の画素を補間に使わない)', async () => {
+    // 8 倍 (576 dpi)。角 (赤) と上の辺 (緑) の境は x = 35pt。画像の 1 画素は 1.5pt (12 画素) なので、補間すると境の手前 0.3pt が混ざる
+    const { pic } = await paintHtml(page('border-image: url(b.png) 10'), { files, dpi: 576 });
+    expect(pic.at(34.9, 27)).toEqual(RED);
+    expect(pic.at(35.1, 27)).toEqual(GREEN);
+    expect(pic.at(27, 34.9)).toEqual(RED);
+  });
+
+  it('SVG の画像の切り分けた部分も、縦と横で違う比で伸ばす (縦横の比を保って縮めない)', async () => {
+    // 30×30 の SVG: 角 (10 四方) は赤、辺は緑。上の辺 (中央の 10×10 の部分) を 120×15pt に伸ばす
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 30 30"><rect width="30" height="30" fill="#00a000"/><path d="M0 0h10v10H0zM20 0h10v10H20zM0 20h10v10H0zM20 20h10v10H20z" fill="#ff0000"/><rect x="10" y="10" width="10" height="10" fill="#0000ff"/></svg>`;
+    const { pic } = await paintHtml(page('border-image: url(b.svg) 10'), { files: [{ name: 'b.svg', data: new TextEncoder().encode(svg) }], dpi: 144 });
+    // 上の辺の端の近く (縮めると、片が中央に寄って白くなる)
+    expect(near(pic.at(37, 22), [0, 160, 0], 40)).toBe(true);
+    expect(near(pic.at(153, 33), [0, 160, 0], 40)).toBe(true);
+    expect(near(pic.at(27, 27), RED)).toBe(true);
+  });
+
   it('読めない画像は、罫線の線種で描く', async () => {
     const { pic } = await paintHtml(page('border-image: url(none.png) 10'), { dpi: 144 });
     expect(near(pic.at(27, 27), [0, 0, 0])).toBe(true);

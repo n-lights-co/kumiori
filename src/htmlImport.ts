@@ -113,7 +113,7 @@ import { elementSource, tagNodeSource } from './sourceLocation';
  */
 function stripInlineFrame(n: LInlineLevel): LInlineLevel {
   if (typeof n === 'string' || n.type !== 'inline') return n;
-  const { border: _b, padding: _p, backgroundColor: _bg, inlineMargin: _m, baselineShift: _s, paintEffect: _fx, outline: _o, boxDecorationBreak: _d, ...rest } = n;
+  const { border: _b, padding: _p, backgroundColor: _bg, borderImage: _bi, inlineMargin: _m, baselineShift: _s, paintEffect: _fx, outline: _o, boxDecorationBreak: _d, ...rest } = n;
   return rest as LInline;
 }
 
@@ -190,7 +190,7 @@ function splitInlineAtBlocks(n: LInlineLevel, start: 'top' | 'right' | 'bottom' 
   if (typeof n === 'string' || n.type !== 'inline' || !hasBlockInside(n)) return [{ v: n, block: false }];
   const parts: FlowItem[] = [];
   for (const k of n.children) pushAll(parts, splitInlineAtBlocks(k, start, end));
-  const { type: _t, children: _c, id, cbKey: _k, staticAnchor: _a, floatAnchor: _fa, softBreak: _sb, smallCaps: _sc, backgroundColor: _bg, backgroundClip: _bc, emptyStrut: _es, firstLine: _fl, noBreak: _nb, baselineShift: _bs, border: _bo, padding: _pa, boxDecorationBreak: _d, borderRadius: _r, outline: _o, inlineMargin: _m, width: _w, link, annotation: _an, paintEffect: _fx, writingMode: _wm, ...text } = n;
+  const { type: _t, children: _c, id, cbKey: _k, staticAnchor: _a, floatAnchor: _fa, softBreak: _sb, smallCaps: _sc, backgroundColor: _bg, backgroundClip: _bc, emptyStrut: _es, firstLine: _fl, noBreak: _nb, baselineShift: _bs, border: _bo, padding: _pa, borderImage: _bim, boxDecorationBreak: _d, borderRadius: _r, outline: _o, inlineMargin: _m, width: _w, link, annotation: _an, paintEffect: _fx, writingMode: _wm, ...text } = n;
   const isSide = (x: object) => 'width' in x;
   const out: FlowItem[] = [];
   let idUsed = !id;
@@ -5387,10 +5387,15 @@ class HtmlImporter {
     // text-align-last の left・right も、text-align と同じく direction で start・end に読み替える (rtl では left が end)
     const tal = c('text-align-last');
     // text-align: justify-all (CSS Text 3 §6.1): 最後の行 (と強制改行の前の行) も両端をそろえる。text-align-last の指定があれば、そちら。
-    // justify-all を受け継がない子 (text-align を指定し直した子) は、最後の行のそろえを auto の動き (§6.3) に戻す
-    if ((!tal || tal === 'auto') && diff('text-align')) {
+    // 最後の行のそろえが auto の子で、親の最後の行のそろえが auto でないもの (text-align を書き直して、一括指定 (§6.1) が text-align-last を
+    // auto に戻した子・justify-all を受け継がない子) は、最後の行のそろえを auto の動き (§6.3: text-align-all のそろえ。justify なら start) に戻す
+    if ((!tal || tal === 'auto') && (diff('text-align') || diff('text-align-last'))) {
       if (ta === 'justify-all') s.textAlignLast = 'justify';
-      else if (p && p('text-align') === 'justify-all' && s.textAlign) s.textAlignLast = s.textAlign === 'justify' ? 'start' : s.textAlign;
+      else if (p && (p('text-align') === 'justify-all' || (p('text-align-last') || 'auto') !== 'auto')) {
+        const rtl = c('direction') === 'rtl';
+        const own = s.textAlign ?? io ?? (ta === 'center' ? 'center' : ta === 'justify' ? 'justify' : ta === 'end' || ta === (rtl ? 'left' : 'right') ? 'end' : 'start');
+        s.textAlignLast = own === 'justify' ? 'start' : own;
+      }
     }
     if ((diff('text-align-last') || diff('direction')) && tal && tal !== 'auto') {
       const rtl = c('direction') === 'rtl';
@@ -5416,6 +5421,18 @@ class HtmlImporter {
 
   /** 箱の書式 (余白・枠・背景・寸法) */
   /** 箱の書式 (余白・枠・背景・寸法・改ページ)。pseudo を渡すと、el の ::before / ::after の箱の書式 */
+  /**
+   * 要素 (pseudo なら、その擬似要素) か、その祖先に変換 (transform・translate・rotate・scale) があるか。根の要素の背景は除く
+   * (CSS Transforms 1 §3: 根の要素の fixed の背景は、根の要素の変換を受ける。ほかの要素は、自分か祖先に変換があれば、fixed を scroll として扱う)
+   */
+  private underTransform(el: Element, pseudo?: PseudoSel): boolean {
+    if (!pseudo && el === el.ownerDocument?.documentElement) return false;
+    const has = (c: (p: string) => string) => ['transform', 'translate', 'rotate', 'scale'].some((p) => (c(p) || 'none').trim() !== 'none');
+    if (pseudo && has(this.cs(el, pseudo))) return true;
+    for (let e: Element | null = el; e; e = e.parentElement) if (has(this.cs(e))) return true;
+    return false;
+  }
+
   private boxStyle(el: Element, pseudo?: PseudoSel): Omit<Partial<LBlock>, 'type' | 'children'> {
     const c = this.cs(el, pseudo);
     const o: Omit<Partial<LBlock>, 'type' | 'children'> = {};
@@ -5494,7 +5511,8 @@ class HtmlImporter {
       if (L.clip === 'content-box' || L.clip === 'border-box' || L.clip === 'text') img.clip = L.clip;
       // ページに固定する背景 (background-attachment: fixed。§2.5: ページの媒体では、ページボックスに固定する): 位置と大きさの基準を、
       // 箱の置かれたページのページボックス (@page の背景の fixed と同じ基準) にし、描く範囲は箱のまま (描画の paint.ts)
-      if (L.attachment === 'fixed') img.attachment = 'fixed';
+      // ただし、変換のある要素とその子孫 (根の要素を除く) では、fixed を scroll として扱う (CSS Transforms 1 §3。計算値は変えない)
+      if (L.attachment === 'fixed' && !this.underTransform(el, pseudo)) img.attachment = 'fixed';
       imgs.push(img);
       if (!grad) this.report.images.push(img.src);
     }
@@ -8451,6 +8469,8 @@ class HtmlImporter {
     if (box.backgroundClip === 'text') inl.backgroundClip = 'text';
     if (box.border) inl.border = box.border;
     if (box.padding) inl.padding = box.padding;
+    // 罫線の画像 (CSS Backgrounds 3 §6): 行で分かれた断片ごとに、その断片の罫線の箱に描く
+    if (box.borderImage) inl.borderImage = box.borderImage;
     // initial-letter は ::first-letter だけ (行の最初の行内の箱への指定 (CSS Inline 3 §7.3.1) は未対応。知らせる)
     if (parseInitialLetter(c('initial-letter') || '')) this.miss(msg('initial-letter (::first-letter 以外のボックス)', 'initial-letter (boxes other than ::first-letter)'));
     // box-decoration-break: clone: 行で分かれた枠の断片のそれぞれを、罫線と内側の余白で包む (CSS Fragmentation 3 §5.4)
@@ -9126,6 +9146,8 @@ class HtmlImporter {
         }
         if (row.cells.length && row.cells.every((cell) => emptyCells.has(cell) && (cell.rowSpan ?? 1) === 1)) {
           delete row.minHeight;
+          // 高さ 0 の行の縦の間隔は片側だけ (§17.6.1.1): 行の前の間隔を空けない
+          row.noSpacingBefore = true;
           for (const cell of row.cells) {
             cell.children = [];
             delete cell.height;

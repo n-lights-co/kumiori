@@ -98,6 +98,7 @@ import {
   breakOneBoxed,
   breakOneLast,
   buildLineNode,
+  frameSlices,
   adjustJapaneseSpacing,
   adjustHangulWordSpaces,
   markHyphenation,
@@ -5517,6 +5518,7 @@ class Flow {
         image: (c, ps) => this.imageBox(c, ps),
         inlineBox: (c, ps) => this.inlineContainerBox(c, ps),
         bgImage: (bi) => this.bgImageOf({ bgImage: bi } as BoxDesc).bgImage,
+        borderImage: (bi) => this.borderImageOf(bi),
         containerI: L,
         // 行内の箱の子に入ったブロックは、行の中に置けない (読み込みがブロックの前後で行内の箱を分けなかった経路。CSS 2.1 §9.2.1.1)。黙って捨てずに知らせる
         dropped: (t) => this.host.warn(withSource(diag('layout/inline-block-dropped', msg(`行内のボックスの中のブロック (${t}) を置けないため、その中身を省きました`, `a block (${t}) inside an inline box cannot be placed; its content was omitted`)), this.blockAt)),
@@ -5648,6 +5650,8 @@ class Flow {
     if (step) step.ctx = c;
     const n = pls.length;
     let idx = step && entry ? step.idx : 0;
+    // 行で分かれた行内の要素の枠の、行ごとの断片の前と後の長さ (box-decoration-break: slice の仮の箱。要るときだけ求める)
+    let slices: ReturnType<typeof frameSlices> | undefined;
     while (idx < n) {
       if (entry === 'top' || entry === 'bottom') {
         const e = entry;
@@ -5800,7 +5804,7 @@ class Flow {
         const lm = lms[k];
         // 同じページの前の行との半行間の重ね合わせ (line-height.precedence)。ページ (参照領域) の先頭の行は、端の半行間を捨てる
         const cut = k === idx ? this.discardTopLeading(lm, st) : precedenceCut(lms[k - 1], lm, st);
-        this.placeLine(pls[k], lm, st, { cut, firstOnPage: k === idx, last: k === n - 1, width: L, shift: 0, refs: refs[k], useFoot, holdFoot });
+        this.placeLine(pls[k], lm, st, { cut, firstOnPage: k === idx, last: k === n - 1, width: L, shift: 0, refs: refs[k], useFoot, holdFoot, slices: (slices ??= frameSlices(pls))[k] });
       }
       idx += take;
       if (idx < n) {
@@ -5869,7 +5873,7 @@ class Flow {
     pl: PositionedLine,
     lm: LineMetrics,
     st: ResolvedStyle,
-    o: { cut: number; firstOnPage: boolean; last: boolean; width: number; shift: number; refs: LFootnote[]; useFoot: boolean; holdFoot: boolean },
+    o: { cut: number; firstOnPage: boolean; last: boolean; width: number; shift: number; refs: LFootnote[]; useFoot: boolean; holdFoot: boolean; slices?: Map<number, { before: number; after: number }> },
   ): LNode {
     const extra0 = this.rubyRoom(lm, st, this.adjacent) - o.cut;
     const gem = this.inGrid() ? this.gridEmOf(pl, st) : undefined;
@@ -5883,7 +5887,7 @@ class Flow {
       gd = this.gridDelta(this.cursor + extra0 - gridTop, lm, st, undefined, gemArg) - gridTop;
       shifted = true;
     }
-    const node = buildLineNode(pl, lm, extra0 + gd, this.wm, o.width);
+    const node = buildLineNode(pl, lm, extra0 + gd, this.wm, o.width, o.slices);
     if (o.holdFoot && o.refs.length) node.fns = o.refs;
     if (st.lineNumber?.mode === 'show' || st.lineNumber?.mode === 'hide') node.lnum = st.lineNumber;
     this.alignByPage(node, pl, st);
@@ -10356,11 +10360,15 @@ class Flow {
       const have = heights.slice(p.row, p.row + p.span).reduce((a, b) => a + b, 0);
       if (p.node.bsize > have) heights[p.row + p.span - 1] += p.node.bsize - have;
     }
+    // 行の前の間隔 (noSpacingBefore の行は空けない: empty-cells: hide の高さ 0 の行の縦の間隔は片側だけ。CSS 2.1 §17.6.1.1)
+    const sbOf = (j: number) => (rows[j]?.noSpacingBefore ? 0 : sb);
     for (const p of placed) {
       const natural = p.node.bsize;
       // セルの間隔: 各行の前に空ける。行をまたぐセルは間の間隔も含む
-      p.node.bsize = heights.slice(p.row, p.row + p.span).reduce((a, b) => a + b, 0) + sb * (p.span - 1);
-      if (sb) p.node.b = sb;
+      let inner = 0;
+      for (let j = p.row + 1; j < p.row + p.span; j++) inner += sbOf(j);
+      p.node.bsize = heights.slice(p.row, p.row + p.span).reduce((a, b) => a + b, 0) + inner;
+      if (sbOf(p.row)) p.node.b = sbOf(p.row);
       // display-align: 行の高さに余りがあれば、内容を中央・末尾へ寄せる
       const extra = p.node.bsize - natural;
       if (extra > EPS && (p.align === 'center' || p.align === 'end' || p.align === 'last-baseline')) {
@@ -10376,7 +10384,7 @@ class Flow {
         stretchCellBlock(p.node, kid, p.stretchMax !== undefined ? Math.max(0, Math.min(extra, p.stretchMax - this.extentAlongBlock(kid))) : extra);
       }
     }
-    rowNodes.forEach((r, j) => (r.bsize = heights[j] + sb));
+    rowNodes.forEach((r, j) => (r.bsize = heights[j] + sbOf(j)));
     // 基準になるセルの中の絶対配置の箱: セルの大きさ (行の高さ) が決まったので、セルの内容の箱を基準に置く (CSS 2.1 §10.1)
     for (const p of placed) {
       const items = this.cellAbs.get(p.node);
@@ -11416,6 +11424,15 @@ export function toArea(n: LNode, parentWm: WritingMode, PW: number): Area {
   if (n.kind === 'glyph' && plainGlyph(n, rot)) return plainGlyphArea(n, n.glyph!, pos, width, height);
   const bw = borderWidths(n.border);
   const contentPW = width - n.padding.left - n.padding.right - bw.left - bw.right;
+  // 断片をつないだ仮の箱 (box-decoration-break: slice。CSS Fragmentation 3 §5.4): 行の進む向きに前と後の断片の長さを足した箱。
+  // 背景のグラデーション・百分率の大きさと、罫線の画像のグラデーションは、この箱の大きさで作る
+  const sl = n.slice;
+  const slice = sl
+    ? n.wm === 'horizontal-tb'
+      ? { x: -(sl.rtl ? sl.after : sl.before), y: 0, width: width + sl.before + sl.after, height, border: sl.border }
+      : { x: 0, y: -(sl.rtl ? sl.after : sl.before), width, height: height + sl.before + sl.after, border: sl.border }
+    : undefined;
+  const sbw = slice ? borderWidths(slice.border) : bw;
   const base = {
     // position: relative のセル (CSS 2.1 §9.4.3): 組んだ後の箱を、物理の向きにずらす
     x: pos.x + (n.relShift?.x ?? 0),
@@ -11426,10 +11443,11 @@ export function toArea(n: LNode, parentWm: WritingMode, PW: number): Area {
     padding: n.padding,
     border: n.border,
     backgroundColor: n.bg,
-    ...(n.bgImage ? { backgroundImage: areaBackground(n.bgImage, width, height, bw, n.padding) } : {}),
+    ...(n.bgImage ? { backgroundImage: areaBackground(n.bgImage, slice?.width ?? width, slice?.height ?? height, sbw, n.padding) } : {}),
     ...(n.bgClip ? { backgroundClip: n.bgClip } : {}),
     ...(n.textClip !== undefined ? { textClip: n.textClip } : {}),
-    ...(n.borderImage ? { borderImage: areaBorderImage(n.borderImage, width, height, bw) } : {}),
+    ...(n.borderImage ? { borderImage: areaBorderImage(n.borderImage, slice?.width ?? width, slice?.height ?? height, sbw) } : {}),
+    ...(slice ? { slice } : {}),
     writingMode: n.wm,
     sourceId: n.src,
     ...(n.ref !== undefined ? { sourceRef: n.ref } : {}),

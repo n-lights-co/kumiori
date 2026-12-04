@@ -655,7 +655,7 @@ async function loadHtmlBody(text: string, name: string, files: File[], warnings:
       // MathML のある文書なら、数式の書体を読み込む (読めなければ、math 要素の中の字を並べる。API と同じ手順: documentResources)
       const mathOpts = await mathOptionsFor(text, fonts, loadMathFont);
       current();
-      const res = importHtml(loaded.doc, loaded.styles, {
+      const doImport = () => importHtml(loaded.doc, loaded.styles, {
         ...mathOpts,
         tagged: taggedEl.checked,
         mapFont: mapHtmlFont,
@@ -671,6 +671,15 @@ async function loadHtmlBody(text: string, name: string, files: File[], warnings:
         bleedMm: foPrint.checked ? 3 : 0,
         trimMarks: foPrint.checked,
       });
+      let res = doImport();
+      // ブラウザの既定のスタイル (line-height: normal を既定の書体の値でも決める): 等幅の書体 (Cousine) は、読み込みの中で等幅の指定が
+      // 分かってから読むので、読み込みの時点では normal の値を引けない (和文の書体の値になる)。読んでから読み込み直す (API の typeset と同じ)
+      if (htmlImportCompatOptions(defaults).normalLineHeightAllFonts && usesMono() && !fonts.has('Cousine')) {
+        monoTried = true;
+        for (const spec of MONO_SPECS) await fonts.load(spec, setStatus).catch(noteError);
+        current();
+        if (fonts.has('Cousine')) res = doImport();
+      }
       // ネットワーク上の画像 (絶対 URL)・data URI の画像は、ここで読み込む (相対パスは、一緒に選んだファイルから。API と同じ手順: documentResources)
       const notFetched = await fetchReportedImages(assets, res.report.images, allowRemoteImage);
       current();

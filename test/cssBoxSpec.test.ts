@@ -435,6 +435,14 @@ describe('empty-cells (CSS 2.1 §17.6.1.1)', () => {
     const show = await lay('<table><tr><td>あ</td><td>い</td></tr><tr><td></td><td> </td></tr><tr><td>う</td><td></td></tr></table>', CSS);
     expect(cells(show).map((x) => r1(x.h))).toEqual([22, 22, 12, 12, 22, 22]);
   });
+  it('hide: 高さ 0 の行の縦の間隔は片側だけ (前後の行の間は、間隔 1 つ分)', async () => {
+    const t = await lay('<table style="empty-cells: hide"><tr><td>あ</td></tr><tr><td></td></tr><tr><td>う</td></tr></table>', CSS);
+    const c = cells(t);
+    // 1 行目の下端から 3 行目の上端までは、間隔 3pt が 1 つ (両側なら 6pt)
+    expect(r1(c[2].y - (c[0].y + c[0].h))).toBe(3);
+    const show = cells(await lay('<table><tr><td>あ</td></tr><tr><td></td></tr><tr><td>う</td></tr></table>', CSS));
+    expect(r1(show[2].y - (show[0].y + show[0].h))).toBe(3 + 12 + 3);
+  });
 });
 
 describe('vertical-align の百分率 (CSS 2.1 §10.8.1)', () => {
@@ -473,6 +481,18 @@ describe('text-align: justify-all (CSS Text 3 §6.1)', () => {
     expect(lastEnd(t)).toBeLessThan(100);
     const u = await lay(`<div style="text-align: justify-all">${P('text-align: inherit')}</div>`);
     expect(lastEnd(u)).toBe(100);
+  });
+  it('text-align は一括指定: 後に書いた text-align が text-align-last を決め直す (justify-all は justify、ほかの値は auto)', async () => {
+    // text-align-last: left の後の justify-all は、最後の行も両端にそろえる
+    expect(lastEnd(await lay(P('text-align-last: left; text-align: justify-all')))).toBe(100);
+    // text-align-last: right の後の text-align: left は、最後の行を auto (左) に戻す
+    expect(lastEnd(await lay(P('text-align-last: right; text-align: left')))).toBeLessThan(100);
+    expect(lastEnd(await lay(P('text-align: left; text-align-last: right')))).toBe(100);
+    // 受け継いだ text-align-last: right も、子で text-align を書けば auto に戻る
+    expect(lastEnd(await lay(`<div style="text-align-last: right">${P('text-align: left')}</div>`))).toBeLessThan(100);
+    // 子のブロックは、受け継いだ text-align-last で最後の行をそろえる (この試験の p は、作成者の CSS の text-align: left で auto に戻る)
+    expect(lastEnd(await lay(`<div style="text-align-last: right">${P('')}</div>`))).toBeLessThan(100);
+    expect(lastEnd(await lay(`<div style="text-align-last: right"><div style="width: 100pt">ああああ いいいい うう ええええ おお</div></div>`))).toBe(100);
   });
 });
 

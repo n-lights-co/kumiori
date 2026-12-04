@@ -130,6 +130,7 @@ How to use the comparison tools is in [`docs/en/development.md`](development.md)
 | `src/layoutEngine.ts` | Blocks, pagination, tables, absolute positioning; logical → physical (Area Tree) conversion |
 | `src/footnotes.ts`, `src/tableBorders.ts`, `src/lineBreak.ts`, `src/bidi.ts`, `src/hyphenation.ts`, `src/counterStyle.ts` | Footnotes, collapsing of table borders, line break opportunities (UAX #14), bidirectional text (UAX #9), hyphenation, CSS counter-style |
 | `src/paint.ts` | Area Tree traversal + trim mark geometry (shared by Canvas and PDF) |
+| `src/glyphOutline.ts` | Turns the glyph outlines of a glyph area into a path in page coordinates. Used to clip backgrounds to the shape of text (`background-clip: text`) by outputs that cannot clip with text-drawing operators (Canvas, SVG, PNG, and PDF when text rendering mode 7 cannot be used) |
 | `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfFont.ts`, `src/pdfForm.ts`, `src/pdfObjects.ts`, `src/pdfDocument.ts`, `src/pdfOperators.ts`, `src/pdfWriter.ts`, `src/matrix.ts` | Canvas / PDF renderers, font embedding in PDF, PDF form fields, the PDF object model, document and pages, drawing operators and writer, matrices and Seg |
 | `src/sampleData.ts`, `src/main.ts`, `index.html` | The ultimate sample and the preview UI |
 | `src/htmlImport.ts`, `src/htmlPaged.ts`, `src/htmlPrepare.ts`, `src/htmlFrame.ts` | HTML+CSS import (computed values → logical tree, CSS for paged typesetting, collecting the CSS, import in the web app (the own cascade by default, a browser iframe for comparison)) |

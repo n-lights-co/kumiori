@@ -421,10 +421,15 @@ function reductionOf(w: number, h: number, m: Matrix): number {
 }
 
 /** 画像 img (縮めてあれば縮めたもの) を、単位正方形 → ページの画素の座標の行列 m で、そのまま 2 次の補間で引く Sampler (imageSampler) */
-function pixelSampler(img: Img, m: Matrix, tile: boolean): Sampler | undefined {
+function pixelSampler(img: Img, m: Matrix, tile: boolean, crop?: { x0: number; y0: number; x1: number; y1: number }): Sampler | undefined {
   const inv = invert(m);
   if (!inv) return undefined;
   const { w, h, rgba } = img;
+  // crop (画素の番号の範囲。両端を含む): その外の画素を混ぜない (画像の一部を描く drawImagePart)
+  const cx0 = crop ? Math.max(0, crop.x0) : 0;
+  const cy0 = crop ? Math.max(0, crop.y0) : 0;
+  const cx1 = crop ? Math.min(w - 1, crop.x1) : w - 1;
+  const cy1 = crop ? Math.min(h - 1, crop.y1) : h - 1;
   const out = [0, 0, 0, 0];
   return (x, y) => {
     let [u, v] = apply(inv, x, y);
@@ -447,10 +452,10 @@ function pixelSampler(img: Img, m: Matrix, tile: boolean): Sampler | undefined {
       y0 = (y0 + h) % h;
       y1 = y1 % h;
     } else {
-      x0 = Math.min(w - 1, Math.max(0, x0));
-      x1 = Math.min(w - 1, Math.max(0, x1));
-      y0 = Math.min(h - 1, Math.max(0, y0));
-      y1 = Math.min(h - 1, Math.max(0, y1));
+      x0 = Math.min(cx1, Math.max(cx0, x0));
+      x1 = Math.min(cx1, Math.max(cx0, x1));
+      y0 = Math.min(cy1, Math.max(cy0, y0));
+      y1 = Math.min(cy1, Math.max(cy0, y1));
     }
     const p00 = (y0 * w + x0) * 4;
     const p10 = (y0 * w + x1) * 4;
@@ -1549,7 +1554,7 @@ class RasterPainter implements Painter {
    * 中身 bytes の画像を、置く行列 m で引く Sampler (画素に戻した画像と縮めたものは、ページをまたいで覚える: RasterImages)。
    * 戻せなければ onFail を呼んで undefined。このページで戻す画素の上限を超えたら、警告を出して undefined
    */
-  private cachedSampler(bytes: Uint8Array, decode: () => Img | undefined, m: Matrix, tile: boolean, onFail: () => void, src?: string): Sampler | undefined {
+  private cachedSampler(bytes: Uint8Array, decode: () => Img | undefined, m: Matrix, tile: boolean, onFail: () => void, src?: string, part?: Rect): Sampler | undefined {
     const img = this.raster.get(bytes, decode, (w, h) => reductionOf(w, h, m));
     if (img === null) {
       onFail();
@@ -1573,11 +1578,13 @@ class RasterPainter implements Painter {
       }
       return undefined;
     }
-    return pixelSampler(img, m, tile);
+    // 画像の一部 (割合の矩形) を描くときは、その画素の範囲の外を混ぜない (縮めて戻した画像でも、割合で数える)
+    const crop = part ? { x0: Math.floor(part.x * img.w + 1e-6), y0: Math.floor(part.y * img.h + 1e-6), x1: Math.ceil((part.x + part.width) * img.w - 1e-6) - 1, y1: Math.ceil((part.y + part.height) * img.h - 1e-6) - 1 } : undefined;
+    return pixelSampler(img, m, tile, crop);
   }
 
   /** ページの画素の画像 (prepareImages の 'raster') の Sampler。戻せなければ、ページに 1 度、警告を出す */
-  private assetSampler(p: Extract<Prepared, { kind: 'raster' }>, m: Matrix, tile = false): Sampler | undefined {
+  private assetSampler(p: Extract<Prepared, { kind: 'raster' }>, m: Matrix, tile = false, part?: Rect): Sampler | undefined {
     return this.cachedSampler(
       p.bytes,
       () => decodeAsset(p.mime, p.bytes),
@@ -1590,6 +1597,7 @@ class RasterPainter implements Painter {
         this.warn(diag('png/image-not-drawn', msg(`画像 ${name} をラスタライズできないので、PNG に描画しません (CMYK の JPEG・インターレースの PNG など)`, `image ${name} cannot be decoded to pixels and is not drawn in the PNG (CMYK JPEG, interlaced PNG, etc.)`), { src: name }));
       },
       p.src,
+      part,
     );
   }
 
@@ -1600,6 +1608,19 @@ class RasterPainter implements Painter {
     if (this.over) return true;
     const s = this.assetSampler(p, mul(this.m, [a.width, 0, 0, a.height, x, y]), true);
     if (s) this.fillCov(this.cov(flattenSegs(boxSegs(region.x, region.y, region.x + region.width, region.y + region.height), this.m), false), { at: s });
+    return true;
+  }
+
+  drawImagePart(a: ImageArea, src: Rect, dst: Rect): boolean {
+    const p = this.images.get(imageKey(a.src, a.language ?? '')) ?? this.images.get(imageKey(a.src, ''));
+    if (!p || p.kind !== 'raster' || !(src.width > 0 && src.height > 0)) return false;
+    if (this.over) return true;
+    // 画像の全体の単位正方形 → 画素: 一部 src が範囲 dst に来るように置き、dst で切って塗る
+    const W = dst.width / src.width;
+    const H = dst.height / src.height;
+    const im = mul(this.m, [W, 0, 0, H, dst.x - src.x * W, dst.y - src.y * H]);
+    const s = this.assetSampler(p, im, false, src);
+    if (s) this.fillCov(this.cov(flattenSegs(boxSegs(dst.x, dst.y, dst.x + dst.width, dst.y + dst.height), this.m), false), { at: s });
     return true;
   }
 

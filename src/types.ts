@@ -1291,6 +1291,11 @@ export interface LInline extends BaseNode {
   /** 背景画像 (CSS の行内の要素の background-image。行で分かれた断片ごとに、その断片の箱に置く) */
   backgroundImage?: BackgroundImage;
   /**
+   * 罫線の画像 (CSS の行内の要素の border-image。CSS Backgrounds 3 §6)。行で分かれた断片ごとに、その断片の罫線の箱に描く
+   * (切れ目の側は罫線が無いので、border-image-width の倍率の幅も 0)
+   */
+  borderImage?: BorderImage;
+  /**
    * 中身の無い行内要素 (CSS)。幅 0 で、自分の字の大きさと line-height の高さを行の箱に入れる (CSS 2.1 §10.8)。
    * 字も余白・罫線も無い行だけになるときは、行を作らない (§9.4.2)
    */
@@ -2345,6 +2350,11 @@ export interface LTableRow extends BaseNode {
    * 入らなくても分けずにはみ出させる: アンテナハウス互換の always と、アンテナハウス互換のスタイルの HTML の break-inside: avoid)
    */
   keepTogetherYields?: boolean;
+  /**
+   * 行の前に、罫線を分ける表のセルの縦の間隔 (border-spacing) を空けない。CSS の empty-cells: hide で、どのセルも見える中身を持たない行
+   * (高さ 0 の行) の印: そういう行の縦の間隔は片側だけ (CSS 2.1 §17.6.1.1)
+   */
+  noSpacingBefore?: boolean;
   /** 行の高さの最小値 (pt。fo:table-row の height / block-progression-dimension、CSS の tr の height) */
   minHeight?: number;
   /** 行の高さの最大値 (pt。block-progression-dimension.maximum)。中身はそれを超えてもはみ出して描く */
@@ -2545,6 +2555,12 @@ export interface AreaBase {
   backgroundImage?: BackgroundImage & { width: number; height: number };
   /** 罫線の画像 (CSS の border-image。画像本来の大きさは解決済み)。描けるときは、罫線の線種の代わりに描く */
   borderImage?: BorderImage;
+  /**
+   * 断片をつないだ仮の箱 (box-decoration-break: slice の、行で分かれた行内の要素の箱。CSS Fragmentation 3 §5.4)。背景の画像・グラデーションと
+   * 罫線の画像は、この箱 (位置 x・y はこの領域からの位置、大きさ width × height、罫線 border は切れ目の無い箱の罫線) に描いてから、
+   * この領域の断片で切り分ける (背景の色・罫線の線種は、断片の箱に描く)
+   */
+  slice?: { x: number; y: number; width: number; height: number; border: BorderStyle };
   /**
    * 背景の色を塗る範囲 (CSS の background-clip)。無ければ border の箱 (width × height)。text は、border の箱と、箱とその子孫の字の形の
    * 重なり (CSS Backgrounds 4 §2.1。行内の要素の箱は、textClip の同じ番号の字の形)

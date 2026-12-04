@@ -248,11 +248,13 @@ const FIGURES = [
   {
     id: '06-render', W: 960, H: 405,
     title: ['描画: 1 つの走査、4 つの書き出し', 'Rendering: one traversal, four outputs'],
-    refs: ['paint.ts', 'paintSheet', 'paintArea', 'Painter', 'canvasRenderer.ts', 'svgRenderer.ts', 'pageRaster.ts', 'pdfRenderer.ts', 'pdfWriter.ts', 'renderPage', 'renderPageToSvg', 'renderPageToPng', 'toPdf', 'ImageCache', 'colorGlyphPdf.ts', 'pdfFont.ts', 'pdfForm.ts', 'imageEmbed.ts', 'pdfImageEmbed.ts', 'pdfEncrypt.ts', 'pdfTags.ts', 'pdfStandard.ts', 'pdfFlatten.ts', 'pdfPageLabels.ts'],
+    refs: ['paint.ts', 'paintSheet', 'paintArea', 'Painter', 'canvasRenderer.ts', 'svgRenderer.ts', 'pageRaster.ts', 'pdfRenderer.ts', 'pdfWriter.ts', 'renderPage', 'renderPageToSvg', 'renderPageToPng', 'toPdf', 'ImageCache', 'colorGlyphPdf.ts', 'pdfFont.ts', 'pdfForm.ts', 'imageEmbed.ts', 'pdfImageEmbed.ts', 'pdfEncrypt.ts', 'pdfTags.ts', 'pdfStandard.ts', 'pdfFlatten.ts', 'pdfPageLabels.ts', 'glyphOutline.ts', 'clipGlyphsOutline'],
     body: (T) => [
       box(20, 150, 130, 60, ['Area Tree', 'AreaTree'], 'k'),
       box(180, 120, 190, 120, [T('走査と描画の順', 'Traverse, paint order'), 'paintSheet・paintArea', T('背景・罫線・中身・トンボ', 'backgrounds, borders, marks')], 'h'),
       arrow([[150, 180], [178, 180]]),
+      box(180, 270, 190, 64, [T('字の形の切り抜き', 'Clip to glyph shapes'), 'glyphOutline', 'background-clip: text']),
+      arrow([[370, 302], [398, 302]], { dash: true }),
       `<rect class="k" x="400" y="30" width="34" height="304" rx="6"/>`,
       `<text class="t" transform="translate(422 182) rotate(-90)" text-anchor="middle">${esc(T('Painter インターフェース', 'Painter interface'))}</text>`,
       arrow([[370, 180], [398, 180]]),
