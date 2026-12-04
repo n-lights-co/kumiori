@@ -12,6 +12,10 @@
  *  - pages は、変わってよいページ (後の版のページの番号。"10-12" は 10〜12)。書かなければ、その文書のどんな変化もよい
  *    (ページ数の変化・片方の版にだけある文書・警告と誤りの変化も)。書けば、そのページの字と絵の変化と、警告・誤りの変化と、
  *    見た目の同じバイトの変化だけがよい (ページ数が変われば落とす)
+ *  - kind は、許す変化の種類を、ページの文字と絵の変化の無いものに限る ("bytes" か "diagnostics"、またはその配列。pages とは一緒に書かない)。
+ *    "bytes" は見た目の同じバイトの変化 (PDF の構造・メタデータの直しなど)、"diagnostics" は警告・エラーの変化だけを許す
+ *    (どちらも、ページの文字と絵の変化・ページ数の変化・片方の版にだけある文書では落とす)。
+ *    書かなければ、pages の決まりのとおり (pages も無ければ、どんな変化もよい)
  *  - 同じ文書を、いくつのコミットの項に書いてもよい (ページは足し合わせる)
  * 組み比べの前とするのは、一覧を空にしたコミット (changes が空の一覧を持つ、いちばん新しいコミット。findBase)。
  * 一覧を空にするのは、組版の結果を変えないコミットで行う (リリースの後など。一覧は、そのコミットからの変化を書く)。
@@ -23,6 +27,9 @@ import fs from 'node:fs';
 
 /** 一覧の置き場 (リポジトリの直下から) */
 export const INTENDED_PATH = 'test/intended-changes.json';
+
+/** kind に書ける変化の種類と、それに当たる組み比べの結果の status */
+const KINDS = { bytes: 'looks-same', diagnostics: 'diagnostics' };
 
 /** 一覧の文字列を読み、形を確かめる (違えば Error を投げる) */
 export function parseIntended(text, where = INTENDED_PATH) {
@@ -41,6 +48,11 @@ export function parseIntended(text, where = INTENDED_PATH) {
       if (d.pages !== undefined) {
         if (!Array.isArray(d.pages) || !d.pages.length) throw new Error(`${where}: ${d.doc} の pages は、ページの番号か "a-b" の配列にします`);
         for (const p of d.pages) if (!(Number.isInteger(p) && p > 0) && !(typeof p === 'string' && /^\d+-\d+$/.test(p))) throw new Error(`${where}: ${d.doc} の pages の ${JSON.stringify(p)} は、ページの番号か "a-b" にします`);
+      }
+      if (d.kind !== undefined) {
+        const kinds = Array.isArray(d.kind) ? d.kind : [d.kind];
+        if (!kinds.length || kinds.some((k) => !Object.hasOwn(KINDS, k))) throw new Error(`${where}: ${d.doc} の kind は、${Object.keys(KINDS).map((k) => `"${k}"`).join('・')} か、その配列にします`);
+        if (d.pages !== undefined) throw new Error(`${where}: ${d.doc} の kind と pages は一緒に書きません (kind はページの文字と絵の変化を許さない)`);
       }
     }
   }
@@ -66,20 +78,34 @@ function pageSet(pages) {
 }
 
 /**
- * 組み比べの結果 (compare-base の report.json の results) を一覧と照らす。返すのは
- *  { unlisted: [{ id, group, status, why }], unused: [{ commit, doc }] }
+ * 組み比べの結果 (compare-base の report.json の results と skipped) を一覧と照らす。返すのは
+ *  { unlisted: [{ id, group, status, why }], unused: [{ commit, doc }], failedGroups: [{ group, reason }] }
  *  - unlisted: 一覧に無い変化 (落とすもの)
  *  - unused: 一覧にあるが、当たる文書が変わらなかった項 (知らせるだけ。後のコミットで戻した変化など)
+ *  - failedGroups: 道具が落ちて組めなかった群 (skipped のうち failed の付いたもの。落とすもの。
+ *    対応仕様説明書を組めない・確かめの文書を作る道具が落ちたときは、その群の変化を確かめていないため)。
+ *    見本が手元に無くて飛ばした群 (failed の無いもの) は落とさない
  * 組んだ文書のどれにも当たらない項 (見本の群を組まなかったときの ah/* など) は、unused に入れない
  */
-export function checkIntended(intended, results) {
-  const entries = intended.changes.flatMap((c) => c.docs.map((d) => ({ commit: c.commit, doc: d.doc, re: docPattern(d.doc), pages: d.pages && pageSet(d.pages), used: false })));
+export function checkIntended(intended, results, skipped = []) {
+  const entries = intended.changes.flatMap((c) =>
+    c.docs.map((d) => ({
+      commit: c.commit,
+      doc: d.doc,
+      re: docPattern(d.doc),
+      pages: d.pages && pageSet(d.pages),
+      statuses: d.kind !== undefined ? new Set((Array.isArray(d.kind) ? d.kind : [d.kind]).map((k) => KINDS[k])) : undefined,
+      used: false,
+    })),
+  );
   const unlisted = [];
   for (const r of results) {
     if (r.status === 'same' || r.status === 'missing') continue;
-    const hit = entries.filter((e) => e.re.test(r.id));
-    for (const e of hit) e.used = true;
-    const any = hit.some((e) => !e.pages);
+    const named = entries.filter((e) => e.re.test(r.id));
+    for (const e of named) e.used = true;
+    // kind を書いた項は、その種類の変化にだけ当たる
+    const hit = named.filter((e) => !e.statuses || e.statuses.has(r.status));
+    const any = hit.some((e) => !e.pages && !e.statuses);
     const pages = new Set(hit.flatMap((e) => (e.pages ? [...e.pages] : [])));
     let why;
     if (r.status === 'error') {
@@ -97,13 +123,14 @@ export function checkIntended(intended, results) {
         }
       }
     } else if (r.status === 'looks-same' || r.status === 'diagnostics') {
-      if (!hit.length) why = r.status === 'looks-same' ? 'PDF のバイトが変わった (見た目は同じ)' : '警告・誤りが変わった';
+      if (!hit.length) why = r.status === 'looks-same' ? 'PDF のバイトが変わった (見た目は同じ)' : '警告・エラーが変わった';
     }
     if (why) unlisted.push({ id: r.id, group: r.group, status: r.status, why });
   }
   const composed = results.map((r) => r.id);
   const unused = entries.filter((e) => !e.used && composed.some((id) => e.re.test(id))).map((e) => ({ commit: e.commit, doc: e.doc }));
-  return { unlisted, unused };
+  const failedGroups = skipped.filter((s) => s.failed).map((s) => ({ group: s.group, reason: s.reason }));
+  return { unlisted, unused, failedGroups };
 }
 
 /**

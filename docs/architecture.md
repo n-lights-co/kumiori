@@ -29,6 +29,7 @@ HTML+CSS ・ XSL-FO
 
 内部の仕組みを、1 つの図で 1 つずつ示します。図の中の名前は、`src` の関数・クラス・ファイルの名前です。
 図は `scripts/architecture-diagrams.mjs` で作ります。図を直すときは、このスクリプトを直して `node scripts/architecture-diagrams.mjs` で作り直します (SVG を手で直さない)。`npm test` が、図がスクリプトの出力と同じことと、図に書いた名前が `src` にあることを確認します。
+この文書 (構成図を含む) は、`npm run docs:architecture` で、Kumiori で組んだ PDF (A4 横。日本語版と英語版) にできます (`docs/architecture-out/` に書く)。リリースごとの PDF は、GitHub のリリースに付けます。
 
 ### 1. 全体像
 
@@ -46,16 +47,16 @@ HTML の解析は htmlparser2 と linkedom、XML の解析は @xmldom/xmldom で
 
 ### 3. 組版エンジンの回
 
-![組版エンジン: 収束するまで組み直す](images/architecture/03-passes.svg)
+![組版エンジン: 収束するまで再組版する](images/architecture/03-passes.svg)
 
-ページ番号の参照・脚注の番号・索引は、組み終えるまで値が決まりません。`LayoutEngine` は文書を 1 回組み、値が変わったら組み直します (最大 4 回)。前の回と変わらないページ列は再利用し、`createTypesetter` で組むときは、行分けの結果を文書をまたいで再利用します (`SharedLineMemo`)。
+ページ番号の参照・脚注の番号・索引は、組み終えるまで値が決まりません。`LayoutEngine` は文書を 1 回組み、値が変わったら再組版します (最大 4 回)。前の回と変わらないページ列は再利用し、`createTypesetter` で組むときは、行分けの結果を文書をまたいで再利用します (`SharedLineMemo`)。
 途中の回の結果は、ページの論理の木 (`PageBuild`) までで止め、Area Tree にするのは収束した回だけです (数千ページの文書で、文書全体の木を何度も持たないため)。組版は generator で書かれていて、`signal`・`onProgress` があるときは、page-sequence の境界で中断のシグナルを確認し、進捗を通知します。
 
 ### 4. 1 回の組版の中
 
 ![1 回の組版の中](images/architecture/04-flow.svg)
 
-page-sequence ごとにページマスターを選び、本文のフロー (`Flow`) をページの枠に詰めます。ブロックの中の行は、文字の並び (Atom) にしてから行に分け (改行の機会は UAX #14、禁則・ぶら下げ・追い出し・分綴・割注)、行の中に置きます。
+page-sequence ごとにページマスターを選び、本文のフロー (`Flow`) をページの枠に詰めます。ブロックの中の行は、文字の並び (Atom) にしてから行に分け (改行の機会は UAX #14、禁則・ぶら下げ・追い出し・ハイフネーション・割注)、行の中に置きます。
 表のセルの中身も、同じ仕組み (`layoutCell` の中の Flow) で組みます。ページの境界では、組版の途中の状態 (`captureBoundary`・`resumeFrom`) を保存しておき、そこから続けます。縦書きは論理座標 (inline・block) のまま組み、物理座標にするとき (`toArea`) に向きを直します。
 
 ### 5. 論理ツリーと Area Tree
@@ -70,14 +71,16 @@ page-sequence ごとにページマスターを選び、本文のフロー (`Flo
 ![描画: 1 つの走査、4 つの書き出し](images/architecture/06-render.svg)
 
 Area Tree をたどって描画する順を決めるのは `src/paint.ts` の 1 か所だけです。描画する先ごとの違いは、`Painter` インターフェースの実装 (Canvas・SVG・PNG・PDF) に閉じています。
-PNG は Canvas を使わずに自前で塗るので、Node でも作れます。文書の中の SVG の画像は、どの書き出しでも `src/svg.ts` で図形にしてから描画します。
+`renderPage` (Canvas) は非同期で、描画の前にそのページの画像をデコードして `ImageCache` に入れ、そろってから 1 度に描画します (図 9)。PNG は Canvas を使わずに自前でラスタライズするので、Node でも作れます。文書の中の SVG の画像は、どの書き出しでも `src/svg.ts` で図形にしてから描画します。
+PDF だけが使うモジュールには、PNG・JPEG の画像の埋め込み (`src/imageEmbed.ts`。pdf-lib の画像の埋め込みは使わない) と、暗号化 (`src/pdfEncrypt.ts`。`PdfOptions.encrypt`) もあります。
 
 ### 7. PDF の 3 つの作り方
 
 ![PDF の 3 つの作り方と、持つもの](images/architecture/07-pdf-modes.svg)
 
-`typeset` の結果の `toPdf` は、文書全体の Area Tree を持ったまま PDF を書きます。PDF だけが要るとき (`typesetToPdf`・`typesetToPdfStream`) は、ページの論理の木から 1 ページずつ Area を作って書くので、文書全体の Area Tree を持ちません (ページの Area は、使うフォント・画像を集めるときと、描画するときの 2 度作ります)。`typesetToPdfStream` は、書き終えた部分から書き出し先へ流します。
-`lowMemory` を付けると `layoutLowMemory()` で組み、組み直しで前の回のページを再利用せず、組み終えた page-sequence の途中の木を手放します (組版の計算量は増えます)。
+`typeset` の結果の `toPdf` は、文書全体の Area Tree を持ったまま PDF を書きます。PDF だけが要るとき (`typesetToPdf`・`typesetToPdfStream`) は、組みながら、確定したページから 1 ページずつ Area を作って描画し、描画したページの組版の途中の木を手放します。文書全体の Area Tree は持ちません。`typesetToPdfStream` は、書き終えた部分からストリームで書き出し先へ書き出します。
+画像は組む前に用意し、そのページを描画する直前に埋め込みます。組む前に用意できない画像や、カラーフォントの字形の画像のあるページからは、組み終えてから 1 ページずつ描画します。PDF/X・PDF/A と OS のフォントを使う文書は、組み終えてから描画します。
+`lowMemory` を付けると `layoutLowMemory()` で組み、再組版の回で前の回のページを再利用せず、組み終えた page-sequence の途中の木を手放します (組版の計算量は増えます)。
 
 ### 8. フォント
 
@@ -91,6 +94,7 @@ PNG は Canvas を使わずに自前で塗るので、Node でも作れます。
 ![画像と図: 形式を見分けて、ピクセルか図形に](images/architecture/09-images.svg)
 
 画像の参照は `AssetStore` が受け、中身から形式を見分けます。写真のような画像はピクセルに、図の形式は図形にして、どの書き出しでも同じ形で描画します。EPS (PostScript の解釈器)・WMF・EMF・CGM・draw.io は、その形式が出てきたときだけ読み込みます。
+`AssetStore` は渡された画像の中身をコピーせず、ブラウザーでは読み込みのときに画像をデコードしません (組版は、画像のヘッダーから読んだ大きさを使います)。Canvas への描画 (`renderPage`) は、描画の直前に画像をデコードし、`ImageCache` に持ちます。キャッシュはタイプセッター全体で 1 つで、画像の中身の SHA-256 をキーにするので、同じ中身の画像は結果をまたいで 1 つのピクセルを共有します。
 プラグイン (`TypesetOptions.plugins` の `ImageFormat`) は、本体の形式より先に判定します。
 
 ### 10. 呼び出しの文脈
@@ -123,7 +127,7 @@ PNG は Canvas を使わずに自前で塗るので、Node でも作れます。
 | `src/inlineLayout.ts`, `src/inlineFlatten.ts`, `src/lineMetrics.ts` | 行分割 (禁則・ぶら下げ・追い出し)、行内配置、ルビ/縦中横の行ノード生成、inline の木 → 文字の並び (Atom)、行の高さ (CSS・XSL・互換の 3 モデル) |
 | `src/warichu.ts` | 割注 (JLREQ §3.4): 行を分ける前の送りの見積もり、行ごとの部分の 2 行への割り振りと括弧 |
 | `src/layoutEngine.ts` | ブロック/ページネーション/表/絶対配置、論理→物理 (Area Tree) 変換 |
-| `src/footnotes.ts`, `src/tableBorders.ts`, `src/lineBreak.ts`, `src/bidi.ts`, `src/hyphenation.ts`, `src/counterStyle.ts` | 脚注、表の罫線の結合、改行の機会 (UAX #14)、双方向 (UAX #9)、分綴、CSS の counter-style |
+| `src/footnotes.ts`, `src/tableBorders.ts`, `src/lineBreak.ts`, `src/bidi.ts`, `src/hyphenation.ts`, `src/counterStyle.ts` | 脚注、表の罫線の結合、改行の機会 (UAX #14)、双方向 (UAX #9)、ハイフネーション、CSS の counter-style |
 | `src/paint.ts` | Area Tree 走査 + トンボ幾何 (Canvas / PDF 共通) |
 | `src/canvasRenderer.ts`, `src/pdfRenderer.ts`, `src/pdfLibPatches.ts`, `src/matrix.ts` | Canvas / PDF レンダラー、pdf-lib の内部の差し替え (1 か所に集約)、行列と Seg |
 | `src/sampleData.ts`, `src/main.ts`, `index.html` | 究極のサンプルとプレビュー UI |
@@ -138,6 +142,9 @@ PNG は Canvas を使わずに自前で塗るので、Node でも作れます。
 | `src/colorGlyph.ts`, `src/colorGlyphPdf.ts`, `src/colorGlyphCanvas.ts`, `src/colorGlyphSvg.ts` | 色つきの字形 (カラーの絵文字など) をフォントの表から読み、PDF と Canvas に描画する (OpenType の SVG の表の字形を含む) |
 | `src/color.ts`, `src/cssColorFunctions.ts`, `src/cssGradient.ts`, `src/icc.ts`, `src/pdfStandard.ts`, `src/iccRegistry.ts`, `src/pdfxVerify.ts`, `src/srgbIcc.ts`, `src/pdfaVerify.ts` | 色の指定の読み取り、CSS Color 4・5 の色の関数、CSS のグラデーション、ICC プロファイルでの CMYK への変換、PDF/X-1a・PDF/X-3・PDF/X-4 の方針 (ICC のレジストリの印刷条件の名前と、書き出した PDF の検査も)、PDF/A-2b・3b の印 (出力インテントの sRGB の ICC プロファイルを作るもの、書き出した PDF の検査) |
 | `src/assets.ts`, `src/linkPolicy.ts`, `src/messages.ts` | 画像のレジストリ (組版・Canvas・PDF で共有)、文書の外へのリンクを PDF のどの動作にするかの方針、利用者に見せる文言 (日本語・英語) |
+| `src/imageCache.ts`, `src/imageEmbed.ts`, `src/exifOrientation.ts` | Canvas への描画でデコードした画像のキャッシュ (タイプセッター全体で共有)、PDF への PNG・JPEG の埋め込み、画像の EXIF の向き (画面の描画と、大きさの読み取り) |
+| `src/pdfEncrypt.ts` | PDF の暗号化 (`PdfOptions.encrypt`) |
+| `src/textMeasure.ts`, `src/memoryEstimate.ts` | 文書を作らずに文字列を測る (タイプセッターの `measureText`・`breakLines`)、結果とタイプセッターのメモリの見積もり (`memoryUsage`) |
 | `src/callContext.ts` | 呼び出しごとの文脈 (警告・エラーの文の言語など、1 回の `typeset`・`toPdf` の間だけ効く設定)。Node では AsyncLocalStorage で持ち、ブラウザーではモジュールの変数で持つ。そのため、呼び出しの途中の async の関数の await は、どれも `rejoin(thisCall(), await …)` と書いて、await の後で文脈を置き直す (`test/callContextAwait.test.ts` が書き忘れを拾う) |
 | `tools/api-docs/`, `scripts/build-api-docs.mjs` | API リファレンス (`npm run docs:api`。型定義のコメントから TypeDoc で作る一覧の頁。GitHub Pages の画面の下の `/api/` に置く。TypeDoc は、直下の依存と分けて `tools/api-docs` に入れる) |
 | `src/drawio/` | draw.io の図 (`.drawio`・`.dio`) を読んで SVG にする (draw.io と mxGraph のソースから移した形・線の描画の仕方。図が出てきたときだけ読み込む。[`docs/drawio.md`](drawio.md)) |

@@ -67,6 +67,7 @@
     "build:browser": "vite build --config vite.browser.config.ts",
     "build:dist": "npm run build:lib && npm run build:cli && npm run build:browser",
     "docs:conformance": "node scripts/build-conformance.mjs",
+    "docs:architecture": "node scripts/build-architecture-pdf.mjs",
     "docs:api": "node scripts/build-api-docs.mjs",
     "ci:local": "node scripts/ci-local.mjs",
     "compare:base": "node scripts/compare-base.mjs",

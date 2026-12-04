@@ -1,4 +1,4 @@
-# 対応仕様説明書 (docs/conformance/) を Kumiori で組んで PDF にし、GitHub のリリースに付ける。
+# 対応仕様説明書 (docs/conformance/) と構成のドキュメント (docs/architecture.md) を Kumiori で組んで PDF にし、GitHub のリリースに付ける。
 # リリースを公開 (published) したときに動き、そのリリースのタグのコミットで組む (docs/RELEASING.md の「版を出すたびに」)。
 # PDF はリポジトリに入れない (原稿から作り直せる生成物で、組版のコードを変えるたびに中身が変わるため)。
 # 手で動かす (Run workflow) ときは、タグを入れればそのリリースに付け直し (同じ名前のファイルは置き換える)、
@@ -48,15 +48,16 @@ jobs:
           key: fonts-conformance-${{ hashFiles('src/fontMapping.ts', 'scripts/conformance-fonts.mjs') }}
           restore-keys: |
             fonts-conformance-
-      # dist-cli を作り、日本語版 2 冊と英語版 2 冊を docs/conformance/out/ に組む
+      # dist-cli を作り、対応仕様説明書の日本語版 2 冊と英語版 2 冊を docs/conformance/out/ に、構成のドキュメントの日本語版と英語版を docs/architecture-out/ に組む
       - run: npm run build:cli
       - run: npm run docs:conformance
+      - run: npm run docs:architecture
       # 配るファイルの名前に版 (タグ。無ければコミットの短い番号) を付ける
       - name: ファイルの名前に版を付ける
         run: |
           ver="${TAG:-$(git rev-parse --short HEAD)}"
           mkdir -p release-pdf
-          for f in docs/conformance/out/*.pdf; do
+          for f in docs/conformance/out/*.pdf docs/architecture-out/*.pdf; do
             name="$(basename "$f" .pdf)"
             case "$name" in
               *.en) cp "$f" "release-pdf/${name%.en}-${ver}.en.pdf" ;;
@@ -64,7 +65,7 @@ jobs:
             esac
           done
           ls -l release-pdf
-          test "$(ls release-pdf | wc -l)" -eq 4
+          test "$(ls release-pdf | wc -l)" -eq 6
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conformance-pdf

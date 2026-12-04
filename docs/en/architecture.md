@@ -29,6 +29,7 @@ The rules for units and coordinates are in "Units and coordinates" in [`docs/en/
 
 Each diagram shows one mechanism. Names in the diagrams are functions, classes and files in `src`.
 The diagrams are made by `scripts/architecture-diagrams.mjs`. To change one, edit the script and run `node scripts/architecture-diagrams.mjs` (do not edit the SVG by hand). `npm test` checks that the diagrams match the script's output and that every `src` name in them still exists.
+`npm run docs:architecture` turns this document (with its diagrams) into PDFs typeset by Kumiori (A4 landscape, Japanese and English, written to `docs/architecture-out/`). The PDFs for each version are attached to the GitHub release.
 
 ### 1. Overview
 
@@ -70,13 +71,15 @@ Paint-only `transform` and `opacity` are attached to areas; layout does not see 
 ![Rendering: one traversal, four outputs](images/architecture/06-render.svg)
 
 The paint order of the Area Tree is decided in one place, `src/paint.ts`. Differences between outputs stay inside the implementations of the `Painter` interface (Canvas, SVG, PNG, PDF).
-PNG is painted by Kumiori's own rasterizer without Canvas, so it also works in Node. SVG images inside documents are turned into shapes by `src/svg.ts` for every output.
+`renderPage` (Canvas) is asynchronous: before drawing, it decodes the page's images into `ImageCache`, then draws the page in one go (figure 9). PNG is rasterized by Kumiori itself without Canvas, so it also works in Node. SVG images inside documents are turned into shapes by `src/svg.ts` for every output.
+Modules used only for PDF also include PNG and JPEG embedding (`src/imageEmbed.ts`; pdf-lib's image embedding is not used) and encryption (`src/pdfEncrypt.ts`, `PdfOptions.encrypt`).
 
 ### 7. Three ways to make a PDF
 
 ![Three ways to make a PDF, and what each keeps in memory](images/architecture/07-pdf-modes.svg)
 
-`toPdf` on a `typeset` result writes the PDF while holding the whole Area Tree. When only the PDF is needed (`typesetToPdf`, `typesetToPdfStream`), areas are built page by page from the page build trees, so the whole Area Tree is never held (page areas are built twice: once to collect fonts and images, once to paint). `typesetToPdfStream` also streams finished parts to the output.
+`toPdf` on a `typeset` result writes the PDF while holding the whole Area Tree. When only the PDF is needed (`typesetToPdf`, `typesetToPdfStream`), each page is turned into areas and drawn as soon as layout settles it, and the intermediate layout tree of a drawn page is released. The whole Area Tree is never held. `typesetToPdfStream` also streams finished parts to the output.
+Images are prepared before layout and embedded just before the page that uses them is drawn. From the first page with an image that could not be prepared before layout, or with color font glyph images, the remaining pages are drawn one by one after layout finishes. PDF/X, PDF/A and documents that use OS fonts are drawn after layout finishes.
 With `lowMemory`, layout runs through `layoutLowMemory()`: pages of earlier passes are not reused, and the intermediate trees of finished page-sequences are released (layout does more work).
 
 ### 8. Fonts
@@ -91,6 +94,7 @@ Measuring uses Canvas in the browser and fontkit in Node. A variable font is tur
 ![Images and drawings: detect the format, then pixels or shapes](images/architecture/09-images.svg)
 
 Image references go to `AssetStore`, which detects the format from the content. Photographic images become pixels and drawing formats become shapes, drawn the same way in every output. EPS (a PostScript interpreter), WMF, EMF, CGM and draw.io are loaded only when that format appears.
+`AssetStore` does not copy the image bytes it is given, and in the browser it does not decode images when loading them (layout uses the size read from the image header). Drawing to Canvas (`renderPage`) decodes images just before drawing and keeps them in `ImageCache`. There is one cache per typesetter, keyed by the SHA-256 of the image bytes, so images with the same bytes share one set of pixels across results.
 Plugins (`ImageFormat` in `TypesetOptions.plugins`) are checked before the built-in formats.
 
 ### 10. Call context
@@ -138,6 +142,9 @@ How to use the comparison tools is in [`docs/en/development.md`](development.md)
 | `src/colorGlyph.ts`, `src/colorGlyphPdf.ts`, `src/colorGlyphCanvas.ts`, `src/colorGlyphSvg.ts` | Reading color glyphs (color emoji and the like) from the font tables and drawing them to PDF and Canvas (including glyphs in the OpenType SVG table) |
 | `src/color.ts`, `src/cssColorFunctions.ts`, `src/cssGradient.ts`, `src/icc.ts`, `src/pdfStandard.ts`, `src/iccRegistry.ts`, `src/pdfxVerify.ts`, `src/srgbIcc.ts`, `src/pdfaVerify.ts` | Parsing color values, the CSS Color 4 and 5 color functions, CSS gradients, conversion to CMYK with an ICC profile, the policies for PDF/X-1a, PDF/X-3 and PDF/X-4 (with the printing condition names of the ICC registry and checking the written PDF), PDF/A-2b and 3b marking (building the sRGB ICC profile for the output intent, and checking the written PDF) |
 | `src/assets.ts`, `src/linkPolicy.ts`, `src/messages.ts` | The image registry (shared by layout, Canvas and PDF), the policy for which PDF action a link leaving the document becomes, the user-facing messages (Japanese and English) |
+| `src/imageCache.ts`, `src/imageEmbed.ts`, `src/exifOrientation.ts` | The cache of images decoded for Canvas drawing (shared by the typesetter), PNG and JPEG embedding in PDF, image EXIF orientation (for screen drawing and reading sizes) |
+| `src/pdfEncrypt.ts` | PDF encryption (`PdfOptions.encrypt`) |
+| `src/textMeasure.ts`, `src/memoryEstimate.ts` | Measuring strings without a document (the typesetter's `measureText` and `breakLines`), memory estimates for results and typesetters (`memoryUsage`) |
 | `src/callContext.ts` | The per-call context (settings that apply only for one `typeset` or `toPdf` call, such as the language of warnings and error messages). Kept in AsyncLocalStorage in Node and in a module variable in browsers. For this reason, every `await` in the async functions on the call path is written `rejoin(thisCall(), await …)`, which restores the context after the await (`test/callContextAwait.test.ts` catches a missing one) |
 | `tools/api-docs/`, `scripts/build-api-docs.mjs` | The API reference (`npm run docs:api`; a list of pages generated by TypeDoc from the comments in the type declarations, placed under `/api/` below the web app on GitHub Pages; TypeDoc is installed in `tools/api-docs`, separately from the top-level dependencies) |
 | `src/drawio/` | Reads draw.io diagrams (`.drawio`, `.dio`) and converts them to SVG (shape and edge drawing ported from the source of draw.io and mxGraph; loaded only when a diagram appears; [`docs/en/drawio.md`](drawio.md)) |

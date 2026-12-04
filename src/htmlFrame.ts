@@ -6,7 +6,7 @@
  *  - noFrame でないとき (「CSS の解釈: ブラウザ」。比較用): 見えない iframe に読み込み、ブラウザの計算値と配置を使う
  *
  * どちらでも (CSS の集め方は htmlPrepare で共通):
- *  - スクリプトは実行しない (sandbox。<script> も取り除く)
+ *  - スクリプトは実行しない (sandbox。<script> も取り除く。iframe に入れる前に、イベントハンドラーの属性・javascript: の URL も取り除く)
  *  - <link rel="stylesheet"> は、一緒に選んだ CSS ファイルの中身を <style> にして差し込む (ファイル名で突き合わせる)。
  *    参照されていない CSS ファイルは、利用者のスタイルシートとして文書の CSS の後に足す
  *  - 既定のスタイル: browser はブラウザの既定のまま、kumiori は本の組版向けの既定 (KUMIORI_BOOK_CSS) を作成者スタイルシート より前に入れる。
@@ -48,6 +48,58 @@ const safeDecode = (s: string) => {
   }
 };
 const basename = (s: string) => safeDecode(s.split(/[?#]/)[0].split('/').pop() ?? s).toLowerCase();
+
+/** URL を値に取る属性 (HTML Standard の各要素の属性と、SVG 2 §16 (Linking) の href・xlink:href)。javascript: の URL を取り除く */
+const URL_ATTRS = new Set(['href', 'xlink:href', 'src', 'action', 'formaction', 'data', 'poster', 'background', 'cite', 'longdesc', 'lowsrc', 'dynsrc', 'ping', 'manifest', 'codebase', 'icon']);
+/** SVG のアニメーションの、属性に入れる値を取る属性 (SVG Animations Level 2 の set・animate の to・from・by・values。href を javascript: の URL に変えうる) */
+const ANIMATION_VALUE_ATTRS = new Set(['to', 'from', 'by', 'values']);
+/** リンクの行き先を控える属性 (iframe に読み込んだ後に戻す。restoreLinkTargets) */
+const JS_HREF_ATTR = 'data-kumiori-js-href';
+
+/**
+ * スクリプトの URL か。URL Standard §4.4 の URL の読み方は、前後の C0 制御文字と空白を除き、途中のタブ・改行を取り除いてから
+ * scheme を読み、scheme は大文字・小文字を区別しない
+ */
+const isScriptUrl = (v: string) => /^(?:javascript|vbscript):/i.test(v.replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u0020]+/, ''));
+
+/**
+ * 「CSS の解釈: ブラウザ」の iframe の srcdoc に入れる前に、文書から能動的な中身を取り除く (守りの重ね。iframe は allow-scripts を付けない
+ * sandbox なので、もともと実行はされない)。取り除くもの:
+ *  - イベントハンドラーの属性 (名前が on で始まる属性。HTML Standard §8.1.8.2 のイベントハンドラーのコンテンツ属性。SVG の要素も)
+ *  - URL を取る属性の javascript:・vbscript: の URL (a・area の href は data-kumiori-js-href に控え、読み込んだ後に restoreLinkTargets で戻す。
+ *    Kumiori の解釈と同じく、リンクを落とした警告 (link/action-dropped) を出すため)
+ *  - SVG のアニメーション (set・animate) の、スクリプトの URL を入れる値 (to・from・by・values)
+ *  - iframe の srcdoc (中の文書の文字列) と、meta の http-equiv="refresh" (行き先の URL を content に書く)
+ * <script> は htmlPrepare で取り除いてある。組版に使う属性 (class・style・src の画像など) は残す
+ */
+export function stripActiveContent(doc: Document): void {
+  for (const el of Array.from(doc.querySelectorAll('*'))) {
+    const tag = el.localName.toLowerCase();
+    if (tag === 'meta' && (el.getAttribute('http-equiv') ?? '').trim().toLowerCase() === 'refresh') {
+      el.remove();
+      continue;
+    }
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith('on') || name === 'srcdoc') el.removeAttribute(attr.name);
+      else if ((URL_ATTRS.has(name) || (ANIMATION_VALUE_ATTRS.has(name) && (tag === 'set' || tag.startsWith('animate')))) && isScriptUrl(attr.value)) {
+        if (name === 'href' && (tag === 'a' || tag === 'area')) el.setAttribute(JS_HREF_ATTR, attr.value);
+        el.removeAttribute(attr.name);
+      }
+    }
+  }
+}
+
+/**
+ * iframe に読み込んだ文書で、stripActiveContent が控えた a・area の href を戻す (DOM の属性として書くだけで、HTML として読み直さない。
+ * iframe はスクリプトを実行しないので、javascript: の URL も動かない)。Kumiori はこの href を読んで、リンクを落とした警告を出す
+ */
+export function restoreLinkTargets(doc: Document): void {
+  for (const el of Array.from(doc.querySelectorAll(`[${JS_HREF_ATTR}]`))) {
+    el.setAttribute('href', el.getAttribute(JS_HREF_ATTR) ?? '');
+    el.removeAttribute(JS_HREF_ATTR);
+  }
+}
 
 /**
  * HTML の文字列と一緒に選んだファイル (CSS) から、スタイルを確定させた文書を作る。
@@ -112,7 +164,9 @@ export async function loadHtml(
   // iframe は sandbox="allow-same-origin" だけで、allow-scripts を付けない。HTML Standard §4.8.5 (iframe 要素の sandbox 属性) と
   // 「Sandboxing」の節の sandboxed scripts browsing context flag により、srcdoc に入れた文書の中では、スクリプト・イベントハンドラーの属性
   // (on…)・javascript: の URL のどれも実行されない (allow-same-origin は、親から contentDocument を読んで計算値と配置を取るためだけに付ける)。
-  // srcdoc の文字列は DOMParser で読んだ文書を直列化したもの (<script> は htmlPrepare で取り除いてある) で、入力は利用者が自分で選んだファイル
+  // srcdoc の文字列は DOMParser で読んだ文書を直列化したもの (<script> は htmlPrepare で取り除いてある) で、入力は利用者が自分で選んだファイル。
+  // 守りを重ねて、直列化の前に、イベントハンドラーの属性・javascript: の URL なども取り除く (stripActiveContent)
+  stripActiveContent(parsed);
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-same-origin');
   frame.style.cssText = `position:absolute;left:-100000px;top:0;width:${Math.max(bodyWidthPx, 100)}px;height:${Math.round(pageHeightPx)}px;border:0;visibility:hidden`;
@@ -123,6 +177,7 @@ export async function loadHtml(
   }));
   const doc = frame.contentDocument!;
   const win = frame.contentWindow!;
+  restoreLinkTargets(doc);
   // 書体の読み込み (@font-face) を待つ
   rejoin(thisCall(), await doc.fonts?.ready);
   // 変換 (transform・translate・rotate・scale) は組版に影響しない (CSS Transforms 1 §3) が、getBoundingClientRect は変換した後の

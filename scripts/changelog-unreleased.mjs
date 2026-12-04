@@ -9,7 +9,7 @@
  *  - src を変えたのに、CHANGELOG.md も CHANGELOG.en.md も変えていないコミット
  *    (試験・文書だけの直しなど、書かなくてよいものもある。項目を後のコミットでまとめて書いたものもある)
  *  - CHANGELOG.md と CHANGELOG.en.md の片方だけを変えたコミット (日英のどちらかの直し忘れの候補)
- * 項目が要るかは、変更の中身で決まるので、試験にはせず、読み直しの確かめに使う (docs/development.md の「読み直しの確かめ」)。
+ * 項目が要るかは、変更の中身で決まるので、試験にはせず、読み直しの確かめに使う (docs/development.md の「読み直しの確認」)。
  * 終了の状態は、候補があっても 0 (git が動かないとき・前の版のコミットが見つからないときは 1)。
  */
 import { execFileSync } from 'node:child_process';

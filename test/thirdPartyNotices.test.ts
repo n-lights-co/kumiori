@@ -1,6 +1,6 @@
 /**
  * THIRD_PARTY_NOTICES.md (第三者のソフトウェアの表示) が、package-lock.json で入る依存と食い違っていないかを見るテスト。
- * 依存の版が上がった (Dependabot など) のに表示を直し忘れることを防ぐ。docs/RELEASING.md の「公開の前の確かめ」の手作業のうち、
+ * 依存の版が上がった (Dependabot など) のに表示を直し忘れることを防ぐ。docs/RELEASING.md の「バージョンを出すたびに」の 2 の「公開前の確認」の手作業のうち、
  * ビルドの要らないものをここで見る (ブラウザ向けのビルドに取り込まれたパッケージと 1 節の照合は、RELEASING.md の手順で見る)。
  *  - 実行時の依存 (package.json の dependencies から、package-lock.json で依存の木をたどったもの) のすべてに、同じ名前・同じ版の節 (`### 名前 版`) があり、
  *    その逆に、節のある版のパッケージが package-lock.json にある

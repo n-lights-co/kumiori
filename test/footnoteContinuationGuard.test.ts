@@ -16,8 +16,8 @@ beforeAll(async () => {
 }, 300_000);
 
 /** 全ページの字 (ページごと) と警告 */
-async function typeset(html: string, fo = false): Promise<{ pages: string[]; warnings: string[] }> {
-  const r = fo ? await typesetFo(html, { loadFont: loadCachedFont }) : await typesetHtml(html, { loadFont: loadCachedFont, style: 'browser' });
+async function typeset(html: string, fo = false, style: 'browser' | 'ah' = 'browser'): Promise<{ pages: string[]; warnings: string[] }> {
+  const r = fo ? await typesetFo(html, { loadFont: loadCachedFont }) : await typesetHtml(html, { loadFont: loadCachedFont, style });
   const pages: string[] = [];
   for (const s of r.areaTree.sheets) {
     let t = '';
@@ -128,6 +128,7 @@ describe('脚注の続きのページの守り', () => {
     expectAll(r.pages, 20, long, 20);
   }, 120_000);
 
+  // float: top はアンテナハウスの拡張の値 (接頭辞の無い名前の拡張) なので、--style ah で組む (browser では無効の値として捨てられ、float の道を通らない)
   it('ページより大きい分けられない画像を持つ脚注・float も、止まる', async () => {
     const svg = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="900"><rect width="400" height="900" fill="#888"/></svg>');
     const img = `<img src="data:image/svg+xml,${svg}" style="width: 100mm; height: 300mm">`;
@@ -135,10 +136,14 @@ describe('脚注の続きのページの守り', () => {
       + `<p>A<span class="f">N1: ${img}</span> B</p><p>C<span class="f">N2: w2</span> <span class="t">${img}</span> D</p>`
       + `<p>E<span class="f">N3: <span class="f">N4: w4</span> w3</span> F</p></body></html>`;
     const t0 = Date.now();
-    const r = await typeset(html);
+    const r = await typeset(html, false, 'ah');
     expect(Date.now() - t0).toBeLessThan(60_000);
     expect(r.pages.length).toBeLessThan(60);
     expect(footnotes(r.pages).heads.slice(0, 3)).toEqual([1, 2, 3]);
+    // float の側も確かめている (float: top を float として組み、ページより大きいので溢れさせた)
+    expect(r.warnings.some((w) => /float: top/.test(w))).toBe(false);
+    expect(r.warnings.some((w) => /float がページより大きい/.test(w))).toBe(true);
+    expect(r.pages.join('')).toMatch(/D E\d? F/);
   }, 120_000);
 
   // 段組の文書の、本文の途中のページ: 1 つの脚注の残りが次のページへ溢れることが何度あっても (残りの高さがたまたま同じでも)、
