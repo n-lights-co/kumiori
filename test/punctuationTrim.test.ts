@@ -37,7 +37,8 @@ describe('約物の詰め', () => {
   });
   it('-ah-punctuation-trim の読み替え', () => {
     const v = AH_ALIASES['-ah-punctuation-trim'].value;
-    expect(v('none')).toBe('space-all');
+    // none: 行頭・隣り合う約物・行末のどれも二分にしない。追込みでは行末の約物を詰める (アンテナハウスの拡張の動き。space-all は追込みでも詰めない)
+    expect(v('none')).toBe('space-start space-adjacent allow-end');
     expect(v('start end adjacent')).toBe('trim-both');
     expect(v('start allow-end adjacent')).toBe('trim-both');
     expect(v('start')).toBe('trim-start');
@@ -91,6 +92,79 @@ const SC = fakeFont({ '、': [52, -56, 341, 224], '。': [42, -61, 347, 244], '�
 /** 簡体字の書体の、縦書き用のコロンの字形 (vert。枠の右に寄り、上下いっぱい) */
 const SC_VERT = fakeFont({ '：': [648, 128, 800, 768], '。': [653, 515, 953, 815] });
 const trimAll = { fontSize: 10, punctuationTrimAll: true } as unknown as Atom['st'];
+
+describe('text-spacing-trim の行末と追込み (CSS Text 4 §8.5・§7 の text-justify の no-compress の項)', () => {
+  // 幅 10.5em の行に「あいうえおかきくけこ、」(11 字) を入れるには、行末の読点の後ろの二分を詰める (追込みの段階 1) ほかない
+  const lines = async (css: string, bodyCss = '') => {
+    const E = await makeEngine();
+    const html = '<html lang="ja"><head></head><body><div><p>あいうえおかきくけこ、さしすせそ</p></div></body></html>';
+    const d = new DOMParser().parseFromString(html, 'text/html') as unknown as Document;
+    const all = `@page { size: 100mm 100mm; margin: 10mm } body { margin: 0; font-family: ${FAMILY}; ${bodyCss} } p { margin: 0; font-size: 10pt; width: 105pt; text-indent: 0; text-align: justify; ${css} }`;
+    const seq = importHtml(d, cascadeStyles(d, all, { viewport: { width: 600, height: 800 } }), { css: all }).document.sequences[0] as LPageSequence;
+    const t = E.engine.layout({ type: 'document', sequences: [seq] } as never);
+    const out: string[] = [];
+    type N = { type: string; text?: string; children?: N[] };
+    const text = (a: N): string => (a.type === 'glyph' ? (a.text ?? '') : (a.children ?? []).map(text).join(''));
+    const find = (a: N) => {
+      if (a.type === 'line') out.push(text(a));
+      else for (const c of a.children ?? []) find(c);
+    };
+    for (const c of t.sheets[0].page.regionBody.children as unknown as N[]) find(c);
+    return out;
+  };
+  it('既定 (normal = allow-end): 行末の読点を追込みで詰めて、1 行目に入れる (今までどおり)', async () => {
+    expect(await lines('')).toEqual(['あいうえおかきくけこ、', 'さしすせそ']);
+    expect(await lines('text-spacing-trim: allow-end')).toEqual(['あいうえおかきくけこ、', 'さしすせそ']);
+  });
+  it('space-end・space-all: 行末の読点は全角のまま (追込みでも詰めない)。読点は行頭に置けないので、前の字と送る', async () => {
+    expect(await lines('text-spacing-trim: space-all')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+    expect(await lines('text-spacing-trim: space-end')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+  });
+  it('-kumiori-line-adjust: push-out (追出し) は、行末の約物を詰めずに送る。継承する。push-in と書かないのは今までどおり', async () => {
+    expect(await lines('-kumiori-line-adjust: push-out')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+    expect(await lines('', '-kumiori-line-adjust: push-out')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+    expect(await lines('-kumiori-line-adjust: push-in', '-kumiori-line-adjust: push-out')).toEqual(['あいうえおかきくけこ、', 'さしすせそ']);
+    expect(await lines('-kumiori-line-adjust: push-in')).toEqual(['あいうえおかきくけこ、', 'さしすせそ']);
+    // 読めない値は無視する (親の値のまま)
+    expect(await lines('-kumiori-line-adjust: zzz', '-kumiori-line-adjust: push-out')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+  });
+  it('-kumiori-line-adjust: push-out は、和欧間のアキも詰めない (追出し: どの段階も詰めない。JLREQ §3.8.2)', async () => {
+    // 約物の無い、和字と欧字の混じった段落: 追込みで詰めるのは和欧間のアキ (段階 5。八分アキまで) だけ。
+    // (HTML は、欧文の語間 (段階 0) を既定のどのスタイルでも詰めないので、ここでは比べない)
+    const E = await makeEngine();
+    const count = (css: string, width: number) => {
+      const html = '<html lang="ja"><head></head><body><p>和文とKumioriの組版でPDFとHTMLとCSSの字を並べてXSLとSVGの図も入れる文の例です</p></body></html>';
+      const d = new DOMParser().parseFromString(html, 'text/html') as unknown as Document;
+      const all = `@page { size: 200mm 100mm; margin: 10mm } body { margin: 0; font-family: ${FAMILY} } p { margin: 0; font-size: 10pt; width: ${width}pt; text-indent: 0; text-align: justify; ${css} }`;
+      const seq = importHtml(d, cascadeStyles(d, all, { viewport: { width: 600, height: 800 } }), { css: all }).document.sequences[0] as LPageSequence;
+      const t = E.engine.layout({ type: 'document', sequences: [seq] } as never);
+      let n = 0;
+      type N = { type: string; children?: N[] };
+      const walk = (a: N) => (a.type === 'line' ? n++ : (a.children ?? []).forEach(walk));
+      for (const c of t.sheets[0].page.regionBody.children as unknown as N[]) walk(c);
+      return n;
+    };
+    let more = 0;
+    for (let w = 60; w <= 200; w += 1) {
+      // HTML の和欧間は既定で 1/8em (詰める下限と同じで、詰められない) なので、1/4em にした段落で比べる
+      const pin = count('-ah-text-autospace-width: 25%', w);
+      const pout = count('-ah-text-autospace-width: 25%; -kumiori-line-adjust: push-out', w);
+      // 追出しは、追込みより行が少なくならない
+      expect(pout).toBeGreaterThanOrEqual(pin);
+      if (pout > pin) more++;
+    }
+    // 和欧間のアキを詰めて入れていた幅で、追出しは行が増える
+    expect(more).toBeGreaterThan(0);
+  });
+  it('-kumiori-line-adjust と -ah-text-justify-trim: push-out の所は、-ah-text-justify-trim によらず詰めない。push-in の所は -ah-text-justify-trim のとおり', async () => {
+    expect(await lines('-kumiori-line-adjust: push-out; -ah-text-justify-trim: punctuation')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+    expect(await lines('-kumiori-line-adjust: push-in; -ah-text-justify-trim: none')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+  });
+  it('-ah-punctuation-trim: none (アンテナハウスの拡張) は、追込みで行末を詰める。-ah-text-justify-trim: none は追込みを止める', async () => {
+    expect(await lines('-ah-punctuation-trim: none')).toEqual(['あいうえおかきくけこ、', 'さしすせそ']);
+    expect(await lines('-ah-text-justify-trim: none')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+  });
+});
 
 describe('句読点・コロン類の詰め方は、字形の墨の位置で決める (CSS Text 4 §8.5.3)', () => {
   it('繁体字の書体 (字の枠の中央の句読点): 後ろの二分を詰めない (。」 ，」 、） が重ならない)。終わり括弧類の後ろに続けば、括弧の後ろを詰める', () => {

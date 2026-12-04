@@ -282,6 +282,11 @@ export interface TextStyle {
    */
   textJustifyTrim?: TextJustifyTrim;
   /**
+   * 行の調整の方式 (Kumiori の拡張の CSS -kumiori-line-adjust。JLREQ §3.8.2)。push-out (追出し) は、行に収まらない字を、行の中の空きを
+   * 詰めて入れること (追込み) をせず、次の行へ送る (inlineLayout.ts の squeezeParts)。push-in (追込み) と書かないのは、今までどおり。継承する
+   */
+  lineAdjust?: 'push-in' | 'push-out';
+  /**
    * 行の調整 (追込み) で、欧文の語間 (空白) を詰めるのを、両端揃えで組む行だけにする (XSL-FO の仕様モードの既定)。
    * 両端揃えで組まない行 (textAlign が justify でないブロックの行、両端揃えのブロックの最後の行・改行で終わる行で textAlignLast が
    * justify でないもの) の語間は本来の幅のままにし、詰めれば入る字・語は次の行へ送る
@@ -314,6 +319,12 @@ export interface TextStyle {
   hangLast?: boolean;
   /** 行末の全角の終わり括弧類・句読点の後ろの二分アキを捨てる (アンテナハウスの axf:punctuation-trim の end。XSL-FO の互換モードの既定) */
   punctuationTrimEnd?: boolean;
+  /**
+   * 行末の全角の約物を、全角のまま組む (CSS の text-spacing-trim の space-end・space-all。CSS Text 4 §8.5)。追込み (行の調整) でも、
+   * 行末の約物のアキ (終わり括弧類・句読点の後ろと、中点類の前後) を詰めない (§7 の text-justify の no-compress の項: 両端揃えは
+   * text-spacing-trim の決める空きを、行頭と行末のほかでは詰めてよい。行末の空きを決めるのは text-spacing-trim)。継承する
+   */
+  punctuationSpaceEnd?: boolean;
   /** 段落の 1 行目の先頭の始め括弧類の前のアキを詰める (段落の途中で折り返した行の先頭は詰めない。XSL-FO の互換モードの既定) */
   punctuationTrimParagraphStart?: boolean;
   /**

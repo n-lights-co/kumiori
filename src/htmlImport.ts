@@ -2172,7 +2172,7 @@ class HtmlImporter {
   }
 
   /** 和文の字間の指定 (text-autospace・text-spacing-trim・text-spacing・hanging-punctuation) */
-  private spacing(el: Element): { autospace?: boolean; autospaceKinds?: 'all' | 'alpha' | 'numeric'; autospacePunct?: boolean; autospaceReplace?: boolean; squeeze?: boolean; trimStart?: boolean; trimStartExceptFirst?: boolean; trimEnd?: boolean; trimAll?: boolean; hang: boolean; hangFirst: boolean; hangLast: boolean } {
+  private spacing(el: Element): { autospace?: boolean; autospaceKinds?: 'all' | 'alpha' | 'numeric'; autospacePunct?: boolean; autospaceReplace?: boolean; squeeze?: boolean; trimStart?: boolean; trimStartExceptFirst?: boolean; trimEnd?: boolean; spaceEnd?: boolean; trimAll?: boolean; hang: boolean; hangFirst: boolean; hangLast: boolean } {
     // 自前で読んだ指定 (アンテナハウスの -ah- を含む) を先に見る。ブラウザは、指定が無くても normal を返すため
     let as = this.inh(el, 'text-autospace', true);
     // none は CSS Text 4 の値に無い (無効な宣言として無視する)。アンテナハウス互換では、空きを入れない
@@ -2193,7 +2193,10 @@ class HtmlImporter {
     //  - 行頭: trim は全角の始め括弧類を二分に。space-first は、段落の 1 行目と強制改行の後の行は全角、ほかは二分
     //    (§8.5 の要約の表「spaced first line, trim others」。本文の「Otherwise as space-start」は、この表・値の目的の説明と食い違うので、表に従う)
     //  - 隣り合う約物: trim は詰める (§8.5.2)、space は詰めない
-    //  - 行末: trim は終わり括弧類・句読点を二分に。allow-end (入らないときだけ二分) と space-end は、全角のまま
+    //  - 行末: trim は終わり括弧類・句読点を二分に。allow-end (入らないときだけ二分) と space-end は、全角のまま。
+    //    allow-end の「入らないとき」は、追込み (squeezeParts の段階 1) で行末の約物を詰めること。space-end (space-all も) は、追込みでも
+    //    行末の約物のアキを詰めない (spaceEnd。§7 の text-justify の no-compress の項: 両端揃えが text-spacing-trim の決める空きを詰めてよいのは、
+    //    行頭と行末のほか。行中の約物のアキ (段階 3・4) は、両端揃えの範囲なので詰める)
     //  - trim-all: 位置・前後の字によらず、全角の括弧類・中点類・句読点類を二分にする (§8.5.2)
     //  - auto: 利用者エージェントが選ぶ値。Kumiori は初期値の normal と同じにする
     const st = tr ? parseSpacingTrim(tr.trim() === 'auto' ? 'normal' : tr) : undefined;
@@ -2211,9 +2214,9 @@ class HtmlImporter {
       ...(as ? { autospace: as !== 'no-autospace' && (alpha || numeric) } : {}),
       ...(as && as !== 'no-autospace' && (alpha || numeric) ? { autospaceKinds: alpha && numeric ? ('all' as const) : alpha ? ('alpha' as const) : ('numeric' as const) } : {}),
       ...(st?.all
-        ? { squeeze: true, trimStart: false, trimStartExceptFirst: false, trimEnd: false, trimAll: true }
+        ? { squeeze: true, trimStart: false, trimStartExceptFirst: false, trimEnd: false, spaceEnd: false, trimAll: true }
         : st
-          ? { squeeze: st.adjacent === 'trim', trimStart: st.start !== 'space', trimStartExceptFirst: st.start === 'first', trimEnd: st.end === 'trim', trimAll: false }
+          ? { squeeze: st.adjacent === 'trim', trimStart: st.start !== 'space', trimStartExceptFirst: st.start === 'first', trimEnd: st.end === 'trim', spaceEnd: st.end === 'space', trimAll: false }
           : {}),
       hang: /allow-end|force-end/.test(this.inh(el, 'hanging-punctuation', true)),
       hangFirst: /(^|\s)first(\s|$)/.test(this.inh(el, 'hanging-punctuation', true)),
@@ -6264,6 +6267,7 @@ class HtmlImporter {
       if (sp.squeeze !== undefined && sp.squeeze !== ps?.squeeze) s.punctuationSqueeze = sp.squeeze;
       if (sp.trimStart !== undefined && sp.trimStart !== ps?.trimStart) s.punctuationTrimStart = sp.trimStart;
       if (sp.trimEnd !== undefined && sp.trimEnd !== ps?.trimEnd) s.punctuationTrimEnd = sp.trimEnd;
+      if (sp.spaceEnd !== undefined && sp.spaceEnd !== ps?.spaceEnd) s.punctuationSpaceEnd = sp.spaceEnd;
       if (sp.trimStartExceptFirst !== undefined && sp.trimStartExceptFirst !== ps?.trimStartExceptFirst) s.punctuationTrimStartExceptFirst = sp.trimStartExceptFirst;
       if (sp.trimAll !== undefined && sp.trimAll !== ps?.trimAll) s.punctuationTrimAll = sp.trimAll;
       if (sp.hang !== ps?.hang) s.hangingPunctuation = sp.hang;
@@ -6408,6 +6412,13 @@ class HtmlImporter {
           // auto は既定の詰め方 (AUTO_JUSTIFY_TRIM。祖先の指定を打ち消す)
           if (jt.trim) s.textJustifyTrim = jt.trim;
         }
+      }
+      // -kumiori-line-adjust (Kumiori の拡張。どのスタイルでも読む。継承する): 行の調整の方式 (TextStyle.lineAdjust)
+      const la = (c('-kumiori-line-adjust') || 'push-in').trim().toLowerCase();
+      const pla = parent ? (this.cs(parent)('-kumiori-line-adjust') || 'push-in').trim().toLowerCase() : 'push-in';
+      if (la !== pla) {
+        if (la === 'push-in' || la === 'push-out') s.lineAdjust = la;
+        else this.miss(`-kumiori-line-adjust: ${la.slice(0, 30)}`);
       }
     }
     if (diff('font-stretch')) {
@@ -9223,6 +9234,13 @@ class HtmlImporter {
           const shift = (v: PercentLength): PercentLength => ({ pct: v.pct, len: v.len + add });
           bs.percent = { ...bs.percent, width: shift(W), ...(ps.maxWidth ? { maxWidth: shift(ps.maxWidth) } : {}), ...(ps.minWidth ? { minWidth: shift(ps.minWidth) } : {}) };
           const { width: _w, maxWidth: _mx, minWidth: _mn, ...rest } = ps;
+          // 既定のスタイルの max-width で縮める、高さの属性だけの画像 (uaFit): 箱の幅は、高さと縦横比から出した幅を上限で抑えたもの。
+          // 画像は、箱がその幅より狭ければ、縦横比を保って縮める (percentImage の uaShrunk。属性の幅は、高さ / fitRatio)。
+          // fitRatio は、幅の属性があるときだけ読み込みで作るので、ここで縦横比を入れる (入れないと、高さの属性のまま幅だけ縮み、縦横比が崩れた)
+          if (!ps.width && ps.uaFit && ps.height !== undefined && rest.fitRatio === undefined) {
+            const nat = this.imageNatural(el, img!.src);
+            if (nat && nat.width > 0 && nat.height > 0) rest.fitRatio = (nat.noRatio || img!.ratioForced) && img!.attrRatio ? img!.attrRatio : nat.height / nat.width;
+          }
           img!.percentSize = { ...rest, width: { pct: 1, len: 0 } };
         }
       }

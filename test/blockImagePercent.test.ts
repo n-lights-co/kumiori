@@ -81,4 +81,17 @@ describe('display: block の画像の百分率の幅 (表のセルの中)', () =
     expect(image).toBeCloseTo(200, 1);
     expect(blocks.some((w) => Math.abs(w - 208) < 0.5)).toBe(true);
   });
+  it('既定のスタイルの img { max-width: 100% } で縮める、高さの属性だけの display: block の画像は、縦横比を保つ', async () => {
+    // 3000 × 1000 px の画像に height="400" (幅は縦横比から 1200px = 900pt で、版面より広い)
+    const wide = encodePngStored({ width: 3000, height: 1000, rgba: new Uint8Array(3000 * 1000 * 4).fill(120) });
+    const r = await typeset('<html><body><img src="w.png" height="400" style="display:block"></body></html>', { loadFont, files: [{ name: 'w.png', data: wide }] });
+    let w = 0;
+    let h = 0;
+    walkAreaTree(r.areaTree, (a) => {
+      if (a.type === 'image') [w, h] = [a.width, a.height];
+    });
+    const body = r.areaTree.sheets[0].page.regionBody.width;
+    expect(w).toBeCloseTo(body, 1);
+    expect(h).toBeCloseTo(w / 3, 1);
+  });
 });

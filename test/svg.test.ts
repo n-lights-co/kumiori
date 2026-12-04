@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DOMParser } from '@xmldom/xmldom';
 import { PDFDocument, PDFName } from 'pdf-lib';
-import { parsePathData, parseSvg, SVG_IMAGE_NEST } from '../src/svg';
+import { parsePathData, parseSvg, SVG_IMAGE_DOCS, SVG_IMAGE_NEST } from '../src/svg';
+import { encodePngStored } from '../src/pixels';
 import { AssetStore } from '../src/assets';
 import { renderPdf } from '../src/pdfRenderer';
 import { LayoutEngine } from '../src/layoutEngine';
@@ -710,10 +711,72 @@ describe('image が指す SVG の画像 (SVG 2 §12.3)', () => {
     const { runInCall } = await import('../src/callContext');
     const { resolveLimits } = await import('../src/limits');
     const many = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">${'<rect width="1" height="1"/>'.repeat(60)}</svg>`;
+    const errors: string[] = [];
     const run = (times: number) =>
-      runInCall({ lang: 'ja', limits: resolveLimits({ svgElements: 100 }) }, () => parseSvg(svg('<image href="m.svg" width="10" height="10"/>'.repeat(times)), parse, { resource: (h) => (h === 'm.svg' ? many : undefined) }));
+      runInCall({ lang: 'ja', limits: resolveLimits({ svgElements: 100 }) }, () =>
+        parseSvg(svg('<image href="m.svg" width="10" height="10"/>'.repeat(times)), parse, { resource: (h) => (h === 'm.svg' ? many : undefined), onImageError: (h, w) => errors.push(`${h}:${w}`) }),
+      );
     // 初めて置く分は、書かれた要素なので数えない。2 度目からの 60 個ずつを数える (1 + 1 回は 60、1 + 2 回は 120 > 100)
-    expect(run(2)).not.toBeNull();
-    expect(run(3)).toBeNull();
+    const count = (d: ReturnType<typeof parseSvg>) => d!.shapes.filter((x) => x.group).length;
+    expect(count(run(2))).toBe(2);
+    expect(errors).toEqual([]);
+    // 上限を超えた 3 つ目の画像だけを描かずに知らせる (外の SVG は描く)
+    expect(count(run(3))).toBe(2);
+    expect(errors).toEqual(['m.svg:too many elements']);
+  });
+});
+
+describe('image の画像を組めないとき・大きさを書かないとき・細工した参照 (SVG 2 §12.3)', () => {
+  const red = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#ff0000"/></svg>';
+  const flat = (shapes: import('../src/svg').SvgShape[]): import('../src/svg').SvgShape[] => shapes.flatMap((x) => (x.group ? flat(x.group.shapes) : [x]));
+  const box = (d: ReturnType<typeof parseSvg>, fill: string) => {
+    const pts = flat(d!.shapes)
+      .filter((x) => x.fill === fill)
+      .flatMap((x) => x.segs)
+      .filter((g): g is { op: 'M' | 'L'; x: number; y: number } => 'x' in g);
+    return pts.length ? [Math.min(...pts.map((p) => p.x)), Math.min(...pts.map((p) => p.y)), Math.max(...pts.map((p) => p.x)), Math.max(...pts.map((p) => p.y))].map((v) => Math.round(v * 100) / 100) : [];
+  };
+  it('組めない SVG の画像 (壊れた XML・扱えない値) は、その image だけを描かずに知らせ、外の SVG のほかは描く', () => {
+    const errors: string[] = [];
+    const files: Record<string, string> = { 'bad.svg': '<svg xmlns="http://www.w3.org/2000/svg"><rect', 'ok.svg': red };
+    const d = parseSvg(svg('<image href="bad.svg" width="10" height="10"/><image href="ok.svg" x="20" width="10" height="10"/><rect x="50" width="5" height="5" fill="#00ff00"/>'), parse, { resource: (h) => files[h], onImageError: (h) => errors.push(h) });
+    expect(d).not.toBeNull();
+    expect(box(d, '#ff0000')).toEqual([20, 0, 30, 10]);
+    expect(box(d, '#00ff00')).toEqual([50, 0, 55, 5]);
+    expect(errors).toEqual(['bad.svg']);
+    // 読めない preserveAspectRatio は、初期値 (xMidYMid meet) として描く
+    expect(box(parseSvg(svg('<image href="ok.svg" width="20" height="10" preserveAspectRatio="zzz"/>'), parse, { resource: (h) => files[h] }), '#ff0000')).toEqual([5, 0, 15, 10]);
+  });
+  it('大きさも viewBox も無い SVG の画像は、image の枠を viewport にして組む', () => {
+    const plain = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="5" height="5" fill="#ff0000"/></svg>';
+    expect(box(parseSvg(svg('<image href="p.svg" x="10" width="40" height="20"/>'), parse, { resource: () => plain }), '#ff0000')).toEqual([10, 0, 15, 5]);
+  });
+  it('width・height を書かない image は、画像の本来の大きさ。片方だけなら縦横比から (SVG 2 §12.3・CSS Images 3 §5.3)', () => {
+    const sized = '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="15" viewBox="0 0 2 1"><rect width="2" height="1" fill="#ff0000"/></svg>';
+    const r = { resource: () => sized };
+    expect(box(parseSvg(svg('<image href="s.svg"/>'), parse, r), '#ff0000')).toEqual([0, 0, 30, 15]);
+    expect(box(parseSvg(svg('<image href="s.svg" width="20"/>'), parse, r), '#ff0000')).toEqual([0, 0, 20, 10]);
+    expect(box(parseSvg(svg('<image href="s.svg" height="20"/>'), parse, r), '#ff0000')).toEqual([0, 0, 40, 20]);
+    // 本来の大きさが無く、比 (viewBox) だけ: いまの viewport (100 × 50) に収める
+    expect(box(parseSvg(svg('<image href="r.svg"/>'), parse, { resource: () => red }), '#ff0000')).toEqual([0, 0, 50, 50]);
+    // PNG (4 × 2 画素): 本来の大きさ 4 × 2、幅だけなら縦横比から
+    const png = encodePngStored({ width: 4, height: 2, rgba: new Uint8Array(32).fill(255) });
+    const img = (d: ReturnType<typeof parseSvg>) => d!.shapes.find((x) => x.image)!.image!.matrix.map((v) => Math.round(v * 100) / 100);
+    const io = { image: () => ({ kind: 'png' as const, bytes: png }) };
+    expect(img(parseSvg(svg('<image href="a.png"/>'), parse, io))).toEqual([4, 0, 0, -2, 0, 2]);
+    expect(img(parseSvg(svg('<image href="a.png" width="40"/>'), parse, io))).toEqual([40, 0, 0, -20, 0, 20]);
+  });
+  it('綴りの違う参照 (問い合わせ・#) で同じファイルを指しても、循環と初めて置くかの鍵は同じ。SVG の画像の数には上限がある', () => {
+    const asked: string[] = [];
+    // 自分を 4 つの綴りで指す SVG: 鍵が同じなので、1 段目の中では循環として描かない
+    const self = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#ff0000"/>' + ['a.svg?1', 'a.svg?2', 'a.svg#x', './a.svg'].map((h) => `<image href="${h}" width="10" height="10"/>`).join('') + '</svg>';
+    const d = parseSvg(svg('<image href="a.svg" width="10" height="10"/>'), parse, { resource: (h) => (asked.push(h), self) });
+    expect(flat(d!.shapes).filter((x) => x.fill === '#ff0000')).toHaveLength(1);
+    expect(asked).toEqual(['a.svg']);
+    // 違うファイルを次々に指す鎖も、深さ (8 段) で止まる。たくさんの違う SVG の画像は、SVG_IMAGE_DOCS 個まで組む
+    const errors: string[] = [];
+    const wide = parseSvg(svg(Array.from({ length: SVG_IMAGE_DOCS + 5 }, (_, k) => `<image href="f${k}.svg" width="1" height="1"/>`).join('')), parse, { resource: () => red, onImageError: (h) => errors.push(h) });
+    expect(flat(wide!.shapes).filter((x) => x.fill === '#ff0000')).toHaveLength(SVG_IMAGE_DOCS);
+    expect(errors).toHaveLength(5);
   });
 });
