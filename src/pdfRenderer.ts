@@ -949,7 +949,7 @@ class PdfPainter implements Painter {
       if (!font) return undefined;
       let hex: PDFHexString;
       try {
-        hex = font.encodeText(c.ch);
+        hex = font.encodeText(c.ch, c.features);
       } catch {
         return undefined;
       }
@@ -4609,13 +4609,17 @@ class SvgShapePainter implements Painter {
  * UAX #50 の Vertical_Orientation と text-orientation、書体の vert、Unicode の縦書き用字形)。立てる字の送りは 1em、寝かせる字は横の送り。
  * 書体の上の高さ・下の深さは、合わせて 1em になるように割り振る (CSS Inline 3 の付録 A.1)。字は輪郭で描く (PDF の文字にしない)
  */
-function outlineVertical(fonts: FontManager, text: string, family: string | undefined, weight: number, size: number, uniqueNames: boolean, style: 'italic' | 'oblique' | undefined, orientation: 'mixed' | 'upright' | 'sideways') {
+function outlineVertical(fonts: FontManager, text: string, family: string | undefined, weight: number, size: number, uniqueNames: boolean, style: 'italic' | 'oblique' | undefined, orientation: 'mixed' | 'upright' | 'sideways', lazy = false) {
   const segs: Seg[] = [];
   let y = 0;
   let ascent: number | undefined;
   let descent: number | undefined;
-  for (const ch of text) {
-    if (SVG_IGNORABLE.test(ch)) continue;
+  const drawn = [...text].filter((ch) => !SVG_IGNORABLE.test(ch));
+  // 1 字だけのとき (svg.ts の縦書きの text は 1 字ずつ渡す) は、その字を PDF の文字として描けるように、字の並び (chars) と、
+  // 字の座標 (基線の上の原点) → この字の枠の座標の行列 (glyphMatrix) を返し、輪郭は要るときに作る (横書きの字と同じ。SVG の text の多い文書で、
+  // 輪郭の線分にメモリと時間を使い切らない)
+  let one: { chars: TextChars; outline?: () => Seg[]; glyphMatrix: Matrix } | undefined;
+  for (const ch of drawn) {
     const font = fonts.getForChar(family?.split(',')[0]?.replace(/['"]/g, '').trim(), weight, ch);
     const has = (c: string) => {
       try {
@@ -4624,18 +4628,11 @@ function outlineVertical(fonts: FontManager, text: string, family: string | unde
         return false;
       }
     };
-    const hasVert = (c: string) => {
-      try {
-        const plain = font.fk.layout(c, { kern: false, liga: false } as never).glyphs;
-        const vert = font.fk.layout(c, { kern: false, liga: false, vert: true } as never).glyphs;
-        return plain.length === 1 && vert.length === 1 && plain[0].id !== vert[0].id && vert[0].id !== 0;
-      } catch {
-        return false;
-      }
-    };
     const fontHasVert = ((font.fk as unknown as { availableFeatures?: string[] }).availableFeatures ?? []).includes('vert');
-    const vt = verticalTreatment(ch, has, orientation, hasVert, fontHasVert);
-    const h = outlineText(fonts, vt.glyph, family, weight, size, uniqueNames, style, undefined, vt.features);
+    const vt = verticalTreatment(ch, has, orientation, (c) => hasVertGlyph(font, c), fontHasVert);
+    // 縦書き用の字形 (vert) は、字の並びに機能 (features) を付けて、PDF の文字にする所で同じ機能の字形を引く
+    const asText = lazy && drawn.length === 1;
+    const h = outlineText(fonts, vt.glyph, family, weight, size, uniqueNames, style, undefined, vt.features, asText);
     if (!h) return null;
     const a0 = font.ascent ?? 0.88;
     const d0 = font.descent ?? 0.12;
@@ -4654,10 +4651,56 @@ function outlineVertical(fonts: FontManager, text: string, family: string | unde
       m = [0, 1, -1, 0, -((asc - desc) / 2) * size, y];
       adv = h.advance;
     }
-    for (const g of h.segs) segs.push(g.op === 'Z' ? g : g.op === 'C' ? { op: 'C', x1: apply(m, g.x1, g.y1)[0], y1: apply(m, g.x1, g.y1)[1], x2: apply(m, g.x2, g.y2)[0], y2: apply(m, g.x2, g.y2)[1], x: apply(m, g.x, g.y)[0], y: apply(m, g.x, g.y)[1] } : { op: g.op, x: apply(m, g.x, g.y)[0], y: apply(m, g.x, g.y)[1] });
+    if (asText && h.chars?.length) {
+      const mm = m;
+      const glyphs = h.outline ?? (() => h.segs);
+      one = { chars: h.chars, glyphMatrix: mm, outline: () => glyphs().map((g) => transformSeg(g, mm)) };
+    } else for (const g of outlineSegsOf(h)) segs.push(transformSeg(g, m));
     y += adv;
   }
-  return { segs, advance: y, ...(ascent !== undefined ? { ascent, descent } : {}) };
+  const metrics = ascent !== undefined ? { ascent, descent } : {};
+  if (one) {
+    let made: Seg[] | undefined;
+    const outline = one.outline!;
+    return { segs: [], advance: y, chars: one.chars, glyphMatrix: one.glyphMatrix, outline: () => (made ??= outline()), ...metrics };
+  }
+  return { segs, advance: y, ...metrics };
+}
+
+/** 字の輪郭 (outlineText の返したもの。輪郭を後で作るものは、作って返す) */
+const outlineSegsOf = (h: { segs: Seg[]; outline?: () => Seg[] }): Seg[] => (h.outline ? h.outline() : h.segs);
+/** 線分 1 つを行列で写す */
+function transformSeg(g: Seg, m: Matrix): Seg {
+  if (g.op === 'Z') return g;
+  const [x, y] = apply(m, g.x, g.y);
+  if (g.op === 'C') {
+    const [x1, y1] = apply(m, g.x1, g.y1);
+    const [x2, y2] = apply(m, g.x2, g.y2);
+    return { ...g, x1, y1, x2, y2, x, y };
+  }
+  return { ...g, x, y };
+}
+
+/**
+ * 字に縦書き用の字形 (書体の vert) があるか (字を立てるとき、縦書き用の字形で描くか)。書体と字ごとに覚える
+ * (字ごとに書体の組みを 2 回していたので、縦書きの SVG の text の多い文書で、時間の大半になった)
+ */
+const VERT_GLYPH = new WeakMap<object, Map<string, boolean>>();
+function hasVertGlyph(font: ReturnType<FontManager['get']>, c: string): boolean {
+  let m = VERT_GLYPH.get(font);
+  if (!m) VERT_GLYPH.set(font, (m = new Map()));
+  let v = m.get(c);
+  if (v === undefined) {
+    try {
+      const plain = layoutOne(font.fk as never, c, false).glyphs as Array<{ id: number }>;
+      const vert = layoutOne(font.fk as never, c, true).glyphs as Array<{ id: number }>;
+      v = plain.length === 1 && vert.length === 1 && plain[0].id !== vert[0].id && vert[0].id !== 0;
+    } catch {
+      v = false;
+    }
+    m.set(c, v);
+  }
+  return v;
 }
 
 /** SVG の字のペアカーニング (字の大きさ 1em = unitsPerEm の座標で、a の後ろに b が続くときに足す量)。書体ごとに覚えておく */
@@ -4719,8 +4762,8 @@ export function outlineText(
   vertical?: 'mixed' | 'upright' | 'sideways',
   features?: string[],
   lazy = false,
-): { segs: Seg[]; advance: number; chars?: TextChars; outline?: () => Seg[]; ascent?: number; descent?: number } | null {
-  if (vertical) return outlineVertical(fonts, text, family, weight, size, uniqueNames, style, vertical);
+): { segs: Seg[]; advance: number; chars?: TextChars; glyphMatrix?: Matrix; outline?: () => Seg[]; ascent?: number; descent?: number } | null {
+  if (vertical) return outlineVertical(fonts, text, family, weight, size, uniqueNames, style, vertical, lazy);
   const names = family?.split(',').map((f) => f.replace(/['"]/g, '').trim()) ?? [];
   // アンテナハウス互換: ファミリー名の前に、PostScript 名・完全な名前で探す (見つかれば、その書体の太さで描く)
   const unique = uniqueNames ? names.map((f) => (fonts.has(f) ? undefined : fonts.uniqueName(f))).find(Boolean) : undefined;
@@ -4763,7 +4806,7 @@ export function outlineText(
     // 同じ書体の字が続くときは、書体のペアカーニングを前の字の送りに足す (font-kerning の既定 auto。ブラウザと同じく欧文にかける)
     if (prev && prev.font === font) x += svgKern(font, prev.ch, ch) * k;
     prev = { ch, font };
-    if (run.glyphs.length === 1 && chars && !run.positions[0].xOffset && !run.positions[0].yOffset) chars.push({ ch, font: font.key, x });
+    if (run.glyphs.length === 1 && chars && !run.positions[0].xOffset && !run.positions[0].yOffset) chars.push({ ch, font: font.key, x, ...(features?.includes('vert') ? { features: ['vert'] } : {}) });
     else chars = undefined;
     for (let g = 0; g < run.glyphs.length; g++) {
       placed.push({ glyph: run.glyphs[g], ox: x + run.positions[g].xOffset * k, oy: -run.positions[g].yOffset * k, k, skew });

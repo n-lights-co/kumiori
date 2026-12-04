@@ -380,7 +380,7 @@ function readGeo(g: XEl | undefined, huge: () => void = () => {}): Geo | undefin
  * 色の "default" は、明るい背景の既定の色 (下の color)
  */
 const DEFAULT_VERTEX: Style = { shape: 'label', perimeter: 'rectanglePerimeter', fontSize: '12', fontFamily: 'Helvetica', align: 'center', verticalAlign: 'middle', fillColor: 'default', strokeColor: 'default', fontColor: 'default' };
-const DEFAULT_EDGE: Style = { shape: 'connector', labelBackgroundColor: 'default', endArrow: 'classic', fontSize: '11', fontFamily: 'Helvetica', align: 'center', verticalAlign: 'middle', strokeColor: 'default', fontColor: 'default' };
+const DEFAULT_EDGE: Style = { shape: 'connector', labelBackgroundColor: 'default', endArrow: 'classic', fontSize: '11', fontFamily: 'Helvetica', align: 'center', verticalAlign: 'middle', rounded: '1', strokeColor: 'default', fontColor: 'default' };
 const NAMED: Record<string, Style> = {
   text: { fillColor: 'none', gradientColor: 'none', strokeColor: 'none', align: 'left', verticalAlign: 'top' },
   edgeLabel: { fillColor: 'none', gradientColor: 'none', strokeColor: 'none', align: 'left', verticalAlign: 'top', labelBackgroundColor: 'default', fontSize: '11' },
@@ -744,8 +744,6 @@ function scopeIds(svg: string): string {
     .replace(/(\s(?:xlink:)?href\s*=\s*["'])#([^"']+)(["'])/g, (_, a, id, z) => a + '#' + ref(id) + z);
 }
 
-/** 手書き風の線が形の枠からはみ出す分の見積もり (px。図の大きさに足す) */
-const SKETCH_MARGIN = 4;
 
 /** 太い矢印の線の形 (矢の頭も含めて 1 つの形で塗る。startArrow・endArrow は頭の有無と形) */
 const THICK_EDGES = new Set(['flexArrow', 'link', 'arrowConnector', 'arrow', 'taperedArrow', 'mermaidSankeyLink']);
@@ -1062,6 +1060,79 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
   };
 
   /** 図形 (枠 b の中。向きの回転は呼ぶ側) の SVG。描けない形は undefined */
+  /** 表の見出しの大きさ (draw.io の Graph.getActualStartSize。表の startSize の既定は mxConstants.DEFAULT_STARTSIZE の 40) */
+  const tableStart = (c: Cell): number => Math.max(0, num(c.style.startSize, 40));
+  /**
+   * 表の行と列の間の線の SVG の path の d (draw.io の Graph.getTableLines・visitTableCells)。枡の右下の点を、行ごとに左から幅を足し、
+   * 列の上から高さを足して求め、行の間の線は見出しの下の左端から、列の間の線は見出しの下から、その点を結ぶ。rowspan・colspan で
+   * つないだ枡の中は線を切る。最後の行・列の後ろには引かない
+   */
+  const tableLines = (c: Cell, x: number, y: number, k: number, horiz: boolean): string => {
+    const rowLines = c.style.rowLines !== '0';
+    const colLines = c.style.columnLines !== '0';
+    if (!rowLines && !colLines) return '';
+    const rows = c.children.filter((r) => r.vertex && r.visible);
+    const start = horiz ? { x: 0, y: k } : { x: k, y: 0 };
+    type It = { row: number; col: number; rowspan: number; colspan: number; point: Pt };
+    const hl: Array<Array<Pt | null>> = [];
+    const vl: Array<Array<Pt | null>> = [];
+    let lastRow: It[] | undefined;
+    rows.forEach((r, i) => {
+      // 行の見出し (行の startSize。既定 0)
+      const rs = Math.max(0, num(r.style.startSize, 0));
+      const rowStart = r.style.horizontal === '0' ? { x: 0, y: rs } : { x: rs, y: 0 };
+      const cols = r.children.filter((q) => q.vertex && q.visible);
+      const row: It[] = [];
+      let lastCol: It | undefined;
+      const head = r.style.swimlaneHead !== '0' && !!r.style.strokeColor && r.style.strokeColor !== 'none';
+      const x0 = start.x + (head ? rowStart.x : 0);
+      const y0 = start.y + (head ? rowStart.y : 0);
+      cols.forEach((q, j) => {
+        const g = q.geo ?? { x: 0, y: 0, w: 0, h: 0 };
+        const it: It = {
+          row: i,
+          col: j,
+          rowspan: 1,
+          colspan: 1,
+          point: { x: g.w + (lastCol ? lastCol.point.x : start.x + rowStart.x), y: g.h + (lastRow?.[0] ? lastRow[0].point.y : start.y + rowStart.y) },
+        };
+        if (lastRow?.[j] && lastRow[j].rowspan > 1) {
+          it.rowspan = lastRow[j].rowspan - 1;
+          it.colspan = lastRow[j].colspan;
+        } else if (lastCol && lastCol.colspan > 1) {
+          it.rowspan = lastCol.rowspan;
+          it.colspan = lastCol.colspan - 1;
+        } else {
+          it.rowspan = parseInt(q.style.rowspan || '1', 10) || 1;
+          it.colspan = parseInt(q.style.colspan || '1', 10) || 1;
+        }
+        if (rowLines && i < rows.length - 1) {
+          (hl[i] ??= [{ x: x0, y: it.point.y }]);
+          if (it.rowspan > 1) hl[i].push(null);
+          hl[i].push(it.point);
+        }
+        if (colLines && j < cols.length - 1) {
+          (vl[j] ??= [{ x: it.point.x, y: y0 }]);
+          if (it.colspan > 1) vl[j].push(null);
+          vl[j].push(it.point);
+        }
+        row.push(it);
+        lastCol = it;
+      });
+      lastRow = row;
+    });
+    // 線ごとに、null の後の点は線を引かずに移る (TableLineShape.paintTableLine)
+    let d = '';
+    for (const line of [...hl, ...vl]) {
+      if (!line) continue;
+      let last: Pt | null = null;
+      line.forEach((p) => {
+        if (p) d += `${last ? 'L' : 'M'}${f(x + p.x)} ${f(y + p.y)}`;
+        last = p;
+      });
+    }
+    return d;
+  };
   const shapeSvg = (c: Cell, shape: string, b: Box): string | undefined => {
     const s = c.style;
     const { x, y, w, h } = b;
@@ -1072,13 +1143,21 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     const X = (v: number) => f(x + v);
     const Y = (v: number) => f(y + v);
     switch (shape) {
+      case 'table': {
+        // 表 (draw.io の Shapes.js の TableShape): 見出し (startSize。既定 40。mxConstants.DEFAULT_STARTSIZE) があればスイムレーンと同じに描き、
+        // 無ければ四角。その上に、行と列の間の線 (rowLines・columnLines。既定 1) を引く (paintTableForeground)
+        const k = tableStart(c);
+        const body = k > 0 ? (shapeSvg({ ...c, style: { ...s, startSize: String(k) } }, 'swimlane', b) ?? '') : `<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" ${P}/>`;
+        const horiz = s.horizontal !== '0';
+        const lines = !c.collapsed && (horiz ? k < h : k < w) ? tableLines(c, x, y, k, horiz) : '';
+        return body + (lines ? path(lines, L) : '');
+      }
       case 'label':
       case 'rectangle':
       case 'rect':
-      case 'table':
       case 'tableCell': {
-        // 表と表の枡は光沢を描かない (draw.io の TableShape・TableRowShape の isGlassable は false)
-        const glass = shape === 'table' || shape === 'tableCell' ? '' : glassSvg(c, 'rect', b);
+        // 表の枡は光沢を描かない (draw.io の TableShape・TableRowShape の isGlassable は false)
+        const glass = shape === 'tableCell' ? '' : glassSvg(c, 'rect', b);
         if (flag(s, 'rounded')) {
           // 角の丸め (mxGraph の mxRectangleShape: arcSize は短い辺に対する百分率 (既定 15。mxConstants.RECTANGLE_ROUNDING_FACTOR)、
           // absoluteArcSize=1 なら px の直径)
@@ -1274,6 +1353,8 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
    * 文字の塊を描く。box: 置く枠 (図形の枠、線のラベルは点 (大きさ 0))。揃え (align・verticalAlign) と内側の余白 (spacing。既定 2) で置く。
    * 1 行の高さは字の大きさの 1.2 倍 (mxConstants.LINE_HEIGHT)、基線は行の上から 0.95 倍 (Helvetica・Arial の字の上下の比で見積もる)
    */
+  /** 文字の切り抜き (overflow) の clipPath の通し番号 */
+  let labelClips = 0;
   const drawLabel = (c: Cell, box: Box, opts: { wrapW?: number; out: string[]; rot?: number; cx?: number; cy?: number }) => {
     const s = c.style;
     if (flag(s, 'noLabel')) return;
@@ -1302,6 +1383,13 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     const align = s.align ?? 'center';
     const valign = s.verticalAlign ?? 'middle';
     let top = valign === 'top' ? bx.y + spT : valign === 'bottom' ? bx.y + bx.h - spB - total : bx.y + (bx.h - total) / 2 + (spT - spB) / 2;
+    // overflow (mxGraph の mxSvgCanvas2D.createCss・plainText、mxCellRenderer.rotateLabelBounds): hidden は、文字を余白の内側の枠で切る。
+    // fill・width は、余白を引かない枠で切る (legacySpacing)。枠より高い文字は、枠の上から置く (HTML の文字は max-height と overflow: hidden の
+    // 箱の中で上から流れ、HTML でない文字も matchHtmlAlignment で合わせる)。fill は、縦の揃えによらず上から置く。HTML でない文字の切り抜きは、
+    // 枠の 2 px 外 (plainText の createClip)
+    const ovf = s.overflow;
+    const clipBox = ovf === 'hidden' ? { x: bx.x + spL, y: bx.y + spT, w: Math.max(0, bx.w - spL - spR), h: Math.max(0, bx.h - spT - spB) } : ovf === 'fill' || ovf === 'width' ? bx : undefined;
+    if (clipBox && (ovf === 'fill' || total > clipBox.h)) top = clipBox.y;
     const ax = align === 'left' ? bx.x + spL : align === 'right' ? bx.x + bx.w - spR : bx.x + bx.w / 2 + (spL - spR) / 2;
     const anchor = align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle';
     const out: string[] = [];
@@ -1333,8 +1421,13 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
           })
           .join('');
         const la = l[0].align ?? align;
-        const lx = l[0].align ? lineX(la) : ax;
-        const lanchor = la === 'left' ? 'start' : la === 'right' ? 'end' : 'middle';
+        let lx = l[0].align ? lineX(la) : ax;
+        let lanchor = la === 'left' ? 'start' : la === 'right' ? 'end' : 'middle';
+        // 切る枠より長い行は、揃えによらず枠の左から置く (CSS Text 3 §7.1: はみ出す行は、行の始めの側にそろえる)
+        if (clipBox && lanchor !== 'start' && lineWidth(l) > clipBox.w) {
+          lx = clipBox.x;
+          lanchor = 'start';
+        }
         out.push(`<text x="${f(lx)}" y="${f(baseline)}" text-anchor="${lanchor}" xml:space="preserve"${to < 100 ? ` opacity="${f(Math.max(0, to) / 100)}"` : ''}>${spans}</text>`);
       }
       top += lh;
@@ -1342,13 +1435,25 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     const tr: string[] = [];
     if (opts.rot) tr.push(`rotate(${f(opts.rot)} ${f(opts.cx ?? cx)} ${f(opts.cy ?? cy)})`);
     if (vert) tr.push(`rotate(-90 ${f(cx)} ${f(cy)})`);
-    opts.out.push(tr.length ? `<g transform="${tr.join(' ')}">${out.join('')}</g>` : out.join(''));
+    let body = out.join('');
+    // 外接の枠に足す文字の塊 (切るなら、切る枠との重なり)
+    let eb = tb;
+    if (clipBox) {
+      const k = html ? 0 : 2;
+      const cb = { x: clipBox.x - k, y: clipBox.y - k, w: clipBox.w + 2 * k, h: clipBox.h + 2 * k };
+      const id = `dio-lclip${labelClips++ || ''}`;
+      body = `<clipPath id="${id}"><rect x="${f(cb.x)}" y="${f(cb.y)}" width="${f(cb.w)}" height="${f(cb.h)}"/></clipPath><g clip-path="url(#${id})">${body}</g>`;
+      const x0 = Math.max(tb.x, cb.x);
+      const y0 = Math.max(tb.y, cb.y);
+      eb = { x: x0, y: y0, w: Math.max(0, Math.min(tb.x + tb.w, cb.x + cb.w) - x0), h: Math.max(0, Math.min(tb.y + tb.h, cb.y + cb.h) - y0) };
+    }
+    opts.out.push(tr.length ? `<g transform="${tr.join(' ')}">${body}</g>` : body);
     // 外接の枠: 文字の塊の 4 隅を、縦の文字の回転 (枠の中心で) と図形の回転 (図形の中心で) の順に写す
     let corners: Pt[] = [
-      { x: tb.x, y: tb.y },
-      { x: tb.x + tb.w, y: tb.y },
-      { x: tb.x + tb.w, y: tb.y + tb.h },
-      { x: tb.x, y: tb.y + tb.h },
+      { x: eb.x, y: eb.y },
+      { x: eb.x + eb.w, y: eb.y },
+      { x: eb.x + eb.w, y: eb.y + eb.h },
+      { x: eb.x, y: eb.y + eb.h },
     ];
     if (vert) corners = corners.map((p) => rotPt(p, -90, cx, cy));
     if (opts.rot) corners = corners.map((p) => rotPt(p, opts.rot!, opts.cx ?? cx, opts.cy ?? cy));
@@ -1379,9 +1484,11 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     const sw = num(s.strokeWidth, 1);
     let m: [number, number, number, number] | undefined;
     switch (shape) {
+      case 'table':
       case 'swimlane': {
-        // 見出しの帯 (startSize。horizontal=0 なら左の帯)
-        const k = Math.max(0, num(s.startSize, 23));
+        // 見出しの帯 (startSize。horizontal=0 なら左の帯)。表 (draw.io の TableShape.getLabelBounds) は、見出しが無ければ形の全体
+        const k = shape === 'table' ? tableStart(c) : Math.max(0, num(s.startSize, 23));
+        if (k === 0 && shape === 'table') return r;
         return s.horizontal !== '0' ? { ...r, h: Math.min(r.h, k) } : { ...r, w: Math.min(r.w, k) };
       }
       case 'umlLifeline':
@@ -1756,6 +1863,116 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     return out;
   };
 
+  /**
+   * 折れ点のある直角の線 (mxGraph の mxEdgeStyle.SegmentConnector。orthogonalEdgeStyle の折れ点のある線 (OrthConnector が orthPointsFallback で呼ぶ) と
+   * segmentEdgeStyle)。端の点 (f0・fe。固定の接続点) が無ければ、図形の中心から出る。最初の折れ点が始まりの図形の幅 (高さ) の範囲に入るか
+   * (端が固定なら、その点と同じ x (y) か) で、最初の線分の向きを決め、以降は折れ点ごとに縦と横を入れ替える。最後の折れ点から終わりの図形の
+   * 中心 (固定の点) へ、向きが合わなければ角を 1 つ足す。図形の中に入った角は除く。返すのは端を除いた中の点
+   */
+  const segmentRoute = (sBox: Box, tBox: Box, f0: Pt | undefined, fe: Pt | undefined, hintsIn: Pt[]): Pt[] => {
+    const tol = 1;
+    const temp: Pt[] = [];
+    const center = (b: Box) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+    const pt = f0 ? { ...f0 } : center(sBox);
+    let horizontal = true;
+    let hint: Pt;
+    let hints = hintsIn.map((h) => ({ ...h }));
+    if (hints.length) {
+      if (f0) {
+        if (Math.abs(hints[0].x - pt.x) < tol) hints[0].x = pt.x;
+        if (Math.abs(hints[0].y - pt.y) < tol) hints[0].y = pt.y;
+      }
+      if (fe) {
+        const h = hints[hints.length - 1];
+        if (Math.abs(h.x - fe.x) < tol) h.x = fe.x;
+        if (Math.abs(h.y - fe.y) < tol) h.y = fe.y;
+      }
+      hint = hints[0];
+      let curTerm: Box | undefined = f0 ? undefined : sBox;
+      let curPt = f0;
+      let curHint = hint;
+      // 始まりの側で決まらなければ (折れ点が図形の縦横の両方の範囲に入るなど)、終わりの側から決める
+      for (let i = 0; i < 2; i++) {
+        const fixedVert = !!curPt && curPt.x === curHint.x;
+        const fixedHoz = !!curPt && curPt.y === curHint.y;
+        const inHoz = !!curTerm && curHint.y >= curTerm.y && curHint.y <= curTerm.y + curTerm.h;
+        const inVert = !!curTerm && curHint.x >= curTerm.x && curHint.x <= curTerm.x + curTerm.w;
+        const hozChan = fixedHoz || (!curPt && inHoz);
+        const vertChan = fixedVert || (!curPt && inVert);
+        if (!(i === 0 && ((hozChan && vertChan) || (fixedVert && fixedHoz)))) {
+          if (curPt && !fixedHoz && !fixedVert && (inHoz || inVert)) {
+            horizontal = !inHoz;
+            break;
+          }
+          if (vertChan || hozChan) {
+            horizontal = hozChan;
+            if (i === 1) horizontal = hints.length % 2 === 0 ? hozChan : vertChan;
+            break;
+          }
+        }
+        curTerm = fe ? undefined : tBox;
+        curPt = fe;
+        curHint = hints[hints.length - 1];
+        if (fixedVert && fixedHoz) hints = hints.slice(1);
+      }
+      if (horizontal && ((f0 && f0.y !== hint.y) || (!f0 && (hint.y < sBox.y || hint.y > sBox.y + sBox.h)))) temp.push({ x: pt.x, y: hint.y });
+      else if (!horizontal && ((f0 && f0.x !== hint.x) || (!f0 && (hint.x < sBox.x || hint.x > sBox.x + sBox.w)))) temp.push({ x: hint.x, y: pt.y });
+      if (horizontal) pt.y = hint.y;
+      else pt.x = hint.x;
+      for (const h of hints) {
+        horizontal = !horizontal;
+        hint = h;
+        if (horizontal) pt.y = h.y;
+        else pt.x = h.x;
+        temp.push({ ...pt });
+      }
+    } else hint = pt;
+    const end = fe ?? center(tBox);
+    if (horizontal && ((fe && fe.y !== hint.y) || (!fe && (hint.y < tBox.y || hint.y > tBox.y + tBox.h)))) temp.push({ x: end.x, y: hint.y });
+    else if (!horizontal && ((fe && fe.x !== hint.x) || (!fe && (hint.x < tBox.x || hint.x > tBox.x + tBox.w)))) temp.push({ x: hint.x, y: end.y });
+    const inside = (b: Box, q: Pt) => q.x >= b.x && q.x <= b.x + b.w && q.y >= b.y && q.y <= b.y + b.h;
+    if (!f0) while (temp.length && inside(sBox, temp[0])) temp.shift();
+    if (!fe) while (temp.length && inside(tBox, temp[temp.length - 1])) temp.pop();
+    // 前の点と 1 px 未満の点は足さない。最後の点が終わりの固定の点と 1 px 以内なら除く
+    const out: Pt[] = [];
+    for (const q of temp) {
+      const last = out[out.length - 1];
+      if (!last || Math.abs(last.x - q.x) >= tol || Math.abs(last.y - q.y) >= tol) out.push(q);
+    }
+    if (fe && out.length && Math.abs(fe.x - out[out.length - 1].x) <= tol && Math.abs(fe.y - out[out.length - 1].y) <= tol) out.pop();
+    return out;
+  };
+
+  /**
+   * 等角の線 (draw.io の Shapes.js の mxEdgeStyle.IsometricConnector): 横 (-30 度) と縦 (-150 度) の等角の向きの 2 つの線分で、
+   * 始まり → 折れ点 (無ければ両端の中点) → 終わりを結ぶ。elbow=vertical なら、縦の向きを先にする。端の点は図形の中心 (固定の接続点があれば、その点)
+   */
+  const isometricRoute = (p0: Pt, pe: Pt, way: Pt | undefined, vertical: boolean): Pt[] => {
+    // 向き: (1, 0) を -30 度・-150 度回したもの (mxUtils.toRadians と mxUtils.getRotatedPoint と同じ計算)
+    const h = { x: Math.cos((-30 * Math.PI) / 180), y: Math.sin((-30 * Math.PI) / 180) };
+    const v = { x: Math.cos((-150 * Math.PI) / 180), y: Math.sin((-150 * Math.PI) / 180) };
+    const out: Pt[] = [];
+    let last = p0;
+    const isoLineTo = (x: number, y: number, ignoreFirst: boolean) => {
+      const c1 = x - last.x;
+      const c2 = y - last.y;
+      const kh = (v.y * c1 - v.x * c2) / (h.x * v.y - h.y * v.x);
+      const kv = (h.y * c1 - h.x * c2) / (h.y * v.x - h.x * v.y);
+      // elbow が横 (既定): 先に横の向き (ignoreFirst のときだけ)、次に縦の向き。縦なら逆
+      const [a, ka, b, kb]: [Pt, number, Pt, number] = vertical ? [v, kv, h, kh] : [h, kh, v, kv];
+      if (ignoreFirst) {
+        last = { x: last.x + a.x * ka, y: last.y + a.y * ka };
+        out.push(last);
+      }
+      last = { x: last.x + b.x * kb, y: last.y + b.y * kb };
+      out.push(last);
+    };
+    const pt = way ?? { x: (p0.x + pe.x) / 2, y: (p0.y + pe.y) / 2 };
+    isoLineTo(pt.x, pt.y, true);
+    isoLineTo(pe.x, pe.y, false);
+    return out;
+  };
+
   /** 線の経路 (絶対の座標の点の並び) */
   const routeEdge = (e: Cell): Pt[] | undefined => {
     const g = e.geo ?? { x: 0, y: 0, w: 0, h: 0, relative: true, points: [] };
@@ -1842,6 +2059,67 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
         const m = { x, y };
         return simplify([perimeterPoint(src, sb, m), perimeterPoint(tgt, tb, m)]);
       }
+    }
+    // 等角の線 (isometricEdgeStyle): 端は、図形の中心から最初 (最後) の折れ目へ向かう半直線と周の交わる点 (mxGraphView の周の点)。
+    // 折れ目が図形の中心に重なるとき (最後の線分が中心で終わるとき)、draw.io は中心から周の点を求めるので、計算の誤差で周の点の向きが定まらない
+    // (図形の中で線が曲がる)。ここでは、中心に重なる折れ目を除き、その前の折れ目から中心へ向かう半直線と周の交わる点にする
+    if (es === 'isometricEdgeStyle') {
+      const c0 = exit?.p ?? ctr(sBox);
+      const ce = entry?.p ?? ctr(tBox);
+      const mid = isometricRoute(c0, ce, way[0], elbow === 'vertical');
+      const bends = mid.filter((q) => Math.hypot(q.x - c0.x, q.y - c0.y) > 1e-6 && Math.hypot(q.x - ce.x, q.y - ce.y) > 1e-6);
+      const p0 = exit?.p ?? (sb ? perimeterPoint(src!, sb, bends[0] ?? ce) : sp!);
+      const p1 = entry?.p ?? (tb ? perimeterPoint(tgt!, tb, bends[bends.length - 1] ?? c0) : tp!);
+      return simplify([p0, ...bends, p1]);
+    }
+    // 折れ点のある直交の線 (orthogonalEdgeStyle) と segmentEdgeStyle: mxEdgeStyle.SegmentConnector。端は、最初 (最後) の中の点が
+    // 図形の幅 (高さ) の範囲に入るなら、その位置から縦 (横) に出す (直角の線の周の点。mxPerimeter.RectanglePerimeter の orthogonal)
+    if ((es === 'orthogonalEdgeStyle' && way.length) || es === 'segmentEdgeStyle') {
+      const mid = segmentRoute(sBox, tBox, exit?.p ?? sp, entry?.p ?? tp, way);
+      const endFor = (b: Box, cell: Cell, q: Pt): Pt => {
+        if (q.x >= b.x && q.x <= b.x + b.w && b.w > 0 && !(q.y >= b.y && q.y <= b.y + b.h)) return { x: q.x, y: q.y < b.y ? b.y : b.y + b.h };
+        if (q.y >= b.y && q.y <= b.y + b.h && b.h > 0 && !(q.x >= b.x && q.x <= b.x + b.w)) return { x: q.x < b.x ? b.x : b.x + b.w, y: q.y };
+        return perimeterPoint(cell, b, q);
+      };
+      const p0 = exit?.p ?? (sb ? endFor(sb, src!, mid[0] ?? entry?.p ?? ctr(tBox)) : sp!);
+      const p1 = entry?.p ?? (tb ? endFor(tb, tgt!, mid[mid.length - 1] ?? exit?.p ?? ctr(sBox)) : tp!);
+      return simplify([p0, ...mid, p1]);
+    }
+    // 実体関連の線 (entityRelationEdgeStyle。mxEdgeStyle.EntityRelation): 両端の図形の左右の辺の中央 (固定の点があれば、その点) から、
+    // 横に segment (既定 30。mxConstants.ENTITY_SEGMENT) だけ出してから結ぶ。出る辺は、相手が左にあるかで決める (子の図形 (相対の位置) は、
+    // 親の左半分にあれば左)。両端が同じ側へ出るなら、外側に回る。出た点の左右が逆になるなら、2 つの点の中ほどの高さで折り返す
+    if (es === 'entityRelationEdgeStyle' && (sb || sp) && (tb || tp)) {
+      const segment = num(e.style.segment, 30);
+      const p0f = exit?.p ?? sp;
+      const pef = entry?.p ?? tp;
+      let isSourceLeft = false;
+      if (src && sb) {
+        if (src.geo?.relative) isSourceLeft = src.geo.x <= 0.5;
+        else isSourceLeft = (pef ? pef.x : tBox.x + tBox.w) < (p0f ? p0f.x : sBox.x);
+      }
+      let isTargetLeft = true;
+      if (tgt && tb) {
+        if (tgt.geo?.relative) isTargetLeft = tgt.geo.x <= 0.5;
+        else isTargetLeft = (p0f ? p0f.x : sBox.x + sBox.w) < (pef ? pef.x : tBox.x);
+      }
+      const S = p0f ? { x: p0f.x, y: p0f.y, w: 0, h: 0 } : sBox;
+      const T = pef ? { x: pef.x, y: pef.y, w: 0, h: 0 } : tBox;
+      const x0 = isSourceLeft ? S.x : S.x + S.w;
+      const y0 = S.y + S.h / 2;
+      const xe = isTargetLeft ? T.x : T.x + T.w;
+      const ye = T.y + T.h / 2;
+      const dep = { x: x0 + (isSourceLeft ? -segment : segment), y: y0 };
+      const arr = { x: xe + (isTargetLeft ? -segment : segment), y: ye };
+      let mid: Pt[];
+      if (isSourceLeft === isTargetLeft) {
+        const x = isSourceLeft ? Math.min(x0, xe) - segment : Math.max(x0, xe) + segment;
+        mid = [{ x, y: y0 }, { x, y: ye }];
+      } else if (dep.x < arr.x === isSourceLeft) {
+        const midY = y0 + (ye - y0) / 2;
+        mid = [dep, { x: dep.x, y: midY }, { x: arr.x, y: midY }, arr];
+      } else mid = [dep, arr];
+      // 端は、出る辺の中央 (固定の点があれば、その点)
+      return simplify([p0f ?? { x: x0, y: y0 }, ...mid, pef ?? { x: xe, y: ye }]);
     }
     if (KNOWN_EDGE_STYLES.has(es)) {
       const pref = es === 'entityRelationEdgeStyle' ? 'horizontal' : es === 'elbowEdgeStyle' ? elbow : undefined;
@@ -1957,7 +2235,6 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     if (!sketchKind(e.style)) return svg;
     const xs = pts.map((p) => p.x);
     const ys = pts.map((p) => p.y);
-    for (const p of pts) addBox({ x: p.x - SKETCH_MARGIN, y: p.y - SKETCH_MARGIN, w: 2 * SKETCH_MARGIN, h: 2 * SKETCH_MARGIN });
     return sketchSvg(svg, { id: e.id, style: e.style, size: Math.max(...xs) - Math.min(...xs) + Math.max(...ys) - Math.min(...ys), budget: stencilCtx.budget });
   };
   const drawEdge = (e: Cell, out: string[]) => {
@@ -2298,8 +2575,9 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
       const img = imageSvg(c, { x: ix, y: iy, w: iw, h: ih });
       if (img) parts.push(img);
     }
-    // 手書き風の線は形の枠から少しはみ出す (rough.js のゆれ。draw.io は描いた形の枠を足す)
-    addBox(b, rot, cx, cy, (color(c, 'strokeColor', '#000000') ? num(s.strokeWidth, 1) / 2 : 0) + (sketch ? SKETCH_MARGIN : 0));
+    // 図の枠には、形の枠と線の太さの半分を足す (mxShape.augmentBoundingBox)。手書き風の線の揺れ (rough.js) は足さない
+    // (draw.io の書き出しも、図の大きさは形の枠から決め、揺れの分は足さない。足すと、図の全体が数 px ずれた)
+    addBox(b, rot, cx, cy, color(c, 'strokeColor', '#000000') ? num(s.strokeWidth, 1) / 2 : 0);
     // 文字 (図形の回転は drawLabel が文字に付ける)
     const labels: string[] = [];
     const lb = labelBox(c, b, shape);

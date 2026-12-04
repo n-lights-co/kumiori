@@ -777,8 +777,11 @@ interface Style {
 const ROOT_STYLE: Style = { color: '#000000', fill: '#000000', stroke: null, strokeWidth: 1, opacity: 1, fillOpacity: 1, strokeOpacity: 1, evenOdd: false, lineCap: 0, lineJoin: 0, fontSize: 16, fontWeight: 400, textAnchor: 'start' };
 
 /** 文字の輪郭 (text を図形にするため)。原点は基線の始点、y は下向き。描けない文字があれば null */
-/** 字の並び (PDF の文字として描くため): 字・書体 (読み込んだ書体の鍵)・字の原点の x (字の座標。基線の上、右向き) */
-export type TextChars = Array<{ ch: string; font: string; x: number }>;
+/**
+ * 字の並び (PDF の文字として描くため): 字・書体 (読み込んだ書体の鍵)・字の原点の x (字の座標。基線の上、右向き)。
+ * features は、字形を引くときに当てる OpenType の機能 (縦書き用の字形の vert)
+ */
+export type TextChars = Array<{ ch: string; font: string; x: number; features?: string[] }>;
 /**
  * 文字の輪郭を作る。style は font-style (italic・oblique。立体なら undefined)。
  * ascent・descent は、字の大きさに対する書体の上の高さ・下の深さ (em の割合。dominant-baseline の基線を求めるのに使う。無ければ見積もる)。
@@ -792,7 +795,19 @@ export type TextOutliner = (
   style?: 'italic' | 'oblique',
   /** 縦書きの字 (text-orientation)。このときは 1 字ずつ渡し、原点は字の枠の上端の中央、advance は縦の送り */
   vertical?: 'mixed' | 'upright' | 'sideways',
-) => { segs: Seg[]; advance: number; chars?: TextChars; outline?: () => Seg[]; ascent?: number; descent?: number } | null;
+) => {
+  segs: Seg[];
+  advance: number;
+  chars?: TextChars;
+  /**
+   * 縦書きの字 (vertical) で chars を返すとき: 字の座標 (chars の x の基線の上の原点、y は下向き) → この字の枠の座標 (原点は字の枠の上端の中央) の行列。
+   * 字を立てるか寝かせるかで違う
+   */
+  glyphMatrix?: M;
+  outline?: () => Seg[];
+  ascent?: number;
+  descent?: number;
+} | null;
 
 /**
  * TextOutliner の返した字の輪郭。outline (輪郭を後で作れる書体が、chars とともに返すもの) があれば、segs は空で、輪郭はそれを呼んで作る
@@ -4080,7 +4095,8 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     ) => {
       let px = runs[0].x ?? 0;
       let py = runs[0].y ?? 0;
-      type VG = { st: Style; segs: Seg[]; x: number; y: number; adv: number; rotate?: number; sy?: number; tl?: { length: number; glyphs: boolean } };
+      // later・chars・gm: PDF の文字として描ける字 (TextOutliner が chars と glyphMatrix を返したもの)。輪郭は要るときに later で作る
+      type VG = { st: Style; segs: Seg[]; later?: () => Seg[]; chars?: TextChars; gm?: M; x: number; y: number; adv: number; rotate?: number; sy?: number; tl?: { length: number; glyphs: boolean } };
       let chunk: VG[] = [];
       const fit = (gs: VG[], spec: { length: number; glyphs: boolean }) => {
         const y0 = gs[0].y;
@@ -4121,7 +4137,9 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           const r = ((c.rotate ?? 0) * Math.PI) / 180;
           const sy = c.sy ?? 1;
           const t: M = c.rotate ? [Math.cos(r), Math.sin(r) * sy, -Math.sin(r), Math.cos(r) * sy, c.x, c.y + shift] : [1, 0, 0, sy, c.x, c.y + shift];
-          pushShape('text', transformSegs(c.segs, t), c.st, mm, o, cl, false);
+          const later = c.later;
+          if (later && c.chars && c.gm) pushShape('text', () => transformSegs(later(), t), c.st, mm, o, cl, false, { chars: c.chars, size: c.st.fontSize, t: mul(t, c.gm) });
+          else pushShape('text', transformSegs(later ? later() : c.segs, t), c.st, mm, o, cl, false);
         }
         // 線: 同じ指定の続く字の範囲ごとに、指定した要素の塗りで
         for (let i = 0; i < chunk.length; ) {
@@ -4157,7 +4175,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         for (const ch of r.text) {
           const ol = outline(ch, r.st.fontFamily, r.st.fontWeight, r.st.fontSize, r.st.fontStyle, r.st.vertical ?? 'mixed');
           if (!ol) throw new Unsupported('text outline');
-          chunk.push({ st: r.st, segs: outlineSegs(ol), x: px - (r.st.baselineShift ?? 0), y: py, adv: ol.advance, ...(r.rotate ? { rotate: r.rotate } : {}), ...(r.tl ? { tl: r.tl } : {}) });
+          chunk.push({ st: r.st, segs: ol.outline ? [] : ol.segs, ...(ol.outline ? { later: ol.outline } : {}), ...(ol.chars?.length && ol.glyphMatrix ? { chars: ol.chars, gm: ol.glyphMatrix } : {}), x: px - (r.st.baselineShift ?? 0), y: py, adv: ol.advance, ...(r.rotate ? { rotate: r.rotate } : {}), ...(r.tl ? { tl: r.tl } : {}) });
           py += ol.advance + (r.st.letterSpacing ?? 0) + (ch === ' ' ? (r.st.wordSpacing ?? 0) : 0);
         }
       }

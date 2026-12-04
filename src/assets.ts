@@ -314,6 +314,21 @@ export class AssetStore {
         }
   }
 
+  /** 図の中の画像 (embeddedImages) の通し番号 */
+  private embedSeq = 0;
+  /**
+   * 図 (WMF・EMF・CGM) の中の画像 (PNG・JPEG のバイト列) を、別の画像として登録し、SVG の href に書く名前を返す関数 (metafile.ts の
+   * MetafileImages)。名前は、この置き場の中だけの名前 (kumiori-embedded:図の名前:番号。fragment (#) を付けない。文書の画像の名前と重ならない)
+   */
+  private embeddedImages(owner: string): (mime: string, bytes: Uint8Array) => string {
+    return (mime, bytes) => {
+      const name = `kumiori-embedded:${encodeURIComponent(owner)}:${++this.embedSeq}`;
+      const size = headerSize(bytes, mime);
+      this.register(name, { mime, bytes, width: size?.width ?? 1, height: size?.height ?? 1 });
+      return name;
+    };
+  }
+
   register(src: string, a: Omit<ImageAsset, 'key'>): ImageAsset {
     const key = normalizeSrc(src);
     const asset = { ...a, key };
@@ -632,7 +647,10 @@ export class AssetStore {
       // 組版の警告に出す (前は捨てていた)
       const notes: string[] = [...epsNotes];
       // CGM・WMF・EMF の処理 (cgm.ts・metafile.ts) も、その画像が出てきたときだけ読み込む (別のチャンク)
-      const cgm = !epsSvg && info.mime === 'image/cgm' ? rejoin(thisCall(), await import('./cgm')).cgmToSvg(bytes) : undefined;
+      // 図の中の画素の画像は、図形で描く道 (Node・Worker) では、SVG の文に base64 で入れずに、別の画像としてこの置き場に持ち、名前で参照する
+      // (MetafileImages。大きな画素の画像で、画素の数倍の文を作らない)。ブラウザーの画像 (<img>) で SVG を描く道は、data: の URL のまま
+      const images = (noCanvas() || noSvgImage()) && this.opts.parseXml ? this.embeddedImages(name) : undefined;
+      const cgm = !epsSvg && info.mime === 'image/cgm' ? rejoin(thisCall(), await import('./cgm')).cgmToSvg(bytes, images) : undefined;
       if (cgm) notes.push(...cgm.warnings);
       const metafile = !epsSvg && !cgm && (info.mime === 'image/wmf' || info.mime === 'image/emf' || preview) ? rejoin(thisCall(), await import('./metafile')) : undefined;
       const svg =
@@ -641,11 +659,11 @@ export class AssetStore {
         (!metafile
           ? undefined
           : info.mime === 'image/wmf'
-            ? metafile.wmfToSvg(bytes, undefined, undefined, notes)
+            ? metafile.wmfToSvg(bytes, undefined, undefined, notes, images)
             : info.mime === 'image/emf'
-              ? metafile.emfToSvg(bytes, undefined, undefined, notes)
+              ? metafile.emfToSvg(bytes, undefined, undefined, notes, images)
               : preview
-                ? metafile.wmfToSvg(preview, info.width, info.height, notes)
+                ? metafile.wmfToSvg(preview, info.width, info.height, notes, images)
                 : undefined);
       if (svg) {
         const asset = rejoin(thisCall(), await this.registerSvg(name, svg, info.width, info.height, notes.length ? { notes: [...new Set(notes)] } : {}));

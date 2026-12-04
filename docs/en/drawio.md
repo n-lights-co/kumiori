@@ -81,8 +81,8 @@ Shapes, edges and arrows are drawn by code ported from the public source code of
 - Standard shapes (UML, sequence diagrams, flowcharts, git, mermaid and so on), icon frames such as AWS, GCP and Cisco, swimlanes and tables
 - Shapes that draw.io draws in JavaScript (about 750 shapes in `shapes/*.js`: mockups, ArchiMate, BPMN, lean mapping, floor plans, ER diagrams, AWS 3D, electrical circuits, iOS screens, UI, arrows and so on)
 - Shapes from shape libraries (`mxgraph.*`) and shapes embedded in the diagram (`stencil(…)`); libraries only when passed or when fetching is allowed
-- Edges: orthogonal, self-loops, sequence messages, curved, line jumps, thick arrows (`flexArrow`, the tapered `taperedArrow` and so on), 34 edge end types
-- Text with HTML formatting (wrapping, per-line alignment), label placement per shape (`boundedLbl`), curved text (`curvedText`)
+- Edges: orthogonal (also through waypoints), entity relation (`entityRelationEdgeStyle`), isometric (`isometricEdgeStyle`), self-loops, sequence messages, curved, line jumps, thick arrows (`flexArrow`, the tapered `taperedArrow` and so on), 34 edge end types
+- Text with HTML formatting (wrapping, per-line alignment), label placement per shape (`boundedLbl`), curved text (`curvedText`), text clipping (`overflow=hidden`, `fill`, `width`)
 - Shadows (shape, text and whole-diagram shadows), the glass effect, gradients (including end opacities), the sketch style (`sketch`, rough.js) and jiggled lines (`comic`)
 - Images (`data:` PNG, JPEG and SVG, images given by URL, images from draw.io's distribution)
 
@@ -90,6 +90,7 @@ Not drawn, or possibly different:
 
 - Shapes whose library is missing get only their text, with a warning
 - Text widths are measured with the fonts Kumiori draws with, so lines may break at different places than in draw.io
+- When the last bend of an isometric edge falls on the centre of a shape, draw.io bends the line inside the shape (the direction of the perimeter point found from the centre is decided by rounding errors). Kumiori ends the line where the line from the previous bend towards the centre meets the perimeter
 - Shapes and style keys added to draw.io after v24.7.5 are not read (such shapes (`mxgraph.archimate4.*`, `mxgraph.bpmn.task2` and so on) get only their text, with a warning, even when shape libraries are given; see "Terms of the shape libraries" below)
 - To guard against crafted diagrams that exhaust time or memory from small files, there are limits on how much is read and drawn (the values and reasons are in `LIMITS` in `src/drawio/drawio.ts` and elsewhere). Parts beyond a limit are not drawn and a warning is given
 

@@ -170,16 +170,16 @@ describe('draw.io の図 (mxGraph の XML)', () => {
     const cells = vertex('a', '', 0, 0, 100, 40) + vertex('b', '', 0, 100, 100, 40) + vertex('c', '', 300, 0, 40, 40);
     const down = render(file(cells + edge('e', 'edgeStyle=orthogonalEdgeStyle;endArrow=none;', 'a', 'b')));
     expect(pathDs(down.svg)[0]).toBe('M50 40L50 100');
-    const fixed = render(file(cells + edge('e', 'edgeStyle=orthogonalEdgeStyle;endArrow=none;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=0;', 'a', 'c')));
+    const fixed = render(file(cells + edge('e', 'edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=none;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=0;', 'a', 'c')));
     // 上から出て上へ入る: 高い方の上 20px を回る
     expect(pathDs(fixed.svg)[0]).toBe('M50 0L50 -20L320 -20L320 0');
   });
 
   it('sideToSideEdgeStyle・topToBottomEdgeStyle は elbow の横・縦と同じに曲げる。知らない曲げ方は、まっすぐ引いて警告する', () => {
     const cells = vertex('a', '', 0, 0, 100, 40) + vertex('b', '', 200, 100, 100, 40);
-    const side = render(file(cells + edge('e', 'edgeStyle=sideToSideEdgeStyle;endArrow=none;', 'a', 'b')));
+    const side = render(file(cells + edge('e', 'edgeStyle=sideToSideEdgeStyle;rounded=0;endArrow=none;', 'a', 'b')));
     expect(pathDs(side.svg)[0]).toBe('M100 20L150 20L150 120L200 120');
-    const top = render(file(cells + edge('e', 'edgeStyle=topToBottomEdgeStyle;endArrow=none;', 'a', 'b')));
+    const top = render(file(cells + edge('e', 'edgeStyle=topToBottomEdgeStyle;rounded=0;endArrow=none;', 'a', 'b')));
     expect(pathDs(top.svg)[0]).toBe('M50 40L50 70L250 70L250 100');
     expect(side.warnings).toEqual([]);
     const odd = render(file(cells + edge('e', 'edgeStyle=myEdgeStyle;endArrow=none;', 'a', 'b')));
@@ -190,7 +190,7 @@ describe('draw.io の図 (mxGraph の XML)', () => {
     const cells = vertex('a', 'ellipse;', 0, 0, 100, 100) + vertex('b', 'rhombus;', 200, 0, 100, 100);
     const r = render(file(cells + edge('e', 'endArrow=none;html=1;', 'a', 'b')));
     expect(pathDs(r.svg).at(-1)).toBe('M100 50L200 50');
-    const w = render(file(cells + edge('e', 'endArrow=none;', 'a', 'b', '<Array as="points"><mxPoint x="150" y="-50"/></Array>')));
+    const w = render(file(cells + edge('e', 'endArrow=none;rounded=0;', 'a', 'b', '<Array as="points"><mxPoint x="150" y="-50"/></Array>')));
     const d = pathDs(w.svg).at(-1)!;
     expect(d).toContain('L150 -50L');
     // 楕円の周の点 (中心 (50, 50) から (150, -50) へ 45 度。半径 50)
@@ -198,9 +198,76 @@ describe('draw.io の図 (mxGraph の XML)', () => {
   });
 
   it('自分へ戻る線 (mxEdgeStyle.Loop): 図形の右へ方眼の 2 倍出た所の 2 点 (上下に方眼の大きさ) を通る', () => {
-    const r = render(file(vertex('a', '', 0, 0, 80, 40) + edge('l', 'endArrow=none;', 'a', 'a')));
+    const r = render(file(vertex('a', '', 0, 0, 80, 40) + edge('l', 'endArrow=none;rounded=0;', 'a', 'a')));
     // 中心 (40, 20)、segment = gridSize (既定 10): 点 (100, 10)・(100, 30)。端は、中心からその点へ向かう半直線と四角の周の交わる点 (x = 80)
     expect(pathDs(r.svg).at(-1)).toBe('M80 13.33L100 10L100 30L80 26.67');
+  });
+
+  it('線の既定は rounded=1 (draw.io の styles/default.xml の defaultEdge): 角を丸める', () => {
+    const cells = vertex('a', '', 0, 0, 100, 40) + vertex('b', '', 200, 100, 100, 40);
+    expect(pathDs(render(file(cells + edge('e', 'edgeStyle=orthogonalEdgeStyle;endArrow=none;', 'a', 'b'))).svg)[0]).toMatch(/Q/);
+    expect(pathDs(render(file(cells + edge('e', 'edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=none;', 'a', 'b'))).svg)[0]).not.toMatch(/Q/);
+  });
+
+  // 以下の経路は、draw.io (v24.7.5) の書き出し (export3.html の render) の SVG の経路と同じ (書き出しの平行移動を戻した座標)
+  it('折れ点のある直交の線 (mxEdgeStyle.SegmentConnector): 最後の折れ点から、相手の中心の線へ曲げて入る', () => {
+    const one = vertex('g', '', 420, 20, 80, 40) + vertex('h', '', 600, 160, 80, 40) + edge('e', 'edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=none;', 'g', 'h', '<Array as="points"><mxPoint x="520" y="100"/></Array>');
+    expect(pathDs(render(file(one)).svg).at(-1)).toBe('M460 60L460 100L520 100L520 180L600 180');
+    const two = vertex('a', '', 20, 20, 80, 40) + vertex('b', '', 300, 200, 80, 40) + edge('e', 'edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=none;', 'a', 'b', '<Array as="points"><mxPoint x="150" y="120"/><mxPoint x="250" y="120"/></Array>');
+    expect(pathDs(render(file(two)).svg).at(-1)).toBe('M60 60L60 120L340 120L340 200');
+  });
+
+  it('実体関連の線 (mxEdgeStyle.EntityRelation): 出た点の左右が逆になるなら、中ほどの高さで折り返す', () => {
+    const cells = vertex('g', '', 20, 320, 80, 40) + vertex('h', '', 120, 420, 80, 40) + edge('e', 'edgeStyle=entityRelationEdgeStyle;rounded=0;endArrow=none;', 'g', 'h');
+    expect(pathDs(render(file(cells)).svg).at(-1)).toBe('M100 340L130 340L130 390L90 390L90 440L120 440');
+  });
+
+  it('等角の線 (isometricEdgeStyle。draw.io の Shapes.js の IsometricConnector): 中の線分は ±30 度・150 度の向き', () => {
+    const cells = vertex('a', '', 20, 20, 80, 40) + vertex('b', '', 220, 160, 80, 40) + edge('e', 'edgeStyle=isometricEdgeStyle;rounded=0;endArrow=none;', 'a', 'b');
+    const pts = [...pathDs(render(file(cells)).svg).at(-1)!.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => [+m[1], +m[2]]);
+    expect(pts.length).toBeGreaterThanOrEqual(3);
+    // 最後の線分 (最後の折れ目から周の点へ) のほかは、等角の向き
+    for (let k = 0; k < pts.length - 2; k++) {
+      const deg = (Math.atan2(pts[k + 1][1] - pts[k][1], pts[k + 1][0] - pts[k][0]) * 180) / Math.PI;
+      expect([30, -30, 150, -150].some((a) => Math.abs(deg - a) < 0.5)).toBe(true);
+    }
+  });
+
+  it('表 (shape=table): 見出しはスイムレーンと同じ。行と列の間の線を引き、表題は見出しの中', () => {
+    const row = (id: string, y: number) =>
+      `<mxCell id="${id}" value="" style="shape=tableRow;horizontal=0;startSize=0;top=0;left=0;bottom=0;right=0;fillColor=none;" vertex="1" parent="t"><mxGeometry y="${y}" width="180" height="45" as="geometry"/></mxCell>` +
+      [0, 1, 2].map((j) => `<mxCell id="${id}c${j}" value="" style="shape=partialRectangle;top=0;left=0;bottom=0;right=0;fillColor=none;" vertex="1" parent="${id}"><mxGeometry x="${j * 60}" width="60" height="45" as="geometry"/></mxCell>`).join('');
+    const cells = vertex('t', 'shape=table;startSize=30;container=1;childLayout=tableLayout;html=1;', 20, 20, 180, 120, 'Title') + row('r1', 30) + row('r2', 75);
+    const r = render(file(cells));
+    const d = pathDs(r.svg).join(' ');
+    // 見出しの下の線、行の間の線 (y = 20 + 75)、列の間の線 (x = 20 + 60・20 + 120。見出しの下から)
+    expect(d).toContain('M20 50H200');
+    expect(d).toContain('M20 95L80 95L140 95L200 95');
+    expect(d).toContain('M80 50L80 95L80 140');
+    expect(d).toContain('M140 50L140 95L140 140');
+    // 表題は見出し (高さ 30) の中
+    const y = +/<text x="110" y="([\d.]+)"[^>]*><tspan[^>]*>Title/.exec(r.svg)![1];
+    expect(y).toBeGreaterThan(20);
+    expect(y).toBeLessThan(50);
+  });
+
+  it('手書き風 (sketch=1) の図も、図の大きさは形の枠から決める (揺れの分を足さない)', () => {
+    const plain = render(file(vertex('a', '', 20, 20, 80, 40)));
+    const sketch = render(file(vertex('a', 'sketch=1;', 20, 20, 80, 40)));
+    expect([sketch.width, sketch.height]).toEqual([plain.width, plain.height]);
+  });
+
+  it('overflow=hidden の文字は、余白の内側の枠で切り、枠より高ければ上から置く。fill は余白を引かない枠で切る', () => {
+    const long = 'a<br>b<br>c<br>d<br>e<br>f';
+    const hidden = render(file(vertex('a', 'whiteSpace=wrap;html=1;overflow=hidden;', 0, 0, 100, 40, long)));
+    expect(hidden.svg).toMatch(/<clipPath id="dio-lclip"><rect x="2" y="2" width="96" height="36"\/><\/clipPath><g clip-path="url\(#dio-lclip\)">/);
+    // 最初の行は枠の上から (基線は 2 + 14.4 / 2 + 0.35 × 12)
+    expect(hidden.svg).toMatch(/<text x="50" y="13\.4"/);
+    // 図の大きさは、切った文字の分まで (はみ出す文字を足さない)
+    expect(hidden.height).toBe(41);
+    const fill = render(file(vertex('a', 'whiteSpace=wrap;html=1;overflow=fill;', 0, 0, 100, 40, long)));
+    expect(fill.svg).toMatch(/<clipPath id="dio-lclip"><rect x="0" y="0" width="100" height="40"\/>/);
+    expect(render(file(vertex('a', 'whiteSpace=wrap;html=1;', 0, 0, 100, 40, long))).svg).not.toContain('clipPath id="dio-lclip');
   });
 
   it('シーケンス図の線 (sequenceEdgeStyle): 生存線の間に、折れ点の高さで横の線を引く。生存線の文字は頭の箱の中', () => {

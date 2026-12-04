@@ -136,6 +136,21 @@ describe('overflow="condense" で収まらないとき', () => {
     expect(sizeOf(r, 'O')).toBe(10);
     expect(r.warnings.some((w) => w.includes('収まりません'))).toBe(true);
   });
+  it('下限を書いていない line-height で、どれほど縮めても収まらない: 行の高さを字の大きさ (行間 0) まで縮めて打ち切り、警告に出す', () => {
+    const doc = (extra: string) =>
+      run(`<fo:block-container height="30pt" line-height="2" overflow="condense" axf:overflow-condense="line-height"${extra}><fo:block-container height="60pt"><fo:block>In</fo:block></fo:block-container>${LINES(3)}</fo:block-container>`);
+    const r = doc('');
+    const ls = [...new Set(r.glyphs.filter((g) => g.text === 'L').map((g) => g.y))];
+    // 行送りは字の大きさ (10pt)。前は縮めずに 20pt のままだった
+    expect(ls[1] - ls[0]).toBeCloseTo(10, 1);
+    expect(sizeOf(r, 'L')).toBe(10);
+    expect(r.warnings.some((w) => w.includes('収まりません') && w.includes('字の大きさ (行間 0) で打ち切りました'))).toBe(true);
+    // 下限を書いたときは、下限まで (1.5 → 15pt)
+    const lim = doc(' axf:overflow-condense-limit-line-height="1.5"');
+    const ls2 = [...new Set(lim.glyphs.filter((g) => g.text === 'L').map((g) => g.y))];
+    expect(ls2[1] - ls2[0]).toBeCloseTo(15, 1);
+    expect(lim.warnings.some((w) => w.includes('打ち切りました'))).toBe(false);
+  });
   it('下限を書いたとき: 下限まで縮めて、はみ出したまま。収まらないと警告に出す', () => {
     const r = run(`<fo:block-container max-height="30pt" overflow="condense" axf:overflow-condense-limit-font-size="6pt">${LINES(20)}</fo:block-container>`);
     expect(sizeOf(r, 'L')).toBeCloseTo(6, 2);

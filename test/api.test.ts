@@ -5,6 +5,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { deflateRawSync } from 'node:zlib';
 import { PDFDocument } from 'pdf-lib';
 import { childrenOf, estimateAreaTreeBytes } from '../src/areaTree';
 import { encodeJpeg } from '../src/jpeg';
@@ -1391,5 +1392,20 @@ describe('組んだ結果のメモリの見積もりと手放す (memoryUsage・
     releaseRenderCaches(a, new FontManager());
     expect(elementOfImage(a, bytes)).toBeUndefined();
     expect(elementOfImage(b, bytes)).toBe(eb);
+  });
+});
+
+describe('等幅の書体の読み込み: 文書に名前の出てくる draw.io の図の文字に Courier・monospace の指定があれば読み込む', () => {
+  const diagram = '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" value="x" style="html=1;fontFamily=Courier New;" vertex="1" parent="1"><mxGeometry width="80" height="40" as="geometry"/></mxCell></root></mxGraphModel>';
+  const families = async (drawio: string) => {
+    const asked = new Set<string>();
+    await typeset('<p><img src="a.drawio"></p>', { kind: 'html', loadFont: async (spec: FontSpec) => (asked.add(spec.family), loadFont(spec)), files: [{ name: 'a.drawio', data: new TextEncoder().encode(drawio) }] });
+    return asked;
+  };
+  it('圧縮していない図・圧縮した図 (base64 → inflateRaw → encodeURIComponent の逆)', async () => {
+    expect(await families(`<mxfile><diagram id="d" name="p">${diagram}</diagram></mxfile>`)).toContain('Cousine');
+    const packed = deflateRawSync(Buffer.from(encodeURIComponent(diagram))).toString('base64');
+    expect(await families(`<mxfile><diagram id="d" name="p">${packed}</diagram></mxfile>`)).toContain('Cousine');
+    expect(await families(`<mxfile><diagram id="d" name="p">${diagram.replace('Courier New', 'Helvetica')}</diagram></mxfile>`)).not.toContain('Cousine');
   });
 });

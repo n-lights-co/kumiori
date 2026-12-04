@@ -1884,8 +1884,36 @@ async function typesetDocumentBody(
     );
   // 等幅の指定があれば、等幅の書体を読み込む (SVG の字に Courier・monospace の指定があっても読み込む)。見るのは、文書に名前の出てくる SVG だけ
   // (渡されたファイルの全部の SVG を読むと、参照していない SVG (前に書き出したページの SVG など) まで読んでいた)
+  // draw.io の図 (.drawio・.dio) も見る: スタイルの fontFamily に Courier・monospace があれば読み込む (圧縮したページは戻して見る。
+  // draw.io の Graph.decompress と同じ: base64 → inflateRaw → decodeURIComponent。戻す大きさは、図を読むときと同じ上限まで)
+  const drawioMonoRe = /fontFamily=[^;"&]*(courier|monospace)/i;
+  const drawioMono = async (text: string): Promise<boolean> => {
+    if (drawioMonoRe.test(text)) return true;
+    const pages = [...text.matchAll(/<diagram\b[^>]*>\s*([A-Za-z0-9+/=\s]+?)\s*<\/diagram>/g)];
+    if (!pages.length) return false;
+    const { inflateBytes } = rejoin(thisCall(), await import('./drawio/inflate'));
+    for (const m of pages) {
+      let bin: string;
+      try {
+        bin = atob(m[1].replace(/\s+/g, ''));
+      } catch {
+        continue;
+      }
+      const raw = inflateBytes(Uint8Array.from(bin, (c) => c.charCodeAt(0)), 64 << 20);
+      if (!raw) continue;
+      let t = new TextDecoder('latin1').decode(raw);
+      try {
+        t = decodeURIComponent(t);
+      } catch {
+        /* encodeURIComponent をしていない古い形は、そのまま見る */
+      }
+      if (drawioMonoRe.test(t)) return true;
+    }
+    return false;
+  };
   const svgMono = async () => {
     for (const f of images.filter((x) => /\.svg$/i.test(x.name) && isMentioned(x))) if (/font-family\s*[=:]\s*["']?[^;>]*(courier|monospace)/i.test(rejoin(thisCall(), await f.text().catch(() => '')))) return true;
+    for (const f of images.filter((x) => /\.(drawio|dio)$/i.test(x.name) && isMentioned(x))) if (rejoin(thisCall(), await drawioMono(rejoin(thisCall(), await f.text().catch(() => ''))))) return true;
     return false;
   };
   const mono = mapping.usesMono() || rejoin(thisCall(), await svgMono());

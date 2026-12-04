@@ -264,6 +264,12 @@ function family(face: string): string {
   return face ? `'${face.replace(/'/g, '')}', ${generic}` : generic;
 }
 
+/**
+ * 図の中の画像 (PNG・JPEG のバイト列) を、別の画像として持ち、SVG の href に書く名前を返す関数 (assets.ts が渡す)。渡さなければ data: の URL
+ * (画素を base64 の文にして SVG の文に入れる。大きな画素では、画素の 2.7 倍ほどの文になる)
+ */
+export type MetafileImages = (mime: string, bytes: Uint8Array) => string;
+
 class SvgOut {
   parts: string[] = [];
   dc: Dc;
@@ -326,6 +332,11 @@ class SvgOut {
   /** 切り抜きのパスの演算 (OR・XOR の多角形の演算) に使える残りの手間 (点の数。imageLimits.ts の METAFILE_CLIP_PATH_WORK) */
   private clipPathWork = Math.round((METAFILE_CLIP_PATH_WORK * limits().metafileClipWork) / METAFILE_REGION_WORK);
   /** fileBytes: メタファイルの大きさ (バイト)。画素にできる数と、SVG の長さの上限を決める */
+  /**
+   * 画像の中身 (PNG・JPEG のバイト列) を、SVG の href にする。既定は data: の URL。画像の置き場 (assets.ts) は、画像を別の画像として持ち、
+   * その名前を返す (MetafileImages。大きな画素を base64 の文にして SVG の文に入れない)
+   */
+  hrefOf: (mime: string, bytes: Uint8Array) => string = (mime, bytes) => `data:${mime};base64,${base64(bytes)}`;
   constructor(private readonly fileBytes: number) {
     this.pixelBudget = metafilePixelBudget(fileBytes);
     this.pixelsLeft = this.pixelBudget;
@@ -1084,7 +1095,7 @@ function blendLayers(out: SvgOut, code: number, pat: [number, number, number], p
     if (!px) {
       // 元の無い演算 (DSTINVERT・PATINVERT など): 矩形を 1 色で
       out.fillRects([normRect(x, y, x + w, y + h)], `#${[0, 1, 2].map((k) => rgba[k].toString(16).padStart(2, '0')).join('')}`, mode);
-    } else if (out.takePixels(W * H, msg('ラスター演算の画像', 'a raster operation image'))) out.image(x, y, w, h, `data:image/png;base64,${base64(encodePngStored({ width: W, height: H, rgba }))}`, mode); // (層ごとに 1 枚の画像になるので、画素の合計に数える)
+    } else if (out.takePixels(W * H, msg('ラスター演算の画像', 'a raster operation image'))) out.image(x, y, w, h, out.hrefOf('image/png', encodePngStored({ width: W, height: H, rgba })), mode); // (層ごとに 1 枚の画像になるので、画素の合計に数える)
   }
   return true;
 }
@@ -1131,7 +1142,7 @@ function blit(out: SvgOut, b: Uint8Array, rop: number, dst: [number, number, num
   const img = dibImage(out, b, { ...src, palette: out.dc.palette });
   if (!img) return;
   if ('data' in img) {
-    if (code === 0xcc) out.image(x, y, w, h, `data:${img.mime};base64,${base64(img.data)}`);
+    if (code === 0xcc) out.image(x, y, w, h, out.hrefOf(img.mime, img.data));
     return;
   }
   let px: Pixels | undefined = img.px;
@@ -1150,7 +1161,7 @@ function blit(out: SvgOut, b: Uint8Array, rop: number, dst: [number, number, num
       }
       if (ok) {
         out.pending = undefined;
-        out.image(x, y, w, h, `data:image/png;base64,${base64(encodePngStored({ width: px.width, height: px.height, rgba }))}`);
+        out.image(x, y, w, h, out.hrefOf('image/png', encodePngStored({ width: px.width, height: px.height, rgba })));
         return;
       }
     }
@@ -1167,7 +1178,7 @@ function blit(out: SvgOut, b: Uint8Array, rop: number, dst: [number, number, num
     for (let i = 0; i < rgba.length; i += 4) for (let k = 0; k < 3; k++) rgba[i + k] = rop3(code, pat[k], rgba[i + k], 0);
     px = { width: px.width, height: px.height, rgba };
   }
-  out.image(x, y, w, h, `data:image/png;base64,${base64(encodePngStored(px))}`);
+  out.image(x, y, w, h, out.hrefOf('image/png', encodePngStored(px)));
 }
 
 /**
@@ -1187,7 +1198,7 @@ function alphaBlend(out: SvgOut, b: Uint8Array, dst: [number, number, number, nu
     for (let k = 0; k < 3; k++) rgba[i + k] = perPixel ? (A ? Math.min(255, Math.round((rgba[i + k] * 255) / A)) : 0) : rgba[i + k];
     rgba[i + 3] = Math.round(A * c);
   }
-  out.image(dst[0], dst[1], dst[2], dst[3], `data:image/png;base64,${base64(encodePngStored({ width: px.width, height: px.height, rgba }))}`);
+  out.image(dst[0], dst[1], dst[2], dst[3], out.hrefOf('image/png', encodePngStored({ width: px.width, height: px.height, rgba })));
 }
 
 /** WMF の Palette オブジェクト (Start, NumberOfEntries, PaletteEntry (Red, Green, Blue, Values)…) の項 */
@@ -1299,14 +1310,14 @@ function setDibToDevice(out: SvgOut, b: Uint8Array, dst: [number, number, number
   if (!px) return;
   const sx = Math.sign(w) || 1;
   const sy = Math.sign(h) || 1;
-  out.image(x + sx * (x0 - xSrc), y + sy * (y0 - top), sx * (x1 - x0), sy * (y1 - y0), `data:image/png;base64,${base64(encodePngStored(px))}`);
+  out.image(x + sx * (x0 - xSrc), y + sy * (y0 - top), sx * (x1 - x0), sy * (y1 - y0), out.hrefOf('image/png', encodePngStored(px)));
 }
 
 /**
  * WMF (Placeable ヘッダ付き、または無し) → SVG。読めなければ undefined。
  * warnings を渡すと、描かなかったもの (画素の合計の上限を超えた画像) の警告を足す
  */
-export function wmfToSvg(b: Uint8Array, widthPx?: number, heightPx?: number, warnings?: string[]): string | undefined {
+export function wmfToSvg(b: Uint8Array, widthPx?: number, heightPx?: number, warnings?: string[], images?: MetafileImages): string | undefined {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   if (b.length < 18) return undefined;
   let p = 0;
@@ -1321,6 +1332,7 @@ export function wmfToSvg(b: Uint8Array, widthPx?: number, heightPx?: number, war
   if (p + 18 > b.length || (v.getUint16(p, true) !== 1 && v.getUint16(p, true) !== 2)) return undefined;
   p += v.getUint16(p + 2, true) * 2; // ヘッダの大きさ (語数)
   const out = new SvgOut(b.length);
+  if (images) out.hrefOf = images;
   const objs: Array<Obj | undefined> = [];
   // オブジェクトは、空いている一番小さい番号に入れる ([MS-WMF] 3.1.4.1)。空きを探し始める位置 (low) を覚えて、
   // 消さずに作り続ける記録が多いファイルでも、毎回先頭から探さない
@@ -1649,7 +1661,7 @@ function finish(out: SvgOut, vb: [number, number, number, number], w: number, h:
 }
 
 /** EMF → SVG。読めなければ undefined。warnings は wmfToSvg と同じ */
-export function emfToSvg(b: Uint8Array, widthPx?: number, heightPx?: number, warnings?: string[]): string | undefined {
+export function emfToSvg(b: Uint8Array, widthPx?: number, heightPx?: number, warnings?: string[], images?: MetafileImages): string | undefined {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   if (b.length < 88 || v.getUint32(0, true) !== 1 || v.getUint32(40, true) !== 0x464d4520) return undefined;
   const bounds = [v.getInt32(8, true), v.getInt32(12, true), v.getInt32(16, true), v.getInt32(20, true)];
@@ -1658,6 +1670,7 @@ export function emfToSvg(b: Uint8Array, widthPx?: number, heightPx?: number, war
   widthPx ??= (Math.abs(frame[2] - frame[0]) / 100) * (96 / 25.4);
   heightPx ??= (Math.abs(frame[3] - frame[1]) / 100) * (96 / 25.4);
   const out = new SvgOut(b.length);
+  if (images) out.hrefOf = images;
   // 装置の 1 画素の大きさ: 参照装置の大きさ (Device: 画素・Millimeters: mm。[MS-EMF] 2.2.9) から mm、
   // 出来上がりは rclFrame (0.01 mm) の大きさに viewBox を合わせるので、ページの座標の 1 単位は frame の幅 ÷ viewBox の幅
   const dev = [v.getInt32(72, true), v.getInt32(76, true)];

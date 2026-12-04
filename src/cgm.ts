@@ -927,8 +927,10 @@ function elementName(cls: number, id: number): string {
 }
 
 /** CGM の最初の絵を SVG にする。CGM でなければ undefined */
-export function cgmToSvg(bytes: Uint8Array): CgmResult | undefined {
+export function cgmToSvg(bytes: Uint8Array, images?: (mime: string, bytes: Uint8Array) => string): CgmResult | undefined {
   if (!isCgm(bytes)) return undefined;
+  /** 画像の中身を、SVG の href にする (images を渡せば、その名前。無ければ data: の URL。metafile.ts の MetafileImages) */
+  const hrefOf = images ?? ((mime: string, b: Uint8Array) => `data:${mime};base64,${base64(b)}`);
   let defaults = initialState();
   let s = cloneState(defaults);
   const warnings = new Set<string>();
@@ -1483,7 +1485,7 @@ export function cgmToSvg(bytes: Uint8Array): CgmResult | undefined {
 
   /** 画素 (RGBA) を、単位の正方形を行列 m で写した位置に置く <image> (PNG)。cells ならセルの境目をぼかさない (image-rendering: pixelated) */
   const imageEl = (rgba: Uint8Array, w: number, h: number, m: number[], cells = true) =>
-    `<image x="0" y="0" width="1" height="1" preserveAspectRatio="none"${cells ? ' style="image-rendering:pixelated"' : ''} transform="matrix(${m.map((v) => String(Math.round(v * 10000) / 10000)).join(' ')})" href="data:image/png;base64,${base64(encodePngStored({ width: w, height: h, rgba }))}"/>`;
+    `<image x="0" y="0" width="1" height="1" preserveAspectRatio="none"${cells ? ' style="image-rendering:pixelated"' : ''} transform="matrix(${m.map((v) => String(Math.round(v * 10000) / 10000)).join(' ')})" href="${hrefOf('image/png', encodePngStored({ width: w, height: h, rgba }))}"/>`;
 
   /**
    * この文書で画素にできる残りの数 (imageLimits.ts の metafilePixelBudget: 合計の上限と、ファイルの大きさに応じた上限の小さい方)。
@@ -1595,7 +1597,7 @@ export function cgmToSvg(bytes: Uint8Array): CgmResult | undefined {
         rgba[k * 4 + 2] = c[2];
         rgba[k * 4 + 3] = 255;
       }
-      return `<image x="0" y="0" width="1" height="1" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,${base64(encodePngStored({ width: t.nx, height: t.ny, rgba }))}"/>`;
+      return `<image x="0" y="0" width="1" height="1" preserveAspectRatio="none" style="image-rendering:pixelated" href="${hrefOf('image/png', encodePngStored({ width: t.nx, height: t.ny, rgba }))}"/>`;
     };
     // 中身は、新しい色の並びのときだけ書き、画素の合計に数える
     const body = patternBody(key, content, rects ? cells * RECT_CELL_WEIGHT : cells, msg('PATTERN TABLE のパターン', 'a PATTERN TABLE pattern'));

@@ -5193,8 +5193,12 @@ class Flow {
    * 小さくせず、下限で収まらなければ、はみ出したまま次の方法を試す。最後まで収まらなければ警告に出し、下限の後ろに hidden・error-if-overflow を
    * 書いていれば (clip) 切り抜く。
    * 下限を書いていない (0) 方法で、どれほど縮めても収まらない (倍率をごく小さくしても収まらない。中の絶対の大きさの字・高さを決めた箱が高いなど)
-   * ときは、縮めずに打ち切る (説明は、解消できないときは下限の前で打ち切ることがあるとだけ書き、どこで打ち切るかは書いていない。製品の動きは
-   * 未照合。読めない大きさの字を残さないよう、その方法では縮めない)。
+   * ときは、どこで打ち切るかを次のように決める (説明は、解消できないときは下限の前で打ち切ることがあるとだけ書き、どこで打ち切るかは書いていない。
+   * 製品の動きは未照合):
+   *  - font-size: 縮めない (読めない大きさの字を残さない)。
+   *  - line-height: 行の高さを容器の字の大きさ (行送りを字の大きさにした、行間の無い組み。JIS X 4051 の箇条 3 の用語の「行間」「行送り」で、
+   *    行間 0。ベタ組みの行送り) まで縮めて打ち切る (行の高さが字の大きさより小さいと、行の字が重なる)。収まらないので、警告に出す。
+   *    下限を書いた方法と、どこかの倍率で収まる方法の結果は変えない。
    *
    * 切り抜く (clip) ときは、箱の高さを収める高さに抑えて、その内容の矩形で切る (XSL 1.1 §7.21.2 の hidden: 内容の矩形の外は見せない)。
    * 収める高さは、height を書いた容器ならその高さ、max-height なら max-height (CSS 2.1 §10.7: 中身の高さが max-height を超えるので、
@@ -5231,7 +5235,7 @@ class Flow {
     const done = (n: LBlockContainer): LBlockContainer => withRef(n, { ...n, condense: undefined });
     // 結果を決めるもの: 節 (node)・容器の書式 (st。中身はこの書式を受け継ぐ)・収める高さ・内容の幅・書字方向。脚注の番号付け・ページの大きさと偶奇・
     // ページ番号の参照は memoMeasure が見る
-    const r = this.memoMeasure('condense', node, st, [limit, this.contentI(), this.wm], this.foot, (): { n: LBlockContainer; over: boolean; capped?: boolean } => {
+    const r = this.memoMeasure('condense', node, st, [limit, this.contentI(), this.wm], this.foot, (): { n: LBlockContainer; over: boolean; capped?: boolean; solid?: boolean } => {
       // 入れ子の中 (いちばん外の詰め込みの容器を詰めて組んでいる最中。layoutContainer) の容器だけを、上限で止める
       const nested = !!budget && (budget.depth > 0 || budget.win > 0);
       // 中身を測る。count なら、入れ子の中の容器の測る回数に数える (LayoutOptions.maxCondenseMeasures)
@@ -5274,14 +5278,24 @@ class Flow {
       /** 打ち切りを見分ける、倍率のごく小さい値 */
       const FLOOR = 0.01;
       let cur = node;
+      /** 下限の無い line-height を、字の大きさで打ち切った */
+      let solidFloor = false;
       for (const m of c.methods) {
         const base = cur;
         const make = (s: number): LBlockContainer => (m === 'font-size' ? scaleFonts(base, s, st.fontSize, budget?.copies) : scaleLineHeights(base, s, st, budget?.copies));
         // 倍率の下限: 字の大きさは minFontSize ÷ 容器の字の大きさ、行の高さは minLineHeight ÷ 容器の行の高さ (下限が無ければ 0)
         const lineH = st.lineHeightPt ?? st.lineHeight * st.fontSize;
         const minV = m === 'font-size' ? c.minFontSize : c.minLineHeight;
-        // 下限が無く (0)、どれほど縮めても収まらない: この方法では縮めない (下限を書いたときは、下限まで縮める)
-        if (!minV && !fits(make(FLOOR))) continue;
+        // 下限が無く (0)、どれほど縮めても収まらない: 字の大きさは縮めない。行の高さは字の大きさ (行間 0) まで縮めて打ち切る
+        // (下限を書いたときは、下限まで縮める)
+        if (!minV && !fits(make(FLOOR))) {
+          const solid = st.fontSize / lineH;
+          if (m === 'line-height' && solid < 1) {
+            cur = make(solid);
+            solidFloor = true;
+          }
+          continue;
+        }
         const lo0 = minV ? minV / (m === 'font-size' ? st.fontSize : lineH) : 0;
         let lo = Math.min(Math.max(lo0, FLOOR), 1);
         let hi = 1;
@@ -5299,11 +5313,22 @@ class Flow {
       }
       // 切り抜くときは、箱の高さを収める高さ (内容の高さ) に抑える。ただし min-height (minBlockSize) より小さくしない
       // (CSS 2.1 §10.7: min-height が max-height より大きければ、min-height が勝つ。height を書いた容器は、その高さ)
-      return { n: done(c.clip ? withRef(cur, { ...cur, overflow: 'hidden' as const, height: node.height ?? Math.max(limit - edges, node.minBlockSize ?? 0, 0) }) : cur), over: true };
+      return { n: done(c.clip ? withRef(cur, { ...cur, overflow: 'hidden' as const, height: node.height ?? Math.max(limit - edges, node.minBlockSize ?? 0, 0) }) : cur), over: true, ...(solidFloor ? { solid: true } : {}) };
     });
     // 測る組み (行内の箱・脚注の本体) でも出す: 結果をそのまま置く組みだから。結果を捨てる試しの組みは、警告の出し先を空にした host で組む
     // (画像の警告と同じ。keepTogetherNeed・keepTogetherCheck・中身の幅で組み直す fo:inline-container の試し組みなど) ので、どこに置いても 1 件
-    if (r.over) this.host.warn(withSource(diag('layout/condense-overflow', msg('overflow="condense" の fo:block-container の中身が、詰めても収まりません (はみ出します)', 'the content of an fo:block-container with overflow="condense" does not fit even when condensed (it overflows)')), node));
+    if (r.over)
+      this.host.warn(
+        withSource(
+          diag(
+            'layout/condense-overflow',
+            r.solid
+              ? msg('overflow="condense" の fo:block-container の中身が、詰めても収まりません (はみ出します)。下限を書いていない行の高さは、字の大きさ (行間 0) で打ち切りました', 'the content of an fo:block-container with overflow="condense" does not fit even when condensed (it overflows); the line height, which has no lower limit, was stopped at the font size (no line gap)')
+              : msg('overflow="condense" の fo:block-container の中身が、詰めても収まりません (はみ出します)', 'the content of an fo:block-container with overflow="condense" does not fit even when condensed (it overflows)'),
+          ),
+          node,
+        ),
+      );
     // 上限のせいで詰めなかった、収まらない容器を組むとき。収まらないときの警告と同じく、測る流れ (結果をそのまま置く組み) でも出し、keep-together の確かめは
     // trial を上げる (condenseTrial) ので出さない。ほかの、結果を捨てることのある組みは、警告の出し先を空にした host で組む (keep-with-next の
     // 試し組み・段組の段の高さを決める試し組みなど) か、この警告だけを取り置く host (holdCondenseWarnings) で組み、置くと決めたときだけ出す
