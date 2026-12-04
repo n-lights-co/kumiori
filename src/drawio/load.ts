@@ -8,6 +8,7 @@
  * 4. 足りないものを得られたら、描き直す (大きさはセルの位置で決まるので変わらない)
  */
 
+import { KumioriInputError } from '../errors';
 import type { ImageFormatContext, ImageFormatResult } from '../imageFormats';
 import { drawioPage, drawioToSvg, type DrawioLimits } from './drawio';
 import { MAX_DEPTH } from './drawioXml';
@@ -63,12 +64,12 @@ async function addStencilFile(registry: StencilRegistry, f: DrawioFile): Promise
   return { name, ok };
 }
 
-/** createDrawioStencilRegistry (index.ts) の中身: files を読んだ登録所。読めないファイルがあれば Error で拒む */
+/** createDrawioStencilRegistry (index.ts) の中身: files を読んだ登録所。読めないファイルがあれば KumioriInputError (Error を継ぐ。code は input/not-drawio-library) で拒む */
 export async function createStencilRegistry(files: DrawioFile[], lang?: Lang): Promise<StencilRegistry> {
   const registry = new StencilRegistry();
   for (const f of files) {
     const { name, ok } = rejoin(thisCall(), await addStencilFile(registry, f));
-    if (!ok) throw new Error(msgIn(lang, `draw.io の図形ライブラリとして読めません: ${name}`, `not a draw.io shape library: ${name}`));
+    if (!ok) throw new KumioriInputError('input/not-drawio-library', msgIn(lang, `draw.io の図形ライブラリとして読めません: ${name}`, `not a draw.io shape library: ${name}`), { args: { file: name } });
   }
   return registry;
 }
@@ -76,7 +77,8 @@ export async function createStencilRegistry(files: DrawioFile[], lang?: Lang): P
 export function createState(options: DrawioOptions): DrawioState {
   if (options.provideStencils) {
     const provide = options.provideStencils;
-    return { provide: (libraries, images) => provide(libraries, images) };
+    // 登録所は createDrawioStencilRegistry で作ったもの (公開の型は add・addImage だけ)。ほかのもの (自分で作ったオブジェクトなど) は、返さなかったのと同じに扱う
+    return { provide: async (libraries, images) => { const r = rejoin(thisCall(), await provide(libraries, images)); return r instanceof StencilRegistry ? r : undefined; } };
   }
   let registry: StencilRegistry | undefined;
   let fetched = false;

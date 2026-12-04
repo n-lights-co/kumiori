@@ -15,8 +15,14 @@ import { msg } from './messages';
 import { memoryRuntime } from './memoryEstimate';
 import { KumioriInputError } from './errors';
 
-/** 入力 (LDocument) の節の並び。Area の sourceRef はこの並びの位置 (sourceRef.ts) */
-export { documentNodes } from "./sourceRef";
+import { documentNodes as nodesOfDocument } from "./sourceRef";
+
+/**
+ * 入力 (LDocument) の節の並び。Area の sourceRef はこの並びの位置 (sourceRef.ts)
+ * @deprecated 内部の入力の木 (LDocument) を受ける関数で、公開の API から LDocument を得る方法が無いので、次の主なバージョンで公開から外す。
+ * Area の入力の場所は、診断・pageBreaks の source (ファイル・行・列・要素) で読む
+ */
+export const documentNodes: (doc: import("./types").LDocument) => object[] = (doc) => nodesOfDocument(doc);
 
 /**
  * Area Tree の形の版。欄の意味や子の持ち方を変えたら上げる。

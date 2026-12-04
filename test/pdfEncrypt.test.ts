@@ -236,7 +236,7 @@ describe('暗号化した PDF', () => {
   it.skipIf(!tools.qpdf)('流して書く出力 (typesetToPdfStream・toPdfStream) と、組んだ結果の toPdf でも暗号化する', async () => {
     const want = normalized(await write('want.pdf', (await t.typesetToPdf(HTML, {}, { date: DATE })).pdf));
     const chunks: Uint8Array[] = [];
-    await t.typesetToPdfStream(HTML, {}, (c) => void chunks.push(c.slice()), { date: DATE, encrypt: { userPassword: 's' } });
+    await t.typesetToPdfStream(HTML, (c) => void chunks.push(c.slice()), {}, { date: DATE, encrypt: { userPassword: 's' } });
     expect(normalized(await write('stream.pdf', Buffer.concat(chunks)), 's')).toEqual(want);
     const res = await t.typeset(HTML);
     expect(normalized(await write('topdf.pdf', await res.toPdf({ date: DATE, encrypt: { userPassword: 'r' } })), 'r')).toEqual(normalized(await write('topdf-plain.pdf', await res.toPdf({ date: DATE }))));

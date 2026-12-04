@@ -185,3 +185,24 @@ describe('ボタンのアイコン (axf:field-button-icon・axf:field-button-lay
   }, 120_000);
 });
 
+
+describe('欄の名前にページ番号を付ける (axf:field-name-suffix-page-number。FO-51)', () => {
+  it('fo:static-content の欄の名前に、置かれたページのページ番号をその書式で付ける (見本 axf-form-field-2 と同じ形)。空の値・名前の無い欄では付けない', async () => {
+    const r = imp('<fo:block><axf:form-field field-type="text" field-name="a" axf:field-name-suffix-page-number="1"/><axf:form-field field-type="text" field-name="b" axf:field-name-suffix-page-number=""/><axf:form-field field-type="text" axf:field-name-suffix-page-number="1"/></fo:block>', 'antenna');
+    expect(r.fields.map((f) => f.nameSuffixPageNumber)).toEqual(['1', undefined, undefined]);
+    expect(r.unsupported).toEqual({});
+    await ensureFonts([...DEFAULT_FONTS.base]);
+    const loadFont = async (spec: FontSpec) => {
+      const f = path.join(fontDir, path.basename(spec.urls.find((u) => !/^https:/.test(u)) ?? spec.urls[0]));
+      if (!fs.existsSync(f)) return undefined;
+      const b = fs.readFileSync(f);
+      return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+    };
+    const head = (fmt: string) =>
+      `<fo:static-content flow-name="xsl-region-before"><fo:block><axf:form field-submit-method="post"><fo:block>入力: <axf:form-field field-type="text" field-name="In-Page" axf:field-name-suffix-page-number="${fmt}" width="6em" height="1.2em"/></fo:block></axf:form></fo:block></fo:static-content>`;
+    const PM2 = '<fo:layout-master-set><fo:simple-page-master master-name="m" page-width="100mm" page-height="100mm" margin="10mm"><fo:region-body margin-top="10mm"/><fo:region-before extent="8mm"/></fo:simple-page-master></fo:layout-master-set>';
+    const fo = `<?xml version="1.0"?><fo:root ${NS} font-size="10pt">${PM2}<fo:page-sequence master-reference="m">${head('1')}<fo:flow flow-name="xsl-region-body"><fo:block>1</fo:block><fo:block break-before="page">2</fo:block></fo:flow></fo:page-sequence><fo:page-sequence master-reference="m" initial-page-number="5">${head('i')}<fo:flow flow-name="xsl-region-body"><fo:block>3</fo:block></fo:flow></fo:page-sequence></fo:root>`;
+    const pdf = await PDFDocument.load(await (await typesetFo(fo, { loadFont })).toPdf());
+    expect(pdf.getForm().getFields().map((f) => f.getName())).toEqual(['In-Page1', 'In-Page2', 'In-Pagev']);
+  }, 120_000);
+});

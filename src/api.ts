@@ -47,7 +47,7 @@ import { ALL_AH, cascadeSnapshotBytes, cascadeStyles, HTML_UA_CSS, type CascadeR
 import { patchHtmlParserStack } from './htmlParserStack';
 import { ensureHtmlLocations, setDocumentSource } from './sourceLocation';
 import { countedDiagnostics, diag, DIAGNOSTIC_CODES, DiagnosticList, type Diagnostic, type DiagnosticCode, type DiagnosticSource } from './diagnostics';
-import { KumioriError, KumioriFontError, KumioriOptionError } from './errors';
+import { KumioriError, KumioriFontError, KumioriOptionError, KumioriRangeError } from './errors';
 import { invalidValueText, splitInvalidValueKey, summarizeCounts, unsupportedCssReport } from './cssUnsupported';
 import { MESSAGE_LANGS, messageLang, msg, translateMessage, type MessageLang } from './messages';
 import { bound, checkAbort, currentCall, fetchSignal, pacing, pause, rejoin, reportProgress, runInCall, thisCall, untilAbort, type CallContext, type TypesetProgress } from './callContext';
@@ -101,10 +101,14 @@ export interface TypesetOptions {
   /**
    * PDF/UA-1 (ISO 14289-1) の PDF にする: タグ付き PDF (tagged を含む) に、XMP のバージョンの印 (pdfuaid:part)・dc:title と DisplayDocTitle を書き、
    * 字形の無い文字 (.notdef) を描画しない。文書のタイトル・言語・図と数式の代替テキスト・見出しの順の足りないものを警告に出す
-   * (true なら組版の警告に、{ warnings } ならその並びに)。PDF/X-1a・X-3 とは一緒に使えない。PDF/X-4・PDF/A とは合わせられる
+   * (true なら組版の警告に、{ warnings } ならその並びに。{ warnings } の形は非推奨で、次の主なバージョンでは true だけを受ける)。
+   * PDF/X-1a・X-3 とは一緒に使えない。PDF/X-4・PDF/A とは合わせられる
    */
   pdfua?: boolean | {
-    /** PDF/UA-1 の足りないものの警告を追加する配列 (無ければ、組版の警告 (TypesetResult.warnings) に追加する) */
+    /**
+     * PDF/UA-1 の足りないものの警告を追加する配列 (無ければ、組版の警告 (TypesetResult.warnings) に追加する)
+     * @deprecated 渡すと警告 api/deprecated-option。結果の diagnostics の pdfua/* で見分ける (pdfua は true と書く)。次の主なバージョンで外す
+     */
     warnings?: string[];
   };
   /** 文書の言語 (BCP 47。タグ付き PDF のカタログの Lang)。入力に言語 (HTML の lang、XSL-FO の xml:lang・language) が無いときだけ使う */
@@ -150,23 +154,29 @@ export interface TypesetOptions {
    * 既定のスタイル (style) によらず効く。XSL-FO では使わない (用紙は page master で決まる)
    */
   pageSize?: string;
-  /** XSL-FO の既定値の流儀。spec (既定): XSL-FO 1.1 の初期値、antenna: アンテナハウスに合わせる */
+  /** XSL-FO の既定値の流儀。spec (既定): XSL-FO 1.1 の初期値、antenna: アンテナハウスに合わせる (ah は antenna の別名) */
   compat?: FoCompat;
   /** 印刷用: 塗り足し 3mm とトンボを付ける */
   print?: boolean;
   /** 特色の名前 → 濃度 100% の代わりの CMYK (0〜1) */
   spotColors?: Record<string, [number, number, number, number]>;
-  /** 既定のフォント (Noto Serif JP など。FONT_SPECS) を読む。既定は spec.urls を順に fetch する。undefined を返せば次の手段 (既定の取得) へ */
-  loadFont?: (spec: FontSpec, context?: ResourceContext) => Promise<ArrayBuffer | undefined>;
+  /**
+   * 既定のフォント (Noto Serif JP など。FONT_SPECS) を読む。既定は spec.urls を順に fetch する。undefined を返せば次の手段 (既定の取得) へ。
+   * null を返せば、そのフォントは取得しない (ネットワークに出ない。読めなかったフォントと同じに扱う: 本文のフォントならエラー、ほかは知らせて無しで組む)
+   */
+  loadFont?: (spec: FontSpec, context?: ResourceContext) => Promise<ArrayBuffer | null | undefined>;
   /** ネットワークからの取得 (フォント・画像) の時限 (ミリ秒)。既定 30000 */
   fetchTimeoutMs?: number;
   /**
-   * 警告・エラーの文の言語 (ja・en)。省略すれば、呼び出しを始めたときの設定 (既定は日本語)。結果の toPdf・renderPage なども、組んだときの言語で書く。
+   * 警告・エラーの文の言語 (ja・en)。省略すれば、呼び出しを始めたときの設定 (既定は実行環境のロケールで決める: ja で始まれば日本語、ほかは英語。ブラウザーは navigator.language、Node は Intl の既定のロケール)。結果の toPdf・renderPage なども、組んだときの言語で書く。
    * Node では、違う lang の呼び出しを同時に (await を待たずに) 走らせても、それぞれの呼び出しの言語になる。
    * ブラウザー (AsyncLocalStorage の無い環境) では、重なっている間は、後に始まった呼び出しの言語になることがある
-   * (言語ごとに文を分けたいときは、呼び出しを順に待つか、別の Worker で組む)
+   * (言語ごとに文を分けたいときは、呼び出しを順に待つか、別の Worker で組む)。
+   * 文書の言語 (documentLang) ではない。同じ設定の、名前で読み違えない別名が messageLang (説明は messageLang で書く)
    */
   lang?: MessageLang;
+  /** 警告・エラーの文の言語 (ja・en)。lang と同じ設定 (lang の別名。両方を書くなら同じ値にする)。文書の言語は documentLang */
+  messageLang?: MessageLang;
   /**
    * 組版を止めるシグナル (WHATWG DOM §3.2 の AbortSignal)。止めると、返す Promise は signal.reason で失敗する
    * (理由を渡さずに abort() したときは、AbortError の名前の DOMException)。止めたシグナルを渡せば、何も読まずに失敗する。
@@ -206,7 +216,7 @@ export interface TypesetOptions {
    * 内部のネットワークを守るには、実行環境の側 (外向きの通信の制限・プロキシ) でも絞ること。
    * 取得するものの大きさには上限がある (画像 256MB・CSS 16MB・フォント 128MB。超えたものは読めないリソースとして扱う)
    */
-  fetchImages?: boolean | ((url: string) => boolean);
+  fetchImages?: boolean | ((url: string) => boolean | Promise<boolean>);
   /**
    * 文書・CSS が参照するファイル (CSS・画像・フォント・SVG など) のうち、files に無いものの中身を返す関数。url は書かれた参照
    * (file:///…/a.css・img/a.png・https://…)。CSS の中の相対参照は、その CSS の URL を基準に解決したもの。
@@ -235,7 +245,7 @@ export interface TypesetOptions {
    * 関数なら、URL ごとに決める。他人の書いた文書をサーバーで組むときは、false か、取得してよい URL だけを許す関数にする。
    * 転送の先の URL の扱い・関数で防げないもの (名前の解決)・大きさの上限は、fetchImages と同じ
    */
-  fetchStyles?: boolean | ((url: string) => boolean);
+  fetchStyles?: boolean | ((url: string) => boolean | Promise<boolean>);
   /**
    * PDF の圧縮 (zlib の deflate)。ページの中身・フォント・画像のストリームに使う。Node なら zlib.deflateSync を渡すと速い。
    * 省くと、画像のストリームは Node の zlib (Node)・CompressionStream (ブラウザー・Web Worker) で、ほかのストリームは pako (JavaScript) で圧縮する
@@ -504,6 +514,8 @@ export interface RenderPageSvgOptions {
 
 /** renderPage の設定 */
 export interface RenderPageOptions {
+  /** 止めるシグナル (TypesetOptions.signal と同じ。組んだときのシグナルは引き継がない)。画像の用意を待つ間に止めれば、描画せずに止める */
+  signal?: AbortSignal;
   /** 1pt あたりの CSS px。既定 96 / 72 (等倍。1pt = 1.333px) */
   scale?: number;
   /** 画面のピクセルの細かさ。既定は window.devicePixelRatio (window の無い Web Worker の中では 1。画面の値を渡す) */
@@ -684,6 +696,8 @@ function checkOptions(o: TypesetOptions) {
   oneOf('compat', o.compat, FO_COMPATS);
   oneOf('style', o.style, HTML_STYLES);
   oneOf('lang', o.lang, MESSAGE_LANGS);
+  oneOf('messageLang', o.messageLang, MESSAGE_LANGS);
+  if (o.lang !== undefined && o.messageLang !== undefined && o.lang !== o.messageLang) throw optionError(msg('lang と messageLang は同じ設定 (警告・エラーの文の言語) です。両方を書くなら同じ値にしてください', 'lang and messageLang are the same option (the language of warnings and errors); if both are given they must have the same value'), 'messageLang');
   const dg = o.diagnostics;
   if (dg !== undefined && (typeof dg !== 'object' || dg === null)) throw optionError(msg('diagnostics はオブジェクトにしてください', 'diagnostics must be an object'), 'diagnostics');
   if (dg?.ignore !== undefined && !(Array.isArray(dg.ignore) && dg.ignore.every((x) => typeof x === 'string'))) throw optionError(msg('diagnostics.ignore は診断の名前 (文字列) の配列にしてください', 'diagnostics.ignore must be an array of diagnostic codes (strings)'), 'diagnostics.ignore');
@@ -760,8 +774,8 @@ function kindOf(text: string, o: TypesetOptions): 'html' | 'xhtml' | 'fo' {
  * 入口の呼び出しの文脈を作る (callContext.ts)。lang を省けば、呼び出しを始めたときの言語 (既定の言語か、外の呼び出しの言語) をコピーして持つ
  * (呼び出しの途中で setMessageLang しても、その呼び出しの言語は変わらない)
  */
-function beginCall(o: { lang?: MessageLang; limits?: unknown; signal?: unknown; onProgress?: unknown }, base: Limits = DEFAULT_LIMITS, path = 'limits'): CallContext {
-  const lang = o.lang ?? messageLang();
+function beginCall(o: { lang?: MessageLang; messageLang?: MessageLang; limits?: unknown; signal?: unknown; onProgress?: unknown }, base: Limits = DEFAULT_LIMITS, path = 'limits'): CallContext {
+  const lang = o.messageLang ?? o.lang ?? messageLang();
   // 上限 (limits.ts): 選択肢を確かめて、base (器の上限か既定) の上に重ねる。誤りの文は、この呼び出しの言語で書く
   const lim = runInCall({ lang }, () => resolveLimits(o.limits, base, path));
   // 止める合図・進み具合は、その呼び出しの選択肢だけから (外の呼び出しのものを受け継がない)
@@ -800,6 +814,20 @@ function checkPdfOnlyOptions(pdf: TypesetPdfOptions): void {
   if (pdf.spacingActualText !== undefined && typeof pdf.spacingActualText !== 'boolean') throw optionError(msg('spacingActualText は真偽値にしてください', 'spacingActualText must be a boolean'), 'pdf.spacingActualText');
   checkPdfEncrypt(pdf, 'pdf.');
   checkPdfViewer(pdf, 'pdf.');
+  checkPdfValues(pdf, 'pdf.');
+}
+
+/**
+ * PDF の設定の値の形 (pages・imageMaxDpi・title) を、組む前・書く前に確かめる (前は pages を書くときに確かめ、ほかは黙って無視していた)。
+ * 読めない値はオプションのエラー (option は path + 欄の名前)
+ */
+function checkPdfValues(pdf: Pick<PdfOptions, 'pages' | 'imageMaxDpi' | 'title'>, path: string): void {
+  const p = pdf.pages;
+  if (p !== undefined && (!Array.isArray(p) || !p.length || p.some((n) => !Number.isInteger(n) || n < 1)))
+    throw optionError(msg('pages は、1 以上の整数 (ページの番号) の並びにしてください', 'pages must be an array of integers of 1 or more (page numbers)'), `${path}pages`);
+  const d = pdf.imageMaxDpi;
+  if (d !== undefined && !(typeof d === 'number' && d > 0 && Number.isFinite(d))) throw optionError(msg('imageMaxDpi は正の数にしてください', 'imageMaxDpi must be a positive number'), `${path}imageMaxDpi`);
+  if (pdf.title !== undefined && typeof pdf.title !== 'string') throw optionError(msg('title は文字列にしてください', 'title must be a string'), `${path}title`);
 }
 
 /** 診断の文を作った言語と、作ったときに控えた文の組 (タイプセッターを作るときの警告。inCallLang が、呼び出しの言語の文に直す) */
@@ -815,6 +843,15 @@ function inCallLang(d: Diagnostic): Diagnostic {
   const to = messageLang();
   if (!o?.pairs || o.lang === to) return d;
   return { ...d, message: translateMessage(d.message, o.lang, to, o.pairs) };
+}
+
+/** renderPage の設定 (RenderPageOptions) の形を確認する。読めない値はオプションのエラー */
+function checkRenderPageOptions(o: RenderPageOptions): void {
+  for (const k of ['scale', 'devicePixelRatio'] as const) {
+    const v = o[k];
+    if (v !== undefined && !(typeof v === 'number' && v > 0 && Number.isFinite(v))) throw optionError(msg(`${k} は正の数にしてください`, `${k} must be a positive number`), k);
+  }
+  if (o.guides !== undefined && typeof o.guides !== 'boolean') throw optionError(msg('guides は真偽値にしてください', 'guides must be a boolean'), 'guides');
 }
 
 /** PDF を開いたときの設定 (PdfOptions.viewer) の形を確認する。読めない値はオプションのエラー (option は path + 'viewer.' + 欄の名前) */
@@ -1085,18 +1122,53 @@ async function streamTo<T>(output: PdfOutput, run: (port: PdfOutputPort) => Prom
  * (options.signal) で終えたら abort(理由) する (書き出し先には途中までのバイト列が残り、PDF としては読めない)。書き出し先のエラーは、そのまま投げる。
  * PDF/X・PDF/A (pdf.pdfx・pdf.pdfa) はストリームで書き出せない (何も書く前に KumioriOptionError)
  */
-export async function typesetToPdfStream(text: string, options: TypesetOptions = {}, output: PdfOutput, pdf: TypesetPdfOptions = {}): Promise<TypesetPdfStreamResult> {
-  const { result, bytes } = rejoin(thisCall(), await streamTo(output, async (port) => {
+export async function typesetToPdfStream(text: string, output: PdfOutput, options?: TypesetOptions, pdf?: TypesetPdfOptions): Promise<TypesetPdfStreamResult>;
+/** @deprecated 引数の並びを (text, output, options?, pdf?) にしてください (この並びは警告 api/deprecated-call。次の主なバージョンで受けなくなる) */
+export async function typesetToPdfStream(text: string, options: TypesetOptions | undefined, output: PdfOutput, pdf?: TypesetPdfOptions): Promise<TypesetPdfStreamResult>;
+export async function typesetToPdfStream(text: string, a: TypesetOptions | PdfOutput | undefined, b?: TypesetOptions | PdfOutput, c?: TypesetPdfOptions): Promise<TypesetPdfStreamResult> {
+  const args = streamArgs<TypesetOptions>(a, b, c);
+  let options = args.options;
+  let pdf = args.pdf;
+  const { result, bytes } = rejoin(thisCall(), await streamTo(args.output, async (port) => {
       options = optionsObject(options, 'options');
       pdf = optionsObject(pdf, 'pdf');
       return runInCall(beginCall(options), async () => {
         checkPdfOnlyOptions(pdf);
         checkStreamablePdf(pdf, 'pdf.');
         const run = rejoin(thisCall(), await buildTypesetter({ ...options, reuse: false }, true));
-        return run(text, options, { ...pdf, [PDF_OUTPUT]: port } as StreamPdfOptions) as Promise<TypesetPdfResult>;
+        const res = rejoin(thisCall(), await run(text, options, { ...pdf, [PDF_OUTPUT]: port } as StreamPdfOptions)) as TypesetPdfResult;
+        if (args.deprecated) addLeading(res, deprecatedCallWarnings(options, 'typesetToPdfStream'));
+        return res;
       });
     }));
   return withoutPdf(result, bytes);
+}
+
+/** ストリームの書き出し先か (WritableStream か関数)。typesetToPdfStream の引数の並びを見分ける */
+function isPdfOutput(v: unknown): v is PdfOutput {
+  return typeof v === 'function' || (typeof v === 'object' && v !== null && typeof (v as { getWriter?: unknown }).getWriter === 'function');
+}
+
+/**
+ * typesetToPdfStream の引数を読む: 2 つ目が書き出し先なら新しい並び (text, output, options?, pdf?)、そうでなければ古い並び (text, options, output, pdf?。非推奨)。
+ * どちらでもないもの (書き出し先の誤り) は、新しい並びとして渡し、書き出し先の確認 (PdfOutputPort) のエラーにする
+ */
+function streamArgs<O>(a: unknown, b: unknown, c: TypesetPdfOptions | undefined): { output: PdfOutput; options: O; pdf: TypesetPdfOptions; deprecated: boolean } {
+  if (!isPdfOutput(a) && (a === undefined || a === null || typeof a === 'object') && isPdfOutput(b))
+    return { output: b, options: (a ?? {}) as O, pdf: c ?? {}, deprecated: true };
+  return { output: a as PdfOutput, options: (b ?? {}) as O, pdf: c ?? {}, deprecated: false };
+}
+
+/** 古い引数の並びで呼んだときの警告 (api/deprecated-call) */
+function deprecatedCallWarnings(options: { diagnostics?: { ignore?: readonly string[] } }, fn: string): Diagnostic[] {
+  if (options.diagnostics?.ignore?.includes('api/deprecated-call')) return [];
+  return [diag('api/deprecated-call', msg(`${fn}(text, options, output, pdf) の並びは非推奨です。${fn}(text, output, options, pdf) にしてください`, `the argument order ${fn}(text, options, output, pdf) is deprecated; use ${fn}(text, output, options, pdf)`))];
+}
+
+/** 結果の警告と診断の頭に足す */
+function addLeading(r: { warnings: string[]; diagnostics: Diagnostic[] }, ds: Diagnostic[]): void {
+  r.warnings.unshift(...ds.map((d) => d.message));
+  r.diagnostics.unshift(...ds);
 }
 
 /** typesetToPdf の結果を、ストリームで書き出した結果にする (pdf を除き、書いたバイト数を追加する) */
@@ -1126,8 +1198,11 @@ export type TypesetterOptions = Pick<TypesetOptions, 'fonts' | 'genericFonts' | 
   /** タイプセッターを作る間の進捗 (phase は 'fonts') */
   onProgress?: (progress: TypesetProgress) => void;
 };
-/** Typesetter.typeset の設定: 文書ごとのもの (limits はタイプセッターと文書の両方に書ける。文書の limits は、タイプセッターの limits の上に名前ごとに重ねる) */
-export type DocumentOptions = Omit<TypesetOptions, keyof TypesetterOptions> & Pick<TypesetOptions, 'limits' | 'signal' | 'onProgress'>;
+/**
+ * Typesetter.typeset の設定: 文書ごとのもの (limits はタイプセッターと文書の両方に書ける。文書の limits は、タイプセッターの limits の上に名前ごとに重ねる)。
+ * fetchTimeoutMs・deflate も文書ごとに渡せ、その文書の取得 (画像・CSS など) の時限と PDF の圧縮に使う (タイプセッターの既定のフォントの取得の時限は、タイプセッターの値)
+ */
+export type DocumentOptions = Omit<TypesetOptions, keyof TypesetterOptions> & Pick<TypesetOptions, 'limits' | 'signal' | 'onProgress' | 'fetchTimeoutMs' | 'deflate'>;
 
 /** フォントを読み込んだ組版のタイプセッター。同じフォントで、文書を何度でも組む (エディタの印刷プレビューなど) */
 export interface Typesetter {
@@ -1136,6 +1211,8 @@ export interface Typesetter {
   /** 文書を組み、PDF だけを作る (typesetToPdf と同じ。フォントは読み込み済みのものを再利用する) */
   typesetToPdf(text: string, options?: DocumentOptions, pdf?: TypesetPdfOptions): Promise<TypesetPdfResult>;
   /** 文書を組み、PDF を output へストリームで書き出す (typesetToPdfStream と同じ。フォントは読み込み済みのものを再利用する) */
+  typesetToPdfStream(text: string, output: PdfOutput, options?: DocumentOptions, pdf?: TypesetPdfOptions): Promise<TypesetPdfStreamResult>;
+  /** @deprecated 引数の並びを (text, output, options?, pdf?) にしてください (この並びは警告 api/deprecated-call。次の主なバージョンで受けなくなる) */
   typesetToPdfStream(text: string, options: DocumentOptions | undefined, output: PdfOutput, pdf?: TypesetPdfOptions): Promise<TypesetPdfStreamResult>;
   /**
    * 文字列を、行を分けずに 1 行で組んだときの長さと高さを測る (pt。文書を作らずに、名前や見出しが枠に収まるかを先に知るときなど)。
@@ -1155,6 +1232,11 @@ export interface Typesetter {
    * 実験的: 1.0 の後も minor のバージョンで変わることがあります。
    * @experimental
    */
+  breakLines(text: string, width: number, style?: TextStyle): Promise<MeasuredText>;
+  /**
+   * 0.8 までの引数の並び (text, style, width)。2 つ目の引数が数でなければ、この並びとして読む
+   * @deprecated 引数の並びを (text, width, style?) にしてください。次の minor のバージョンで受けなくなる
+   */
   breakLines(text: string, style: TextStyle | undefined, width: number): Promise<MeasuredText>;
   /**
    * この Typesetter が持つメモリの、おおよその見積もり (バイト)。読み込んだフォントと、描画のための画像のキャッシュ・再利用のキャッシュ (reuse) の分。組んだ結果の分は入れない
@@ -1170,6 +1252,12 @@ export interface Typesetter {
    * 組んだ結果 (TypesetResult) は、それぞれの dispose で手放す
    */
   releaseCaches(kinds?: ReleaseCacheKinds): void;
+  /**
+   * タイプセッターを手放す: キャッシュを手放し、読み込んだフォントへの参照を捨てる (ほかに使っている所が無ければ、ガベージコレクションで回収される)。
+   * 後で typeset・typesetToPdf・typesetToPdfStream・measureText・breakLines を呼ぶと、KumioriError (code は api/typesetter-disposed) で失敗する。
+   * 走っている組版はそのまま終わり、組んだ結果 (TypesetResult) はそれぞれの dispose まで使える。2 度目からは何もしない
+   */
+  dispose(): void;
 }
 
 /**
@@ -1183,7 +1271,18 @@ export async function createTypesetter(setup: TypesetterOptions = {}): Promise<T
   const setupCall = beginCall(setup, DEFAULT_LIMITS, 'setup.limits');
   const setupLimits = setupCall.limits ?? DEFAULT_LIMITS;
   // 作る間に出た警告 (フォントの読み込みなど) は、文書を組む呼び出しの言語で出すので、作る間の文の日本語と英語の組を控える (msgPairs)
-  const run = rejoin(thisCall(), await runInCall({ ...setupCall, msgPairs: new Map() }, () => buildTypesetter(setup)));
+  let built: Awaited<ReturnType<typeof buildTypesetter>> | undefined = rejoin(thisCall(), await runInCall({ ...setupCall, msgPairs: new Map() }, () => buildTypesetter(setup)));
+  /** 手放した後は使えない (dispose)。読み込んだフォントへの参照は built が持つので、捨てれば回収される */
+  const run = Object.assign(
+    (text: string, options: DocumentOptions, pdfOnly?: TypesetPdfOptions) => {
+      if (!built) throw new KumioriError('api/typesetter-disposed', msg('dispose で手放したタイプセッターは使えません', 'this typesetter was released with dispose() and can no longer be used'));
+      return built(text, options, pdfOnly);
+    },
+    {
+      memoryUsage: (): TypesetterMemoryUsage => built?.memoryUsage() ?? { total: 0, fonts: 0, caches: 0, cacheDetail: { images: 0, lines: 0, pages: 0, fontPrep: 0, styles: 0 } },
+      releaseCaches: (kinds?: ReleaseCacheKinds) => built?.releaseCaches(kinds),
+    },
+  );
   return {
     typeset: async (text, given = {}) => {
       const options = optionsObject(given, 'options');
@@ -1212,10 +1311,11 @@ export async function createTypesetter(setup: TypesetterOptions = {}): Promise<T
         return r;
       });
     },
-    typesetToPdfStream: async (text, given = {}, output, givenPdf = {}) => {
-      const { result: r, bytes } = rejoin(thisCall(), await streamTo(output, async (port) => {
-          const options = optionsObject(given, 'options');
-          const pdf = optionsObject(givenPdf, 'pdf');
+    typesetToPdfStream: async (text: string, a: DocumentOptions | PdfOutput | undefined, b?: DocumentOptions | PdfOutput, c?: TypesetPdfOptions) => {
+      const args = streamArgs<DocumentOptions>(a, b, c);
+      const { result: r, bytes } = rejoin(thisCall(), await streamTo(args.output, async (port) => {
+          const options = optionsObject(args.options, 'options');
+          const pdf = optionsObject(args.pdf, 'pdf');
           return runInCall(beginCall(options, setupLimits), async () => {
             checkPdfOnlyOptions(pdf);
             checkStreamablePdf(pdf, 'pdf.');
@@ -1223,15 +1323,23 @@ export async function createTypesetter(setup: TypesetterOptions = {}): Promise<T
             const ignored = setupOnlyWarnings(options, 'Typesetter.typesetToPdfStream');
             res.warnings.unshift(...ignored.map((d) => d.message));
             res.diagnostics.unshift(...ignored);
+            if (args.deprecated) addLeading(res, deprecatedCallWarnings(options, 'Typesetter.typesetToPdfStream'));
             return res;
           });
         }));
       return withoutPdf(r, bytes);
     },
     measureText: async (text, style = {}) => measureWith(run, setupLimits, text, style),
-    breakLines: async (text, style = {}, width) => measureWith(run, setupLimits, text, style, width ?? Number.NaN),
+    // 2 つ目の引数が数なら新しい並び (text, width, style?)、そうでなければ古い並び (text, style, width。非推奨)
+    breakLines: async (text: string, a: number | TextStyle | undefined, b?: TextStyle | number) =>
+      typeof a === 'number' ? measureWith(run, setupLimits, text, (b ?? {}) as TextStyle, a) : measureWith(run, setupLimits, text, a ?? {}, typeof b === 'number' ? b : Number.NaN),
     memoryUsage: () => run.memoryUsage(),
     releaseCaches: (kinds) => run.releaseCaches(kinds),
+    dispose: () => {
+      if (!built) return;
+      built.releaseCaches();
+      built = undefined;
+    },
   };
 }
 
@@ -1263,6 +1371,64 @@ async function measureWith(run: (text: string, options: DocumentOptions) => Prom
       void r.dispose();
     }
   });
+}
+
+/**
+ * オプションの名前の一覧 (知らない名前を警告 api/unknown-option に出す)。型の欄と一覧がずれたら、型の誤りになる (exactKeys)
+ */
+type MissingKeys<T, K extends readonly PropertyKey[]> = Exclude<keyof T, K[number]>;
+function exactKeys<T>() {
+  return <const K extends readonly (keyof T)[]>(keys: K & ([MissingKeys<T, K>] extends [never] ? unknown : { missing: MissingKeys<T, K> })): ReadonlySet<string> => new Set(keys as readonly PropertyKey[] as string[]);
+}
+const TYPESET_OPTION_KEYS = exactKeys<TypesetOptions & TypesetterOptions>()([
+  'tagged', 'pdfua', 'documentLang', 'kind', 'name', 'files', 'unreferencedCss', 'fonts', 'genericFonts', 'systemFonts', 'style', 'pageSize', 'compat', 'print',
+  'spotColors', 'loadFont', 'fetchTimeoutMs', 'lang', 'messageLang', 'signal', 'onProgress', 'maxPages', 'diagnostics', 'fetchImages', 'resolveResource', 'svgLanguages',
+  'perspectiveDpi', 'fetchStyles', 'deflate', 'links', 'plugins', 'drawio', 'limits', 'explainBreaks', 'inspect', 'hyphenationExceptions', 'fontAliases',
+  'reuse', 'imageCache',
+]);
+const PDF_OPTION_KEYS = exactKeys<PdfOptions & TypesetPdfOptions>()(['signal', 'onProgress', 'title', 'pdfx', 'pdfa', 'imageMaxDpi', 'spacingActualText', 'date', 'encrypt', 'viewer', 'pages', 'lowMemory']);
+const VIEWER_KEYS = exactKeys<PdfViewerSettings>()(['pageLayout', 'pageMode', 'openAction', 'hideToolbar', 'hideMenubar', 'hideWindowUI', 'fitWindow', 'centerWindow', 'displayDocTitle', 'duplex']);
+const LINK_POLICY_KEYS = exactKeys<LinkPolicy>()(['schemes', 'launch', 'relative']);
+const DRAWIO_KEYS = exactKeys<DrawioOptions>()(['stencils', 'fetchStencils', 'stencilsUrl', 'provideStencils']);
+
+/**
+ * オプションの知らない名前 (綴りの誤りなど) の警告 (api/unknown-option)。黙って無視しない。path は入れ子の名前の前置き (pdf. など)。
+ * 組む設定は、入れ子の links・drawio も、PDF の設定は viewer も見る
+ */
+function unknownOptionWarnings(o: object | undefined, kind: 'typeset' | 'pdf', path = ''): Diagnostic[] {
+  if (!o || typeof o !== 'object') return [];
+  const out: Diagnostic[] = [];
+  const check = (obj: unknown, known: ReadonlySet<string>, prefix: string) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+    for (const k of Object.keys(obj))
+      if (!known.has(k)) out.push(diag('api/unknown-option', msg(`知らないオプションの名前を無視しました: ${prefix}${k}`, `ignored an unknown option name: ${prefix}${k}`), { option: `${prefix}${k}` }));
+  };
+  if (kind === 'typeset') {
+    check(o, TYPESET_OPTION_KEYS, path);
+    check((o as TypesetOptions).links, LINK_POLICY_KEYS, `${path}links.`);
+    check((o as TypesetOptions).drawio, DRAWIO_KEYS, `${path}drawio.`);
+    const drawio = (o as TypesetOptions).drawio;
+    if (drawio && typeof drawio === 'object' && typeof drawio.fetchStencils === 'string')
+      out.push(deprecatedOption(`${path}drawio.fetchStencils`, msg(`文字列の ${path}drawio.fetchStencils は非推奨です。fetchStencils: true と stencilsUrl に URL を書いてください`, `a string ${path}drawio.fetchStencils is deprecated; write fetchStencils: true and the URL in stencilsUrl`)));
+    const ua = (o as TypesetOptions).pdfua;
+    if (ua && typeof ua === 'object' && ua.warnings !== undefined)
+      out.push(deprecatedOption(`${path}pdfua.warnings`, msg(`${path}pdfua.warnings は非推奨です。${path}pdfua は true と書き、警告は結果の diagnostics の pdfua/* で見分けてください`, `${path}pdfua.warnings is deprecated; write ${path}pdfua as true and tell the warnings apart by pdfua/* in the diagnostics of the result`)));
+  } else {
+    check(o, PDF_OPTION_KEYS, path);
+    check((o as PdfOptions).viewer, VIEWER_KEYS, `${path}viewer.`);
+    // 警告を足す配列 (pdfx・pdfa の warnings。pdfua は組む設定) は非推奨。result.diagnostics の pdfx/*・pdfa/* で見分ける
+    for (const k of ['pdfx', 'pdfa'] as const) {
+      const v = (o as PdfOptions)[k] as { warnings?: unknown } | boolean | null | undefined;
+      if (v && typeof v === 'object' && v.warnings !== undefined)
+        out.push(deprecatedOption(`${path}${k}.warnings`, msg(`${path}${k}.warnings は非推奨です。警告は結果の diagnostics の ${k}/* で見分けてください`, `${path}${k}.warnings is deprecated; tell the warnings apart by ${k}/* in the diagnostics of the result`)));
+    }
+  }
+  return out;
+}
+
+/** 非推奨のオプションの書き方の警告 (api/deprecated-option。いまは前と同じに動き、次の主なバージョンで受けなくなる) */
+function deprecatedOption(option: string, message: string): Diagnostic {
+  return diag('api/deprecated-option', message, { option });
 }
 
 /** タイプセッターの文書ごとの設定に渡された、タイプセッターを作るときの設定 (フォントまわり) の警告 (使われないので、無言で捨てない) */
@@ -1329,7 +1495,9 @@ async function buildTypesetter(setup: TypesetterOptions, privateImages = false):
   const timeout = setup.fetchTimeoutMs ?? 30_000;
   const bufferOfSpec = async (spec: FontSpec) => {
     // 利用者の loadFont には、止める合図を渡す。既定の取得 (fetchFont) は、同じ実行のほかの呼び出しと分け合うので止めず、待つのをやめるだけ (untilAbort)
-    const buf = rejoin(thisCall(), await setup.loadFont?.(spec, { signal: fetchSignal(timeout) })) ?? rejoin(thisCall(), await untilAbort(fetchFont(spec, timeout)));
+    // null は「取得しない」(既定の取得へ進まない)。undefined は次の手段 (既定の取得) へ
+    const own = rejoin(thisCall(), await setup.loadFont?.(spec, { signal: fetchSignal(timeout) }));
+    const buf = own === null ? undefined : (own ?? rejoin(thisCall(), await untilAbort(fetchFont(spec, timeout))));
     checkAbort();
     if (!buf) throw new KumioriFontError('font/load-failed', msg(`フォントを読めません: ${spec.family}`, `cannot load font: ${spec.family}`), { args: { font: spec.family } });
     return buf;
@@ -1776,6 +1944,9 @@ async function typesetDocumentBody(
     warnings.push(d.message);
     diags.push(d);
   };
+  // 知らないオプションの名前 (綴りの誤りなど) は、黙って無視せずに知らせる (PDF だけを作るときは、PDF の設定も)
+  for (const d of unknownOptionWarnings(options, 'typeset')) report(d);
+  if (pdfOnly) for (const d of unknownOptionWarnings(pdfOnly, 'pdf', 'pdf.')) report(d);
   // 既定より上げた上限 (TypesetOptions.limits) があれば、安全の前提が変わったことを 1 件の知らせにする
   const raised = raisedLimits(limits());
   if (raised.length) {
@@ -1891,7 +2062,7 @@ async function typesetDocumentBody(
       fetchResource: async (url) => {
         const given = resolveResource ? rejoin(thisCall(), await Promise.resolve(resolveResource(url)).catch(() => undefined)) : undefined;
         if (given !== undefined) return bytesOf(given);
-        if (!/^https?:\/\//i.test(url) || !allowFormatFetch(url)) {
+        if (!/^https?:\/\//i.test(url) || !rejoin(thisCall(), await allowFormatFetch(url))) {
           if (/^https?:\/\//i.test(url)) report(diag('resource/not-fetched', msg(`画像を取得しません (fetchImages): ${url.slice(0, 200)}`, `image not fetched (fetchImages): ${url.slice(0, 200)}`), { url: url.slice(0, 200), kind: 'image' }));
           return undefined;
         }
@@ -2360,6 +2531,10 @@ async function typesetDocumentBody(
     const pdfWarnings: string[] = [];
     const pdfDiagnostics: Diagnostic[] = [];
     const later = thisCall();
+    for (const d of unknownOptionWarnings(o, 'pdf')) {
+      pdfWarnings.push(d.message);
+      pdfDiagnostics.push(d);
+    }
     try {
       return rejoin(thisCall(), await renderPdf(tree, fonts, { ...pdfOptions(o, pdfWarnings, pdfDiagnostics), ...(port ? { output: port } : {}) }));
     } finally {
@@ -2381,18 +2556,19 @@ async function typesetDocumentBody(
     layoutMs,
     truncated: !!tree.truncated,
     ...(inspection ? { inspection } : {}),
-    toPdf: (o = {}) => track(() => runInCall(laterCall(call, optionsObject(o, 'options'), ''), () => (checkPdfEncrypt(o, ''), checkPdfViewer(o, ''), laterPdf(o)))),
+    toPdf: (o = {}) => track(() => runInCall(laterCall(call, optionsObject(o, 'options'), ''), () => (checkPdfEncrypt(o, ''), checkPdfViewer(o, ''), checkPdfValues(o, ''), laterPdf(o)))),
     toPdfStream: (output, o = {}) =>
       track(async () => {
-        const { bytes } = rejoin(thisCall(), await streamTo(output, (port) => runInCall(laterCall(call, optionsObject(o, 'options'), ''), () => (checkStreamablePdf(o, ''), checkPdfEncrypt(o, ''), checkPdfViewer(o, ''), laterPdf(o, port)))));
+        const { bytes } = rejoin(thisCall(), await streamTo(output, (port) => runInCall(laterCall(call, optionsObject(o, 'options'), ''), () => (checkStreamablePdf(o, ''), checkPdfEncrypt(o, ''), checkPdfViewer(o, ''), checkPdfValues(o, ''), laterPdf(o, port)))));
         return { bytes };
       }),
     // renderPage も、組んだときの言語で書く (toPdf と同じ)。描画の前に、そのページの画像を画像のキャッシュから引き (無ければデコードし)、
     // そろってから同期で 1 度に描画する (Canvas に、途中まで描画した形を見せない)。引いた画像は、描画を終えるまで捨てない
     renderPage: (canvas, pageIndex, o = {}) =>
-      track(() => runInCall(call, async () => {
+      track(() => runInCall(laterCall(call, optionsObject(o, 'options'), ''), async () => {
+        checkRenderPageOptions(o);
         const sheet = tree.sheets[pageIndex];
-        if (!sheet) throw new RangeError(msg(`ページ ${pageIndex} はありません (0〜${tree.sheets.length - 1})`, `there is no page ${pageIndex} (0 to ${tree.sheets.length - 1})`));
+        if (!sheet) throw new KumioriRangeError('api/page-out-of-range', msg(`ページ ${pageIndex} はありません (0〜${tree.sheets.length - 1})`, `there is no page ${pageIndex} (0 to ${tree.sheets.length - 1})`), { args: { pageIndex, pages: tree.sheets.length } });
         const need = deferredImagesOf(sheet, assets);
         const key: object | undefined = typeof canvas === 'object' && canvas !== null ? canvas : undefined;
         const before = key && canvasDraws.get(key);
@@ -2404,6 +2580,8 @@ async function typesetDocumentBody(
           // 画像のデコードは前の描画と並べて進め、描画だけを前の描画の後にする
           lease = need.length ? rejoin(thisCall(), await imageCache.lease(imageOwner, need)) : undefined;
           if (before) rejoin(thisCall(), await before);
+          // 待つ間に止めたら、描画しない (Canvas は前のまま)
+          checkAbort();
           const got = lease;
           renderSheetToCanvas(sheet, canvas, fonts, {
             ...(got ? { deferredImage: (b: Uint8Array) => got.get(b) } : {}),
@@ -2425,8 +2603,8 @@ async function typesetDocumentBody(
     renderPageToSvg: (pageIndex, o = {}) =>
       track(() => runInCall(laterCall(call, optionsObject(o, 'options'), ''), async () => {
         const sheet = tree.sheets[pageIndex];
-        if (!sheet) throw new RangeError(msg(`ページ ${pageIndex} はありません (0〜${tree.sheets.length - 1})`, `there is no page ${pageIndex} (0 to ${tree.sheets.length - 1})`));
-        if (o.pageHref !== undefined && typeof o.pageHref !== 'function') throw new TypeError(msg('pageHref は関数にしてください', 'pageHref must be a function'));
+        if (!sheet) throw new KumioriRangeError('api/page-out-of-range', msg(`ページ ${pageIndex} はありません (0〜${tree.sheets.length - 1})`, `there is no page ${pageIndex} (0 to ${tree.sheets.length - 1})`), { args: { pageIndex, pages: tree.sheets.length } });
+        if (o.pageHref !== undefined && typeof o.pageHref !== 'function') throw optionError(msg('pageHref は関数にしてください', 'pageHref must be a function'), 'pageHref');
         // リンクは、PDF と同じ決まり (links) に通して書く。文書の中の飛び先は、同じページは #id、別のページは pageHref の名前
         const later = thisCall();
         try {
@@ -2449,7 +2627,7 @@ async function typesetDocumentBody(
     renderPageToPng: (pageIndex, o = {}) =>
       track(() => runInCall(laterCall(call, optionsObject(o, 'options'), ''), async () => {
         const sheet = tree.sheets[pageIndex];
-        if (!sheet) throw new RangeError(msg(`ページ ${pageIndex} はありません (0〜${tree.sheets.length - 1})`, `there is no page ${pageIndex} (0 to ${tree.sheets.length - 1})`));
+        if (!sheet) throw new KumioriRangeError('api/page-out-of-range', msg(`ページ ${pageIndex} はありません (0〜${tree.sheets.length - 1})`, `there is no page ${pageIndex} (0 to ${tree.sheets.length - 1})`), { args: { pageIndex, pages: tree.sheets.length } });
         const later = thisCall();
         try {
           return rejoin(thisCall(), await renderSheetToPng(sheet, fonts, { assets, parseXml: svgParse, guides: !!o.guides, warn: addWarning, ...svgImageOptions, ...(o.dpi !== undefined ? { dpi: o.dpi } : {}) }));

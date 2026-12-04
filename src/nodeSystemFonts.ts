@@ -7,6 +7,7 @@
  * 書体のファイルは全部を読まず、表の目次と、要る表 (cmap・name・OS/2) だけを読む (書体の全部を開くより、ずっと速い)。
  * 索引は部品が持ち、初めて find を呼んだときに 1 度だけ作る (ディスクには覚えない)
  */
+import { KumioriOptionError } from './errors';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -626,17 +627,17 @@ function faceData(f: SystemFace): ArrayBuffer {
  *   const t = await createTypesetter({ systemFonts: createSystemFonts() });
  */
 export function createSystemFonts(o: SystemFontOptions = {}): SystemFontSource {
-  if (typeof o !== 'object' || o === null || Array.isArray(o)) throw new TypeError(msg('createSystemFonts の設定はオブジェクトです', 'createSystemFonts: the options must be an object'));
+  if (typeof o !== 'object' || o === null || Array.isArray(o)) throw new KumioriOptionError(msg('createSystemFonts の設定はオブジェクトです', 'createSystemFonts: the options must be an object'));
   const maxFiles = o.maxFiles ?? DEFAULT_MAX_FILES;
-  if (!Number.isInteger(maxFiles) || maxFiles < 0) throw new TypeError(msg('createSystemFonts の maxFiles は 0 以上の整数です', 'createSystemFonts: maxFiles must be an integer of 0 or more'));
+  if (!Number.isInteger(maxFiles) || maxFiles < 0) throw new KumioriOptionError(msg('createSystemFonts の maxFiles は 0 以上の整数です', 'createSystemFonts: maxFiles must be an integer of 0 or more'), 'maxFiles');
   // dirs は文字列の配列 (文字列そのものを広げると 1 字ずつの道になり、ルート (/) からファイルシステムの全体を探してしまう)。
   // 空の文字列は誤り (カレントディレクトリを黙って探さない)。相対の道は、いま (部品を作ったとき) のカレントディレクトリから決める
   // (探すのは初めて find を呼んだときなので、その間にカレントディレクトリが変わっても、探す所を変えない)
   let dirs: string[] | undefined;
   if (o.dirs !== undefined) {
-    if (!Array.isArray(o.dirs)) throw new TypeError(msg('createSystemFonts の dirs は、ディレクトリのパスの文字列の配列です', 'createSystemFonts: dirs must be an array of directory path strings'));
+    if (!Array.isArray(o.dirs)) throw new KumioriOptionError(msg('createSystemFonts の dirs は、ディレクトリのパスの文字列の配列です', 'createSystemFonts: dirs must be an array of directory path strings'), 'dirs');
     dirs = (o.dirs as readonly unknown[]).map((d) => {
-      if (typeof d !== 'string' || !d) throw new TypeError(msg('createSystemFonts の dirs の項は、空でない文字列です', 'createSystemFonts: each item of dirs must be a non-empty string'));
+      if (typeof d !== 'string' || !d) throw new KumioriOptionError(msg('createSystemFonts の dirs の項は、空でない文字列です', 'createSystemFonts: each item of dirs must be a non-empty string'), 'dirs');
       return path.resolve(d);
     });
   }

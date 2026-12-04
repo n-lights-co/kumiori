@@ -42,6 +42,29 @@ function tangentAt(e: Edge, t: number): Pt {
   ];
 }
 
+/** de Casteljau で、辺を t = 0.5 で 2 つに分ける */
+function halves(c: Edge): [Edge, Edge] {
+  if (c.length === 3) {
+    const [p0, p1, p2] = c;
+    const a: Pt = [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2];
+    const b: Pt = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
+    const m: Pt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    return [[p0, a, m], [m, b, p2]];
+  }
+  if (c.length === 4) {
+    const [p0, p1, p2, p3] = c;
+    const a: Pt = [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2];
+    const b: Pt = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
+    const d: Pt = [(p2[0] + p3[0]) / 2, (p2[1] + p3[1]) / 2];
+    const e: Pt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const f: Pt = [(b[0] + d[0]) / 2, (b[1] + d[1]) / 2];
+    const m: Pt = [(e[0] + f[0]) / 2, (e[1] + f[1]) / 2];
+    return [[p0, a, e, m], [m, f, d, p3]];
+  }
+  const m: Pt = [(c[0][0] + c[1][0]) / 2, (c[0][1] + c[1][1]) / 2];
+  return [[c[0], m], [m, c[1]]];
+}
+
 /** de Casteljau で、辺の [t0, t1] の部分 */
 function subEdge(e: Edge, t0: number, t1: number): Edge {
   const split = (c: Edge, t: number): [Edge, Edge] => {
@@ -89,37 +112,63 @@ function lineCurve(ln: Edge, cv: Edge, out: Array<[number, number]>, swap: boole
     const c = pointAt(cv, t);
     return -dy * (c[0] - p[0]) + dx * (c[1] - p[1]);
   };
-  const N = 32;
-  let t0 = 0;
-  let f0 = f(0);
   const roots: number[] = [];
-  for (let i = 1; i <= N; i++) {
-    const t1 = i / N;
-    const f1 = f(t1);
-    if (f0 === 0) roots.push(t0);
-    else if (f0 * f1 < 0) {
-      let lo = t0;
-      let hi = t1;
-      let flo = f0;
-      for (let k = 0; k < 50; k++) {
-        const mid = (lo + hi) / 2;
-        const fm = f(mid);
-        if (fm === 0) {
-          lo = hi = mid;
-          break;
-        }
-        if (flo * fm < 0) hi = mid;
-        else {
-          lo = mid;
-          flo = fm;
-        }
+  if (cv.length === 3) {
+    // 2 次の曲線: 線からの離れ f(t) = A t² + B t + C を、式で解く
+    const [c0, c1, c2] = cv;
+    const fa = -dy * (c0[0] - 2 * c1[0] + c2[0]) + dx * (c0[1] - 2 * c1[1] + c2[1]);
+    const fb = -dy * 2 * (c1[0] - c0[0]) + dx * 2 * (c1[1] - c0[1]);
+    const fc = -dy * (c0[0] - p[0]) + dx * (c0[1] - p[1]);
+    const scale = Math.abs(fa) + Math.abs(fb) + Math.abs(fc);
+    if (Math.abs(fa) <= 1e-12 * scale) {
+      if (Math.abs(fb) > 1e-12 * scale) roots.push(-fc / fb);
+    } else {
+      const disc = fb * fb - 4 * fa * fc;
+      if (disc >= 0) {
+        // 桁落ちを避ける形 (q = -(B + sign(B)√D) / 2。根は q / A と C / q)
+        const q = -(fb + (fb >= 0 ? Math.sqrt(disc) : -Math.sqrt(disc))) / 2;
+        roots.push(q / fa);
+        if (q !== 0) roots.push(fc / q);
       }
-      roots.push((lo + hi) / 2);
     }
-    t0 = t1;
-    f0 = f1;
+    for (let k = roots.length - 1; k >= 0; k--) {
+      const t = roots[k];
+      if (!(t >= -1e-9 && t <= 1 + 1e-9)) roots.splice(k, 1);
+      else roots[k] = Math.min(1, Math.max(0, t));
+    }
+  } else {
+    // 3 次の曲線: 32 の区間で符号の変わる所を探し、二分で詰める
+    const N = 32;
+    let t0 = 0;
+    let f0 = f(0);
+    for (let i = 1; i <= N; i++) {
+      const t1 = i / N;
+      const f1 = f(t1);
+      if (f0 === 0) roots.push(t0);
+      else if (f0 * f1 < 0) {
+        let lo = t0;
+        let hi = t1;
+        let flo = f0;
+        for (let k = 0; k < 50; k++) {
+          const mid = (lo + hi) / 2;
+          const fm = f(mid);
+          if (fm === 0) {
+            lo = hi = mid;
+            break;
+          }
+          if (flo * fm < 0) hi = mid;
+          else {
+            lo = mid;
+            flo = fm;
+          }
+        }
+        roots.push((lo + hi) / 2);
+      }
+      t0 = t1;
+      f0 = f1;
+    }
+    if (f0 === 0) roots.push(1);
   }
-  if (f0 === 0) roots.push(1);
   for (const t of roots) {
     const c = pointAt(cv, t);
     const sl = ((c[0] - p[0]) * dx + (c[1] - p[1]) * dy) / len2;
@@ -157,10 +206,9 @@ function intersections(a: Edge, b: Edge, out: Array<[number, number]>, limit: nu
   }
   let steps = 0;
   const found = out.length;
-  const rec = (t0: number, t1: number, s0: number, s1: number, depth: number): boolean => {
+  // 区間の曲線 (ea・eb) は、二分のたびに半分に分けて渡す (元の曲線から区間を切り出し直さない)
+  const rec = (ea: Edge, t0: number, t1: number, eb: Edge, s0: number, s1: number, depth: number): boolean => {
     if (++steps > MAX_PAIR_STEPS) return false;
-    const ea = subEdge(a, t0, t1);
-    const eb = subEdge(b, s0, s1);
     const ba = bbox(ea);
     const bb = bbox(eb);
     if (!meets(ba, bb, TOL)) return true;
@@ -175,25 +223,31 @@ function intersections(a: Edge, b: Edge, out: Array<[number, number]>, limit: nu
     }
     if (sa >= sb) {
       const tm = (t0 + t1) / 2;
-      return rec(t0, tm, s0, s1, depth + 1) && rec(tm, t1, s0, s1, depth + 1);
+      const [l, r] = halves(ea);
+      return rec(l, t0, tm, eb, s0, s1, depth + 1) && rec(r, tm, t1, eb, s0, s1, depth + 1);
     }
     const sm = (s0 + s1) / 2;
-    return rec(t0, t1, s0, sm, depth + 1) && rec(t0, t1, sm, s1, depth + 1);
+    const [l, r] = halves(eb);
+    return rec(ea, t0, t1, l, s0, sm, depth + 1) && rec(ea, t0, t1, r, sm, s1, depth + 1);
   };
-  if (rec(0, 1, 0, 1, 0)) return true;
+  if (rec(a, 0, 1, b, 0, 1, 0)) return true;
   // 手間の上限を超えた (2 つの曲線が重なる・接する所が長い): この組の交点は数えない。結果の塗りの確かめ (fillDifference) が、
   // 違う形になった字形を元に戻す
   out.length = found;
   return steps <= MAX_PAIR_STEPS || out.length <= limit;
 }
 
-/** 輪郭を折れ線にしたもの (巻き数を数えるため。曲線は、大きさに応じて分ける: 弦と曲線の離れが、外形の辺を選ぶ点のずれ (0.25) より十分小さいように) */
-function polylines(contours: Contour[]): Pt[][] {
+/**
+ * 輪郭を折れ線にしたもの (巻き数を数えるため)。曲線は、大きさに応じて、弦と曲線の離れが tol (字形の単位) ほどになるように分ける
+ * (曲線の大きさ L を n に分けた弦の離れは、おおよそ L / (8 n²))。外形の辺を選ぶ巻き数 (辺から 0.25 離れた点) には 0.02、
+ * 塗りの確かめ (fillDifference) には画素の大きさの 1/200 (字形の 64 の画素なら 0.08 ほど)
+ */
+function polylines(contours: Contour[], tol = 0.02): Pt[][] {
   return contours.map((c) => {
     const pts: Pt[] = [];
     for (const e of c) {
       const b = bbox(e);
-      const n = e.length === 2 ? 1 : Math.min(256, Math.max(8, Math.ceil(Math.sqrt(Math.max(b[2] - b[0], b[3] - b[1]) / 0.02))));
+      const n = e.length === 2 ? 1 : Math.min(256, Math.max(4, Math.ceil(Math.sqrt(Math.max(b[2] - b[0], b[3] - b[1]) / (8 * tol)))));
       for (let k = 0; k < n; k++) pts.push(pointAt(e, k / n));
     }
     return pts;
@@ -231,6 +285,8 @@ function signedArea(c: Contour): number {
 export function mayOverlap(contours: Contour[]): boolean {
   const boxes = contours.map((c) => bbox(c.flat()));
   const edgeBoxes = contours.map((c) => c.map(bbox));
+  // 輪郭ごとの折れ線 (中にあるかを見るとき。1 度だけ作る)
+  const polyOf: Array<Pt[][] | undefined> = [];
   const cross = (a: Edge, b: Edge) => {
     const hits: Array<[number, number]> = [];
     intersections(a, b, hits, 4);
@@ -242,8 +298,8 @@ export function mayOverlap(contours: Contour[]): boolean {
       for (let a = 0; a < contours[i].length; a++)
         for (let b = 0; b < contours[j].length; b++) if (meets(edgeBoxes[i][a], edgeBoxes[j][b]) && cross(contours[i][a], contours[j][b])) return true;
       // 交わらない 2 つの輪郭: 片方がもう片方の中にあり、向きが同じなら、重なり
-      const polys = polylines([contours[i]]);
-      const polysJ = polylines([contours[j]]);
+      const polys = (polyOf[i] ??= polylines([contours[i]]));
+      const polysJ = (polyOf[j] ??= polylines([contours[j]]));
       const inI = winding(polys, contours[j][0][0]) !== 0;
       const inJ = winding(polysJ, contours[i][0][0]) !== 0;
       if ((inI || inJ) && Math.sign(signedArea(contours[i])) === Math.sign(signedArea(contours[j]))) return true;
@@ -441,8 +497,10 @@ export function fillDifference(a: Contour[], b: Contour[], size = 64): { diff: n
     }
     return out;
   };
-  const pa = polylines(a);
-  const pb = polylines(b);
+  // 曲線を折れ線にする細かさは、画素の大きさの 1/200 (0.0025〜0.1。粗いと、画素の中心の近くを通る辺で、同じ塗りを違うと数える)
+  const tol = Math.min(0.1, Math.max(0.0025, Math.min(w, h) / size / 200));
+  const pa = polylines(a, tol);
+  const pb = polylines(b, tol);
   let diff = 0;
   let filled = 0;
   for (let j = 0; j < size; j++) {

@@ -21,7 +21,8 @@
  * 埋め込むのは書き出しの前 (flushPdf。pdf-lib の flush の、フォントを埋め込む所と同じ時)。埋め込んだ後に新しい字を符号にしたら、
  * 次の flushPdf で、辞書を作り直す (pdf-lib と同じ)。
  */
-import { glyphWithoutOverlaps } from './glyfOverlaps';
+import { charStringWithoutOverlaps, compositeWithoutOverlaps, glyphWithoutOverlaps, type PathCommand } from './glyfOverlaps';
+import { isCffInstance } from './fontInstancer';
 import { featureMap } from './featureValues';
 import { type PDFContext, PDFHexString, PDFRef, PDFString } from './pdfObjects';
 import { PDFDocument } from './pdfDocument';
@@ -303,7 +304,17 @@ export class PdfFont {
         let bare = t;
         if (this.cffSubset) {
           try {
-            bare = subsetCff(t, new Set(this.used.keys()));
+            // CFF2 の可変フォントの実体は、使う字形の輪郭の重なりを取り除く (CFF には重なりの印が無い。glyfOverlaps.ts)
+            const rewrite = isCffInstance(this.bytes.buffer)
+              ? (g: number, cs: Uint8Array) => {
+                  try {
+                    return charStringWithoutOverlaps(cs, (this.fk.getGlyph(g) as unknown as { path: { commands: PathCommand[] } }).path.commands);
+                  } catch {
+                    return undefined;
+                  }
+                }
+              : undefined;
+            bare = subsetCff(t, new Set(this.used.keys()), rewrite);
           } catch {
             bare = t;
           }
@@ -416,10 +427,60 @@ export function decomposeLigatures(cps: number[]): number[] {
  * 部分フォントを書き出す (fontkit 2.0 から、encode が部分フォントのバイト列を返す)。壊れたフォント (glyf・loca・head の位置が範囲の外など) で
  * encode が投げた例外は、Promise の拒否にする (書き出しの全体は、呼ぶ側の埋め込みのエラーとして扱う)
  */
+/** 部分フォントに、重なりを取り除いて書き直した字形の点と輪郭の数の最大を持たせる鍵 (patchFontkitSubset の _addGlyph) */
+const MAXP = Symbol('kumiori.subsetMaxp');
+
+/**
+ * TrueType の書体のバイト列 (sfnt) の 'maxp' の maxPoints・maxContours (version 1.0。OpenType の 'maxp' の表) を、points・contours 以上にする。
+ * 表の検査合計と 'head' の checkSumAdjustment も直す (OpenType の 'head' の表: 全体の検査合計を 0xB1B0AFBA から引いた値)
+ */
+export function raiseMaxp(font: Uint8Array, points: number, contours: number): Uint8Array {
+  const dv = new DataView(font.buffer, font.byteOffset, font.byteLength);
+  const n = dv.getUint16(4);
+  const rec = (tag: string) => {
+    for (let i = 0; i < n; i++) {
+      const at = 12 + 16 * i;
+      if (String.fromCharCode(font[at], font[at + 1], font[at + 2], font[at + 3]) === tag) return at;
+    }
+    return -1;
+  };
+  const mr = rec('maxp');
+  if (mr < 0) return font;
+  const mo = dv.getUint32(mr + 8);
+  if (dv.getUint32(mr + 12) < 10 || dv.getUint32(mo) !== 0x00010000) return font;
+  const oldP = dv.getUint16(mo + 6);
+  const oldC = dv.getUint16(mo + 8);
+  if (oldP >= points && oldC >= contours) return font;
+  const out = font.slice();
+  const ov = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  ov.setUint16(mo + 6, Math.min(0xffff, Math.max(oldP, points)));
+  ov.setUint16(mo + 8, Math.min(0xffff, Math.max(oldC, contours)));
+  const sum = (at: number, len: number) => {
+    let s = 0;
+    for (let o = at; o < at + len; o += 4) {
+      let w = 0;
+      for (let k = 0; k < 4; k++) w = (w << 8) | (o + k < out.length && o + k < at + len ? out[o + k] : 0);
+      s = (s + (w >>> 0)) >>> 0;
+    }
+    return s;
+  };
+  ov.setUint32(mr + 4, sum(mo, ov.getUint32(mr + 12)));
+  const hr = rec('head');
+  if (hr >= 0) {
+    const ho = ov.getUint32(hr + 8);
+    ov.setUint32(ho + 8, 0);
+    ov.setUint32(hr + 4, sum(ho, ov.getUint32(hr + 12)));
+    ov.setUint32(ho + 8, (0xb1b0afba - sum(0, out.length)) >>> 0);
+  }
+  return out;
+}
+
 function serializeSubset(subset: FkSubset): Promise<Uint8Array> {
   if (typeof subset.encode !== 'function') throw fontkitChanged('Subset.encode');
   try {
-    return Promise.resolve(subset.encode());
+    const out = subset.encode();
+    const m = (subset as unknown as { [MAXP]?: { points: number; contours: number } })[MAXP];
+    return Promise.resolve(m ? raiseMaxp(out, m.points, m.contours) : out);
   } catch (e) {
     return Promise.reject(e);
   }
@@ -447,10 +508,27 @@ export function patchFontkitSubset(font: FontManager) {
     // 重なりのありうる印 (OVERLAP_SIMPLE) の付いた単純な字形は、輪郭の重なりを取り除いて入れる (可変フォントの実体の字形。glyfOverlaps.ts)。
     // 部分フォントに入る字形 (使う字形) だけなので、手間は使う字の数に比例する
     const raw = this.glyf[this.glyf.length - 1];
-    const merged = raw.length ? glyphWithoutOverlaps(raw) : undefined;
+    let merged = raw.length ? glyphWithoutOverlaps(raw) : undefined;
+    // 部品の輪郭の重なりがありうる印 (OVERLAP_COMPOUND) の付いた複合の字形は、部品を合わせた輪郭から、重なりを取り除いた単純な字形にする
+    if (!merged && raw.length >= 14 && raw[0] & 0x80) {
+      try {
+        const font = (this as unknown as { font: { getGlyph(g: number): { path: { commands: PathCommand[] } } } }).font;
+        merged = compositeWithoutOverlaps(raw, font.getGlyph(gid).path.commands);
+      } catch {
+        merged = undefined;
+      }
+    }
     if (merged) {
       this.glyf[this.glyf.length - 1] = merged;
       this.offset += merged.length - raw.length;
+      // 部分フォントの maxp の点と輪郭の数の上限を、書き直した字形に合わせる (serializeSubset。'maxp' の maxPoints・maxContours)
+      const dv = new DataView(merged.buffer, merged.byteOffset, merged.byteLength);
+      const contours = dv.getInt16(0);
+      const points = contours > 0 ? dv.getUint16(10 + 2 * (contours - 1)) + 1 : 0;
+      const sub = this as unknown as { [MAXP]?: { points: number; contours: number } };
+      const m = (sub[MAXP] ??= { points: 0, contours: 0 });
+      m.points = Math.max(m.points, points);
+      m.contours = Math.max(m.contours, contours);
     }
     const last = this.glyf[this.glyf.length - 1];
     const pad = (4 - (last.length % 4)) % 4;

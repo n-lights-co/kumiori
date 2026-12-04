@@ -54,7 +54,7 @@ async function both(text: string, name: string, pdf: TypesetPdfOptions = {}, fil
   const opts = { name, files, loadFont: loadCachedFont, ...set };
   const plain = (await typesetToPdf(text, opts, { date: DATE, ...pdf })).pdf;
   const c = collector(kind);
-  const r = await typesetToPdfStream(text, opts, c.output, { date: DATE, ...pdf });
+  const r = await typesetToPdfStream(text, c.output, opts, { date: DATE, ...pdf });
   const streamed = cat(c.parts);
   expect(r.bytes).toBe(streamed.length);
   if (kind === 'stream') expect(c.state.closed).toBe(true);
@@ -151,7 +151,7 @@ describe('流した PDF は、typesetToPdf と同じバイト列', () => {
     expect(cat(c.parts).equals(plain)).toBe(true);
     const t = await createTypesetter({ loadFont: loadCachedFont });
     const d = collector('async');
-    const res = await t.typesetToPdfStream(html, { name: 's.html', files }, d.output, { date: DATE });
+    const res = await t.typesetToPdfStream(html, d.output, { name: 's.html', files }, { date: DATE });
     expect(res.pageCount).toBe(r.pageCount);
     expect(cat(d.parts).equals(Buffer.from((await typesetToPdf(html, opts, { date: DATE })).pdf))).toBe(true);
   });
@@ -160,7 +160,7 @@ describe('流した PDF は、typesetToPdf と同じバイト列', () => {
     const events: string[] = [];
     let pages = 0;
     const output = (c: Uint8Array) => void events.push(`write ${pages} ${c.length}`);
-    await typesetToPdfStream(html, { name: 's.html', files, loadFont: loadCachedFont, onProgress: (p) => p.phase === 'pdf' && (pages = p.pages ?? 0) }, output, { date: DATE });
+    await typesetToPdfStream(html, output, { name: 's.html', files, loadFont: loadCachedFont, onProgress: (p) => p.phase === 'pdf' && (pages = p.pages ?? 0) }, { date: DATE });
     const first = Number(events[0].split(' ')[1]);
     expect(first).toBeLessThan(pages);
     // 64KB の塊に分けて渡す (最後の塊も)
@@ -181,7 +181,7 @@ describe('PDF の画像が壊れたオブジェクトを指す文書', () => {
     let pages = 0;
     const firstAt: number[] = [];
     const parts: Uint8Array[] = [];
-    await typesetToPdfStream(doc, { ...opts, onProgress: (p) => p.phase === 'pdf' && (pages = p.pages ?? 0) }, (c) => void (firstAt.push(pages), parts.push(c)), { date: DATE });
+    await typesetToPdfStream(doc, (c) => void (firstAt.push(pages), parts.push(c)), { ...opts, onProgress: (p) => p.phase === 'pdf' && (pages = p.pages ?? 0) }, { date: DATE });
     expect(firstAt[0]).toBeLessThan(13);
     expect(parts.length).toBeGreaterThan(1);
     expect(Buffer.concat(parts).equals(plain)).toBe(true);
@@ -209,7 +209,7 @@ describe('誤りと止める合図', () => {
   it('PDF/X・PDF/A は、何も書く前に KumioriOptionError (WritableStream は理由で abort し、ロックを放す)', async () => {
     for (const pdf of [{ pdfx: { version: 'X-4' as const } }, { pdfa: { version: 'A-2b' as const } }]) {
       const c = collector('stream');
-      const e = await typesetToPdfStream(html, opts(), c.output, pdf).catch((x: unknown) => x);
+      const e = await typesetToPdfStream(html, c.output, opts(), pdf).catch((x: unknown) => x);
       expect(e).toBeInstanceOf(KumioriOptionError);
       expect((e as KumioriOptionError).option).toBe(`pdf.${Object.keys(pdf)[0]}`);
       expect(c.parts.length).toBe(0);
@@ -221,10 +221,10 @@ describe('誤りと止める合図', () => {
 
   it('書き出し先の形の誤り', async () => {
     for (const bad of [undefined, null, 1, 'x', {}, { write() {} }])
-      await expect(typesetToPdfStream(html, opts(), bad as never)).rejects.toMatchObject({ name: 'KumioriOptionError', option: 'output' });
+      await expect(typesetToPdfStream(html, bad as never, opts())).rejects.toMatchObject({ name: 'KumioriOptionError', option: 'output' });
     const ws = new WritableStream();
     const lock = ws.getWriter();
-    await expect(typesetToPdfStream(html, opts(), ws)).rejects.toMatchObject({ option: 'output' });
+    await expect(typesetToPdfStream(html, ws, opts())).rejects.toMatchObject({ option: 'output' });
     lock.releaseLock();
   });
 
@@ -234,11 +234,11 @@ describe('誤りと止める合図', () => {
     stopped.abort(reason);
     const boom = new Error('書体を読めない');
     const cases: [string, (out: WritableStream<Uint8Array>) => Promise<unknown>][] = [
-      ['前に止めた合図', (out) => typesetToPdfStream(html, { ...opts(), signal: stopped.signal }, out)],
-      ['書体の読み込みの誤り', (out) => typesetToPdfStream(html, { name: 's.html', loadFont: () => Promise.reject(boom) }, out)],
-      ['PDF/X', (out) => typesetToPdfStream(html, opts(), out, { pdfx: { version: 'X-4' } })],
-      ['選択肢の誤り', (out) => typesetToPdfStream(html, { ...opts(), maxPages: -3 }, out)],
-      ['器の版の PDF/A', async (out) => (await createTypesetter({ loadFont: loadCachedFont })).typesetToPdfStream(html, {}, out, { pdfa: { version: 'A-2b' } })],
+      ['前に止めた合図', (out) => typesetToPdfStream(html, out, { ...opts(), signal: stopped.signal })],
+      ['書体の読み込みの誤り', (out) => typesetToPdfStream(html, out, { name: 's.html', loadFont: () => Promise.reject(boom) })],
+      ['PDF/X', (out) => typesetToPdfStream(html, out, opts(), { pdfx: { version: 'X-4' } })],
+      ['選択肢の誤り', (out) => typesetToPdfStream(html, out, { ...opts(), maxPages: -3 })],
+      ['器の版の PDF/A', async (out) => (await createTypesetter({ loadFont: loadCachedFont })).typesetToPdfStream(html, out, {}, { pdfa: { version: 'A-2b' } })],
       ['toPdfStream の前に止めた合図', async (out) => (await typeset('<p>あ</p>', opts())).toPdfStream(out, { signal: stopped.signal })],
     ];
     for (const [name, run] of cases) {
@@ -268,7 +268,7 @@ describe('誤りと止める合図', () => {
     const ac = new AbortController();
     const reason = new Error('やめた');
     const c = collector('stream');
-    const p = typesetToPdfStream(html, { ...opts(), signal: ac.signal, onProgress: (q) => q.phase === 'pdf' && (q.pages ?? 0) >= 3 && ac.abort(reason) }, c.output, { date: DATE });
+    const p = typesetToPdfStream(html, c.output, { ...opts(), signal: ac.signal, onProgress: (q) => q.phase === 'pdf' && (q.pages ?? 0) >= 3 && ac.abort(reason) }, { date: DATE });
     await expect(p).rejects.toBe(reason);
     expect(c.state.aborted).toBe(reason);
     expect(c.state.closed).toBe(false);
@@ -279,17 +279,17 @@ describe('誤りと止める合図', () => {
     const boom = new Error('書けない');
     let n = 0;
     await expect(
-      typesetToPdfStream(html, opts(), () => {
+      typesetToPdfStream(html, () => {
         if (++n === 2) throw boom;
-      }),
+      }, opts()),
     ).rejects.toBe(boom);
-    await expect(typesetToPdfStream(html, opts(), async () => Promise.reject(boom))).rejects.toBe(boom);
+    await expect(typesetToPdfStream(html, async () => Promise.reject(boom), opts())).rejects.toBe(boom);
     let aborted = false;
     const ws = new WritableStream<Uint8Array>({
       write: () => Promise.reject(boom),
       abort: () => void (aborted = true),
     });
-    await expect(typesetToPdfStream(html, opts(), ws)).rejects.toBe(boom);
+    await expect(typesetToPdfStream(html, ws, opts())).rejects.toBe(boom);
     expect(aborted).toBe(false);
     expect(ws.locked).toBe(false);
   });
@@ -317,7 +317,7 @@ describe('誤りと止める合図', () => {
       };
       return writer;
     };
-    await typesetToPdfStream(html, opts(), ws, { date: DATE });
+    await typesetToPdfStream(html, ws, opts(), { date: DATE });
     expect(most).toBe(1);
   });
 
@@ -363,14 +363,14 @@ describe('誤りと止める合図', () => {
         most = 0;
         finishing = false;
         const free: Uint8Array[] = [];
-        await typesetToPdfStream(text, options, slow(free), { date: DATE });
+        await typesetToPdfStream(text, slow(free), options, { date: DATE });
         const unbounded = most;
         // 上限 1 バイト: 待たせている塊があれば描画を休み、境目で追いつくのを待つ
         streamQueueLimit.bytes = 1;
         most = 0;
         finishing = false;
         const parts: Uint8Array[] = [];
-        await typesetToPdfStream(text, options, slow(parts), { date: DATE });
+        await typesetToPdfStream(text, slow(parts), options, { date: DATE });
         expect(cat(parts).equals(Buffer.from(whole.pdf)), o.kind).toBe(true);
         expect(cat(free).equals(Buffer.from(whole.pdf)), o.kind).toBe(true);
         // ページを描画する間に待たせた量の山: 上限のときは、1 ページ分の塊ほど
@@ -411,7 +411,7 @@ describe('足していく SHA-256 と、流すときの文書の ID', () => {
 
   it('流した PDF の ID は、印の値でない (書き換えた)', async () => {
     const parts: Uint8Array[] = [];
-    await typesetToPdfStream('<p>あ</p>', { loadFont: loadCachedFont }, (c) => void parts.push(c), { date: DATE });
+    await typesetToPdfStream('<p>あ</p>', (c) => void parts.push(c), { loadFont: loadCachedFont }, { date: DATE });
     const text = cat(parts).toString('latin1');
     expect(text).not.toContain(DOCUMENT_ID_MARK);
     expect(text).toMatch(/\/ID \[ <[0-9a-f]{32}> <[0-9a-f]{32}> \]/);

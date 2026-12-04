@@ -360,7 +360,7 @@ test('snapshotDocument: 組むのに使わない属性 (a の href・video の s
   window.ready = true;
 </script></body></html>`,
   );
-  const r = await snapshot(page, '({ waitFor: () => window.ready, limits: { fileBytes: 2000 } })');
+  const r = await snapshot(page, "({ waitFor: () => window.ready, limits: { fileBytes: 2000 }, lang: 'ja' })");
   // a・video の blob: は files に入れず、URL のまま。img の blob: は上限 (fileBytes) を超えるので警告して、URL のまま
   expect(r.files).toEqual([]);
   expect(r.html).toMatch(/<a id="dl" href="blob:http:\/\/snap\.test\/[^"]+">保存<\/a><video id="v" src="blob:http:\/\/snap\.test\/[^"]+"><\/video><img id="big" src="blob:/);

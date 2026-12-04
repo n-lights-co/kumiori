@@ -89,7 +89,7 @@ export function inspectAreaTree(tree: AreaTree, ctx: InspectContext, kinds: read
       if (!want.has(kind)) return;
       const r = ref ?? blockRef(ls[0]);
       const src = r !== undefined ? { ...ctx.source(r), sourceRef: r } : undefined;
-      issues.push({ kind, sheet: si, rect: union(ls.map((l) => l.rect)), text: ls.map((l) => l.text).join('\n'), ...(ls.length > 1 ? { lines: ls.length } : {}), ...extra, ...(src ? { source: src } : {}) });
+      issues.push({ kind, pageIndex: si, sheet: si, rect: union(ls.map((l) => l.rect)), text: ls.map((l) => l.text).join('\n'), ...(ls.length > 1 ? { lines: ls.length } : {}), ...extra, ...(src ? { source: src } : {}) });
     };
     // ページの最後の行 (見出しの残り・ハイフネーション): 最後のページでは見ない
     const end = all[all.length - 1] === lines[lines.length - 1] ? lines[lines.length - 1] : undefined;

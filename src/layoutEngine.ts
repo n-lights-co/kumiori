@@ -18024,6 +18024,7 @@ export class LayoutEngine {
         const src = node ? nodeSource(node) : undefined;
         out.push({
           sheet,
+          pageIndex: sheet,
           level: b.level,
           ...(b.column !== undefined ? { column: b.column } : {}),
           rule: b.rule,

@@ -449,8 +449,10 @@ export class StructureBuilder<E extends object> {
         if (o.type === 'marker') f = pagination;
         // 柱の箱に、上・下の柱 (Header・Footer) の印を付けてあれば、中はその印
         else if (f === pagination && o.tag !== undefined && (st[o.tag]?.artifact === 'header' || st[o.tag]?.artifact === 'footer')) f = o.tag;
-        if (f !== undefined) o.tag = f;
-        else if (o.tag === undefined) o.tag = up;
+        // 同じ値なら書かない (組み直しで再利用した入力の木は、前の文書の組版も持っている。xslfoImport.ts の reuseSeq)
+        if (f !== undefined) {
+          if (o.tag !== f) o.tag = f;
+        } else if (o.tag === undefined) o.tag = up;
         cur = o.tag;
       }
       for (const [k, x] of Object.entries(v)) {

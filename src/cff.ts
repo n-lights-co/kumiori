@@ -312,9 +312,10 @@ function glyphNames(p: Parsed, cff: Uint8Array): Map<string, number> {
 /**
  * 使う字 (GID の集合) のほかの字形を空 (endchar だけ) にした CFF を作る。GID 0 (.notdef) は残す。
  * 字の番号・charset・FDSelect・Encoding・字形の部品 (Subrs) はそのまま写すので、字の番号と CID は元の書体と同じ。
- * endchar の 4 引数 (seac: 標準の符号で部品の字を合成する) で参照される字も残す (非 CID の書体。部品を subr から渡す字は除く)
+ * endchar の 4 引数 (seac: 標準の符号で部品の字を合成する) で参照される字も残す (非 CID の書体。部品を subr から渡す字は除く)。
+ * rewrite を渡すと、残す字形 (0 のほか) の CharString を、その返す値に置き換える (undefined なら元のまま。可変フォントの実体の、輪郭の重なりの除去)
  */
-export function subsetCff(cff: Uint8Array, keep: Set<number>): Uint8Array {
+export function subsetCff(cff: Uint8Array, keep: Set<number>, rewrite?: (gid: number, cs: Uint8Array) => Uint8Array | undefined): Uint8Array {
   const p = parse(cff);
   if ((get(p.top, 1206)?.[0] ?? 2) !== 2) throw new Error(msg('CFF: Type 2 の字形ではありません', 'CFF: not Type 2 charstrings'));
   if (get(p.top, 1220)) throw new Error(msg('CFF: SyntheticBase のフォントは扱いません', 'CFF: SyntheticBase fonts are not supported'));
@@ -337,7 +338,7 @@ export function subsetCff(cff: Uint8Array, keep: Set<number>): Uint8Array {
       }
     }
   }
-  const glyphs = p.charStrings.items.map(([a, z], g) => (g === 0 || keepAll.has(g) ? raw(a, z) : new Uint8Array([14])));
+  const glyphs = p.charStrings.items.map(([a, z], g) => (g === 0 ? raw(a, z) : keepAll.has(g) ? ((rewrite && rewrite(g, raw(a, z))) ?? raw(a, z)) : new Uint8Array([14])));
 
   // 写すだけの表 (元の位置と長さ)
   const charsetAt = get(p.top, 15)?.[0] ?? 0;

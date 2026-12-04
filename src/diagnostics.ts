@@ -20,6 +20,9 @@ export type DiagnosticSeverity = 'error' | 'warning' | 'info';
 /** 診断の名前 (組版の結果の diagnostics に出るもの。重さは DIAGNOSTIC_TABLE) */
 export type DiagnosticCode =
   | 'api/setup-option-ignored'
+  | 'api/unknown-option'
+  | 'api/deprecated-option'
+  | 'api/deprecated-call'
   | 'api/unknown-diagnostic-code'
   | 'resource/not-fetched'
   | 'resource/fetch-failed'
@@ -156,6 +159,9 @@ export type DiagnosticCode =
 const DIAGNOSTIC_TABLE: Record<DiagnosticCode, DiagnosticSeverity> = {
   // 入口 (選択肢・資源の取得)
   'api/setup-option-ignored': 'warning',
+  'api/unknown-option': 'warning',
+  'api/deprecated-option': 'warning',
+  'api/deprecated-call': 'warning',
   'api/unknown-diagnostic-code': 'warning',
   'resource/not-fetched': 'info',
   'resource/fetch-failed': 'warning',
@@ -300,17 +306,21 @@ const DIAGNOSTIC_TABLE: Record<DiagnosticCode, DiagnosticSeverity> = {
 export type ErrorCode =
   | 'api/invalid-option'
   | 'api/result-disposed'
+  | 'api/page-out-of-range'
+  | 'api/typesetter-disposed'
   | 'input/xml-parse'
   | 'input/not-xsl-fo'
   | 'input/not-zip'
   | 'input/zip-entry'
   | 'input/not-epub'
+  | 'input/not-drawio-library'
   | 'area-tree/format'
   | 'limit/nesting-depth'
   | 'limit/entity-expansion'
   | 'limit/transform-nesting'
   | 'limit/zip-size'
   | 'limit/zip-entries'
+  | 'limit/png-pixels'
   | 'font/load-failed'
   | 'font/none-registered'
   | 'font/broken-file'
@@ -327,23 +337,27 @@ export type ErrorCode =
   | 'internal/pdf-object-type';
 
 /** 誤りの分け (投げる型。errors.ts) */
-export type ErrorKind = 'option' | 'state' | 'input' | 'limit' | 'font' | 'pdf' | 'internal';
+export type ErrorKind = 'option' | 'range' | 'state' | 'input' | 'limit' | 'font' | 'pdf' | 'internal';
 
 /** 誤りの名前と分けの表 */
 const ERROR_TABLE: Record<ErrorCode, ErrorKind> = {
   'api/invalid-option': 'option',
   'api/result-disposed': 'state',
+  'api/page-out-of-range': 'range',
+  'api/typesetter-disposed': 'state',
   'input/xml-parse': 'input',
   'input/not-xsl-fo': 'input',
   'input/not-zip': 'input',
   'input/zip-entry': 'input',
   'input/not-epub': 'input',
+  'input/not-drawio-library': 'input',
   'area-tree/format': 'input',
   'limit/nesting-depth': 'limit',
   'limit/entity-expansion': 'limit',
   'limit/transform-nesting': 'limit',
   'limit/zip-size': 'limit',
   'limit/zip-entries': 'limit',
+  'limit/png-pixels': 'range',
   'font/load-failed': 'font',
   'font/none-registered': 'font',
   'font/broken-file': 'font',
@@ -389,8 +403,10 @@ export interface DiagnosticSource {
   element?: string;
   /** Area Tree の sourceRef (組版の診断のとき) */
   sourceRef?: number;
-  /** 0 から数えるページの番号 (組版・PDF の診断で分かるとき) */
+  /** 0 から数えるページの番号 (組版・PDF の診断で分かるとき)。pageIndex と同じ値 */
   page?: number;
+  /** 0 から数えるページの番号 (page と同じ値。0 から数えるページの番号は、どの型でも pageIndex の名前でそろえる) */
+  pageIndex?: number;
 }
 
 /** 組版の診断の 1 件 (TypesetResult.diagnostics) */
@@ -413,7 +429,11 @@ export interface Diagnostic {
 export function diag(code: DiagnosticCode, message: string, args?: DiagnosticArgs, source?: DiagnosticSource): Diagnostic {
   const d: Diagnostic = { code, severity: DIAGNOSTIC_TABLE[code], message };
   if (args) d.args = args;
-  if (source) d.source = source;
+  if (source) {
+    // page と pageIndex は同じ値 (どちらで書いても、両方を入れる)
+    const p = source.pageIndex ?? source.page;
+    d.source = p === undefined || (source.page === p && source.pageIndex === p) ? source : { ...source, page: p, pageIndex: p };
+  }
   return d;
 }
 

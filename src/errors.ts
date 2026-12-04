@@ -10,6 +10,7 @@
  *  - KumioriPdfError: PDF/X・PDF/A・PDF/UA の決まりに合わない・合わせられない
  *  - KumioriOptionError: 選択肢の誤り。前からの TypeError を継ぐ (instanceof TypeError で見ている利用者を壊さない) ので、
  *    KumioriError の下ではない。両方は isKumioriError で見分ける
+ *  - KumioriRangeError: 値の範囲の誤り (無いページ・正でない解像度・PNG の画素の上限など)。前からの RangeError を継ぐので、KumioriError の下ではない
  * Kumiori の外の思わぬ例外は、包まずにそのまま投げる (型とスタックが見えるほうが、不具合を調べやすい)
  */
 import type { DiagnosticArgs, DiagnosticSource, ErrorCode } from './diagnostics';
@@ -69,7 +70,22 @@ export class KumioriOptionError extends TypeError {
   }
 }
 
-/** Kumiori の誤りか (KumioriError と KumioriOptionError。どちらも code を持つ) */
-export function isKumioriError(e: unknown): e is KumioriError | KumioriOptionError {
-  return e instanceof KumioriError || e instanceof KumioriOptionError;
+/** 値の範囲の誤り (RangeError を継ぐ。無いページ・正でない解像度・PNG の画素の上限など) */
+export class KumioriRangeError extends RangeError {
+  readonly code: 'api/invalid-option' | 'api/page-out-of-range' | 'limit/png-pixels';
+  /** 誤った選択肢の名前 (code が api/invalid-option のとき) */
+  readonly option?: string;
+  readonly args?: DiagnosticArgs;
+  constructor(code: KumioriRangeError['code'], message: string, details: { option?: string; args?: DiagnosticArgs } = {}) {
+    super(message);
+    this.name = 'KumioriRangeError';
+    this.code = code;
+    if (details.option) this.option = details.option;
+    if (details.args) this.args = details.args;
+  }
+}
+
+/** Kumiori の誤りか (KumioriError・KumioriOptionError・KumioriRangeError。どれも code を持つ) */
+export function isKumioriError(e: unknown): e is KumioriError | KumioriOptionError | KumioriRangeError {
+  return e instanceof KumioriError || e instanceof KumioriOptionError || e instanceof KumioriRangeError;
 }

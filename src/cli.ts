@@ -4,7 +4,7 @@
  * 使い方 (npm run build:cli の後):
  *   node dist-cli/cli.js <HTML ファイル> [-o <PDF ファイル>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <用紙>] [--svg-lang <ja,en>] [--css a.css,b.css]
  *                        [--font-dir <ディレクトリ>] [--font <書体ファイル>]... [--generic-font <総称>=<書体名>] [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4] [--pdfa 2b|3b] [--xhtml] [--watch]
- *   node dist-cli/cli.js <FO ファイル (.fo・.xml)> [-o <PDF ファイル>] [--compat spec|antenna] [--font-dir <ディレクトリ>] [--font <書体ファイル>]... [--generic-font <総称>=<書体名>] [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4] [--pdfa 2b|3b] [--watch]
+ *   node dist-cli/cli.js <FO ファイル (.fo・.xml)> [-o <PDF ファイル>] [--compat spec|antenna|ah] [--font-dir <ディレクトリ>] [--font <書体ファイル>]... [--generic-font <総称>=<書体名>] [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4] [--pdfa 2b|3b] [--watch]
  *   node dist-cli/cli.js a.html b.fo c.html -o <出力先のディレクトリ>      (まとめて変換)
  *   cat a.html | node dist-cli/cli.js - -o - [--base <ディレクトリ>] > a.pdf  (標準入力から読み、標準出力へ書く)
  *
@@ -108,7 +108,7 @@ import { cachedFetcher, stencilFiles } from './drawio/nodeFiles';
 import { pluginNotFoundMessage, resolvePlugin } from './pluginResolve';
 import { GENERIC_FONT_KEYS } from './fontMapping';
 import { DEFAULT_LIMITS, LIMIT_DEFS, LIMIT_NAMES, limitDescription, resolveLimits, type LimitName } from './limits';
-import { createFileResolver, defaultFontCacheDir, FETCH_TIMEOUT_MS, localFont, readRegularFileSync } from './nodeFonts';
+import { fileResolver, defaultFontCacheDir, FETCH_TIMEOUT_MS, localFont, readRegularFileSync } from './nodeFonts';
 import { createSystemFonts } from './nodeSystemFonts';
 import type { SystemFontSource } from './types';
 
@@ -849,7 +849,7 @@ export function cssOptionFiles(value: string): string[] {
  * CSS の中の url() は、その CSS の場所が基準。CSS のファイルの中の参照は、resources.ts の resolveRef が dir からの相対パスにしてから問い合わせる)。
  * dir の中を指す相対参照は読まない (files に入れるかどうかは、--css の選び方・node_modules と . で始まるディレクトリを見ない決まりで決めている)
  */
-export function cliResourceResolver(dir: string, readFile: (url: string) => Uint8Array | undefined = createFileResolver()): (url: string) => Uint8Array | undefined {
+export function cliResourceResolver(dir: string, readFile: (url: string) => Uint8Array | undefined = fileResolver()): (url: string) => Uint8Array | undefined {
   const base = pathToFileURL(path.resolve(dir) + path.sep);
   return (url) => {
     if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return readFile(url);
@@ -1047,7 +1047,7 @@ async function convert(input: string, output: string, args: Args, text: string) 
     // file: の URL の参照と、入力のディレクトリの外を指す相対参照は、そのファイルを読む (ブラウザで手元の HTML を開いたときと同じ。cliResourceResolver)
     // --no-outside-files なら読まない (他人の書いた文書を組むとき。文書が指した画像・書体・SVG は、読めた中身が PDF に描かれるので、
     // 組む側の機械の、入力のディレクトリの外のファイルを写し取られないようにする)
-    ...(args.outsideFiles ? { resolveResource: cliResourceResolver(dir, notingReads(createFileResolver(), note)) } : {}),
+    ...(args.outsideFiles ? { resolveResource: cliResourceResolver(dir, notingReads(fileResolver(), note)) } : {}),
     ...(args.spotColors ? { spotColors: args.spotColors } : {}),
     // SVG・PNG の出力には構造の木を書かないので、作らない (作ると、タグ付き PDF の表の構造の上限などの、PDF にだけ関わる診断が出る)
     ...(args.tagged !== undefined ? { tagged: args.tagged } : args.format === 'svg' || args.format === 'png' ? { tagged: false } : {}),
@@ -1113,7 +1113,7 @@ async function convert(input: string, output: string, args: Args, text: string) 
   } else if (dest) {
     res = await streamOutput(
       dest,
-      (write) => typesetToPdfStream(text, docOptions, write, pdfOptions),
+      (write) => typesetToPdfStream(text, write, docOptions, pdfOptions),
       () => {
         settleReads();
         checkOutputFiles([output], input, read);
@@ -1838,7 +1838,7 @@ export function sourceDateEpoch(env: Record<string, string | undefined>): Date |
 /** 使い方 (--help と、使い方の誤りのときに出す)。日本語 */
 export const USAGE_JA = [
   '使い方: kumiori <HTML ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <用紙>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--font-alias <名前>=<フォント名>]... [--hyphenation-exceptions <言語>=<ファイル>]... [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--date <日時>] [--page-layout <名前>] [--page-mode <名前>] [--duplex simplex|long-edge|short-edge] [--open-page <N>] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
-  '        kumiori <FO ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--font-alias <名前>=<フォント名>]... [--hyphenation-exceptions <言語>=<ファイル>]... [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--date <日時>] [--page-layout <名前>] [--page-mode <名前>] [--duplex simplex|long-edge|short-edge] [--open-page <N>] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
+  '        kumiori <FO ファイル> [-o|--output <PDF ファイル>] [--format pdf|svg|png] [--pages <範囲>] [--max-pages <N>] [--dpi <値>] [--fo] [--compat spec|antenna|ah] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <フォントファイル>]... [--generic-font <総称>=<フォント名>] [--font-alias <名前>=<フォント名>]... [--hyphenation-exceptions <言語>=<ファイル>]... [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <名前>]] [--pdfa 2b|3b] [--date <日時>] [--page-layout <名前>] [--page-mode <名前>] [--duplex simplex|long-edge|short-edge] [--open-page <N>] [--encrypt] [--user-password <パスワード>] [--owner-password <パスワード>] [--deny <権限,…>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <言語>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
   '        kumiori a.html b.fo … -o <出力先のディレクトリ>',
   '        kumiori - -o - [--base <dir>] < 入力 > 出力.pdf',
   '        kumiori --help | --version',
@@ -1860,7 +1860,7 @@ export const USAGE_JA = [
   '  --generic-font <総称>=<フォント名>  総称ファミリーに使うフォント (serif・sans-serif・monospace は欧文、serif-cjk・sans-serif-cjk は和文。何度でも)',
   '  --font-alias <名前>=<フォント名>  文書の font-family の名前を、代わりのフォント名 (渡したフォント・既定のフォント・総称) に置き換える (何度でも) [実験的]',
   '  --system-fonts            どのフォントにも字形の無い文字を、OS のフォントで組む (組んだ結果が機械のフォントで変わる。--no-outside-files とは一緒に使えない)',
-  '  --compat spec|antenna     XSL-FO の既定値の流儀 (XSL-FO 1.1 の初期値 / アンテナハウスに合わせる。既定 spec)',
+  '  --compat spec|antenna|ah  XSL-FO の既定値の流儀 (XSL-FO 1.1 の初期値 / アンテナハウスに合わせる。ah は antenna の別名。既定 spec)',
   '  --fo                      拡張子によらず XSL-FO として読む',
   '  --xhtml                   拡張子によらず XML の構文 (XHTML) で読む',
   '  --print                   トンボと塗り足し (3mm) を付ける',
@@ -1922,7 +1922,7 @@ export const USAGE_JA = [
 /** 使い方。英語 */
 export const USAGE_EN = [
   'Usage: kumiori <HTML file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--style kumiori|browser|browser-margin|ah|vivliostyle|weasyprint] [--page-size <size>] [--svg-lang <ja,en>] [--css a.css,b.css] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--font-alias <name>=<family>]... [--hyphenation-exceptions <lang>=<file>]... [--system-fonts] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--date <date-time>] [--page-layout <name>] [--page-mode <name>] [--duplex simplex|long-edge|short-edge] [--open-page <N>] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-fetch-styles] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--xhtml] [--watch] [--lang ja|en]',
-  '       kumiori <FO file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--fo] [--compat spec|antenna] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--font-alias <name>=<family>]... [--hyphenation-exceptions <lang>=<file>]... [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--date <date-time>] [--page-layout <name>] [--page-mode <name>] [--duplex simplex|long-edge|short-edge] [--open-page <N>] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
+  '       kumiori <FO file> [-o|--output <PDF file>] [--format pdf|svg|png] [--pages <range>] [--max-pages <N>] [--dpi <value>] [--fo] [--compat spec|antenna|ah] [--font-dir <dir>] [--font-cache <dir>|--no-font-cache] [--font <font file>]... [--generic-font <generic>=<family>] [--font-alias <name>=<family>]... [--hyphenation-exceptions <lang>=<file>]... [--system-fonts] [--svg-lang <ja,en>] [--print] [--spot-colors <JSON>] [--image-max-dpi <dpi>] [--perspective-dpi <dpi>] [--pdfx x1a|x1a:2003|x3|x4 [--output-profile <ICC>] [--output-condition <name>]] [--pdfa 2b|3b] [--date <date-time>] [--page-layout <name>] [--page-mode <name>] [--duplex simplex|long-edge|short-edge] [--open-page <N>] [--encrypt] [--user-password <password>] [--owner-password <password>] [--deny <permission,...>] [--tagged|--no-tagged] [--no-spacing-actual-text] [--pdfua] [--document-lang <lang>] [--no-fetch-images] [--no-outside-files] [--low-memory] [--explain-breaks] [--inspect] [--link-schemes <a,b>] [--link-launch] [--link-relative file|uri] [--drawio-stencils <files>] [--fetch-drawio-stencils] [--drawio-stencils-url <URL>] [--no-drawio] [--plugin <module> [--plugin-option <k=v>]...]... [--limit <name>=<value>]... [--watch] [--lang ja|en]',
   '       kumiori a.html b.fo … -o <output directory>',
   '       kumiori - -o - [--base <dir>] < input > output.pdf',
   '       kumiori --help | --version',
@@ -1944,7 +1944,7 @@ export const USAGE_EN = [
   '  --generic-font <generic>=<family>  font used for a generic family (serif, sans-serif, monospace: Latin text; serif-cjk, sans-serif-cjk: Japanese text; repeatable)',
   '  --font-alias <name>=<family>  replace a font-family name in the document with another font name (a given font, a default font or a generic family; repeatable) [experimental]',
   '  --system-fonts            set characters no font has a glyph for in OS fonts (the result depends on the fonts of the machine; cannot be combined with --no-outside-files)',
-  '  --compat spec|antenna     XSL-FO default-value convention (XSL-FO 1.1 initial values / AH Formatter compatible; default spec)',
+  '  --compat spec|antenna|ah  XSL-FO default-value convention (XSL-FO 1.1 initial values / AH Formatter compatible; ah is an alias of antenna; default spec)',
   '  --fo                      read as XSL-FO regardless of the extension',
   '  --xhtml                   read with XML syntax (XHTML) regardless of the extension',
   '  --print                   add trim marks and 3mm bleed',

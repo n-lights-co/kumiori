@@ -52,7 +52,7 @@ const CASES: Array<[string, string, TextStyle, number]> = [
 describe('breakLines: 文書の中で組んだ行と同じ', () => {
   for (const [name, text, style, width] of CASES)
     it(name, async () => {
-      const m = await t.breakLines(text, style, width);
+      const m = await t.breakLines(text, width, style);
       const want = await inDocument(text, style, width);
       expect(want.length).toBeGreaterThan(1);
       expect(m.lines.map((l) => l.text)).toEqual(want.map((l) => l.text));
@@ -68,7 +68,7 @@ describe('breakLines: 文書の中で組んだ行と同じ', () => {
     });
 
   it('分けられない長い語は行の長さを超え、overflow が true', async () => {
-    const m = await t.breakLines('Supercalifragilisticexpialidocious', { lang: 'en' }, 40);
+    const m = await t.breakLines('Supercalifragilisticexpialidocious', 40, { lang: 'en' });
     expect(m.lineCount).toBe(1);
     expect(m.overflow).toBe(true);
     expect(m.inlineSize).toBeGreaterThan(40);
@@ -76,16 +76,18 @@ describe('breakLines: 文書の中で組んだ行と同じ', () => {
 
   it('字下げ (textIndent) で行の長さを超えた行も overflow が true (inlineSize は字下げを含まないので、それだけでは超えて見えない)', async () => {
     // 字下げ 60 + 語の長さ (100 より短い) で、行の長さ 100 を超える
-    const word = await t.breakLines('Supercalifragilistic', { lang: 'en', textIndent: 60 }, 100);
+    const word = await t.breakLines('Supercalifragilistic', 100, { lang: 'en', textIndent: 60 });
     expect(word.lineCount).toBe(1);
     expect(word.inlineSize).toBeLessThan(100);
     expect(word.overflow).toBe(true);
     // 折り返さない和文 (3em + 10 字の 100pt)。縦書きも同じ
     for (const writingMode of ['horizontal-tb', 'vertical-rl'] as const)
-      expect((await t.breakLines('あいうえおかきくけこ', { textIndent: '3em', whiteSpace: 'nowrap', writingMode }, 100)).overflow).toBe(true);
+      expect((await t.breakLines('あいうえおかきくけこ', 100, { textIndent: '3em', whiteSpace: 'nowrap', writingMode })).overflow).toBe(true);
     // 字下げしても収まる行は false
-    expect((await t.breakLines('あいうえお', { textIndent: '3em' }, 100)).overflow).toBe(false);
-    expect((await t.breakLines('あいうえおかきくけこさしすせそ', {}, 100)).overflow).toBe(false);
+    expect((await t.breakLines('あいうえお', 100, { textIndent: '3em' })).overflow).toBe(false);
+    expect((await t.breakLines('あいうえおかきくけこさしすせそ', 100)).overflow).toBe(false);
+    // 0.8 までの引数の並び (text, style, width。非推奨) も同じに測る
+    expect(await t.breakLines('あいうえおかきくけこさしすせそ', {}, 100)).toEqual(await t.breakLines('あいうえおかきくけこさしすせそ', 100));
   });
 });
 
@@ -101,7 +103,7 @@ describe('measureText: 1 行で組んだ長さ', () => {
     expect(m.inlineSize).toBeCloseTo(want[0].inlineSize, 3);
     expect(m.lines[0].text).toBe(want[0].text);
     // 長さで分けたとき、1 行に収まる長さなら同じ長さ (両端揃えの最後の行は左揃え)
-    const b = await t.breakLines(text, style, m.inlineSize + 1);
+    const b = await t.breakLines(text, m.inlineSize + 1, style);
     expect(b.lineCount).toBe(1);
     expect(b.inlineSize).toBeCloseTo(m.inlineSize, 6);
     // 字の大きさを倍にすると、長さも倍
@@ -146,7 +148,7 @@ describe('Typesetter の再利用のキャッシュ', () => {
     expect(without).toBeGreaterThan(0);
     adopted = 0;
     await t.measureText('見出し', { fontSize: 20 });
-    await t.breakLines('吾輩は猫である。', {}, 50);
+    await t.breakLines('吾輩は猫である。', 50, {});
     expect(adopted).toBe(0);
     await t.typeset(doc);
     expect(adopted).toBe(without);
@@ -178,8 +180,8 @@ describe('選択肢のエラー (KumioriOptionError)', () => {
     expect(await option(t.measureText('a', { fontFamily: 'x} body { width: 1pt' }))).toBe('style.fontFamily');
     expect(await option(t.measureText('a', { fontFamily: 'url(x)' }))).toBe('style.fontFamily');
     expect(await option(t.measureText('a', { lang: 'ja"><script>' }))).toBe('style.lang');
-    expect(await option(t.breakLines('a', {}, 0))).toBe('width');
-    expect(await option(t.breakLines('a', {}, Number.POSITIVE_INFINITY))).toBe('width');
+    expect(await option(t.breakLines('a', 0, {}))).toBe('width');
+    expect(await option(t.breakLines('a', Number.POSITIVE_INFINITY, {}))).toBe('width');
     expect(await option(t.breakLines('a', {}, undefined as never))).toBe('width');
   });
 
@@ -195,7 +197,7 @@ describe('選択肢のエラー (KumioriOptionError)', () => {
     expect(await option(t.measureText('a', { fontSize: '-3pt' }))).toBe('style.fontSize');
     expect(await option(t.measureText('a', { lineHeight: -1 }))).toBe('style.lineHeight');
     expect(await option(t.measureText('a', { fontWeight: 5000 }))).toBe('style.fontWeight');
-    expect(await option(t.breakLines('a', { textAlign: 'bogus' as never }, 100))).toBe('style.textAlign');
+    expect(await option(t.breakLines('a', 100, { textAlign: 'bogus' as never }))).toBe('style.textAlign');
     expect(await option(t.measureText('a', { letterSpacing: 'abc' }))).toBe('style.letterSpacing');
     // 読める値は通る (引用符の中の ' や、閉じた引用符)
     await expect(t.measureText('a', { fontFamily: '"Times New Roman", serif' })).resolves.toBeDefined();

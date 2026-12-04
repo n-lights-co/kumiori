@@ -16,10 +16,13 @@ import { rejoin, thisCall } from './callContext';
 /** 文書の種類 (XSL-FO・HTML) */
 export type DocKind = 'fo' | 'html';
 
-/** XSL-FO の既定値の流儀 (TypesetOptions.compat・ImportOptions.compat の値)。spec: XSL-FO 1.1 の初期値、antenna: アンテナハウス互換 (AH Formatter 向けに書かれた文書も組めるようにする) */
-export type FoCompat = 'antenna' | 'spec';
+/**
+ * XSL-FO の既定値の流儀 (TypesetOptions.compat・ImportOptions.compat の値)。spec: XSL-FO 1.1 の初期値、antenna: アンテナハウス互換 (AH Formatter 向けに書かれた文書も組めるようにする)。
+ * ah は antenna の別名 (HTML の既定のスタイル style: 'ah' と、拡張の名前 (axf:・-ah-) にそろえた名前)
+ */
+export type FoCompat = 'antenna' | 'ah' | 'spec';
 /** compat に使える値 (公開 API・CLI の選択肢の検証に使う) */
-export const FO_COMPATS: readonly FoCompat[] = ['spec', 'antenna'];
+export const FO_COMPATS: readonly FoCompat[] = ['spec', 'antenna', 'ah'];
 /** HTML の既定のスタイル (TypesetOptions.style) に使える値 (公開 API・CLI の選択肢の検証に使う) */
 export const HTML_STYLES: readonly HtmlDefaults[] = ['kumiori', 'browser', 'browser-margin', 'ah', 'vivliostyle', 'weasyprint'];
 
@@ -29,7 +32,7 @@ export const HTML_STYLES: readonly HtmlDefaults[] = ['kumiori', 'browser', 'brow
  */
 export function isAntennaCompat(compat: FoCompat | undefined): boolean {
   // 互換のプロファイルの表 (compatProfiles.ts) の fo-antenna・fo-spec の foAntenna
-  return COMPAT_PROFILES[compat === 'antenna' ? 'fo-antenna' : 'fo-spec'].foAntenna;
+  return COMPAT_PROFILES[compat === 'antenna' || compat === 'ah' ? 'fo-antenna' : 'fo-spec'].foAntenna;
 }
 
 /**

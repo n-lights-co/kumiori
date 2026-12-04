@@ -27,7 +27,7 @@
 | 番号 | 場所 | いま | 案 | 壊れるか | 優先度 | 理由 |
 | --- | --- | --- | --- | --- | --- | --- |
 | N1 | `src/api.ts:169` `TypesetOptions.lang` | `lang` は警告・エラーの文の言語。同じ `lang` の名前が、`TextStyle.lang` (`src/textMeasure.ts:36`) と `SystemFontRequest.lang` では文書の言語、文書の言語のオプションは `documentLang`、SVG は `svgLanguages` | 別名 `messageLang` を足し、説明は `messageLang` で書く。`lang` は残す (外すかは 1.0 の論点) | A | 中 | 「lang = 文書の言語」と読み違えやすい。`lang: 'en'` で英語の文書が組めると思う人がいる |
-| N2 | `src/compat.ts:19`・`:23` | アンテナハウスに合わせる指定が、XSL-FO の `compat` では `'antenna'`、HTML の `style` では `'ah'` (コマンドも `--compat antenna`・`--style ah`) | `compat` に `'ah'` を別名として足す (コマンドの `--compat ah` も)。説明は `'ah'` にそろえる | A | 中 | 同じ製品を 2 つの名前で呼んでいる。拡張の名前空間 (`axf:`・`-ah-`) とも合う |
+| N2 | `src/compat.ts:20`・`:24` | アンテナハウスに合わせる指定が、XSL-FO の `compat` では `'antenna'`、HTML の `style` では `'ah'` (コマンドも `--compat antenna`・`--style ah`) | `compat` に `'ah'` を別名として足す (コマンドの `--compat ah` も)。説明は `'ah'` にそろえる | A | 中 | 同じ製品を 2 つの名前で呼んでいる。拡張の名前空間 (`axf:`・`-ah-`) とも合う |
 | N3 | `src/htmlPrepare.ts:158` `HtmlDefaults` | オプション `style` の値の型の名前が `HtmlDefaults` (`compat` は `FoCompat`) | 型の別名 `HtmlStyle` を足す (`HtmlDefaults` は残す) | A | 低 | オプションの名前から型を探せない |
 | N4 | `src/types.ts:3735` `PageBreakInfo.sheet`・`src/types.ts:3916` `TypesetIssue.sheet`・`src/diagnostics.ts:393` `DiagnosticSource.page`・`src/api.ts:368` 他 `pageIndex` | 0 から数えるページの番号が `sheet`・`page`・`pageIndex` の 3 つの名前。1 から数えるものは `PdfOptions.pages`・`viewer.openAction.page` | 0 から数えるものは `pageIndex` にそろえる。実験的な `PageBreakInfo.sheet`・`TypesetIssue.sheet` は改名 (1 リリースは両方を入れる)、安定の `DiagnosticSource.page` には別名 `pageIndex` を足す。1 から数えるものは説明で「ページの番号 (1 から)」と明記する | B | 中 | 0 始まりと 1 始まりが混ざり、名前で見分けられない。実験的なものは安定にする前が直す時 |
 | N5 | `src/nodeFonts.ts:154` `FontLoaderOptions.timeoutMs` | 同じ取得の時限が、`TypesetOptions` では `fetchTimeoutMs` | 別名 `fetchTimeoutMs` を足す | A | 低 | 名前をそろえる |
@@ -93,7 +93,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | L1 | `src/api.ts:1133` `Typesetter` | `releaseCaches` はキャッシュだけを手放し、読み込んだフォントは手放さない。`dispose` が無い (参照を捨てて GC を待つだけ) | `Typesetter.dispose()` を足す (フォント・キャッシュを手放し、後の呼び出しは `api/result-disposed` と同じ形のエラー) | A | 中 | 結果には `dispose` があるのに、より大きなもの (フォント) を持つタイプセッターに無い。エディターでフォントの組を替えるときに要る |
 | L2 | `TypesetResult`・`Typesetter` | `Symbol.asyncDispose` を持たない | `[Symbol.asyncDispose]` を足す (`dispose` を呼ぶ。シンボルの無い実行環境では足さない) | A | 低 | `await using r = await typeset(…)` で手放し忘れを防げる |
-| L3 | `src/areaTree.ts:114`〜`118` `parseAreaTree` のコメント | 「読んだ木は、描く処理 (paintSheet・renderPdf) にそのまま渡せる」と、公開していない関数を指す | 公開の説明では「たどる・調べるためのもの (読み直した木から PDF を作る公開の API は無い)」と書く | A | 低 | 型の宣言のコメントは配る。無い API を約束しているように読める |
+| L3 | `src/areaTree.ts:195` `parseAreaTree` のコメント | 「読んだ木は、描く処理 (paintSheet・renderPdf) にそのまま渡せる」と、公開していない関数を指す | 公開の説明では「たどる・調べるためのもの (読み直した木から PDF を作る公開の API は無い)」と書く | A | 低 | 型の宣言のコメントは配る。無い API を約束しているように読める |
 
 ## 3. 壊れない直し (すぐ進めてよいもの)
 
@@ -146,3 +146,14 @@
 9. **API と コマンドの既定の違い**。`unreferencedCss` は API が `'user-stylesheet'`、コマンドが `'ignore'`。説明には書いてあるので今のままでよいか。
 10. **PDF/X の既定の版** (D5)。`pdfx: {}` が X-3 (透明のフラット化・タグなし) になる。X-4 はプロファイルが要るので既定にしにくいが、`version` を要るものにする手もある (B)。
 11. **Area Tree を読み直した後の使い道** (L3)。`serializeAreaTree`・`parseAreaTree` は安定にするが、読み直した木から PDF・SVG を作る公開の API は無い (フォントと画像は `resources` の SHA-256 だけ)。1.0 で「読み直した木は調べるためのもの」と約束に書くか、描画の API を足す予定を書くか。
+
+## 6. 決定 (D-211・D-212。2026-12-02 利用者の答え)
+
+- D-211: 壊れる直し 9 件は、移り方つきで 0.9 に入れる (新しい形を足し、古い形は @deprecated と警告。1.0 で外す)。実験的なもの (S2・S10・X4) も移り方つきにした。
+  壊れない直し (D1・E1・S6・E2・E3・E5・S8・D6・L1・N1・N2) は全部入れた。1.0 で外す・変えるものは台帳の API-83〜88。
+- D-212: 5 の論点 11 件は、全部推奨どおり。
+  - 1 (知らないオプション): 0.9 は警告 `api/unknown-option`、1.0 で `KumioriOptionError` (台帳の API-89)。
+  - 4 (文の言語の既定): 0.9 から実行環境のロケールで決める (`environmentMessageLang`。ja で始まれば日本語、ほかは英語)。画面は日本語に決める (`main.ts` の `setMessageLang('ja')`)。
+    コマンドの決め方 (`detectMessageLang`。未設定・C は日本語) は変えていない。試験は `test/setupLang.ts` で日本語に決める。
+  - 5 (`createFileResolver` の `root`): 0.9 は省いたら 1 度だけ `DeprecationWarning` (`KUMIORI_FILE_RESOLVER_ROOT`)。コマンドは非推奨の知らせを出さない中身 (`fileResolver`) を使う。1.0 で必須 (台帳の API-90)。
+  - 2・3・6・7・8・9・10・11: 保つ。理由と約束を `docs/library.md` の「API の安定性」の「1.0 に向けて決めたこと」に書いた。3 は「ネットワークに出ずに組む」の節、8 は別名 `compat: 'ah'` (N2)。

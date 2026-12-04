@@ -68,7 +68,7 @@ describe('文書の ID の印は、Kumiori が書いた所だけで探す', () =
     // XMP の流れの印は書き換わる (DocumentID・InstanceID)
     expect(latin1(ua).match(/xmpMM:DocumentID>uuid:([0-9a-f-]+)</)![1]).not.toBe(uuid);
     const parts: Uint8Array[] = [];
-    await typesetToPdfStream(t, { loadFont: loadCachedFont, pdfua: true }, (c) => void parts.push(c), { date: DATE });
+    await typesetToPdfStream(t, (c) => void parts.push(c), { loadFont: loadCachedFont, pdfua: true }, { date: DATE });
     const streamed = Buffer.concat(parts);
     check(streamed);
     expect(streamed.equals(Buffer.from(ua))).toBe(true);

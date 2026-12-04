@@ -12,8 +12,23 @@ export type MessageLang = 'ja' | 'en';
 
 export const MESSAGE_LANGS: readonly MessageLang[] = ['ja', 'en'];
 
-/** 既定の言語 (setMessageLang で決める。呼び出しの外と、lang を省いた呼び出しで使う) */
-let base: MessageLang = 'ja';
+/**
+ * 実行環境のロケールの言語: ブラウザーは navigator.language、Node は Intl の既定のロケール (Node 21 からの navigator.language も同じ。LANG・LC_ALL などから決まる)。
+ * ja で始まれば日本語、ほかは英語 (読めなければ英語)
+ */
+export function environmentMessageLang(): MessageLang {
+  let loc: unknown;
+  try {
+    loc = (globalThis as { navigator?: { language?: unknown } }).navigator?.language;
+    if (typeof loc !== 'string' || !loc) loc = Intl.DateTimeFormat().resolvedOptions().locale;
+  } catch {
+    loc = undefined;
+  }
+  return typeof loc === 'string' && /^ja(?:$|[-_])/i.test(loc) ? 'ja' : 'en';
+}
+
+/** 既定の言語 (はじめは実行環境のロケールの言語。setMessageLang で変える。呼び出しの外と、lang を省いた呼び出しで使う) */
+let base: MessageLang = environmentMessageLang();
 
 /** 今の言語 (呼び出しの文脈の言語。呼び出しの外なら既定の言語) */
 export function messageLang(): MessageLang {

@@ -13,7 +13,7 @@ This document collects the rules for the `AreaTree` returned by `LayoutEngine.la
   - 3: sides whose `paintWidth` is smaller than `width` (the line is painted inset from the box edge) were added (to align the centers of collapsed table borders of different widths).
 - `parseAreaTree` also reads version 1 trees and returns them converted to the current shape. Version 2 trees are read as trees of the current version as they are.
 - `diagnostics` ([diagnostics.md](diagnostics.md)), which holds the same events as `warnings` (the texts of the layout warnings) with codes and severities, is present only on trees that have diagnostics (it is an optional field, so the version was not changed; the shape of a tree without diagnostics is the same as before).
-- (Experimental) The page break explanations `pageBreaks` are present only on trees typeset with `explainBreaks` (per break: `sheet`, `level`, `column`, `rule`, `kind`, `violated`, `source`; see "Explaining page breaks and inspecting the typesetting" in [library.md](library.md)). It is an optional field, so the version was not changed.
+- (Experimental) The page break explanations `pageBreaks` are present only on trees typeset with `explainBreaks` (per break: `pageIndex` (the deprecated `sheet` holds the same value), `level`, `column`, `rule`, `kind`, `violated`, `source`; see "Explaining page breaks and inspecting the typesetting" in [library.md](library.md)). It is an optional field, so the version was not changed.
 
 ## Units and coordinates
 
@@ -83,7 +83,7 @@ To walk the tree, use `walkAreas()` (from one node) or `walkAreaTree()` (all she
 
 ## References to the original input
 
-- `sourceRef` is the index of the node in the input (`LDocument`) from which the Area was made. It is the position in the sequence returned by `documentNodes(doc)` (`src/areaTree.ts`; implemented in `src/sourceRef.ts`), so `documentNodes(doc)[area.sourceRef]` is the original node.
+- `sourceRef` is the index of the node in the input (`LDocument`) from which the Area was made. It is the position in the sequence returned by `documentNodes(doc)` (`src/areaTree.ts`; implemented in `src/sourceRef.ts`), so `documentNodes(doc)[area.sourceRef]` is the original node (the `documentNodes` exported from `kumiori` is deprecated, as the public API gives no way to get an `LDocument`, and the next major version will remove it from the public API; read input locations from the `source` of diagnostics and `pageBreaks` (file, line, column, element)).
 - The sequence is the objects that have a `type` field (a string), arranged depth-first, pre-order (the order of fields is that of the input objects).
 - Areas that carry it: blocks, tables, rows, cells, images, ruby, tate-chu-yoko, and glyphs. For a glyph, it is the index of the containing inline (for a glyph outside an inline, the index of the containing block).
 - Static content (running heads and the like) is typeset from nodes copied for each page, but the copied nodes inherit the index of the original node.

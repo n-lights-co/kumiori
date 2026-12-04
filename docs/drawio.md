@@ -27,9 +27,9 @@ const r = await typeset('<p><img src="fig.drawio"></p>', {
 `TypesetOptions.drawio` (型は `DrawioOptions`。`false` なら draw.io の図を画像として読まない) のオプション:
 
 - `stencils`: 図形ライブラリのファイル (`{ name, data }` の配列)。draw.io の配布物の `js/stencils.min.js` (draw.io のすべてのライブラリ) か、ライブラリの XML (`<shapes name="mxgraph.…">`)。名前が `.svg`・`.png`・`.jpg` のファイルは、draw.io の配布物の画像 (SAP のアイコンの中の画像 `img/lib/sap/`・クリップアート `img/lib/clip_art/` など) として、ファイルの名前で引きます
-- `fetchStencils`: 図が使う図形ライブラリ・配布物の画像が `stencils` に無いとき、draw.io の配布物からネットワークで取得するか。既定 `false` (取得しない。描画できない形は文字だけ描画して警告する)。`true` ならバージョンを固定した draw.io の公開のリポジトリから (図形ライブラリは `stencils.min.js`。約 6.6MB)、文字列なら、その URL の `stencils.min.js` と、同じ場所の下の画像から取得します。関数 `(path, { url, fetch }) => 中身` なら、要るときに配布物の中のパス (`js/stencils.min.js`・`img/lib/sap/<名前>.svg` など) を渡して呼びます (手元にキャッシュしておくときに使う)
-- `stencilsUrl`: `fetchStencils` が `true` か関数のときの取得先 (`stencils.min.js` の URL)
-- `provideStencils`: 図形ライブラリのレジストリを、組版の外で持つときの関数 (`(libraries, images) => レジストリ`)。足りないライブラリの名前 (`aws4` など) と配布物の画像のパスを渡して呼び、返したレジストリで描画し直します。レジストリ (型 `DrawioStencilRegistry`) は `createDrawioStencilRegistry(files)` で作り (`files` は `stencils` と同じ形。読めないファイルがあれば拒否する)、足りないものはレジストリの `add(中身の文字列, ファイルの名前)`・`addImage(配布物の中のパスかファイルの名前, 中身)` で追加します。渡すと `stencils`・`fetchStencils` は使いません
+- `fetchStencils`: 図が使う図形ライブラリ・配布物の画像が `stencils` に無いとき、draw.io の配布物からネットワークで取得するか。既定 `false` (取得しない。描画できない形は文字だけ描画して警告する)。`true` ならバージョンを固定した draw.io の公開のリポジトリから (図形ライブラリは `stencils.min.js`。約 6.6MB)、文字列なら、その URL の `stencils.min.js` と、同じ場所の下の画像から取得します (文字列は非推奨で、警告 `api/deprecated-option` を出します。`true` と `stencilsUrl` で同じことを書けます)。関数 `(path, { url, fetch }) => 中身` なら、要るときに配布物の中のパス (`js/stencils.min.js`・`img/lib/sap/<名前>.svg` など) を渡して呼びます (手元にキャッシュしておくときに使う)
+- `stencilsUrl`: `fetchStencils` が `true` か関数のときの取得先 (`stencils.min.js` の URL。同じ場所の下の画像も、ここから取得します)
+- `provideStencils`: 図形ライブラリのレジストリを、組版の外で持つときの関数 (`(libraries, images) => レジストリ`)。足りないライブラリの名前 (`aws4` など) と配布物の画像のパスを渡して呼び、返したレジストリで描画し直します。レジストリ (型 `DrawioStencilRegistry`) は `createDrawioStencilRegistry(files)` で作り (`files` は `stencils` と同じ形。読めないファイルがあれば拒否する)、足りないものはレジストリの `add(中身の文字列, ファイルの名前)`・`addImage(配布物の中のパスかファイルの名前, 中身)` で追加します (型が持つのは、この 2 つのメソッドだけです。`createDrawioStencilRegistry` で作ったもののほかは、返さなかったのと同じに扱います)。渡すと `stencils`・`fetchStencils` は使いません
 
 図が URL (http(s)) で指す画像は、文書の画像と同じ規則 (`resolveResource`・`fetchImages`) で取得します。
 文字の幅 (折り返し・ボタンの幅など) は、Kumiori が PDF に文字を描画するフォントで測ります。
@@ -102,7 +102,7 @@ kumiori doc.html --drawio-stencils ./stencils --fetch-drawio-stencils
 
 - `fetchStencils` を関数にしたときも、既定の取得先の URL を渡して呼んだ分 (`stencilsUrl` を渡さないとき) は、返した中身を照合します (手元にキャッシュしたものも、v24.7.5 の中身であること)。
 - コマンドのキャッシュ (`--font-cache` の場所) も、合わない中身はキャッシュせず、合わないキャッシュは使わずに取得し直します。
-- 取得先を自分で決めたとき (`fetchStencils` の URL の文字列・`stencilsUrl`。コマンドは `--drawio-stencils-url`) は、そのバージョンの一覧を Kumiori が持たないので照合しません。
+- 取得先を自分で決めたとき (`stencilsUrl`・`fetchStencils` の URL の文字列。コマンドは `--drawio-stencils-url`) は、そのバージョンの一覧を Kumiori が持たないので照合しません。
 - `stencils` (コマンドは `--drawio-stencils`) で渡すファイルは照合しません。
 
 ### 取得先のバージョンを上げるとき (Kumiori を直す人へ)
@@ -120,7 +120,7 @@ JavaScript で書かれた形 (`src/drawio/drawioJs/`。AWS 3D・モックアッ
 draw.io は v29.3.2 (2026-01) から、`shapes/`・`stencils/`・`img/` に、Atlassian の製品とその marketplace・plugin の製品に使うことを禁じる LICENSE を付けました。
 Kumiori の `shapes/` の形は、その制限の付く前の v24.7.5 (2024-07。`shapes/` もリポジトリ全体の Apache License 2.0 だけ) から移し、v24.7.5 の描画の仕方にそろえています (v24.7.5 より後に追加された形は入れていません)。
 `fetchStencils` (コマンドは `--fetch-drawio-stencils`) で取得する図形ライブラリと画像も、既定では v24.7.5 のもので、そのライセンスは Creative Commons Attribution 4.0 (CC BY 4.0) です。
-`stencils` (コマンドは `--drawio-stencils`) で自分で渡す図形ライブラリ・画像や、`fetchStencils` の URL (コマンドは `--drawio-stencils-url`) で別のバージョンから取得するものには、そのバージョンの LICENSE がかかります。
+`stencils` (コマンドは `--drawio-stencils`) で自分で渡す図形ライブラリ・画像や、`stencilsUrl` (コマンドは `--drawio-stencils-url`) で別のバージョンから取得するものには、そのバージョンの LICENSE がかかります。
 
 `fetchStencils` を付けない (既定の) ときは、図形ライブラリと配布物の画像をネットワークから取得しません (図形ライブラリの要る形は、文字だけ描画して警告します)。
 

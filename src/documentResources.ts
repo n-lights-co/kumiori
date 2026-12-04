@@ -44,7 +44,7 @@ export async function mathOptionsFor(text: string, fonts: FontManager, load: () 
  * (SVG の場所を基準に引いたもの) を指すときは、その画像も同じ決まり (allow) で取る (SVG 1.1 §5.7 の image 要素。前は取りに行かず、
  * 許さなかったとも言わずに「見つからない」にした)。取るのは 1 段だけ (SVG の中の image は PNG・JPEG などだけを描くので、その先は無い)
  */
-export async function fetchReportedImages(assets: AssetStore, images: readonly string[], allow: (url: string) => boolean, timeoutMs?: number): Promise<string[]> {
+export async function fetchReportedImages(assets: AssetStore, images: readonly string[], allow: (url: string) => boolean | Promise<boolean>, timeoutMs?: number): Promise<string[]> {
   const refused: string[] = [];
   const remote: string[] = [];
   const total = limits().imageFetchTotalMs || (timeoutMs ? timeoutMs * IMAGE_FETCH_BUDGET : 0);
@@ -58,7 +58,7 @@ export async function fetchReportedImages(assets: AssetStore, images: readonly s
     if (assets.get(src)) continue;
     if (src.startsWith('data:')) rejoin(thisCall(), await assets.addDataUri(src));
     else if (/^https?:/i.test(src)) {
-      if (allow(src)) remote.push(src);
+      if (rejoin(thisCall(), await allow(src))) remote.push(src);
       else refused.push(src);
     }
   }
@@ -78,7 +78,7 @@ export async function fetchReportedImages(assets: AssetStore, images: readonly s
     for (const href of svgImageRefs(new TextDecoder().decode(a.bytes))) {
       const url = resolveRef(href, /^data:/i.test(src) ? undefined : src);
       if (!/^https?:/i.test(url) || seen.has(url) || innerSet.has(url) || assets.get(url)) continue;
-      if (allow(url)) {
+      if (rejoin(thisCall(), await allow(url))) {
         inner.push(url);
         innerSet.add(url);
       } else if (!refusedSet.has(url)) {
@@ -92,7 +92,7 @@ export async function fetchReportedImages(assets: AssetStore, images: readonly s
 }
 
 /** remote の URL の画像を、同時に IMAGE_FETCH_PARALLEL 個まで取って、出てきた順に登録する (deadline を過ぎたら残りは取らない) */
-async function fetchRemote(assets: AssetStore, remote: readonly string[], allow: (url: string) => boolean, timeoutMs: number | undefined, deadline: number): Promise<void> {
+async function fetchRemote(assets: AssetStore, remote: readonly string[], allow: (url: string) => boolean | Promise<boolean>, timeoutMs: number | undefined, deadline: number): Promise<void> {
   if (!remote.length) return;
   // 取るのは同時に、登録は文書に出てきた順に行う (名前だけで引く参照には、後に登録した画像が当たる。取り終えた順で登録すると、
   // 同じ名前の画像のどれが当たるかが、応答の速さで変わってしまう)

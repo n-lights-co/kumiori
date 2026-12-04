@@ -220,9 +220,23 @@ export function readRegularFileSync(p: string, max: number = limits().fileBytes)
  * root を渡すと、その中のファイルだけを読む (他人の書いた文書を組むときに、ほかの場所のファイルを読ませない)。
  * root は 1 つでも、いくつかの並びでもよい (どれかの中にあれば読む)。
  * 中にあるかは、シンボリックリンクをたどった実体のパス (realpath) どうしで見る: root の中のリンクが外のファイルを指していれば読まない。
- * root 自身がリンクのときは、その指す先が範囲になる。無い root は、何も含まない (その root では何も読めない)
+ * root 自身がリンクのときは、その指す先が範囲になる。無い root は、何も含まない (その root では何も読めない)。
+ * root を省くのは非推奨 (機械のどのファイルも読む。プロセスの中で 1 度だけ、Node の非推奨の警告 (DeprecationWarning・KUMIORI_FILE_RESOLVER_ROOT) を出す)。
+ * 次の主なバージョンでは root を要るものにする (今と同じにするなら root: '/' と書く)
  */
 export function createFileResolver(o: { root?: string | readonly string[] } = {}): (url: string) => Uint8Array | undefined {
+  if (o.root === undefined && !rootWarned) {
+    rootWarned = true;
+    process.emitWarning(msg('createFileResolver の root を省くのは非推奨です (機械のどのファイルも読みます)。読む範囲のディレクトリを root に書いてください (今と同じにするなら root: \'/\')', 'omitting root in createFileResolver is deprecated (it reads any file on the machine); give the directories to read in root (root: \'/\' keeps the current behavior)'), { type: 'DeprecationWarning', code: 'KUMIORI_FILE_RESOLVER_ROOT' });
+  }
+  return fileResolver(o);
+}
+
+/** createFileResolver の root を省いた非推奨の知らせを出したか (プロセスの中で 1 度だけ) */
+let rootWarned = false;
+
+/** createFileResolver の中身 (root を省けば、どのファイルも読む。コマンドの --allow-outside-files などの、利用者がはっきり許した使い方は、非推奨の知らせを出さずにこれを使う) */
+export function fileResolver(o: { root?: string | readonly string[] } = {}): (url: string) => Uint8Array | undefined {
   const given = o.root === undefined ? undefined : typeof o.root === 'string' ? [o.root] : [...o.root];
   // root の実体のパス。root は関数を作るときに 1 度だけ解く (後から root を別の場所へのリンクに差し替えても、範囲は変わらない)
   const roots = given?.flatMap((r) => {

@@ -6,6 +6,36 @@
 
 ## 未公開
 
+- **警告とエラーの文の言語の既定を、実行環境のロケールで決める**: `lang` (`messageLang`) を省いたときの言語を、日本語に決め打ちせず、実行環境のロケールで決めます (`ja` で始まれば日本語、ほかは英語。ブラウザーは `navigator.language`、Node は `Intl` の既定のロケールで、`LANG`・`LC_ALL` などから決まります)。
+  いままでどおり日本語にするには、`lang: 'ja'` と書いてください。コマンドの言語の決め方 (`--lang`・`KUMIORI_LANG`・`LANG` など) と、画面 (日本語) は変わりません。文の言い回しと言語は約束の外なので、プログラムで見分けるときは、診断とエラーの `code` を使ってください。
+- **`createFileResolver` の `root` を省くのを非推奨にした**: 省くと機械のどのファイルも読むためです。省くと、プロセスの中で 1 度だけ Node の非推奨の警告 (`DeprecationWarning`、コード `KUMIORI_FILE_RESOLVER_ROOT`) を出します。次の主なバージョンでは `root` が要るようになります (今と同じにするなら `root: '/'`)。
+- **ライブラリーの API の、互換の無くなる直しの移り方** (0.9 では古い書き方も前と同じに動き、警告で知らせます。次の主なバージョン (1.0) で古い書き方を受けなくなります。実験的なものは次の minor のバージョンで):
+  - `typesetToPdfStream` (タイプセッターの `typesetter.typesetToPdfStream` も) の引数の並びを `(text, output, options?, pdf?)` にしました。
+    省ける `options` が要る `output` の前にあったためです。0.8 までの並び `(text, options, output, pdf?)` は、2 つ目の引数が書き出し先でないことで見分けて受け、警告 `api/deprecated-call` を出します。
+    書き換え: `typesetToPdfStream(text, options, output, pdf)` → `typesetToPdfStream(text, output, options, pdf)`。
+  - (実験的) `typesetter.breakLines` の引数の並びを `(text, width, style?)` にしました (`measureText(text, style?)` にそろえた形)。2 つ目の引数が数でなければ 0.8 までの並び `(text, style, width)` として受けます。
+    書き換え: `breakLines(text, style, width)` → `breakLines(text, width, style)`。
+  - PDF/UA・PDF/X・PDF/A の `warnings` の配列 (`pdfua: { warnings }`・`pdfx.warnings`・`pdfa.warnings`) を非推奨にしました。渡すと前と同じに配列へ足し、警告 `api/deprecated-option` を出します。
+    書き換え: `pdfua: true` と書き、警告は結果の `diagnostics` の `pdfua/*`・`pdfx/*`・`pdfa/*` で見分けてください。
+  - (実験的) draw.io の `fetchStencils` の文字列 (取得先の URL) を非推奨にしました (警告 `api/deprecated-option`)。書き換え: `fetchStencils: 'URL'` → `fetchStencils: true, stencilsUrl: 'URL'`。
+  - (実験的) 0 から数えるページの番号の名前を `pageIndex` にそろえます。`PageBreakInfo`・`TypesetIssue` に `pageIndex` を足し、0.8 までの `sheet` (同じ値) は非推奨にしました。
+    診断の `source` にも、`page` と同じ値の `pageIndex` を足しました (`page` は 1.0 でも残します)。
+  - `documentNodes` を非推奨にしました (内部の入力の木を受ける関数で、公開の API からその木を得る方法が無いため)。入力の場所は、診断・`pageBreaks` の `source` で読めます。
+  - (実験的) `DrawioStencilRegistry` の型を、`add`・`addImage` だけのインターフェースにしました (実体は変わりません)。`provideStencils` は `createDrawioStencilRegistry` で作った登録所を返してください。
+- **ライブラリーの API の直し** (組版の結果は変わらない):
+  - `loadFont` が `null` を返したフォントは、URL から取得しません (`undefined` のときは、いままでどおり URL から取得します)。
+  - `TypesetOptions`・PDF の設定 (`toPdf` などに渡すもの) の知らない名前は、警告 `api/unknown-option` に出します (書き間違いに気づけるように。組むことは止めません)。
+  - `renderPage` の設定に `signal` を足しました。`scale`・`devicePixelRatio` は正の数、`guides` は真偽値かを確かめ、違えば `api/invalid-option` を投げます。
+  - いままで `code` の無い `TypeError`・`Error`・`RangeError` を投げていた所に、`code` を持たせました。範囲の外の値は、新しい `KumioriRangeError` (`RangeError` を継ぐので、`instanceof RangeError` はそのまま) で、
+    コードは `api/invalid-option` (PNG の `dpi`・SVG の `idPrefix`)・`api/page-out-of-range` (ページの番号が範囲の外)・`limit/png-pixels` (PNG の画素の数の上限)。
+    システムフォントの設定の誤りは `KumioriOptionError`、draw.io のライブラリーでないファイルは `KumioriInputError` の `input/not-drawio-library` です。
+  - PDF の設定の `pages`・`imageMaxDpi`・`title` の値を、組む前 (`typeset` の `pdf`) と書く前 (`toPdf`・`toPdfStream`) に確かめ、違えば `api/invalid-option` を投げます。
+  - `fetchImages`・`fetchStyles` に渡す関数は、`Promise<boolean>` を返してもよくなりました。
+  - `DEFAULT_FONTS` を凍結しました (書き換えると TypeError。変えるときは写してから変えてください)。
+  - `Typesetter.dispose()` を足しました。キャッシュを手放し、その後の呼び出しは `api/typesetter-disposed` を投げます (組んだ結果はそのまま使えます)。
+  - `TypesetOptions.messageLang` を足しました。警告とエラーのメッセージの言語を選ぶ `lang` の別名で、文書の言語 (`documentLang`) と読み違えない名前です。`lang` と両方を書いて食い違うときは `api/invalid-option` です。
+  - XSL-FO の `compat` (コマンドの `--compat`) に `ah` を足しました。`antenna` の別名で、HTML の `style: 'ah'` とそろえた名前です。
+- **公開の型を足した** (動きは変わらない): `TypesetOptions.genericFonts` の鍵の型 `GenericFontKey` と、公開の Area の型が継ぐ・参照する `AreaType`・`AreaBase`・`BlockLikeArea` を `kumiori` から出す。タイプセッターの文書ごとのオプションの型 `DocumentOptions` に、前から文書ごとに効いていた `fetchTimeoutMs`・`deflate` を足した (その文書の画像・CSS などの取得の時限と、PDF の圧縮に使う。既定のフォントの取得の時限は、タイプセッターの値)
 - **タイプセッター (`createTypesetter`) の再組版で、XSL-FO の直していない page-sequence は、前の文書の読み込みの結果を再利用する** (結果は、初めから組んだものと同じ): 中身 (XML の部分木) と、読み始めの状態 (読み込みの報告・索引の範囲・タグ付き PDF の構造の木など、前の page-sequence から受け継ぐもの) が前の文書と同じ page-sequence は、読み込み直さずに、前の文書の結果を使います。前の page-sequence で行や要素の数が変わっても、入力の場所 (行) と構造の木の番号をずらして使います。レイアウトマスター・`fo:declarations`・`fo:root` の属性やオプションを変えたとき、変更バー・`fo:color-profile`・`fo:folio-prefix`・`fo:folio-suffix` のある文書では、全部を読み込みます。対応仕様説明書の XSL-FO 編 (107 ページ・page-sequence 5) で 1 段落を直した再組版の読み込みは、約 0.79 秒から約 0.60 秒になりました (`typeset` から組版の時間を引いたもの。`scripts/profile-relayout.mjs --edit` の 2〜5 回目)。前の文書の読み込みの結果の分、タイプセッターのメモリが増えます (XML の字数の約 12 倍。`memoryUsage()` の `cacheDetail.styles` に入れ、`releaseCaches({ styles: true })` で手放します)。`reuse: false` では持ちません
 - **XSL-FO の読み込みが作る id と番号を、page-sequence ごとに数える** (**PDF のバイト列が変わる**。見た目と組版の結果は変わらない): `fo:page-number` の所・`axf:outline-level` のしおり・索引の所・`fo:instream-foreign-object` の中身・`fo:marker` に付ける内部の id と番号、タグ付き PDF の注の ID (`note-…`) は、文書の初めからの通しの番号でしたが、page-sequence ごとに 0 から数え、page-sequence の順の番号を前に付けます。前の page-sequence を直しても、後ろの page-sequence の番号が変わらないので、上の再利用ができます
 - **padding のある箱を丸ごと次のページへ送るとき、中の最初の子の上の margin を残す** (**組版の結果が変わる** のは、padding・罫線のある箱の最初の子に上の margin があり、その箱がページの終わりで次のページへ送られる文書): padding の後ろの margin は区切りに接しないので、捨てません (CSS Fragmentation 3 §5.2・XSL 1.1 §4.3.1)。いままでは、次のページで箱を開き直すときに捨てていたので、子の位置が margin の分だけずれていました (負の margin で padding に食い込ませた見出しの帯など)。
@@ -268,11 +298,13 @@
 - `axf:background-size` で幅と高さの両方を書いた背景の SVG を、その大きさに引き伸ばす (アンテナハウスの見本 axf-background-size-1 の「100% 100%」などと同じ。いままでは縦横比を保っていた)
 - PDF に、見えない書式の字 (ゼロ幅接合子 U+200D・ゼロ幅非接合子・ゼロ幅の空白・語の結合子・BOM) の、送りの無い字形を書かない (**PDF のバイト列が変わる** のは、これらの字を含む文書。ページの見た目は変わらない): フォントの空白の字形で描いて送りを戻していたので、MuPDF で字を取り出すと「U&#x200D;+&#x200D;22C0」が「U + 22C0」のように空白が入っていた
 - 可変フォントの `avar` の version 2 (OpenType 1.9.1) を読む: 軸の区分の写像の後に、ItemVariationStore の差分を足して軸の値を正規化する (HarfBuzz と同じ値)。いままでは version 2 の表を読まず、区分の写像も当てていなかった
-- 可変フォントを静的なフォントにして埋め込むとき (TrueType の輪郭のもの)、字形の輪郭の重なりを取り除く (非ゼロの規則で塗られる所の外形だけの輪郭にする。塗りは同じ)。PDF に入れる部分フォントの字形 (使う字形) だけに当てる。重なりを残すと、偶奇の規則で塗る読む側で重なった所が抜けたり、太さの見積もりが崩れたりする。取り除けない字形・塗りが変わる字形は元のまま (重なりのありうる印 OVERLAP_SIMPLE を残す)
+- 可変フォントを静的なフォントにして埋め込むとき (TrueType の輪郭のもの)、字形の輪郭の重なりを取り除く (非ゼロの規則で塗られる所の外形だけの輪郭にする。塗りは同じ)。PDF に入れる部分フォントの字形 (使う字形) だけに当てる。重なりを残すと、偶奇の規則で塗る読む側で重なった所が抜けたり、太さの見積もりが崩れたりする。取り除けない字形・塗りが変わる字形は元のまま (重なりのありうる印 OVERLAP_SIMPLE を残す)。
+  部品の重なる複合の字形 (Ç・Œ など。印 OVERLAP_COMPOUND) は、部品を合わせた輪郭から、重なりを取り除いた単純な字形にします。CFF2 の可変フォント (CFF の輪郭のもの。源ノ角ゴシックの可変版など) も、使う字形の CharString を、重なりを取り除いた輪郭で書き直します (ヒントは捨てます)。部分フォントの `maxp` の点と輪郭の数は、書き直した字形に合わせます
 - PDF/X-1a・X-3 の透明のフラット化で、色つきの字形 (COLR・SVG の表・画像の字形) の半透明と、それに重なる透明な物を、絵を図形にして画像にする (いままでは「色つきの字形の透明は、フラット化できません」の誤りで止まっていた)。扇形のグラデーション・repeat と reflect の延ばし方・src-over でない重ね方を使う字形は、これまでどおり誤りにする
 - PDF/X-1a・X-3 の透明のフラット化で画像にした所の特色を、特色の版を持つ DeviceN の画像にする (1 か所に 8 つまで。ISO 32000-2 §8.6.6.5。いままでは代わりの CMYK にして、その所だけ特色の版から抜けていた)。警告 `pdfx/spot-in-raster` は、版にしきれない特色が残ったときだけ出す
 - XSL-FO の `axf:form-field` で、文字の欄の揃え (`axf:field-text-align`。PDF の欄の Q) と、入りきらない文字を送らない指定 (`axf:field-scroll="false"`。DoNotScroll の旗) を読み、`axf:field-type="signature"` を、まだ署名していない署名の欄 (FT が Sig。ISO 32000-2 §12.7.5.5) にする (いままでは読まずに報告していた)
 - XSL-FO の `axf:form-field` のボタンのアイコン (`axf:field-button-icon`) と、キャプションとの並べ方 (`axf:field-button-layout`) を読み、欄の注釈の MK の I・TP (ISO 32000-2 §12.5.6.19) と見た目に書く
+- XSL-FO の `axf:form-field` の `axf:field-name-suffix-page-number` を読み、フィールドの名前の後ろに、置かれたページのページ番号を、その値の書式 (`format` と同じ) で付ける (`fo:static-content` のフォームを、ページごとに別のフィールドにする。アンテナハウスの公開の説明と見本と同じ形)
 - `@font-face` の `unicode-range` で分けたフォント (Google Fonts の CSS など) のうち、リストの印・`counter()`・`counters()` の数え方 (`cjk-ideographic` の一二三・`upper-roman` など。HTML の `ol` の `type` も)、CSS のファイルの中の `@counter-style` の引用符の無い記号、`text-transform` (大文字・小文字・全角・小書きの仮名の拡大) で生まれる文字だけを受け持つフォントを取得しなかったのを直す (その文字が既定のフォントで組まれていた)。文書と CSS の文字に、これらの文字を足して、取得するフォントを決める
 - **フォントの埋め込みを自前にした** (pdf-lib のフォントの埋め込み (`embedFont`・`CustomFontEmbedder`・`CustomFontSubsetEmbedder`) を本文の字に使わない。**PDF は、リポジトリの文書と手元のサンプルの 270 文書のどれも、前と同じバイト列**): Type 0 のフォント・CIDFont (TrueType は CIDFontType2、CFF の OpenType は CIDFontType0 と CIDFontType0C)・フォントの記述子・字の送り (W)・ToUnicode の CMap・部分フォントの名前を直に書く。辞書のキーと並び、オブジェクトの番号の取り方、部分フォントの作り方は前と同じ。draw.io の図の字の幅の見積もりは、pdf-lib の標準のフォントの代わりに、Helvetica・Helvetica-Bold の字の送りの表 (Adobe の AFM の値) を使う (見積もりの値は前と同じ)。フォームの欄の見た目の標準のフォント (Helvetica・ZapfDingbats) も、次の項目で自前にした
 - **PDF のフォームの欄を自前で書くようにした** (pdf-lib のフォーム (`getForm`・欄を作る関数・見た目の作り直し・標準のフォントの埋め込み) を使わない。**PDF は、リポジトリの文書と手元のサンプルの 270 文書のどれも、前と同じバイト列**): AcroForm・欄の辞書 (テキスト・チェックボックス・ラジオボタン・リストボックス・コンボボックス・ボタン)・欄の注釈・見た目のストリーム・欄の文字の標準のフォント (Helvetica・ZapfDingbats) を直に書く。オブジェクトの番号の取り方・辞書のキーと並び・見た目の作り方 (文字の大きさの自動の決め方・行の分け方・文字の位置)・欄を作れないときの警告の文は前と同じ。Helvetica の字の幅とカーニングの対、ZapfDingbats のチェックの印の字の幅は、Adobe の AFM の値の表を持つ

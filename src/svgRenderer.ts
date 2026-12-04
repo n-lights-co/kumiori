@@ -18,6 +18,7 @@
  *    本文のリンクは、PDF のリンクの注釈と同じく、領域の矩形 (透明。押せる) を、ページの中身の上に重ねて書く
  * 描かないもの: 注釈・フォームの欄 (PDF の注釈。Canvas の画面の見本と同じ扱いにはしない)。
  */
+import { KumioriRangeError } from './errors';
 import { withoutExifOrientation } from './exifOrientation';
 import type { FontManager } from './fontManager';
 import { parseColor } from './color';
@@ -1012,11 +1013,13 @@ export async function renderSheetToSvg(sheet: SheetArea, fonts: FontManager, opt
   // id の頭の文字は、XML の名前 (XML 1.0 第 5 版 §2.3 の Name。ただし名前空間で意味を持つ「:」は除く (Namespaces in XML 1.0 §3 の NCName)) にする。
   // id 属性 (id="…") と、CSS の url(#…) の中にそのまま書くので、引用符・空白・括弧などが入ると、文書が壊れる
   if (!ID_PREFIX.test(prefix))
-    throw new RangeError(
+    throw new KumioriRangeError(
+      'api/invalid-option',
       msg(
         `idPrefix は、XML の名前 (英字・_・ほかの言語の文字などで始め、数字・-・. なども続けられる。: は使えない) にしてください: ${JSON.stringify(prefix.slice(0, 40))}`,
         `idPrefix must be an XML name without colons (starting with a letter, _ or another name-start character, followed by name characters such as digits, - and .): ${JSON.stringify(prefix.slice(0, 40))}`,
       ),
+      { option: 'idPrefix' },
     );
   const { images, pixels } = rejoin(thisCall(), await prepareImages(sheet, fonts, opts));
   // このページの飛び先の id (文書の中のリンクの #id の先)。ページの上の端を指す (PDF のリンクの飛び先 (XYZ のページの上) と同じ)

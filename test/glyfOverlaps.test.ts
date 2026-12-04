@@ -7,7 +7,10 @@ import fs from 'node:fs';
 import * as fontkit from 'fontkit';
 import { PDFDict, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib';
 import { instantiateFont, readVariationInfo } from '../src/fontInstancer';
-import { glyphWithoutOverlaps, parseSimple } from '../src/glyfOverlaps';
+import { charStringWithoutOverlaps, compositeWithoutOverlaps, glyphWithoutOverlaps, parseSimple } from '../src/glyfOverlaps';
+import { raiseMaxp } from '../src/pdfFont';
+import { buildCff2Font, charString } from './cff2TestFont';
+import { cffCharStrings } from '../src/cff';
 import { fillDifference, type Contour, type Pt } from '../src/outlineUnion';
 import { DEFAULT_FONTS, typeset } from '../src/index';
 import { ensureFonts, extraTestFont, loadCachedFont } from './helpers';
@@ -132,4 +135,169 @@ describe('可変フォントの実体の、輪郭の重なりの除去', () => {
     }
     expect(checked).toBeGreaterThanOrEqual(1);
   }, 120_000);
+
+  it('複合の字形 (部品が重なる Ç・Œ) は、部品を合わせた輪郭から、重なりの無い単純な字形にして埋める。maxp は書き直した字形に合わせる', async () => {
+    const inst = instantiateFont(varBuf, readVariationInfo(varBuf)!, [900, 100]).buffer;
+    const fk = fontkit.create(new Uint8Array(inst)) as unknown as Fk;
+    for (const ch of ['Ç', 'Œ']) {
+      const g = fk.glyphForCodePoint(ch.codePointAt(0)!);
+      const raw = glyfData(inst, g.id);
+      expect(new DataView(raw.buffer, raw.byteOffset).getInt16(0)).toBeLessThan(0);
+      const out = compositeWithoutOverlaps(raw, g.path.commands)!;
+      expect(out).toBeDefined();
+      const dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+      expect(dv.getInt16(0)).toBeGreaterThan(0);
+      const back = contoursOf((fontkit.create(new Uint8Array(singleGlyphFont(inst, g.id, out))) as unknown as Fk).getGlyph(g.id).path.commands);
+      const d = fillDifference(contoursOf(g.path.commands), back, 96);
+      expect(d.diff).toBeLessThanOrEqual(Math.max(3, 0.005 * d.filled));
+    }
+    // 重なりの無い複合の字形 (É: 部品が離れている) は、複合のまま
+    const e = fk.glyphForCodePoint('É'.codePointAt(0)!);
+    expect(compositeWithoutOverlaps(glyfData(inst, e.id), e.path.commands)).toBeUndefined();
+    // PDF の部分フォント: 複合の字形は残らない (Ç・Œ が単純な字形になる)。maxp の点と輪郭の数は、どの字形も超えない
+    const r = await typeset(`<!DOCTYPE html><html lang="fr"><head><style>p { font-family: Anybody; font-weight: 900; font-size: 20pt }</style></head><body><p>ÇŒ</p></body></html>`, {
+      fonts: [{ name: 'Anybody.ttf', data: new Uint8Array(varBuf) }],
+      loadFont: loadCachedFont,
+    });
+    const pdf = await PDFDocument.load(await r.toPdf());
+    let checked = 0;
+    for (const [, obj] of pdf.context.enumerateIndirectObjects()) {
+      if (!(obj instanceof PDFDict) || !String(obj.get(PDFName.of('FontName'))).includes('Anybody')) continue;
+      const bytes = decodePDFRawStream(pdf.context.lookup(obj.get(PDFName.of('FontFile2'))) as PDFRawStream).decode();
+      const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      const sub = fontkit.create(new Uint8Array(buf)) as unknown as { numGlyphs: number; maxp: { maxPoints: number; maxContours: number } };
+      let composites = 0;
+      let maxPts = 0;
+      let maxCont = 0;
+      for (let gid = 1; gid < sub.numGlyphs; gid++) {
+        const g = glyfData(buf, gid);
+        if (g.length < 12) continue;
+        const dv = new DataView(g.buffer, g.byteOffset, g.byteLength);
+        const c = dv.getInt16(0);
+        if (c < 0) composites++;
+        else if (c > 0) {
+          maxCont = Math.max(maxCont, c);
+          maxPts = Math.max(maxPts, dv.getUint16(10 + 2 * (c - 1)) + 1);
+        }
+      }
+      expect(composites).toBe(0);
+      expect(sub.maxp.maxPoints).toBeGreaterThanOrEqual(maxPts);
+      expect(sub.maxp.maxContours).toBeGreaterThanOrEqual(maxCont);
+      checked++;
+    }
+    expect(checked).toBeGreaterThanOrEqual(1);
+  }, 120_000);
+  it('maxp の点と輪郭の数を上げ、表の検査合計と head の checkSumAdjustment を直す', () => {
+    const font = new Uint8Array(instantiateFont(varBuf, readVariationInfo(varBuf)!, [400, 100]).buffer);
+    const up = raiseMaxp(font, 60000, 9000);
+    const fk = fontkit.create(up) as unknown as { maxp: { maxPoints: number; maxContours: number } };
+    expect([fk.maxp.maxPoints, fk.maxp.maxContours]).toEqual([60000, 9000]);
+    // 全体の検査合計は 0xB1B0AFBA (OpenType の 'head' の表)
+    const dv = new DataView(up.buffer, up.byteOffset, up.byteLength);
+    let sum = 0;
+    for (let o = 0; o < up.length; o += 4) sum = (sum + (o + 4 <= up.length ? dv.getUint32(o) : 0)) >>> 0;
+    expect(sum).toBe(0xb1b0afba);
+    // 上げなくてよいときは、元のまま
+    expect(raiseMaxp(font, 1, 1)).toBe(font);
+  });
 });
+
+describe('CFF2 の可変フォントの実体の、輪郭の重なりの除去', () => {
+  // 字 C (GID 3) を、重なる 2 つの正方形にした CFF2 の書体
+  const overlapping = charString(0, 0, 'rmoveto', 300, 'hlineto', 300, 'vlineto', -300, 'hlineto', 150, -150, 'rmoveto', 300, 'hlineto', 300, 'vlineto', -300, 'hlineto');
+  it('CharString を、重なりの無い輪郭で書き直す (送りの数はそのまま)。重なりの無い字形は元のまま', () => {
+    const inst = instantiateFont(buildCff2Font({ glyphs: { 3: overlapping } }), readVariationInfo(buildCff2Font({ glyphs: { 3: overlapping } }))!, [900, 100]).buffer;
+    const fk = fontkit.create(new Uint8Array(inst)) as unknown as Fk;
+    const cs = cffCharStrings(cffOf(inst));
+    const out = charStringWithoutOverlaps(cs[3], fk.getGlyph(3).path.commands)!;
+    expect(out).toBeDefined();
+    expect(moves(out)).toBe(1);
+    expect(moves(cs[3])).toBe(2);
+    // 重なりの無い字 (A: 長方形 1 つ) は元のまま
+    expect(charStringWithoutOverlaps(cs[1], fk.getGlyph(1).path.commands)).toBeUndefined();
+  });
+  it('PDF に埋め込む部分フォント (CFF) では、使う字形の重なりを取り除く', async () => {
+    const font = buildCff2Font({ glyphs: { 3: overlapping } });
+    const r = await typeset('<!DOCTYPE html><html lang="en"><head><style>p { font-family: K2Test; font-size: 20pt }</style></head><body><p>C<b>C</b></p></body></html>', {
+      fonts: [{ name: 'K2Test.otf', data: new Uint8Array(font) }],
+      loadFont: loadCachedFont,
+    });
+    const pdf = await PDFDocument.load(await r.toPdf());
+    const programs: Uint8Array[] = [];
+    for (const [, obj] of pdf.context.enumerateIndirectObjects()) {
+      if (obj instanceof PDFDict && obj.get(PDFName.of('FontFile3'))) {
+        const st = pdf.context.lookup(obj.get(PDFName.of('FontFile3')));
+        if (st instanceof PDFRawStream) programs.push(decodePDFRawStream(st).decode());
+      }
+    }
+    expect(programs).toHaveLength(2);
+    for (const p of programs) expect(moves(cffCharStrings(p)[3])).toBe(1);
+    expect(r.warnings).toEqual([]);
+  }, 120_000);
+});
+
+/** CharString の輪郭の数 (rmoveto・hmoveto・vmoveto の数。数を飛ばして、命令だけを数える) */
+function moves(cs: Uint8Array): number {
+  let n = 0;
+  for (let o = 0; o < cs.length; ) {
+    const b = cs[o];
+    if (b === 28) o += 3;
+    else if (b >= 32 && b <= 246) o += 1;
+    else if (b >= 247 && b <= 254) o += 2;
+    else if (b === 255) o += 5;
+    else {
+      if (b === 21 || b === 22 || b === 4) n++;
+      o += b === 12 ? 2 : 1;
+    }
+  }
+  return n;
+}
+
+/** OpenType の書体の CFF の表 */
+function cffOf(buf: ArrayBuffer): Uint8Array {
+  const dv = new DataView(buf);
+  for (let i = 0; i < dv.getUint16(4); i++)
+    if (String.fromCharCode(...new Uint8Array(buf, 12 + i * 16, 4)) === 'CFF ') return new Uint8Array(buf, dv.getUint32(12 + i * 16 + 8), dv.getUint32(12 + i * 16 + 12));
+  throw new Error('no CFF');
+}
+
+/** 書体の字形 gid の glyf のデータを data に差し替えた書体 (loca は長い形にする。読み直して輪郭を比べるため) */
+function singleGlyphFont(buf: ArrayBuffer, gid: number, data: Uint8Array): ArrayBuffer {
+  const src = new Uint8Array(buf);
+  const dv = new DataView(buf);
+  const n = dv.getUint16(4);
+  const recs = new Map<string, [number, number]>();
+  for (let i = 0; i < n; i++) recs.set(String.fromCharCode(...src.subarray(12 + i * 16, 16 + i * 16)), [dv.getUint32(12 + i * 16 + 8), dv.getUint32(12 + i * 16 + 12)]);
+  const numGlyphs = dv.getUint16(recs.get('maxp')![0] + 4);
+  const glyphs: Uint8Array[] = [];
+  for (let g = 0; g < numGlyphs; g++) glyphs.push(g === gid ? data : glyfData(buf, g));
+  const glyf = new Uint8Array(glyphs.reduce((a, g) => a + ((g.length + 3) & ~3), 0));
+  const loca = new Uint8Array(4 * (numGlyphs + 1));
+  const lv = new DataView(loca.buffer);
+  let at = 0;
+  glyphs.forEach((g, i) => {
+    lv.setUint32(4 * i, at);
+    glyf.set(g, at);
+    at += (g.length + 3) & ~3;
+  });
+  lv.setUint32(4 * numGlyphs, at);
+  const tables = new Map<string, Uint8Array>();
+  for (const [t, [o, l]] of recs) tables.set(t, t === 'glyf' ? glyf : t === 'loca' ? loca : t === 'head' ? src.slice(o, o + l) : src.subarray(o, o + l));
+  new DataView(tables.get('head')!.buffer).setInt16(50, 1);
+  const tags = [...tables.keys()];
+  let size = 12 + 16 * tags.length;
+  for (const t of tags) size += (tables.get(t)!.length + 3) & ~3;
+  const out = new Uint8Array(size);
+  const ov = new DataView(out.buffer);
+  out.set(src.subarray(0, 12));
+  let off = 12 + 16 * tags.length;
+  tags.forEach((t, i) => {
+    const d = tables.get(t)!;
+    for (let k = 0; k < 4; k++) out[12 + 16 * i + k] = t.charCodeAt(k);
+    ov.setUint32(12 + 16 * i + 8, off);
+    ov.setUint32(12 + 16 * i + 12, d.length);
+    out.set(d, off);
+    off += (d.length + 3) & ~3;
+  });
+  return out.buffer;
+}
