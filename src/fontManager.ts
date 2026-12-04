@@ -53,6 +53,11 @@ export interface LoadedFont {
    * 行の高さに数えない (normalLineBounds)
    */
   metricsLineHeight?: boolean;
+  /**
+   * 上の高さ・下の深さ・行間 (ascent・descent・lineGap) を、@font-face の ascent-override・descent-override・line-gap-override
+   * (CSS Fonts 4 §4.11) で置き換えた書体。行内の箱の上下 (inlineAreaMetrics) も、置き換えた値で決める
+   */
+  metricsOverride?: true;
   /** name 表の PostScript 名 (nameID 6)・完全な名前 (nameID 4)。uniqueName で探す */
   postscriptName?: string;
   fullName?: string;
@@ -187,7 +192,8 @@ function typoSpansEm(fk: LoadedFont['fk']): { typoAscender: number; typoDescende
  *  - ほかの書体: hhea の ascent・descent (USE_TYPO_METRICS の書体では OS/2 の typo の値と同じ。Chromium が使う値)。
  *    typo の値が字の上下より小さい書体 (Tinos は 0.693・0.216 で、和文の字の枠より低い) があるので、typo の値は使わない
  */
-export function inlineAreaMetrics(font: Pick<LoadedFont, 'fk' | 'baselineRatio' | 'ascent' | 'descent'>): { ascent: number; descent: number } {
+export function inlineAreaMetrics(font: Pick<LoadedFont, 'fk' | 'baselineRatio' | 'ascent' | 'descent' | 'metricsOverride'>): { ascent: number; descent: number } {
+  if (font.metricsOverride && font.ascent !== undefined && font.descent !== undefined) return { ascent: font.ascent, descent: font.descent };
   if (typoSpansEm(font.fk)) return { ascent: font.baselineRatio, descent: 1 - font.baselineRatio };
   return { ascent: font.ascent ?? font.baselineRatio, descent: font.descent ?? 1 - font.baselineRatio };
 }
@@ -820,7 +826,7 @@ export class FontManager {
    */
   signature(): string {
     const fonts = [...this.fonts].map(([k, f]) =>
-      JSON.stringify([k, f.family, f.weight, bufferSerial(f.buffer), f.style ?? '', f.width ?? '', f.baseFamily ?? '', !!f.metricsLineHeight, f.variable ? f.variable.face : 0]),
+      JSON.stringify([k, f.family, f.weight, bufferSerial(f.buffer), f.style ?? '', f.width ?? '', f.baseFamily ?? '', !!f.metricsLineHeight, f.variable ? f.variable.face : 0, f.metricsOverride ? [f.ascent, f.descent, f.lineGap] : 0]),
     );
     return JSON.stringify([
       fonts,

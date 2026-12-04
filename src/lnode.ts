@@ -58,6 +58,8 @@ export interface LNode {
   slice?: { before: number; after: number; rtl: boolean; border: BorderStyle; axis?: 'block' };
   /** 背景を字の形で切り抜く行内の要素の枠の番号 (Area.textClip) */
   textClip?: number;
+  /** inline: 字の影 (CSS の text-shadow。toArea が InlineArea の textShadow にする) */
+  textShadow?: import('./types').BoxShadow[];
   /** 背景の色を塗る範囲 (Area の backgroundClip) */
   bgClip?: 'padding-box' | 'content-box' | 'text';
   children: LNode[];
@@ -98,7 +100,20 @@ export interface LNode {
   /** 書字方向を決め直した参照領域 (block-container)。外の書字方向の裏返し (WritingFlip) は、この中へ持ち込まない */
   flipRoot?: boolean;
   // image
-  image?: { src: string; missing: boolean; alt?: string; language?: string; fit?: 'cover' | 'contain' | 'none' | 'scale-down'; naturalWidth?: number; naturalHeight?: number; fitPosition?: import('./types').ObjectPosition; stretch?: boolean; hidden?: boolean };
+  image?: {
+    src: string;
+    missing: boolean;
+    alt?: string;
+    language?: string;
+    fit?: 'cover' | 'contain' | 'none' | 'scale-down';
+    naturalWidth?: number;
+    naturalHeight?: number;
+    fitPosition?: import('./types').ObjectPosition;
+    stretch?: boolean;
+    hidden?: boolean;
+    orientation?: import('./exifOrientation').ImageOrientation;
+    rendering?: import('./types').ImageRendering;
+  };
   /** cell: 表の行の中の揃え (LTableCell の blockAlign・stretchContent・stretchMax)。flex の行の表を後から伸ばすときに当て直す */
   cellAlign?: string;
   cellStretch?: boolean;
@@ -221,6 +236,7 @@ export interface ResolvedStyle {
   wordSpaceStretchLimit?: number | 'none';
   punctuationTrimStart?: boolean;
   hangFirst?: boolean;
+  hangLast?: boolean;
   punctuationTrimEnd?: boolean;
   punctuationTrimParagraphStart?: boolean;
   punctuationTrimStartExceptFirst?: boolean;
@@ -280,6 +296,9 @@ export interface ResolvedStyle {
   color: string;
   textAlign: TextAlign;
   textAlignLast?: TextAlign;
+  textJustify?: import('./types').TextStyle['textJustify'];
+  textShadow?: import('./types').BoxShadow[];
+  fontLanguageOverride?: string;
   noWrap?: boolean;
   /** 行の並べ方の選び方 (TextStyle.textWrapStyle) */
   textWrapStyle?: 'auto' | 'balance' | 'pretty';
@@ -336,6 +355,7 @@ function mergeDecoration(p: Decoration | undefined, n: Decoration): Decoration {
     else delete out[key];
   }
   if (n.underline !== undefined && n.underlineOffset === undefined) delete out.underlineOffset;
+  if (n.underline !== undefined && n.underlinePosition === undefined) delete out.underlinePosition;
   return out;
 }
 
@@ -438,6 +458,7 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     wordSpaceStretchLimit: n.wordSpaceStretchLimit ?? parent.wordSpaceStretchLimit,
     punctuationTrimStart: n.punctuationTrimStart ?? parent.punctuationTrimStart,
     hangFirst: n.hangFirst ?? parent.hangFirst,
+    hangLast: n.hangLast ?? parent.hangLast,
     punctuationTrimEnd: n.punctuationTrimEnd ?? parent.punctuationTrimEnd,
     punctuationTrimParagraphStart: n.punctuationTrimParagraphStart ?? parent.punctuationTrimParagraphStart,
     punctuationTrimStartExceptFirst: n.punctuationTrimStartExceptFirst ?? parent.punctuationTrimStartExceptFirst,
@@ -496,6 +517,9 @@ function resolveStyleBase(parent: ResolvedStyle, n: BaseNode): ResolvedStyle {
     color: n.color ?? parent.color,
     textAlign: n.textAlign ?? parent.textAlign,
     textAlignLast: n.textAlignLast ?? parent.textAlignLast,
+    textJustify: n.textJustify ?? parent.textJustify,
+    textShadow: n.textShadow ?? parent.textShadow,
+    fontLanguageOverride: n.fontLanguageOverride ?? parent.fontLanguageOverride,
     noWrap: n.noWrap ?? parent.noWrap,
     textWrapStyle: n.textWrapStyle ?? parent.textWrapStyle,
     avoidWidowWords: n.avoidWidowWords ?? parent.avoidWidowWords,

@@ -19,7 +19,7 @@ import { nestLimit, cssNestLimit, limits, NESTING_DEPTHS } from './limits';
 import { fromBase64 } from './base64';
 import { parseColor } from './color';
 import { parseColor as parseCssColor, resolveLightDark } from './cssText';
-import { createSelectorMemo, matches, parentDecides, parseSelectorList, type Selector, type SelectorMemo } from './cssSelector';
+import { createSelectorMemo, matches, parentDecides, parseSelectorList, type NamespaceMap, type Selector, type SelectorMemo } from './cssSelector';
 import { decodeBmp, decodeGif, encodePngStored } from './pixels';
 import { decodeWebp } from './webp';
 import { lineBreakActions } from './lineBreak';
@@ -1135,6 +1135,22 @@ function stripAtStatements(text: string): string {
   return out + text.slice(p);
 }
 
+/**
+ * SVG の style の中の @namespace の宣言を集める (CSS Namespaces 3 §2: 接頭辞を省けば既定の名前空間。同じ接頭辞は後のもの)。
+ * 宣言が無ければ undefined。宣言の位置 (ほかの規則の前か) は見ない
+ */
+function namespaceDecls(css: string): NamespaceMap | undefined {
+  if (!/@namespace\b/i.test(css)) return undefined;
+  let def: string | undefined;
+  const prefixes = new Map<string, string>();
+  for (const m of stripCssComments(css).matchAll(/@namespace\s+(?:(-?[_a-zA-Z][-\w]*)\s+)?(?:"([^"]*)"|'([^']*)'|url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']*))\s*\))\s*;/gi)) {
+    const uri = m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? '';
+    if (m[1]) prefixes.set(m[1], uri);
+    else def = uri;
+  }
+  return { ...(def !== undefined ? { default: def } : {}), prefixes };
+}
+
 /** media query を照らす環境: 印刷 (print) の、幅・高さ (CSS px) の画面 */
 export interface MediaEnv {
   width: number;
@@ -1238,6 +1254,8 @@ function expandMedia(text: string, env: MediaEnv, depth = 0): string {
  */
 export function parseCss(css: string, env: MediaEnv = { width: 300, height: 150 }): CssRule[] {
   const rules: CssRule[] = [];
+  // 名前空間の宣言 (@namespace。CSS Namespaces 3 §2)。接頭辞の付いた選択子 (svg|rect) を、この宣言で読む
+  const ns = namespaceDecls(css);
   // @font-face (SVG に埋め込んだ書体。text は読み込み済みの書体の輪郭で描く)・@import・@charset・@namespace は読み飛ばす
   // (注釈と @import などは、終わりの無いものが並ぶと正規表現では 2 乗の手間になるので、1 回の走査で取り除く)
   const text = stripAtStatements(
@@ -1280,7 +1298,7 @@ export function parseCss(css: string, env: MediaEnv = { width: 300, height: 150 
         continue;
       }
       // 結合子 (子孫・子・隣接・後続)・属性・疑似クラスの選択子 (Selectors 4)。読めない選択子は描けないものとする
-      const [complex] = parseSelectorList(sel);
+      const [complex] = parseSelectorList(sel, false, ns);
       if (!complex) throw new Unsupported(`css selector ${sel}`);
       // 疑似要素 (::before など) の規則は、SVG では描くものが無い (SVG 2 §6.4 は ::before・::after の中身を描かない)
       if (complex.pseudoElement) continue;

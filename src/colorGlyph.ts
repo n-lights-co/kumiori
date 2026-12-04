@@ -14,6 +14,7 @@
  *
  * 色つきの表を持たない書体では、何もしない: 書体ごとに 1 度だけ表の一覧を見て覚える (colorFontOf)。
  */
+import { featureMap } from './featureValues';
 import { stopSpan } from './gradientStops';
 import type { Matrix, Seg } from './matrix';
 import { apply, mul } from './matrix';
@@ -477,7 +478,7 @@ export function areaGlyphs(
     } else {
       // 改行しない空白 (U+00A0) は、通常の空白の字形で描く。'-' で始まる印 (組版が足す印) は、書体の機能ではない
       const text = g.text.replace(/\u00A0/g, ' ');
-      const run = fk.layout(text, Object.fromEntries((g.features ?? []).filter((f) => !f.startsWith('-')).map((f) => [f, true])));
+      const run = fk.layout(text, featureMap((g.features ?? []).filter((f) => !f.startsWith('-'))));
       run.glyphs.forEach((gl, i) => {
         const p = run.positions[i];
         out.push({ id: gl.id, adv: p.xAdvance, u: pen + p.xOffset, v: p.yOffset });

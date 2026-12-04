@@ -1,4 +1,5 @@
 import { limits } from './limits';
+import { exifOrientation } from './exifOrientation';
 import { epsPreview, imageInfo, isPdf, pixelDensity } from './imageInfo';
 import { fromBase64 } from './base64';
 import { epsBudgetOf } from './epsInfo';
@@ -46,6 +47,13 @@ export interface ImageAsset {
   notes?: string[];
   /** 画像に書かれた解像度 (dpi。PNG・JPEG)。width / height は 96dpi とみなした大きさのまま */
   dpi?: number;
+  /**
+   * PNG・JPEG の EXIF の向き (2〜8。1 (そのまま) は書かない。exifOrientation.ts)。width・height は、この向きを当てた大きさ
+   * (CSS Images 3 §5.1 の image-orientation の初期値 from-image)。bytes は元の画素の向きのまま
+   */
+  exif?: number;
+  /** element (と、描画するときにデコードする画像 deferred) の画素が、すでに EXIF の向きを当てたもの (ブラウザーの createImageBitmap の既定) */
+  exifApplied?: true;
   /** 本来の縦横比が無い画像 (幅・高さも viewBox も無い SVG。大きさは既定の 300×150。CSS Images 3 §4.1 の既定の大きさ) */
   noRatio?: true;
   /**
@@ -697,7 +705,10 @@ export class AssetStore {
         return this.register(name, { mime, bytes, width: size.width, height: size.height, drawable: false, unsupported: label });
       }
       if (mime === 'image/svg+xml') return this.registerSvgShapes(name, bytes, size, dpi);
-      return this.register(name, { mime, bytes, width: size.width, height: size.height, ...(dpi ? { dpi } : {}), ...(size.noRatio ? { noRatio: true as const } : {}) });
+      // EXIF の向き (CSS Images 3 §5.1 の from-image): 大きさは、向きを当てた大きさ (縦横を入れ替える向きなら、頭の幅と高さを入れ替える)
+      const exif = exifOf(bytes, mime);
+      const swap = exif >= 5;
+      return this.register(name, { mime, bytes, width: swap ? size.height : size.width, height: swap ? size.width : size.height, ...(dpi ? { dpi } : {}), ...(size.noRatio ? { noRatio: true as const } : {}), ...(exif > 1 ? { exif } : {}) });
     }
     // ブラウザの画像 (<img>) で SVG を読めない所 (Web Worker の中): Node と同じく、元のバイト列だけを持ち、図形で描く
     // (PDF は図形で、Canvas も図形を画素にして描く: canvasRenderer.ts の drawSvgShapes)。ほかの形式は createImageBitmap で読む
@@ -711,7 +722,9 @@ export class AssetStore {
       try {
         const { element, width, height } = rejoin(thisCall(), await decode(bytes, mime));
         (element as { close?: () => void }).close?.();
-        return this.register(name, { mime, bytes, width, height, deferred: true, ...(dpi ? { dpi } : {}) });
+        // ブラウザーのデコードは、EXIF の向きを当てる (createImageBitmap の imageOrientation の既定 from-image)
+        const exif = exifOf(bytes, mime);
+        return this.register(name, { mime, bytes, width, height, deferred: true, ...(dpi ? { dpi } : {}), ...(exif > 1 ? { exif, exifApplied: true as const } : {}) });
       } catch {
         return undefined;
       }
@@ -721,7 +734,8 @@ export class AssetStore {
       // 本来の比の無い SVG (大きさも viewBox も無い): ファイルの頭から読んで分からず、ブラウザの読んだ大きさも既定の 300×150 のときだけ
       // (ブラウザが大きさを読めた SVG の比を、属性の比で置き換えない)
       const noRatio = mime === 'image/svg+xml' && headerSize(bytes, mime)?.noRatio && width === 300 && height === 150;
-      return this.register(name, { mime, bytes, width, height, element, ...(dpi ? { dpi } : {}), ...(noRatio ? { noRatio: true as const } : {}) });
+      const exif = exifOf(bytes, mime);
+      return this.register(name, { mime, bytes, width, height, element, ...(dpi ? { dpi } : {}), ...(noRatio ? { noRatio: true as const } : {}), ...(exif > 1 ? { exif, exifApplied: true as const } : {}) });
     } catch {
       return undefined;
     }
@@ -1204,6 +1218,9 @@ async function decodeTiff(bytes: Uint8Array): Promise<CanvasImageSource | undefi
     return undefined;
   }
 }
+
+/** PNG・JPEG の EXIF の向き (1〜8)。ほかの形式は 1 */
+const exifOf = (bytes: Uint8Array, mime: string): number => (mime === 'image/jpeg' ? exifOrientation(bytes, 'jpeg') : mime === 'image/png' ? exifOrientation(bytes, 'png') : 1);
 
 /** 画像を描けない環境 (Node) か */
 const noCanvas = () => typeof createImageBitmap === 'undefined' && typeof Image === 'undefined';

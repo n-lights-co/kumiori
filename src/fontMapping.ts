@@ -691,7 +691,7 @@ export function createFontMapping(
    * 登録した face (「登録の名前@太さ」) → 登録に使ったファイルと、ファイルで決まる登録のときのファイルの印。
    * 同じ割り当てで文書を続けて読む画面では、前の文書の face が残っているので、読み直すか・外すかを、これで決める (loadFontFaces)
    */
-  const registeredFaces = new Map<string, { family: string; weight: number; file: FontFile; id: string | undefined }>();
+  const registeredFaces = new Map<string, { family: string; weight: number; file: FontFile; id: string | undefined; mo?: string }>();
 
   /**
    * @font-face の書体を、一緒に選んだファイル (src の url のパスで突き合わせ、無ければファイル名で突き合わせる) から読み込む。
@@ -766,9 +766,11 @@ export function createFontMapping(
         // 開いたとき、前の文書の書体で組まない)。ファイルで決まるもの (後の定義・ファイルの太さで登録したもの) は、ファイルの印も同じとき
         const key = `${family}@${weight}${shapeKey}`;
         const fileId = earlier.length || sfnt ? (file.url ?? file.path ?? file.name) : undefined;
+        // 上下の高さの置き換え (ascent-override など) の違う定義は、読み直す (同じファイルでも、別の値の書体)
+        const mo = ff.metricsOverride ? JSON.stringify(ff.metricsOverride) : '';
         const had = registeredFaces.get(key);
         used.add(key);
-        if (!had || had.file !== file || (fileId !== undefined && had.id !== fileId)) {
+        if (!had || had.file !== file || (fileId !== undefined && had.id !== fileId) || (had.mo ?? '') !== mo) {
           // 可変フォントの記述子 (Fonts 4 §4.4: 記述子が無い (auto) ときは、選ぶときは normal、軸の値は制限しない)
           const lf = rejoin(thisCall(), await fonts.registerBuffer(family, weight, sfnt ?? rejoin(thisCall(), await file.arrayBuffer()), canvas, {
             weight: ff.weightRange ?? 'auto',
@@ -779,8 +781,17 @@ export function createFontMapping(
           }, style || width !== undefined ? { ...(style ? { style } : {}), ...(width !== undefined ? { width } : {}) } : undefined));
           // line-height: normal の行の高さを、書体の値から決める書体 (htmlNormalLineHeight と同じ。代わりの書体として使われたときも)
           lf.metricsLineHeight = true;
+          // ascent-override・descent-override・line-gap-override (CSS Fonts 4 §4.11): 書体の上の高さ・下の深さ・行間を、字の大きさに対する
+          // 割合で置き換える。line-height: normal の行の高さと、行内の箱の上下・基線の位置 (cssBaselineRatio) に効く
+          if (ff.metricsOverride) {
+            const o = ff.metricsOverride;
+            if (o.ascent !== undefined) lf.ascent = o.ascent;
+            if (o.descent !== undefined) lf.descent = o.descent;
+            if (o.lineGap !== undefined) lf.lineGap = o.lineGap;
+            lf.metricsOverride = true;
+          }
           // 外すとき (fonts.remove) は、登録された名前 (傾き・幅を持つ書体は、印の付いた名前) で引く
-          registeredFaces.set(key, { family: lf.family, weight, file, id: fileId });
+          registeredFaces.set(key, { family: lf.family, weight, file, id: fileId, ...(mo ? { mo } : {}) });
         }
         const g = groups.get(ff.family) ?? [];
         const same = earlier.length ? { family: first, weight, ...(style ? { style } : {}), ...(width !== undefined ? { width } : {}) } : undefined;
@@ -836,6 +847,8 @@ export function createFontMapping(
     if (idx < 0) return undefined;
     if (names.slice(0, idx).some((n) => isGenericOrDefaultCjk(n) || knownLatinFamily(n))) return undefined;
     const f = fonts.get(faceOf(names[idx])!, bold ? 700 : 400);
+    // ascent-override・descent-override・line-gap-override (CSS Fonts 4 §4.11) で置き換えた書体は、置き換えた値
+    if (f.metricsOverride && f.ascent !== undefined && f.descent !== undefined) return f.ascent + f.descent + (f.lineGap ?? 0);
     const hh = (f.fk as unknown as { hhea?: { ascent: number; descent: number; lineGap: number } }).hhea;
     return hh ? (hh.ascent - hh.descent + hh.lineGap) / f.unitsPerEm : undefined;
   }

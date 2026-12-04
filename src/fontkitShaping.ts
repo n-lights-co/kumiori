@@ -43,6 +43,7 @@
  * ほかに、整形の手間の上限 (fontSanity.ts) と、組めない文字の並びを整形の表を使わずに組み直す所を、ここで包む。
  */
 
+import { featureMap } from './featureValues';
 import { IndicShaper } from 'fontkit/shapers/IndicShaper';
 import { msg } from './messages';
 import { LookupBudgetError, ReadBudgetError, disableLayoutTables, withLayoutBudget, withoutLayoutTables, fontNotice, patchLookupBudget, resetLookupBudget } from './fontSanity';
@@ -180,7 +181,7 @@ const STAND_IN_TEXT = /[\u0C5D\u0CDD\u0CF1-\u0CF3\u0D81]/;
 function resolveWordInitial(features: unknown): unknown {
   if (Array.isArray(features)) {
     if (!features.includes(NOT_WORD_INITIAL)) return features;
-    return { ...Object.fromEntries(features.filter((f) => f !== NOT_WORD_INITIAL).map((f) => [f, true])), init: false };
+    return { ...featureMap(features.filter((f) => f !== NOT_WORD_INITIAL)), init: false };
   }
   if (!features || typeof features !== 'object' || !(NOT_WORD_INITIAL in features)) return features;
   const { [NOT_WORD_INITIAL]: _, ...rest } = features as Record<string, boolean>;

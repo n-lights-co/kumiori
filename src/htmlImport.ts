@@ -19,6 +19,8 @@
  * ブラウザが知らない指定 (string-set など) は CSS から自前で読み、セレクタで要素に当てはめる (collectPaged。勝ち負けは通常のカスケード:
  * !important・層 (@layer)・詳細度・書いた順。Cascade 5 §6)。
  */
+import { featureTag } from './featureValues';
+import { exifToOrientation, orientationSwapsAxes, parseImageOrientation } from './exifOrientation';
 import { nestLimit, limits, noteLimitReached } from './limits';
 import { firstGradient } from './cssGradient';
 import type { FontPaletteStyle } from './colorGlyph';
@@ -71,6 +73,7 @@ import type {
   WritingMode,
   PercentLength,
   BoxStyle,
+  ImageRendering,
 } from './types';
 import { TOTAL_PAGES_ID } from './types';
 import type { StructNode } from './structure';
@@ -95,7 +98,7 @@ import { firstCssUrl, wholeCssUrl } from './cssUrlScan';
 import { parseTextJustifyTrim } from './textJustifyTrim';
 import { dropWarichuBoxes, parseWarichuBrackets } from './warichu';
 import { graphemeClusters } from './grapheme';
-import { AH_ALIASES, unescapeCss, compatOnlyValue, counterText, isPagedDecl, parseSpacingTrim, SPACING_TRIM_WORD, validPagedValue, mediaPageOf, printColor, type SpotColors, pageNumberFormatOf, parseContent, parseCss, resolvePageRules, parseNthKey, splitDecls, substituteRootVars, unquote, type ContentToken, type PageRule, type PageSelect, type ParsedCss, type StyleRule } from './htmlPaged';
+import { AH_ALIASES, unescapeCss, compatOnlyValue, counterText, isPagedDecl, parseSpacingTrim, SPACING_TRIM_WORD, validPagedValue, mediaPageOf, printColor, type SpotColors, pageNumberFormatOf, parseContent, parseCss, resolvePageRules, parseNthKey, splitDecls, substituteRootVars, unquote, type ContentToken, type FeatureValueType, type PageRule, type PageSelect, type ParsedCss, type StyleRule } from './htmlPaged';
 import { documentModeOf, isQuirksDoc, matches, parseSelectorList, type Selector } from './cssSelector';
 import { maxOf, pushAll } from './arrayLoop';
 import { autospaceNonIdeographic, isAutospaceIdeograph, isLatinAlnum } from './jis';
@@ -366,7 +369,7 @@ export interface StyleSource {
    */
   sizeOrigin?(el: Element, prop: string): 'ua' | 'hint' | 'author' | undefined;
   /** セレクタに合う要素 (既定は document.querySelectorAll。テストでは差し替える) */
-  select?(selector: string): Element[];
+  select?(selector: string, ns?: import('./cssSelector').NamespaceMap): Element[];
   /** ブラウザが置いた要素の位置と大きさ (px、border-box)。flex・grid の配置に使う */
   rect?(el: Element): { x: number; y: number; width: number; height: number } | undefined;
   /** 要素の内容の幅 (px) の見積もり。ブラウザの配置 (rect) が無いとき、flex・grid の項目の幅を決める基準 */
@@ -449,7 +452,7 @@ export interface HtmlImportOptions {
   /** 1 行の文字列の幅 (pt)。kerning なら、行を組むときと同じカーニングを足す (features は、カーニングを引く前に当てる OpenType の機能) */
   measureText?: (text: string, style: { fontFamily?: string; fontWeight: number; fontSize: number; kerning?: boolean; features?: string[] }) => number;
   /** 読み込んだ画像の本来の大きさ (CSS px)。ブラウザの配置 (rect) が無いとき、画像の大きさを max-width などの上限から決めるのに使う */
-  imageSize?: (src: string) => { width: number; height: number } | undefined;
+  imageSize?: (src: string) => { width: number; height: number; exif?: number } | undefined;
   /** 欧文の語間を、行に収めるために本来の幅より詰めてよいか。既定 false (ブラウザ・CSS と同じ。アンテナハウス互換でも詰めない) */
   wordSpaceShrink?: boolean;
   /** 和欧間のアキ (text-autospace) の大きさ (字の大きさに対する比)。既定 0.125 (CSS Text 4 の 1/8ic)。アンテナハウス互換では 0.25 */
@@ -617,6 +620,35 @@ export interface HtmlImportOptions {
   tableAutoWidthAh?: boolean;
   /** 表の上の見出しと表ヘッダーを、本体の最初の行と同じページに置く (アンテナハウス互換。LTable.keepHeaderWithBodyAh) */
   tableHeaderWithBodyAh?: boolean;
+}
+
+/**
+ * text-shadow の計算値 (Text Decoration 3 §4) → 影の並び (box-shadow と同じ形。広がり・inset は無い)。色を書かない影は current (要素の color)。
+ * ずらし・ぼかしは、描画の上限 (TEXT_SHADOW_MAX_PT) に収める (大きすぎる値で、影の形の数や座標が膨らまないように)
+ */
+export function textShadowsOf(v: string, current: string): BoxShadow[] {
+  if (!v || v === 'none') return [];
+  const parts = splitTop(v.replace(/\bcurrentcolor\b/gi, current), ',').map((t) => (splitWords(t).some((w) => parseCssColor(w) !== undefined) ? t : `${t} ${current}`));
+  const clamp = (n: number) => Math.max(-TEXT_SHADOW_MAX_PT, Math.min(TEXT_SHADOW_MAX_PT, n));
+  return shadowsOf(parts.join(', ')).map((s) => ({ ...s, dx: clamp(s.dx), dy: clamp(s.dy), ...(s.blur ? { blur: Math.min(s.blur, TEXT_SHADOW_MAX_PT) } : {}) }));
+}
+/** 字の影のずらし・ぼかしの上限 (pt)。ページの大きさ (A0 の長い辺は約 3370pt) より十分大きい */
+const TEXT_SHADOW_MAX_PT = 10000;
+
+/** CSS の text-underline-position の計算値 (auto | [ from-font | under ] || [ left | right ]。Text Decoration 4 §2.7) → 下線の位置。auto は undefined */
+export function underlinePositionOf(v: string): NonNullable<TextStyle['textDecoration']>['underlinePosition'] {
+  const ws = v.trim().toLowerCase().split(/\s+/);
+  const out: NonNullable<NonNullable<TextStyle['textDecoration']>['underlinePosition']> = {};
+  if (ws.includes('under')) out.under = true;
+  if (ws.includes('from-font')) out.fromFont = true;
+  if (ws.includes('left')) out.side = 'left';
+  else if (ws.includes('right')) out.side = 'right';
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** CSS の image-rendering の計算値 → 画像の描き方 (auto と読めない値は undefined) */
+export function imageRenderingOf(v: string): ImageRendering | undefined {
+  return v === 'smooth' || v === 'high-quality' || v === 'pixelated' || v === 'crisp-edges' ? v : undefined;
 }
 
 /** target-counter() / target-text() のための、id を持つ要素の情報 (1 回目の変換で集める) */
@@ -1896,8 +1928,8 @@ class HtmlImporter {
         return [al ? { p: al.prop, v: al.value(v), imp: !!imp, ok } : { p, v, imp: !!imp, ok }];
       });
       for (const d of decls) if (d.ok) (pseudo ? tracked.pseudo : tracked.el).add(d.p);
-      const spec = parseSelectorList(r.selector)[0]?.specificity ?? 0;
-      return { sel, pseudo, decls, spec, order, layer: r.layer };
+      const spec = parseSelectorList(r.selector, false, r.ns)[0]?.specificity ?? 0;
+      return { sel, pseudo, decls, spec, order, layer: r.layer, ns: r.ns };
     });
     // 宣言の強さ (大きいほど強い): !important は層の順を逆にする
     const rank = (imp: boolean, layer: number | undefined, spec: number, order: number): [number, number, number, number] => {
@@ -1917,7 +1949,7 @@ class HtmlImporter {
       if (!ds.length) continue;
       let els: Element[];
       try {
-        els = this.src.select?.(pr.sel) ?? Array.from((doc as Partial<Document>).querySelectorAll?.(pr.sel) ?? []);
+        els = this.src.select?.(pr.sel, pr.ns) ?? (pr.ns ? [] : Array.from((doc as Partial<Document>).querySelectorAll?.(pr.sel) ?? []));
       } catch {
         continue;
       }
@@ -2032,7 +2064,7 @@ class HtmlImporter {
   }
 
   /** 和文の字間の指定 (text-autospace・text-spacing-trim・text-spacing・hanging-punctuation) */
-  private spacing(el: Element): { autospace?: boolean; autospaceKinds?: 'all' | 'alpha' | 'numeric'; autospacePunct?: boolean; autospaceReplace?: boolean; squeeze?: boolean; trimStart?: boolean; trimStartExceptFirst?: boolean; trimEnd?: boolean; trimAll?: boolean; hang: boolean; hangFirst: boolean } {
+  private spacing(el: Element): { autospace?: boolean; autospaceKinds?: 'all' | 'alpha' | 'numeric'; autospacePunct?: boolean; autospaceReplace?: boolean; squeeze?: boolean; trimStart?: boolean; trimStartExceptFirst?: boolean; trimEnd?: boolean; trimAll?: boolean; hang: boolean; hangFirst: boolean; hangLast: boolean } {
     // 自前で読んだ指定 (アンテナハウスの -ah- を含む) を先に見る。ブラウザは、指定が無くても normal を返すため
     let as = this.inh(el, 'text-autospace', true);
     // none は CSS Text 4 の値に無い (無効な宣言として無視する)。アンテナハウス互換では、空きを入れない
@@ -2077,6 +2109,7 @@ class HtmlImporter {
           : {}),
       hang: /allow-end|force-end/.test(this.inh(el, 'hanging-punctuation', true)),
       hangFirst: /(^|\s)first(\s|$)/.test(this.inh(el, 'hanging-punctuation', true)),
+      hangLast: /(^|\s)last(\s|$)/.test(this.inh(el, 'hanging-punctuation', true)),
     };
   }
 
@@ -3273,7 +3306,7 @@ class HtmlImporter {
       const w = cssLen(c('width')) ?? (parseFloat(el.getAttribute('width') ?? '') || 0) * PT_PER_PX;
       if (w) return w + pad;
       // 幅の指定が無ければ、本来の大きさに上限・下限を当てた幅
-      const nat = this.opts.imageSize?.(normalizeSrc(el.getAttribute('data-kumiori-src') ?? el.getAttribute('src') ?? ''));
+      const nat = this.imageNatural(el, normalizeSrc(el.getAttribute('data-kumiori-src') ?? el.getAttribute('src') ?? ''));
       if (!nat) return pad;
       const lim = (n: string, def: number) => {
         const v = cssLen(c(n));
@@ -4318,44 +4351,11 @@ class HtmlImporter {
             // attr(名前 型, 既定値) の型 (string・url など) は見ない
             out.push(el.getAttribute(a[0].split(/\s+/)[0]) ?? unquote(a[1] && !/^[a-z-]+$/i.test(a[1]) ? a[1] : ''));
             break;
-          case 'target-counter': {
-            const ref = this.targetId(el, a[0]);
-            if (!ref) break;
-            // 数え方は 3 つめの引数、無ければ decimal (CSS GCPM 3 §4.1・CSS Lists 3 §4.6 の counter() と同じ)。参照先のページの数え方ではない
-            // (前は参照先のページの表記をそのまま使い、ローマ数字のページへの参照が、数え方を書かなくてもローマ数字になった)
-            if (a[1] === 'page') out.push({ type: 'page-number-citation', refId: ref, format: pageNumberFormatOf(a[2] ?? 'decimal') ?? '1' });
-            else if (this.lookup) out.push(this.counterString(a[2] ?? 'decimal', this.lookup.get(ref)?.counters[a[1]] ?? 0));
+          case 'target-counter':
+          case 'target-counters':
+          case 'target-text':
+            out.push(...this.targetContent(el, t.name, a));
             break;
-          }
-          case 'target-counters': {
-            // target-counters(<url>, <名前>, <区切り>, <数え方>?) (CSS Content 3 §2.6.2): 参照先の、その名前のカウンターの入れ子の値を、
-            // 外から順に区切りの字でつなぐ (counters() と同じ形。CSS Lists 3 §4.6)。参照先にカウンターが無ければ 0。
-            // page のカウンターは入れ子にならないので、target-counter(…, page) と同じにページ番号を引く
-            const ref = this.targetId(el, a[0]);
-            if (!ref || !a[1]) break;
-            const name = a[1].trim();
-            if (name === 'page') {
-              out.push({ type: 'page-number-citation', refId: ref, format: pageNumberFormatOf(a[3] ?? 'decimal') ?? '1' });
-              break;
-            }
-            if (!this.lookup) break;
-            const st = this.lookup.get(ref)?.stacks[name];
-            const sep = unquote(a[2] ?? '');
-            let s = '';
-            for (const [k, v] of (st?.length ? st : [0]).entries()) {
-              if (s.length > this.generatedLeft) break;
-              s += (k ? sep : '') + this.counterString(a[3] ?? 'decimal', v);
-            }
-            out.push(s);
-            break;
-          }
-          case 'target-text': {
-            const ref = this.targetId(el, a[0]);
-            const info = ref ? this.lookup?.get(ref) : undefined;
-            const which = (a[1] ?? 'content').trim();
-            if (info) out.push(which === 'before' ? info.before : which === 'after' ? info.after : which === 'first-letter' ? (firstLetterOf(info.text)?.[1] ?? '') : info.text);
-            break;
-          }
           case 'leader': {
             const v = unquote(a[0] ?? 'dotted');
             const ld: LLeader = { type: 'leader', cssLeader: true };
@@ -4440,6 +4440,18 @@ class HtmlImporter {
     if (this.obsoleteGlyphs && Object.hasOwn(this.obsoleteGlyphs, t)) return this.obsoleteGlyphs[t];
     if (COMPLEX_COUNTER.has(t)) return complexText(t, n);
     return BUILTIN_COUNTER.test(t) ? counterText(t, n) : undefined;
+  }
+
+  /**
+   * 画像の本来の大きさ (CSS px)。画像の置き場の大きさは EXIF の向きを当てたもの (CSS Images 3 §5.1 の from-image) なので、要素の
+   * image-orientation (none・角度) が EXIF の向きと縦横の入れ替えで違えば、幅と高さを入れ替える
+   */
+  private imageNatural(el: Element, key: string): { width: number; height: number; noRatio?: true } | undefined {
+    const nat = this.opts.imageSize?.(key);
+    if (!nat) return undefined;
+    const io = parseImageOrientation(this.cs(el)('image-orientation'));
+    if (!io || orientationSwapsAxes(io) === orientationSwapsAxes(exifToOrientation(nat.exif))) return nat;
+    return { ...nat, width: nat.height, height: nat.width };
   }
 
   /** target-counter の飛び先 (attr(href) / "#id" / url(#id)) → id */
@@ -4694,6 +4706,54 @@ class HtmlImporter {
       const rtEl = it.rtEl && it.rtEl.nodeType === 1 ? (it.rtEl as Element) : ruby;
       return this.textWidth(it.rt, rtEl) > this.textWidth(it.base, it.baseEl ?? ruby) + 0.01;
     });
+  }
+
+  /**
+   * font-variant-alternates の値 (normal でないもの) → OpenType の機能の並び (CSS Fonts 4 §6.8)。名前の付いた値は、要素の font-family の並びの
+   * 先の書体から順に、その書体のファミリーの @font-feature-values (§6.9。後に書いた規則が勝つ) で引き、見つからない名前は無視する。
+   * historical-forms → hist、stylistic(名前) → salt、styleset(名前#) → ss01〜ss20、character-variant(名前#) → cv01〜cv99 (2 つ目の値は別の字形の番号)、
+   * swash(名前) → swsh と cswh、ornaments(名前) → ornm、annotation(名前) → nalt。値は別の字形の番号 (「札=値」。featureValues.ts)
+   */
+  private alternateFeatures(v: string, family: string): string[] {
+    const fams = splitTop(family, ',').map((f) => unquote(f.trim()).trim().replace(/\s+/g, ' ').toLowerCase());
+    const rules = this.sheet.fontFeatureValues ?? [];
+    const lookup = (type: FeatureValueType, name: string): number[] | undefined => {
+      for (const fam of fams)
+        for (let k = rules.length - 1; k >= 0; k--) {
+          const r = rules[k];
+          const hit = r.families.includes(fam) ? r.values[type]?.[name] : undefined;
+          if (hit) return hit;
+        }
+      return undefined;
+    };
+    const out: string[] = [];
+    const push = (tag: string, n: number) => {
+      if (n > 0) out.push(n > 1 ? `${tag}=${n}` : tag);
+    };
+    for (const w of splitWords(v)) {
+      const m = /^([a-z-]+)(?:\((.*)\))?$/is.exec(w);
+      if (!m) continue;
+      const kind = m[1].toLowerCase();
+      const names = (m[2] ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+      if (kind === 'historical-forms') out.push('hist');
+      else if (kind === 'stylistic' || kind === 'swash' || kind === 'ornaments' || kind === 'annotation') {
+        const n = names[0] ? lookup(kind, names[0])?.[0] : undefined;
+        if (n === undefined) continue;
+        if (kind === 'stylistic') push('salt', n);
+        else if (kind === 'swash') (push('swsh', n), push('cswh', n));
+        else push(kind === 'ornaments' ? 'ornm' : 'nalt', n);
+      } else if (kind === 'styleset') {
+        // 値ごとに、その番号の styleset (ss01〜ss20。範囲の外は無視する: §6.9.2)
+        for (const nm of names) for (const k of lookup('styleset', nm) ?? []) if (k >= 1 && k <= 20) out.push(`ss${String(k).padStart(2, '0')}`);
+      } else if (kind === 'character-variant') {
+        // 1 つ目の値は文字の異体の番号 (cv01〜cv99)、2 つ目は、その中の別の字形の番号 (無ければ 1)
+        for (const nm of names) {
+          const vals = lookup('character-variant', nm);
+          if (vals && vals[0] >= 1 && vals[0] <= 99) push(`cv${String(vals[0]).padStart(2, '0')}`, vals[1] ?? 1);
+        }
+      }
+    }
+    return out;
   }
 
   /**
@@ -4995,9 +5055,9 @@ class HtmlImporter {
     // 百分率は、この要素の 1em に対する割合
     const decoShape = (cc: (n: string) => string) => {
       const pct = /%/.test(`${cc('text-decoration-thickness')}${cc('text-underline-offset')}`) ? cc('font-size') : '';
-      return `${cc('text-decoration-style') || 'solid'}|${cc('text-decoration-thickness') || 'auto'}|${cc('text-underline-offset') || 'auto'}|${pct}`;
+      return `${cc('text-decoration-style') || 'solid'}|${cc('text-decoration-thickness') || 'auto'}|${cc('text-underline-offset') || 'auto'}|${cc('text-underline-position') || 'auto'}|${pct}`;
     };
-    const decoExtras = (lines: string): Pick<NonNullable<TextStyle['textDecoration']>, 'styles' | 'thickness' | 'underlineOffset'> => {
+    const decoExtras = (lines: string): Pick<NonNullable<TextStyle['textDecoration']>, 'styles' | 'thickness' | 'underlineOffset' | 'underlinePosition'> => {
       const keys = [...(lines.includes('underline') ? ['underline' as const] : []), ...(lines.includes('overline') ? ['overline' as const] : []), ...(lines.includes('line-through') ? ['lineThrough' as const] : [])];
       const each = <T,>(v: T) => Object.fromEntries(keys.map((k) => [k, v]));
       const em = (v: string) => (/^[+-]?[\d.]+%$/.test(v) ? ((cssLen(c('font-size')) ?? 0) * parseFloat(v)) / 100 : cssLen(v));
@@ -5006,7 +5066,11 @@ class HtmlImporter {
       const th = tv === 'from-font' ? ('from-font' as const) : tv && tv !== 'auto' ? em(tv) : undefined;
       const ov = c('text-underline-offset');
       const off = lines.includes('underline') && ov && ov !== 'auto' ? em(ov) : undefined;
+      // text-underline-position (Text Decoration 4 §2.7): 線を指定したこの要素の値を、この要素から出る下線に付ける (受け継ぐ性質だが、
+      // 祖先から出た下線には効かない)
+      const up = lines.includes('underline') ? underlinePositionOf(c('text-underline-position')) : undefined;
       return {
+        ...(up ? { underlinePosition: up } : {}),
         ...(/^(double|dotted|dashed|wavy)$/.test(st) && keys.length ? { styles: each(st as TextDecorationStyle) } : {}),
         ...(th !== undefined && (th === 'from-font' || th >= 0) && keys.length ? { thickness: each(th) } : {}),
         ...(off !== undefined ? { underlineOffset: off } : {}),
@@ -5026,6 +5090,13 @@ class HtmlImporter {
       const dc = own ? decoColor() : undefined;
       s.textDecoration = { underline: own.includes('underline'), overline: own.includes('overline'), lineThrough: own.includes('line-through'), ...(dc ? { colors: { underline: dc, overline: dc, lineThrough: dc } } : {}), ...(own ? decoExtras(own) : {}) };
     }
+    // font-language-override (Fonts 4 §6.13): 書体の言語系の札 (4 字までの ASCII。後ろの空白は除いて比べる)。normal・読めない札は空 (字の言語から決める)
+    if (p ? diff('font-language-override') : c('font-language-override') !== 'normal') {
+      const m = /^["']([\x21-\x7e][\x20-\x7e]{0,3})["']$/.exec(c('font-language-override').trim());
+      s.fontLanguageOverride = m ? m[1].trim() : '';
+    }
+    // 字の影 (text-shadow。Text Decoration 3 §4。受け継ぐ): 色を書かない影は、この要素の color (currentcolor)。none は空の並び (祖先の影を打ち消す)
+    if (p ? diff('text-shadow') : c('text-shadow') !== 'none') s.textShadow = textShadowsOf(c('text-shadow'), c('color'));
     // hyphens: auto だけが自動の分綴。子の none・manual で打ち消せる (Text 3 §5.3)
     if (diff('hyphens')) s.hyphenate = c('hyphens') === 'auto';
     // 分綴の制限 (CSS Text 4 §6.3.2〜§6.3.5)。どれかが親と違えば、5 つの計算値をまとめて運ぶ (初期値に戻す指定も、空の組で親の値を打ち消す)
@@ -5051,12 +5122,14 @@ class HtmlImporter {
       if (sp.trimAll !== undefined && sp.trimAll !== ps?.trimAll) s.punctuationTrimAll = sp.trimAll;
       if (sp.hang !== ps?.hang) s.hangingPunctuation = sp.hang;
       if (sp.hangFirst !== (ps?.hangFirst ?? false)) s.hangFirst = sp.hangFirst;
+      if (sp.hangLast !== (ps?.hangLast ?? false)) s.hangLast = sp.hangLast;
     }
     // 字形を差し替える OpenType の機能: font-variant-numeric (oldstyle-nums など)・font-variant-position (super・sub)・
     // font-variant-ligatures (discretionary・historical・contextual)・font-variant-east-asian と font-feature-settings。
     // 字は 1 字ずつ字形を引くので、字の並びで決まる機能 (frac の分数・ordn の序数・calt) は書体が 1 字で差し替えるものだけ効く
     // (合字の機能 liga・clig・dlig・hlig は、字の並びを 1 つの単位にまとめてから当てる: inlineFlatten.ts の ligatureUnits)
-    if (diff('font-variant-numeric') || diff('font-variant-position') || diff('font-variant-ligatures') || diff('font-variant-east-asian') || diff('font-feature-settings')) {
+    const altv = c('font-variant-alternates');
+    if (diff('font-variant-numeric') || diff('font-variant-position') || diff('font-variant-ligatures') || diff('font-variant-east-asian') || diff('font-feature-settings') || diff('font-variant-alternates') || (altv !== 'normal' && altv !== '' && diff('font-family'))) {
       // 下の 3 つの表は入力の値 (font-variant-numeric: __proto__ など) で引くので、原型を持たないものにする
       const NUM = {
         __proto__: null,
@@ -5079,9 +5152,15 @@ class HtmlImporter {
       // 値ごとに決まった OpenType の機能を使う。書体にその機能が無ければ、何も変わらない (§7.2: 作り出さない)
       const EA = { __proto__: null, jis78: 'jp78', jis83: 'jp83', jis90: 'jp90', jis04: 'jp04', simplified: 'smpl', traditional: 'trad', 'full-width': 'fwid', 'proportional-width': 'pwid', ruby: 'ruby' } as unknown as Record<string, string>;
       for (const v of c('font-variant-east-asian').split(/\s+/)) if (EA[v] && !feats.includes(EA[v])) feats.push(EA[v]);
+      // font-variant-alternates (Fonts 4 §6.8): 名前の値は、要素の font-family の書体の @font-feature-values で引く
+      if (altv && altv !== 'normal') for (const f of this.alternateFeatures(altv, c('font-family'))) if (!feats.includes(f)) feats.push(f);
+      // font-feature-settings (Fonts 4 §7.2: 先の機能の後に当て、同じ機能の値を上書きする)。1 より大きい値は、別の字形の番号 (「札=値」。featureValues.ts)。
+      // 0・off は、先に足した同じ機能を止める
       for (const m of c('font-feature-settings').matchAll(/["']([a-z0-9]{4})["']\s*(on|off|\d+)?/gi)) {
-        const on = m[2] === undefined || m[2] === 'on' || parseInt(m[2], 10) > 0;
-        if (on && !feats.includes(m[1])) feats.push(m[1]);
+        const n = m[2] === undefined || m[2] === 'on' ? 1 : m[2] === 'off' ? 0 : parseInt(m[2], 10);
+        const at = feats.findIndex((f) => featureTag(f) === m[1]);
+        if (at >= 0) feats.splice(at, 1);
+        if (n > 0) feats.push(n > 1 ? `${m[1]}=${n}` : m[1]);
       }
       s.fontFeatures = feats;
     }
@@ -5434,6 +5513,11 @@ class HtmlImporter {
     // スタイルの text-align-last): 最後の行を、ページのノドの側・小口の側にそろえる (XSL 1.1 §7.16.10)
     const iol = this.insideOutsideAlign(el, 'text-align-last');
     if (iol && (iol !== (parent ? this.insideOutsideAlign(parent, 'text-align-last') : undefined) || s.textAlignLast !== undefined)) s.textAlignLast = iol;
+    // text-justify (CSS Text 3 §6.4)。distribute は inter-character の古い名前 (計算値は inter-character)
+    if (p ? diff('text-justify') : c('text-justify') !== 'auto') {
+      const tj = c('text-justify');
+      s.textJustify = tj === 'distribute' ? 'inter-character' : tj === 'none' || tj === 'inter-word' || tj === 'inter-character' ? tj : 'auto';
+    }
     if (diff('text-indent')) Object.assign(s, textIndentOf(c('text-indent')));
     // アンテナハウスの -ah-last-line-end-indent (XSL 1.1 §7.16.3 の last-line-end-indent と同じ。受け継ぐ): 最後の行の終わりの端の字下げ
     // (正で内へ、負で外へ)。接頭辞の付いた拡張なので、どのスタイルでも読む
@@ -5505,6 +5589,9 @@ class HtmlImporter {
       const grad = !bi || bimg.search(/(linear|radial|conic)-gradient\(/i) < bimg.search(/url\(/i) ? firstGradient(bimg) : undefined;
       if (!bi && !grad) continue;
       const img: BackgroundImage = grad ? { src: '', gradient: grad, gradientFontSize: cssLen(c('font-size')) ?? 12 } : { src: this.bgSrc(bi![1]) };
+      // 背景の画像の拡大・縮小の描き方 (image-rendering は、要素のすべての画像に効く。CSS Images 3 §5.2)
+      const ir = grad ? undefined : imageRenderingOf(c('image-rendering'));
+      if (ir) img.rendering = ir;
       const rep = L.repeat;
       if (rep === 'no-repeat' || rep === 'repeat-x' || rep === 'repeat-y') img.repeat = rep;
       else if (rep === 'no-repeat no-repeat') img.repeat = 'no-repeat';
@@ -7895,7 +7982,7 @@ class HtmlImporter {
     }
     // ブラウザの配置が無いとき (自前のカスケード): 本来の大きさと上限・下限から決める (CSS 2.1 §10.4)
     if (limited && !this.src.rect && (el.localName === 'img' || el.localName === 'object') && !this.inh(el, 'image-resolution', true)) {
-      const nat = this.opts.imageSize?.(key);
+      const nat = this.imageNatural(el, key);
       if (nat && nat.width > 0 && nat.height > 0) {
         const px = (p: string, def: number) => {
           const v = cssLen(c(p));
@@ -7989,6 +8076,11 @@ class HtmlImporter {
     if (ab === 'central' || ab === 'middle') img.alignmentBaseline = 'central';
     else if (/^(text-after-edge|after-edge|text-bottom)$/.test(ab)) img.alignmentBaseline = 'after-edge';
     else if (/^(text-before-edge|before-edge|text-top)$/.test(ab)) img.alignmentBaseline = 'before-edge';
+    // 画像の向き (image-orientation。CSS Images 3 §5.1。初期値 from-image は印を付けない) と、拡大・縮小の描き方 (image-rendering。§5.2)
+    const io = parseImageOrientation(c('image-orientation'));
+    if (io) img.imageOrientation = io;
+    const ir = imageRenderingOf(c('image-rendering'));
+    if (ir) img.imageRendering = ir;
     // object-fit (幅・高さの両方があるとき。CSS Images 3 §4.5) と、枠の中での位置 object-position (§4.6。初期値は中央)
     const fit = c('object-fit');
     if (img.width !== undefined && img.height !== undefined && (fit === 'cover' || fit === 'contain' || fit === 'fill' || fit === 'none' || fit === 'scale-down')) {
@@ -9518,9 +9610,54 @@ class HtmlImporter {
         // element() の中身は、元の要素の書式のまま
         const variant = t.name === 'string' && !plain ? `|${tt}|${sc}` : '';
         out.push({ type: 'retrieve-marker', className: `${t.name === 'string' ? 'string' : 'running'}:${t.args[0]}${variant}`, position: MARKER_POS[pos] ?? 'first-including-carryover', boundary: 'document' });
+      } else if ((t.name === 'target-counter' || t.name === 'target-counters' || t.name === 'target-text') && this.bodyEl) {
+        // 余白の箱の target-counter()・target-counters()・target-text() (CSS GCPM 3 §4.1・CSS Content 3 §2.6.2): 余白の箱は要素ではないので
+        // (Page 3 §5.3: 生成されるボックス)、attr() の飛び先は無く、飛び先は文字列か url() で書いたものだけ。値は本文の生成内容と同じに引く
+        if (/^\s*attr\(/i.test(t.args[0] ?? '')) continue;
+        const items = this.targetContent(this.bodyEl, t.name, t.args);
+        for (const x of items) {
+          if (typeof x !== 'string') out.push(x);
+          else out.push(...(plain ? [x] : this.marginText(x, tt, sc)));
+        }
       } else this.miss(`@page content:${t.name}()`);
     }
     return out;
+  }
+
+  /**
+   * target-counter()・target-counters()・target-text() の値 (本文の生成内容と、余白の箱の content で共通)。
+   * ページ番号はページ番号の引用 (組むときに決める)、ほかのカウンターと文字は、1 回目の変換で集めた参照先の値 (lookup)
+   */
+  private targetContent(el: Element, name: string, a: string[]): Array<string | LInlineLevel> {
+    const ref = this.targetId(el, a[0]);
+    if (!ref) return [];
+    if (name === 'target-counter') {
+      // 数え方は 3 つめの引数、無ければ decimal (CSS GCPM 3 §4.1・CSS Lists 3 §4.6 の counter() と同じ)。参照先のページの数え方ではない
+      // (前は参照先のページの表記をそのまま使い、ローマ数字のページへの参照が、数え方を書かなくてもローマ数字になった)
+      if (a[1] === 'page') return [{ type: 'page-number-citation', refId: ref, format: pageNumberFormatOf(a[2] ?? 'decimal') ?? '1' }];
+      return this.lookup ? [this.counterString(a[2] ?? 'decimal', this.lookup.get(ref)?.counters[a[1]] ?? 0)] : [];
+    }
+    if (name === 'target-counters') {
+      // target-counters(<url>, <名前>, <区切り>, <数え方>?) (CSS Content 3 §2.6.2): 参照先の、その名前のカウンターの入れ子の値を、
+      // 外から順に区切りの字でつなぐ (counters() と同じ形。CSS Lists 3 §4.6)。参照先にカウンターが無ければ 0。
+      // page のカウンターは入れ子にならないので、target-counter(…, page) と同じにページ番号を引く
+      if (!a[1]) return [];
+      const cname = a[1].trim();
+      if (cname === 'page') return [{ type: 'page-number-citation', refId: ref, format: pageNumberFormatOf(a[3] ?? 'decimal') ?? '1' }];
+      if (!this.lookup) return [];
+      const st = this.lookup.get(ref)?.stacks[cname];
+      const sep = unquote(a[2] ?? '');
+      let s = '';
+      for (const [k, v] of (st?.length ? st : [0]).entries()) {
+        if (s.length > this.generatedLeft) break;
+        s += (k ? sep : '') + this.counterString(a[3] ?? 'decimal', v);
+      }
+      return [s];
+    }
+    const info = this.lookup?.get(ref);
+    const which = (a[1] ?? 'content').trim();
+    if (!info) return [];
+    return [which === 'before' ? info.before : which === 'after' ? info.after : which === 'first-letter' ? (firstLetterOf(info.text)?.[1] ?? '') : info.text];
   }
 
   /** 余白の箱の white-space (箱の宣言、ページ文脈から受け継いだ宣言、根の要素の値の順。Page 3 §6: ページ文脈は根の要素から受け継ぐ) */
@@ -9670,7 +9807,7 @@ class HtmlImporter {
     const hits: Array<{ spec: number; k: number; decls: Record<string, string> }> = [];
     this.footnoteRules.forEach((r, k) => {
       let sels = this.footnoteSelectors.get(r);
-      if (!sels) this.footnoteSelectors.set(r, (sels = parseSelectorList(r.selector, true)));
+      if (!sels) this.footnoteSelectors.set(r, (sels = parseSelectorList(r.selector, true, r.ns)));
       const hit = sels.filter((s) => s.pseudoElement === `footnote-${which}` && matches(e, s));
       if (hit.length) hits.push({ spec: Math.max(...hit.map((s) => s.specificity)), k, decls: r.decls });
     });

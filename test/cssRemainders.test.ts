@@ -3,8 +3,8 @@
  *  - NC-10 @page の bleed: auto は、marks に crop があれば 6pt、無ければ 0 (CSS Paged Media 3 §7.3)
  *  - NC-16 text-spacing-trim の trim-all・space-first と、位置ごとの語の組 (CSS Text 4 §8.5)
  *  - NC-18 (7) 色の none の成分 (CSS Color 4 §4.4) と light-dark() (CSS Color 5 §7・CSS Color Adjust 1 §2)
- *  - 読まずに捨てていた指定を「未対応」の警告に出す: 余白の箱の target-counters()・@namespace・hanging-punctuation: last・shape-outside
- *    (page-orientation・@page :nth()・本文の target-counters() は読むので、警告に出さない)
+ *  - 読まずに捨てていた指定を「未対応」の警告に出す: shape-outside
+ *    (page-orientation・@page :nth()・target-counters()・@namespace・hanging-punctuation: last は読むので、警告に出さない)
  */
 import { describe, expect, it } from 'vitest';
 import { DOMParser } from '@xmldom/xmldom';
@@ -138,16 +138,16 @@ describe('未対応の指定を警告に出す', () => {
     expect(rep('@page wide { page-orientation: rotate-left; size: A4 landscape }')).toEqual({ unsupported: {}, unknown: {}, invalid: {} });
     expect(rep('@page :nth(2n+1) { margin: 1in } @page :first { margin: 2in }').unsupported).toEqual({});
   });
-  it('target-counters() は余白の箱の content だけを数える (本文の生成内容は読む。CSS Content 3 §2.6.2)', () => {
-    const css = 'a::after { content: target-counters(attr(href url), item, ".") } @page { @top-center { content: target-counters(attr(href url), c, "-") } } b::after { content: target-counter(attr(href url), page) }';
-    expect(rep(css).unsupported).toEqual({ 'target-counters()': 1 });
+  it('target-counters() は本文の生成内容と余白の箱の content で読むので数えない (CSS Content 3 §2.6.2)', () => {
+    const css = 'a::after { content: target-counters(attr(href url), item, ".") } @page { @top-center { content: target-counters("#a", c, "-") } } b::after { content: target-counter(attr(href url), page) }';
+    expect(rep(css).unsupported).toEqual({});
   });
-  it('@namespace (CSS Namespaces 3 §2)', () => {
-    expect(rep('@namespace svg url(urn:x-svg); p { color: red }').unsupported).toEqual({ '@namespace': 1 });
+  it('@namespace (CSS Namespaces 3 §2) は読むので数えない', () => {
+    expect(rep('@namespace svg url(urn:x-svg); p { color: red }').unsupported).toEqual({});
   });
-  it('hanging-punctuation: last (CSS Text 3 §8.2.1)。first・allow-end は数えない', () => {
+  it('hanging-punctuation: last (CSS Text 3 §8.2.1) も first・allow-end も読むので数えない', () => {
     const r = rep('p { hanging-punctuation: first allow-end last } q { hanging-punctuation: first }', '<html><body><p style="hanging-punctuation: last">x</p></body></html>');
-    expect(r.unsupported).toEqual({ 'hanging-punctuation: last': 2 });
+    expect(r.unsupported).toEqual({});
   });
   it('shape-outside・shape-margin・shape-image-threshold は未対応 (知らないプロパティではない。CSS Shapes 1 §6)', () => {
     expect(rep('.f { float: left; shape-outside: circle(50%); shape-margin: 1em; shape-image-threshold: 0.5 }')).toEqual({ unsupported: { 'shape-outside': 1, 'shape-margin': 1, 'shape-image-threshold': 1 }, unknown: {}, invalid: {} });
@@ -162,7 +162,7 @@ describe('未対応の指定を警告に出す', () => {
     const css = '@namespace x url(urn:x); @page :nth(2) { margin: 1in } @page { page-orientation: rotate-left } p { shape-outside: circle(); hanging-punctuation: last }';
     const r = await typesetHtml(`<!DOCTYPE html><html><head><title>t</title><style>${css}</style></head><body><p>x</p></body></html>`, { name: 't.html', loadFont });
     const miss = r.warnings.find((w) => w.startsWith('未対応の CSS を無視しました: '));
-    expect(miss).toBe('未対応の CSS を無視しました: @namespace、hanging-punctuation: last、shape-outside');
+    expect(miss).toBe('未対応の CSS を無視しました: shape-outside');
     expect(r.warnings.some((w) => /知らない CSS/.test(w))).toBe(false);
   });
 });
