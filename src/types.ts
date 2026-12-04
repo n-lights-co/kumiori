@@ -694,6 +694,17 @@ export interface PaintEffect {
    * この節の箱の中身 (背景・罫線・輪郭線・子孫) を、この矩形で切り抜く
    */
   clip?: { top?: number; right?: number; bottom?: number; left?: number };
+  /**
+   * transform-style: preserve-3d (CSS Transforms 2 §8): 子の変換を、この要素の 3D の空間に置く (平らにしない)。
+   * 重ね合わせをまとめる性質 (opacity が 1 より小さいなど。§8 の grouping property) のある要素では付けない (使う値は flat)
+   */
+  preserve3d?: true;
+  /** 親の要素が preserve3d (この要素は、親の 3D の文脈の中にある: CSS Transforms 2 §6.2) */
+  in3d?: true;
+  /** 3D の文脈の根 (親が preserve3d でない preserve3d の要素) の、文脈に掛ける親の perspective (CSS Transforms 2 §6.1) */
+  contextPerspective?: PerspectiveRoot;
+  /** backface-visibility: hidden (CSS Transforms 2 §9): 裏が見える向きなら描かない */
+  backfaceHidden?: true;
 }
 
 /**
@@ -1268,6 +1279,11 @@ export interface LBlock extends BaseNode, BoxStyle {
    * top・bottom が無ければ、置かれるはずだった高さ (static position)。ページをまたいだ箱では、top は最初の断片、bottom は最後の断片が基準
    */
   containingBlock?: boolean;
+  /**
+   * grid の容器 (基準の箱でないもの) の中の、位置を指定した subgrid を基準にする絶対配置の箱 (gridArea.inset の付いた箱) だけを受ける。
+   * 箱は、容器を組み終えてから、subgrid の線で解いた領域に置く (CSS Grid 2 §9.1)。ほかの絶対配置の箱は、外の基準の箱へ通す
+   */
+  subgridAbsCb?: true;
   /** CSS の position: relative のずらし (pt。右・下が正)。組んだ後の箱 (すべての断片) を動かし、前後の配置は変えない (CSS 2.1 §9.4.3) */
   relativeOffset?: { x: number; y: number };
   /** リンク (ブロックを含む fo:basic-link) */
@@ -2285,7 +2301,14 @@ export interface LBlockContainer extends BaseNode, BoxStyle {
    * grid の容器 (基準の箱) の絶対配置の子の領域 (CSS Grid 2 §9.1)。grid の線の番号 (暗黙の grid の始めを 0)。無い側は容器の padding の端。
    * 位置 (left など) は、この領域の端からの距離 (読み込みが、容器の padding を引いていない値に戻して渡す)
    */
-  gridArea?: { r0?: number; r1?: number; c0?: number; c1?: number };
+  gridArea?: {
+    r0?: number;
+    r1?: number;
+    c0?: number;
+    c1?: number;
+    /** 線で囲む矩形を内へ寄せる量 (pt。物理の向き。負は外へ)。subgrid の padding の箱を基準にする箱 (subgrid の margin・border と、relative のずらし) */
+    inset?: { top: number; right: number; bottom: number; left: number };
+  };
   /**
    * absolutePosition の基準を、行内の箱 (同じ番号の cbKey を持つ LInline・LInlineContainer) にする (CSS の position が static でない
    * 行内の要素。CSS 2.1 §10.1 の 4)。箱は、その行内の箱と同じ行の並びの中 (行内の箱の後ろ) に置く。基準の矩形は、行内の箱の最初の断片の
@@ -2486,8 +2509,28 @@ export interface LFlexItemColumn {
   capPct?: { f: number; edge: number };
 }
 
+/**
+ * 片方の軸だけの subgrid の、subgrid でない軸の自分の列 (CSS Grid 2 §9.1。design/subgrid-own-tracks.md)。tracks は暗黙の列を含む列の大きさの語の並び、
+ * gap は列の間隔 (pt)、items は中の項目の、自分の列の範囲と寄与 (GridItemFloor の col・end は自分の列の番号)。edgeStart・edgeEnd は、
+ * subgrid の列の始め・終わりの側の margin・border・padding の和 (中の項目の余白に足してある)。flip は、自分の列が親の列と逆の向き
+ */
+export interface SubgridOwnGroup {
+  tracks: string;
+  gap: number;
+  items: GridItemFloor[];
+  edgeStart: number;
+  edgeEnd: number;
+  flip?: boolean;
+  /** subgrid の justify-content (normal・stretch でないもの: auto の列を伸ばさず、余りを列の前に置く。CSS Grid 1 §11.8・CSS Box Alignment 3 §5.1) */
+  justify?: 'start' | 'center' | 'end';
+}
+
 export interface LTableCell extends BaseNode, BoxStyle {
   type: 'table-cell';
+  /** 自分の列を持つ subgrid の中の項目のセル: 組むときに、自分の列 s0〜s1 の位置を、セルの左右の内側の余白にする */
+  subTrack?: { group: SubgridOwnGroup; s0: number; s1: number };
+  /** 自分の列を持つ subgrid の箱のセル: 親の列への寄与を、自分の列の min-content・max-content の和にする */
+  ownGroup?: SubgridOwnGroup;
   /**
    * 中の絶対配置の箱 (positionInContainer) の基準になる (CSS の position が static でないセル。CSS 2.1 §10.1)。
    * 中の箱は、行の高さが決まってから、セルの内容の箱の左上・右下からの距離で置く (LBlock.containingBlock と同じ)
@@ -2813,6 +2856,14 @@ export interface AreaBase {
    * 描画先は、この Area とその子孫を画素にしてから、射影して画像として描く (2D の変換にできるものは transform にしてある)
    */
   projective?: number[];
+  /**
+   * 3D の文脈 (CSS の transform-style: preserve-3d。CSS Transforms 2 §6.2) の中の、平らな面の箱。h は、文脈の根の 3D の空間で合成した
+   * 行列を、この箱の左上を原点にした射影 (projective と同じ形)。z は箱の中央の奥行き (大きいほど手前)。hidden は、裏が見える向きの
+   * backface-visibility: hidden の箱 (描かない)。この箱は、文脈の根 (sceneRoot) が、奥行きの遠い順に描く
+   */
+  scene3d?: { h: number[]; z: number; hidden?: true };
+  /** 3D の文脈の根の箱。中の scene3d の箱 (自分も) を、奥行きの遠い順に、1 つずつ描く (交わる面は切り分けない) */
+  sceneRoot?: true;
   /**
    * 不透明度 (CSS の opacity。0 以上 1 未満。1 のときは欄が無い)。この Area とその子孫をまとめて 1 枚の絵にしてから、この濃さで重ねる
    * (中の重なりは濃くならない)。transform と両方あれば、変換した絵を重ねる

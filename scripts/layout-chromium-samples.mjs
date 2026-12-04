@@ -459,4 +459,24 @@ SAMPLES.push(
     name: 'grid: 縦書きの grid の、項目の無い行 (block の向きの空き)',
     body: '<div style="writing-mode:vertical-rl;display:grid;grid-template-columns:40px 50px 30px;grid-template-rows:60px 80px 30px;row-gap:5px;height:200px;background:#c0c0c0"><div style="grid-column:1 / 4;grid-row:2;background:#c0c000"></div></div><div style="writing-mode:vertical-lr;display:grid;grid-template-columns:40px;grid-template-rows:20px 30px 25px;height:60px;background:#c0c0c1"><div style="grid-row:2;background:#c0c001"></div></div>',
   },
+  {
+    name: 'subgrid: position: relative の subgrid (ずらしは subgrid の箱と中の項目に掛かる)',
+    body: '<div style="display:grid;grid-template-columns:60px 80px 50px;grid-template-rows:30px 40px;width:300px;background:#c0c0c0"><div style="background:#0000c0"></div><div style="grid-column:2 / 4;grid-row:1 / 3;position:relative;top:6px;left:10px;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;background:#c0c000"><div style="background:#c00000"></div><div style="grid-row:2;grid-column:2;position:relative;left:-5px;background:#00c000"></div></div></div>',
+  },
+  {
+    name: 'subgrid: 位置を指定した subgrid を基準にする絶対配置の箱 (subgrid の線・auto は subgrid の padding の箱)',
+    body: '<div style="display:grid;grid-template-columns:60px 80px 50px 40px;grid-template-rows:30px 40px 20px;column-gap:4px;width:300px;background:#c0c0c0"><div style="background:#0000c0"></div><div style="grid-column:2 / 5;grid-row:1 / 4;position:relative;display:grid;grid-template-columns:subgrid;grid-template-rows:subgrid;margin:3px;border:2px solid #000;padding:5px 7px;background:#c0c000"><div style="background:#c00000"></div><div style="position:absolute;right:4px;bottom:6px;width:20px;height:10px;background:#00c000"></div><div style="position:absolute;grid-column:2 / 3;grid-row:2;inset:0;background:#00c0c0"></div><div style="position:absolute;grid-column:3;top:2px;left:3px;width:10px;height:10px;background:#c000c0"></div></div></div>',
+  },
+  {
+    name: '絶対配置: 行をまたぐ項目のある、位置を指定した grid の容器の、grid-row・grid-column の領域',
+    body: '<div style="position:relative;display:grid;grid-template-columns:80px 100px;grid-template-rows:30px 40px;width:300px;background:#c0c0c0"><div style="grid-row:1 / 3;background:#0000c0"></div><div style="position:absolute;grid-column:2;grid-row:2;inset:3px;background:#c00000"></div></div>',
+  },
+  {
+    name: 'subgrid: 行だけの subgrid の、自分の列 (fr と長さ。カードの中を 2 段に分ける)',
+    body: '<div style="display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto auto;column-gap:10px;width:300px;background:#c0c0c0"><div style="grid-row:span 2;display:grid;grid-template-rows:subgrid;grid-template-columns:40px 1fr;column-gap:4px;padding:3px;background:#c0c000"><div style="background:#c00000;height:20px"></div><div style="background:#00c000;height:30px"></div><div style="grid-column:1 / 3;background:#0000c0;height:15px"></div></div><div style="grid-row:span 2;display:grid;grid-template-rows:subgrid;background:#c0c0c1"><div style="background:#c00001;height:45px"></div><div style="background:#00c001;height:10px"></div></div></div>',
+  },
+  {
+    name: 'subgrid: 行だけの subgrid の、自分の列 (auto の列と、暗黙の列)',
+    body: '<div style="display:grid;grid-template-columns:auto 1fr;width:300px;background:#c0c0c0"><div style="background:#c000c0;height:10px">ab</div><div style="grid-column:1 / 3;display:grid;grid-template-rows:subgrid;grid-template-columns:auto auto;justify-content:start;background:#c0c000"><div style="background:#c00000">abc</div><div style="background:#00c000">defgh</div><div style="background:#0000c0">ij</div></div></div>',
+  },
 );

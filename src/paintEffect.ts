@@ -70,7 +70,7 @@ export function collectPaintEffects(nodes: readonly object[]): PaintEffectEntry[
   const open: PaintEffectEntry[] = [];
   nodes.forEach((n, k) => {
     const fx = (n as { paintEffect?: PaintEffect }).paintEffect;
-    if (!fx || (!fx.transform && fx.opacity === undefined && !fx.outline && !fx.clip && !fx.perspectiveRoot)) return;
+    if (!fx || (!fx.transform && fx.opacity === undefined && !fx.outline && !fx.clip && !fx.perspectiveRoot && !fx.preserve3d && !fx.backfaceHidden)) return;
     while (open.length && open[open.length - 1].end <= k) open.pop();
     const e: PaintEffectEntry = { k, end: lastRefIn(n, k) + 1, fx, parent: open[open.length - 1] };
     open.push(e);
@@ -386,8 +386,20 @@ export function applyPaintEffects(sheets: readonly SheetArea[], entries: readonl
    */
   const set = (c: Area, e: PaintEffectEntry) => {
     if (fades(e)) c.opacity = Math.max(e.fx.opacity!, 0) * (c.opacity ?? 1);
-    const box = (e.fx.transform || e.fx.outline || e.fx.clip || e.fx.perspectiveRoot) && findBox(c, e);
+    const box = (e.fx.transform || e.fx.outline || e.fx.clip || e.fx.perspectiveRoot || e.fx.preserve3d || e.fx.backfaceHidden) && findBox(c, e);
     if (box && e.fx.perspectiveRoot) roots.push({ a: box.a, root: e.fx.perspectiveRoot });
+    // 3D の文脈 (CSS Transforms 2 §6.2): 根の箱と、文脈の中の変換の箱の 4 × 4 の行列を覚え、最後に合成する (scenesOf)
+    if (box && e.fx.preserve3d && !e.fx.in3d) {
+      sceneRoots.set(c, e.fx.contextPerspective);
+      if (e.fx.contextPerspective) sceneNeedP.set(c, e.fx.contextPerspective);
+    }
+    if (box && e.fx.transform && (e.fx.in3d || (e.fx.preserve3d && !e.fx.in3d))) m4Of.set(c, areaMatrix4(box.a, e.fx.transform, box.x, box.y));
+    // 文脈の中の面の箱: 変換のある箱と、backface-visibility: hidden の箱 (変換が無くても、親の面の向きで裏表が決まる)
+    if (box && e.fx.in3d && (e.fx.transform || e.fx.backfaceHidden)) in3dAreas.add(c);
+    if (box && e.fx.backfaceHidden) backHidden.add(c);
+    // 3D の文脈の外の、backface-visibility: hidden の箱 (CSS Transforms 2 §9): 変換の行列の逆の m33 が負 (裏が見える向き) なら描かない。
+    // 親の perspective を掛ける箱は、掛けてから決める (perspectiveOf)
+    if (box && e.fx.backfaceHidden && e.fx.transform && !e.fx.in3d && !e.fx.preserve3d && !e.fx.transform.parentPerspective && backFacing(areaMatrix4(box.a, e.fx.transform, box.x, box.y))) c.opacity = 0;
     if (box && e.fx.outline) box.a.outline = e.fx.outline;
     if (box && e.fx.clip) {
       // 切り抜きの矩形 (CSS 2.1 §11.1.2): auto の辺は、罫線の箱のその辺 (top・left は 0、right は箱の幅、bottom は箱の高さ)。
@@ -415,6 +427,15 @@ export function applyPaintEffects(sheets: readonly SheetArea[], entries: readonl
   /** 親の perspective の箱 (その perspective の性質の値) と、親の perspective を掛ける変換の Area */
   const roots: Array<{ a: Area; root: NonNullable<PaintEffect['perspectiveRoot']> }> = [];
   const pending = new Map<Area, { m4: Mat4; root: NonNullable<PaintEffect['perspectiveRoot']> }>();
+  /** 3D の文脈の根の箱 → 文脈に掛ける perspective (無ければ undefined) */
+  const sceneRoots = new Map<Area, NonNullable<PaintEffect['perspectiveRoot']> | undefined>();
+  /** perspective を掛ける文脈の根 (perspectiveOf が、perspective の箱の中の位置を求める) */
+  const sceneNeedP = new Map<Area, NonNullable<PaintEffect['perspectiveRoot']>>();
+  /** 文脈の根の箱の、perspective の行列 (根の箱の左上を原点にしたもの) */
+  const sceneP = new Map<Area, Mat4>();
+  const m4Of = new Map<Area, Mat4>();
+  const in3dAreas = new Set<Area>();
+  const backHidden = new Set<Area>();
   const done = new WeakSet<object>();
   const settled = new WeakSet<object>();
   const stack: Array<{ a: Area | SheetArea; active: Active }> = sheets.map((s) => ({ a: s, active: [] }));
@@ -529,7 +550,69 @@ export function applyPaintEffects(sheets: readonly SheetArea[], entries: readonl
         a.children = list(a.children, active, a.type === 'line' || a.type === 'inline');
     }
   }
-  if (pending.size) for (const r of roots) perspectiveOf(r.a, r.root, pending);
+  if (pending.size || sceneNeedP.size) for (const r of roots) perspectiveOf(r.a, r.root, pending, sceneNeedP, sceneP, backHidden);
+  for (const [r] of sceneRoots) sceneOf(r, sceneRoots, sceneP.get(r), m4Of, in3dAreas, backHidden);
+}
+
+/** 4 × 4 の行列 m の、3 × 3 の小行列 (行 rs・列 cs) の行列式 */
+function det3of(m: Mat4, rs: readonly number[], cs: readonly number[]): number {
+  const e = (r: number, c: number) => m[rs[r] * 4 + cs[c]];
+  return e(0, 0) * (e(1, 1) * e(2, 2) - e(1, 2) * e(2, 1)) - e(0, 1) * (e(1, 0) * e(2, 2) - e(1, 2) * e(2, 0)) + e(0, 2) * (e(1, 0) * e(2, 1) - e(1, 1) * e(2, 0));
+}
+
+/**
+ * 裏が見える向きか (CSS Transforms 2 §9: 合成した 3D の変換の行列の逆行列の m33 が負)。逆の m33 は、行と列の 2 を除いた小行列式 ÷ 行列式
+ */
+function backFacing(m: Mat4): boolean {
+  const det = m[0] * det3of(m, [1, 2, 3], [1, 2, 3]) - m[1] * det3of(m, [1, 2, 3], [0, 2, 3]) + m[2] * det3of(m, [1, 2, 3], [0, 1, 3]) - m[3] * det3of(m, [1, 2, 3], [0, 1, 2]);
+  if (!(Math.abs(det) > 1e-12)) return false;
+  return det3of(m, [0, 1, 3], [0, 1, 3]) / det < 0;
+}
+
+/**
+ * 3D の文脈 (CSS Transforms 2 §6.2・§8 の transform-style: preserve-3d) の根の箱 root: 中の、文脈の中の変換の箱 (in3d) の行列を、
+ * 根の箱の左上を原点にした 3D の空間で、祖先の変換の行列に続けて掛けて合成し (平らにしない)、文脈の perspective (P。根の箱の左上を原点に
+ * したもの) を前に掛ける。箱ごとに、その箱の左上を原点にした射影・中央の奥行き・裏向き (backface-visibility: hidden) を Area.scene3d に、
+ * 根の箱に Area.sceneRoot を書く (描画は、奥行きの遠い順に箱ごとに描く。交わる面は切り分けない)。中の変換の箱が無ければ何もしない
+ */
+function sceneOf(root: Area, roots: ReadonlyMap<Area, unknown>, P: Mat4 | undefined, m4Of: ReadonlyMap<Area, Mat4>, in3d: ReadonlySet<Area>, backHidden: ReadonlySet<Area>) {
+  const I: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const entries: Array<{ a: Area; acc: Mat4; x: number; y: number }> = [{ a: root, acc: m4Of.get(root) ?? I, x: 0, y: 0 }];
+  const stack: Array<{ a: Area; x: number; y: number; acc: Mat4; depth: number }> = [];
+  const push = (a: Area, x: number, y: number, acc: Mat4, depth: number) => {
+    const kids = kidsOf(a);
+    if (!kids || depth > 64) return;
+    const cx = x + (a.border.left?.width ?? 0) + a.padding.left;
+    const cy = y + (a.border.top?.width ?? 0) + a.padding.top;
+    for (const k of kids) stack.push({ a: k, x: cx + k.x, y: cy + k.y, acc, depth: depth + 1 });
+  };
+  push(root, 0, 0, entries[0].acc, 0);
+  while (stack.length) {
+    const { a, x, y, acc, depth } = stack.pop()!;
+    // 中の、別の 3D の文脈の根 (平らな箱の中の preserve-3d): その箱の絵の中で描く
+    if (roots.has(a)) continue;
+    const m = in3d.has(a) ? (m4Of.get(a) ?? I) : undefined;
+    if (m) {
+      const accA = mul4(acc, mul4(translate4(x, y), mul4(m, translate4(-x, -y))));
+      entries.push({ a, acc: accA, x, y });
+      push(a, x, y, accA, depth);
+    } else push(a, x, y, acc, depth);
+  }
+  if (entries.length < 2) return;
+  for (const e of entries) {
+    const full = P ? mul4(P, e.acc) : e.acc;
+    const h = projectOf(mul4(translate4(-e.x, -e.y), mul4(full, translate4(e.x, e.y)))).map((v) => (Math.abs(v) < 1e-12 ? 0 : v));
+    // 奥行き: 箱の中央を、文脈の行列 (perspective の前) で写した z
+    const cx = e.x + e.a.width / 2;
+    const cy = e.y + e.a.height / 2;
+    const w = e.acc[12] * cx + e.acc[13] * cy + e.acc[15];
+    const z = (e.acc[8] * cx + e.acc[9] * cy + e.acc[11]) / (Math.abs(w) > 1e-12 ? w : 1);
+    const hidden = backHidden.has(e.a) && backFacing(full);
+    e.a.scene3d = { h, z, ...(hidden ? { hidden: true as const } : {}) };
+    delete e.a.projective;
+    delete e.a.transform;
+  }
+  root.sceneRoot = true;
 }
 
 /** 射影 h を Area c に付ける: 2D の変換にできれば transform、できなければ projective (transform は外す) */
@@ -550,7 +633,14 @@ function setProjective(c: Area, h: number[]) {
  * 原点に移した perspective(d)) を、変換の前に掛ける。透視の原点は root の border の箱の左上から。変換の Area の座標は、その Area の左上が原点
  * なので、root の中の位置 p だけ移して掛ける: T(o − p)・P(d)・T(p − o)・M
  */
-function perspectiveOf(root: Area, pr: NonNullable<PaintEffect['perspectiveRoot']>, pending: Map<Area, { m4: Mat4; root: NonNullable<PaintEffect['perspectiveRoot']> }>) {
+function perspectiveOf(
+  root: Area,
+  pr: NonNullable<PaintEffect['perspectiveRoot']>,
+  pending: Map<Area, { m4: Mat4; root: NonNullable<PaintEffect['perspectiveRoot']> }>,
+  sceneNeedP?: Map<Area, NonNullable<PaintEffect['perspectiveRoot']>>,
+  sceneP?: Map<Area, Mat4>,
+  backHidden?: ReadonlySet<Area>,
+) {
   const len = (v: TransformLength, room: number) => (typeof v === 'number' ? v : (parseFloat(v) * room) / 100);
   const ox = len(pr.origin[0], root.width);
   const oy = len(pr.origin[1], root.height);
@@ -565,11 +655,18 @@ function perspectiveOf(root: Area, pr: NonNullable<PaintEffect['perspectiveRoot'
   push(root, 0, 0, 0);
   while (stack.length) {
     const { a, x, y, depth } = stack.pop()!;
+    // 3D の文脈の根: 文脈に掛ける perspective を、根の箱の左上を原点にした行列で覚える (sceneOf が、文脈の箱の行列の前に掛ける)
+    if (sceneNeedP?.get(a) === pr) {
+      sceneNeedP.delete(a);
+      sceneP!.set(a, mul4(mul4(translate4(ox - x, oy - y), perspective4(pr.d)), translate4(x - ox, y - oy)));
+    }
     const p = pending.get(a);
     if (p && p.root === pr) {
       pending.delete(a);
       const m = mul4(mul4(translate4(ox - x, oy - y), perspective4(pr.d)), mul4(translate4(x - ox, y - oy), p.m4));
       setProjective(a, projectOf(m));
+      // backface-visibility: hidden (CSS Transforms 2 §9): 親の perspective を掛けた行列で、裏向きなら描かない
+      if (backHidden?.has(a) && backFacing(m)) a.opacity = 0;
       // 透視を掛けた箱の中の変換には、この perspective を掛けない (transform-style: flat。§6.1)
       continue;
     }

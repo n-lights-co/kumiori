@@ -720,6 +720,8 @@ const PROPS: Record<string, [boolean, string, Kind]> = {
   perspective: [false, 'none', 'raw'],
   'perspective-origin': [false, '50% 50%', 'raw'],
   'transform-box': [false, 'view-box', 'raw'],
+  'transform-style': [false, 'flat', 'raw'],
+  'backface-visibility': [false, 'visible', 'raw'],
   translate: [false, 'none', 'raw'],
   rotate: [false, 'none', 'raw'],
   scale: [false, 'none', 'raw'],
@@ -4509,6 +4511,12 @@ function validUncached(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boole
     case 'transform-box':
       // content-box | border-box | fill-box | stroke-box | view-box (Transforms 1 §6)
       return /^(content-box|border-box|fill-box|stroke-box|view-box)$/.test(s0);
+    case 'transform-style':
+      // flat | preserve-3d (Transforms 2 §8)
+      return /^(flat|preserve-3d)$/.test(s0);
+    case 'backface-visibility':
+      // visible | hidden (Transforms 2 §9)
+      return /^(visible|hidden)$/.test(s0);
     case 'z-index':
       return s0 === 'auto' || int.test(s0);
     case 'text-decoration-style':

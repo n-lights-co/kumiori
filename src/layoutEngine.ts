@@ -63,6 +63,7 @@ import type {
   LRetrieveTableMarker,
   LTable,
   LTableCell,
+  SubgridOwnGroup,
   LTableBody,
   LTableRow,
   PageArea,
@@ -1187,6 +1188,9 @@ interface CbAbs {
   items: CbItem[];
   /** 基準の箱が grid の容器なら、その行の表の値 (絶対配置の子の grid の領域を求める: gridAreaRect) */
   grid?: GridTemplate;
+  /** subgrid を基準にする箱 (gridArea.inset の付いた箱) だけを受ける枠 (LBlock.subgridAbsCb)。ほかの箱は outer へ通す */
+  only?: 'subgrid';
+  outer?: CbAbs;
 }
 
 /**
@@ -4377,12 +4381,12 @@ class Flow {
         } else if (typeof c !== 'string' && c.type === 'block-container' && c.absolutePosition && c.inlineCb !== undefined) {
           // 行内の箱を基準にする絶対配置の箱: 段落 (run) を分断しない。行を組んだ後で置く
           runAbs.push(c);
-        } else if (typeof c !== 'string' && c.type === 'block-container' && c.absolutePosition && ((c.positionInContainer && (this.cbAbs || (this.collectAbs && !this.localAbs))) || (run.length > 0 && !this.host.xslSpace))) {
+        } else if (typeof c !== 'string' && c.type === 'block-container' && c.absolutePosition && ((c.positionInContainer && (this.cbFor(c) || (this.collectAbs && !this.localAbs))) || (run.length > 0 && !this.host.xslSpace))) {
           // 絶対配置の基準になるブロックの中の絶対配置の箱: 段落 (run) を分断しない。上下の位置の指定が無ければ、段落の頭の高さ (static position)。
           // CSS の絶対配置の箱は、流れの外 (CSS 2.1 §9.3.1): 字の並びの途中にあっても、行を分けない (ページの上に置く箱も)。
           // 行の途中で見つけた、基準の箱を組んでから置く箱は、見つけた所に目印 (幅 0 の箱) を入れ、組んだ後でその位置を static position にする
           // (CSS 2.1 §10.3.7・§10.6.4: 位置が static だったときの仮の箱の位置。行の中の箱は、行の中の見つけた所)
-          const anchored = run.length > 0 && c.positionInContainer && (this.cbAbs || (this.collectAbs && !this.localAbs));
+          const anchored = run.length > 0 && c.positionInContainer && (this.cbFor(c) || (this.collectAbs && !this.localAbs));
           if (run.length > 0 && this.pageStatic(c)) {
             // 読み込みが見つけた所に置いた目印 (LBlockContainer.inlineAnchor) が並びにあれば、それを使う
             let key = c.inlineAnchor !== undefined && anchorInRun(c.inlineAnchor, true) ? c.inlineAnchor : undefined;
@@ -5270,7 +5274,11 @@ class Flow {
     }
     // 中の絶対配置の箱の基準になる箱 (CSS の position が static でない箱)・position: relative でずらす箱は、断片を集める
     const outerCb = this.cbAbs;
-    const cb = node.containingBlock ? (this.cbAbs = { frame, items: [], ...gridOfContainer(node) }) : undefined;
+    const cb = node.containingBlock
+      ? (this.cbAbs = { frame, items: [], ...gridOfContainer(node) })
+      : (node as LBlock).subgridAbsCb && !this.host.xslSpace
+        ? (this.cbAbs = { frame, items: [], only: 'subgrid', ...(outerCb ? { outer: outerCb } : {}), ...gridOfContainer(node) })
+        : undefined;
     // box-decoration-break: slice の背景の画像・罫線の画像・影のある箱 (LBlock.decorationSlice) も、断片を集める (閉じたら、断片をつないだ箱を断片に書く)。
     // 組みながらページを渡すときは、断片を集める箱が開いている間、ページを渡さない (holdsFragments) ので、断片の全体の大きさが決まってから描く。
     // そのほかの箱では、断片を集めないので、ページを組むたびに渡す流れのまま
@@ -5429,7 +5437,7 @@ class Flow {
       const h = Math.max(size.height - f.padding.top - f.padding.bottom - bw('top') - bw('bottom'), 0);
       // grid の容器の子で、配置の性質の線のあるもの (CSS Grid 2 §9.1): 線で囲む領域を基準の矩形にする
       const area = node.gridArea && grid && f.wm === 'horizontal-tb' ? gridAreaRect(f.children, grid, node.gridArea, w, h, f.padding) : undefined;
-      if (area) {
+        if (area) {
         const an = this.buildContainer(withCbPercent(node, area.h, area.w), it.st, area.w, area.h);
         const aat = an.phys ?? { x: 0, y: 0 };
         delete an.phys;
@@ -5509,10 +5517,20 @@ class Flow {
    * いちばん近い基準のブロック・表 (cbAbs) があればそこへ、この流れもセルの中なら更に外へ渡す。
    * どちらでもなければ (読み込みは、基準の箱を組版が置けるときだけ positionInContainer にするので、ふつうは起きない)、ページの上に置く
    */
+  /**
+   * 絶対配置の箱 node を受ける、いちばん近い基準の箱の枠。subgrid を基準にする箱だけを受ける枠 (CbAbs.only) は、ほかの箱には飛ばす
+   */
+  private cbFor(node: LBlockContainer): CbAbs | undefined {
+    let c = this.cbAbs;
+    while (c?.only && !node.gridArea?.inset) c = c.outer;
+    return c;
+  }
+
   private handOffAbs(items: CbItem[], cell: LNode) {
     for (const it of items) {
       const item: CbItem = it.anchor ? it : { ...it, anchor: cell };
-      if (this.cbAbs) this.cbAbs.items.push(item);
+      const cbx = this.cbFor(it.node);
+      if (cbx) cbx.items.push(item);
       else if (this.collectAbs && !this.localAbs) this.foreignAbs.push(item);
       else {
         const page = this.pageSize();
@@ -7569,12 +7587,13 @@ class Flow {
     }
     const st = resolveStyle(ps, node);
     const page = this.pageSize();
-    if (node.absolutePosition && node.positionInContainer && this.cbAbs) {
+    const cbx = this.cbFor(node);
+    if (node.absolutePosition && node.positionInContainer && cbx) {
       // 絶対配置の基準になるブロック (CSS) の中: 箱は、基準の箱を組み終えてから組む。いまの位置 (static position) を覚えておく
-      const f = this.cbAbs.frame;
+      const f = cbx.frame;
       const sy = f.opened ? Math.max(this.cursor + this.pendingValue() - f.contentStartB, 0) : 0;
       const frag = f.opened ? Math.max((f.frags?.length ?? 1) - 1, 0) : (f.frags?.length ?? 0);
-      this.cbAbs.items.push({ node, st, sy, frag, ...(this.staticKey !== undefined ? { staticKey: this.staticKey } : {}) });
+      cbx.items.push({ node, st, sy, frag, ...(this.staticKey !== undefined ? { staticKey: this.staticKey } : {}) });
       return;
     }
     if (node.absolutePosition && node.positionInContainer && this.collectAbs && !this.localAbs) {
@@ -9499,6 +9518,50 @@ class Flow {
    * (覚えは memoMeasure: 組版の回ごとに作り直し、中のページ番号の参照が変われば測り直す)。項目は行の表の外の値として持つので、
    * 中身の幅を測る組版でも組む組版でも、同じ値になる
    */
+  /**
+   * 自分の列を持つ subgrid の、自分の列の幅 (CSS Grid 2 §9.1・CSS Grid 1 §11。design/subgrid-own-tracks.md): 親の grid の列と同じに、
+   * subgrid の内容の幅 S で gridTracks を呼ぶ (中の項目の寄与は gridItemSizes)。constraint は、中身の幅を測るときの min-content・max-content。
+   * 組と幅ごとに 1 度だけ求める
+   */
+  private ownTracks(group: SubgridOwnGroup, S: number, st: ResolvedStyle, constraint?: 'min' | 'max'): number[] {
+    const key = `${constraint ?? ''}|${S}`;
+    let byKey = ownTrackCache.get(group);
+    if (!byKey) ownTrackCache.set(group, (byKey = new Map()));
+    const hit = byKey.get(key);
+    if (hit) return hit;
+    const plan = gridTrackPlan(group.tracks, S, group.gap, undefined, undefined, constraint ? { indefinite: constraint } : undefined);
+    const needMax = constraint === 'max' || (gridNeedsMaxContent(plan) && (plan?.fns.length ?? 0) > 1);
+    const sizes = this.gridItemSizes(group as NonNullable<LTable['gridTemplate']>, st, plan, needMax, !!constraint);
+    const tracks = gridTracks(group.tracks, S, group.gap, undefined, undefined, { ...(sizes ? { items: sizes } : {}), ...(constraint ? { indefinite: constraint } : {}), ...(group.justify ? { stretch: false } : {}) });
+    if (byKey.size > 8) byKey.clear();
+    byKey.set(key, tracks);
+    return tracks;
+  }
+
+  /** 自分の列を持つ subgrid の中の項目のセル: 自分の列の位置を、セルの左右の内側の余白に足したセル (cell.subTrack。layoutCell) */
+  private subTrackCell(cell: LTableCell, width: number, st: ResolvedStyle): LTableCell {
+    const { group, s0, s1 } = cell.subTrack!;
+    const measuring = this.intrinsic && this.percentBase() === undefined;
+    const S = Math.max(width - group.edgeStart - group.edgeEnd, 0);
+    const tracks = this.ownTracks(group, measuring ? 0 : S, st, measuring ? (this.minContent ? 'min' : 'max') : undefined);
+    let a = 0;
+    for (let t = 0; t < s0 && t < tracks.length; t++) a += tracks[t] + group.gap;
+    let w = group.gap * Math.max(s1 - s0 - 1, 0);
+    for (let t = s0; t < s1 && t < tracks.length; t++) w += tracks[t];
+    const whole = tracks.reduce((x, y) => x + y, 0) + group.gap * Math.max(tracks.length - 1, 0);
+    const room = measuring ? whole : S;
+    // justify-content (start でない): 余りを列の前に置く
+    const free = Math.max(room - whole, 0);
+    if (group.justify === 'center') a += free / 2;
+    else if (group.justify === 'end') a += free;
+    let before = a;
+    let after = Math.max(room - a - w, 0);
+    if (group.flip) [before, after] = [after, before];
+    const pad = (cell.padding ?? {}) as Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>;
+    const num = (v: unknown) => (typeof v === 'number' ? v : 0);
+    return { ...cell, padding: { ...pad, left: num(pad.left) + before, right: num(pad.right) + after } } as LTableCell;
+  }
+
   private gridItemSizes(g: NonNullable<LTable['gridTemplate']>, st: ResolvedStyle, plan: GridTrackPlan | undefined, needMax: boolean, indefinite: boolean): GridItemSizes[] | undefined {
     const items = g.items;
     if (!items?.length || !plan) return undefined;
@@ -9517,6 +9580,15 @@ class Flow {
           continue;
         }
         const cst = resolveStyle(st, it.cell);
+        const og = it.cell.ownGroup;
+        if (og) {
+          // 自分の列を持つ subgrid の箱: 親の列への寄与は、自分の列を min-content・max-content で決めた和と、間隔と、端の余白
+          const sum = (ts: number[]) => ts.reduce((x, y) => x + y, 0) + og.gap * Math.max(ts.length - 1, 0) + og.edgeStart + og.edgeEnd;
+          const minc = sum(this.ownTracks(og, 0, cst, 'min'));
+          const maxc = needMax ? Math.max(sum(this.ownTracks(og, 0, cst, 'max')), minc) : minc;
+          out.push({ a, b, minimum: 0, autoMin: minc, minc, maxc });
+          continue;
+        }
         const lo = it.floor ?? 0;
         const hi = it.cap ?? Infinity;
         // 中身による最小の大きさ (§6.6 の content size suggestion。max-width で抑える)
@@ -11624,7 +11696,9 @@ class Flow {
     let trail: number | undefined;
     try {
       const cst = resolveStyle(rst, cell);
-      const desc = describeBox(cell, this.wm);
+      // 自分の列を持つ subgrid の中の項目: 自分の列の位置を、セルの左右の内側の余白にする (中身は自分の列の幅で組む)
+      const lc = cell.subTrack && this.wm === 'horizontal-tb' ? this.subTrackCell(cell, width, cst) : cell;
+      const desc = describeBox(lc, this.wm);
       const contentI = Math.max(width - desc.bpI, 0);
       const abs = rec ? rec.abs : this.abs;
       // セルは参照領域: 先頭の余白 (space-before) は捨てる (XSL §4.3.1)。CSS のセル (keepEdgeSpace) は残す
@@ -11714,11 +11788,23 @@ const gridGeom = new WeakMap<GridTemplate, { tracks: number[]; gapE: number; lea
 const gridRowOfNode = new WeakMap<LNode, number>();
 
 /** grid の容器 (読み込みが行の表にした箱) の、行の表の値 */
-function gridOfContainer(node: { children?: readonly unknown[] }): { grid?: GridTemplate } {
+/** 自分の列を持つ subgrid の組 → 幅ごとの自分の列の幅 (LayoutEngine.ownTracks) */
+const ownTrackCache = new WeakMap<SubgridOwnGroup, Map<string, number[]>>();
+
+function gridOfContainer(node: { children?: readonly unknown[] }, depth = 0): { grid?: GridTemplate } {
   for (const c of node.children ?? []) {
     const t = c as LTable;
     if (t && typeof t === 'object' && t.type === 'table' && t.gridTemplate) return { grid: t.gridTemplate };
   }
+  // 行をまたぐ項目の帯は、帯の表を包むブロックの中にある (gridLayout の帯の組み)。絶対配置の箱の中は探さない
+  if (depth < 2)
+    for (const c of node.children ?? []) {
+      const b = c as LBlock | LBlockContainer;
+      if (b && typeof b === 'object' && (b.type === 'block' || b.type === 'block-container') && !(b as LBlockContainer).absolutePosition) {
+        const g = gridOfContainer(b, depth + 1);
+        if (g.grid) return g;
+      }
+    }
   return {};
 }
 
@@ -11770,6 +11856,8 @@ function gridAreaRect(kids: readonly LNode[], grid: GridTemplate, area: NonNulla
   if (x1 < x0) [x0, x1] = [x1, x0];
   const y0 = (area.r0 !== undefined ? rows[area.r0]?.top : undefined) ?? -pad.top;
   const y1 = (area.r1 !== undefined ? rows[area.r1 - 1]?.bottom : undefined) ?? h + pad.bottom;
+  const ins = area.inset;
+  if (ins) return { x: x0 + ins.left, y: y0 + ins.top, w: Math.max(x1 - x0 - ins.left - ins.right, 0), h: Math.max(y1 - y0 - ins.top - ins.bottom, 0) };
   return { x: x0, y: y0, w: Math.max(x1 - x0, 0), h: Math.max(y1 - y0, 0) };
 }
 

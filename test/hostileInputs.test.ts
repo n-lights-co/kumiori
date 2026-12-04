@@ -359,6 +359,15 @@ describe('回り込みの形・配置・はみ出しの悪い入力 (0.9.0 の�
     const one = '<div style="perspective:200px;margin:2px"><div style="height:20px;transform:rotateX(30deg);background:#36c">a</div></div>';
     await expectGrowth(8, async (n) => (await html(H(one.repeat(n)))).toPdf(), 100, { label: '透視の箱の数' });
   }, 300_000);
+  // 自分の列の多い subgrid (行だけの subgrid の、subgrid でない軸の列): 自分の列を組と幅ごとに 1 度だけ決めるので、手間は項目の数にほぼ比例する
+  it('自分の列の多い subgrid の手間は、項目の数にほぼ比例する', async () => {
+    await expectGrowth(8, (n) => html(H(`<div style="display:grid;grid-template-rows:auto auto"><div style="display:grid;grid-row:span 2;grid-template-rows:subgrid;grid-template-columns:repeat(${n / 2}, auto)">${'<div>x</div>'.repeat(n)}</div></div>`)), 100, { label: '自分の列の項目の数' });
+  }, 300_000);
+  // 面の多い 3D の文脈 (transform-style: preserve-3d): 面を合成して奥行きの順に並べる手間は、面の数にほぼ比例する (並べ替えは n log n)
+  it('面の多い 3D の文脈の手間は、面の数にほぼ比例する', async () => {
+    const face = (k: number) => `<div style="position:absolute;left:${k % 50}px;top:${k % 37}px;width:40px;height:20px;background:#36c;transform:translateZ(${(k * 7) % 61}px) rotateX(${k % 30}deg);backface-visibility:hidden"></div>`;
+    await expectGrowth(8, async (n) => (await html(H(`<div style="position:relative;width:200px;height:100px;transform-style:preserve-3d;transform:rotateY(10deg)">${Array.from({ length: n }, (_, k) => face(k)).join('')}</div>`))).toPdf(), 100, { label: '3D の文脈の面の数' });
+  }, 300_000);
   // 項目の多い subgrid: 中の項目を置く手間は、項目の数にほぼ比例する
   it('項目の多い subgrid の手間は、項目の数にほぼ比例する', async () => {
     await expectGrowth(8, (n) => html(H(`<div style="display:grid;grid-template-columns:repeat(4, 1fr)"><div style="display:grid;grid-column:1 / -1;grid-row:span ${n / 4};grid-template-columns:subgrid;grid-template-rows:subgrid">${'<div>x</div>'.repeat(n)}</div></div>`)), 400, { label: 'subgrid の項目の数' });
