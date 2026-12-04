@@ -19,12 +19,17 @@ export default defineConfig({
   reporter: [['list']],
   // Chromium は、字の形のヒンティング (fontconfig の設定) が効くと、字の送りと位置を整数のピクセルにそろえる。そうなると、字の幅・字の描画を
   // Kumiori と比べる試験 (e2e/loclChromium.spec.ts・e2e/canvasScripts.spec.ts など) が、機械のフォントの設定で変わる
-  // (GitHub の ubuntu-latest では、Range の幅が 9.3px でなく 9px になった)。ヒンティングを止める fontconfig の設定 (e2e/fontconfig.conf) を渡し、
-  // どの機械でも字の送りを小数のまま比べる (Chromium の --font-render-hinting=none は、Headless Shell では効かなかった)
+  // (GitHub の ubuntu-latest では、Range の幅が 9.3px でなく 9px になった)。どの機械でも字の送りを小数のまま比べるよう、ヒンティングを 2 つの所で止める:
+  // fontconfig の設定 (e2e/fontconfig.conf。Chromium 158 の Headless Shell は、これに従った) と、Headless の Chromium の引数 --font-render-hinting=none
+  // (fontconfig を見ずに、Headless の既定のヒンティングを使う Chromium のため。GitHub の Chrome Headless Shell 159 は、fontconfig の設定だけでは変わらなかった)
   use: {
     baseURL: 'http://127.0.0.1:5174',
     headless: true,
-    launchOptions: { ...chromiumLaunchOptions(), env: { ...process.env, FONTCONFIG_FILE: path.resolve(import.meta.dirname, 'e2e/fontconfig.conf') } },
+    launchOptions: {
+      ...chromiumLaunchOptions(),
+      args: ['--font-render-hinting=none'],
+      env: { ...process.env, FONTCONFIG_FILE: path.resolve(import.meta.dirname, 'e2e/fontconfig.conf') },
+    },
   },
   webServer: {
     command: 'npx vite --host 127.0.0.1 --port 5174 --strictPort',
