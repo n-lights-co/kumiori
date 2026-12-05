@@ -1837,7 +1837,7 @@ function punctAki(a: Atom): number {
  * tail は行末の atom、head は行頭の atom (行頭の始め括弧類の前のアキは「行中」ではないので詰めない。捨てるかどうかは startTrimOf)。
  * 行末で捨てたアキ (endTrimOf・和欧間・letter-spacing) は、もう詰められないので数えない。
  * アンテナハウス互換 (noSpaceSqueeze) では、0 (語間) と 5 (和欧間) は詰めない。
- * -kumiori-line-adjust: push-out (lineAdjust) では、どの段階も詰めない (追出し)。
+ * -kumiori-line-adjust: push-out (lineAdjust) では、1 (行末の終わり括弧類。text-spacing-trim の allow-end) のほかは詰めない (追出し)。
  * text-spacing-trim の space-end・space-all (punctuationSpaceEnd) では、1・2 (行末) は詰めない (行末の約物は全角のまま。CSS Text 4 §8.5・§7 の no-compress の項)。
  * XSL-FO の仕様モード (wordSqueezeJustifiedOnly) では、両端揃えで組まない行の 0 (語間) は詰めない (markWordSqueeze。last = 最後の行か)
  */
@@ -1850,7 +1850,12 @@ function squeezeParts(a: Atom, tail: boolean, head: boolean, last: boolean): num
   // JLREQ §3.8.2 は、行の調整を、詰める追込み処理と、行末の字を次の行へ送って行の中を空ける追出し処理に分け、§3.8.3 の詰める順
   // (欧文間隔・約物のアキ・和欧間のアキ) は、どれも追込み処理のもの。追出し処理では、どれも詰めない。
   // -ah-text-justify-trim の指定より強い (push-out の所は、-ah-text-justify-trim によらず詰めない)
-  if (a.st.lineAdjust === 'push-out') return out;
+  // ただし、text-spacing-trim の allow-end (行末の終わり括弧類を、ほかに収まらないときだけ半角にする。CSS Text 4 §8.6。初期値 normal に含まれる) は、
+  // 追込みの段階ではなく標準の text-spacing-trim の指定なので、push-out でも効かせる (行末の約物も詰めないときは、space-end・space-all を一緒に書く)
+  if (a.st.lineAdjust === 'push-out') {
+    if (tail && !a.st.punctuationSpaceEnd && closingAt(a, a.last)) out[1] = Math.max(punctAki(a) - endTrimOf(a), 0);
+    return out;
+  }
   out[0] = wordSpaceSqueeze(a, last);
   // letter-spacing.minimum (XSL 1.1 §7.17.2): 両端揃えの行では、字間を .optimum − .minimum まで詰めてよい (語間と同じ段階)。
   // 行末の字の後ろの字間は捨てるので数えない
