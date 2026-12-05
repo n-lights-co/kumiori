@@ -23,6 +23,7 @@ import type { LNode, ResolvedStyle } from './lnode';
 import { newNode } from './lnode';
 import type { LFootnote, LInlineLevel, WritingMode } from './types';
 import { buildLineNode, glyphNode, lineMetrics, positionLine, reorderLine, type Atom, type InlineContentArea, type InlineFrame } from './inlineLayout';
+import { trimCss } from './whitespace';
 
 /** 1 つの割注 (LInline.warichu の inline 1 つ) の、組むのに要る値 */
 export interface WarichuGroup {
@@ -114,7 +115,7 @@ const EPS = 1e-6;
  * 渡さなければ XSL の式の文字列 (XSL 1.1 §5.9 の式の Literal: 引用符で囲んだ字の並び。エスケープは無い) として読む
  */
 export function parseWarichuBrackets(v: string | undefined, unescape?: (s: string) => string): { open: string; close: string } | undefined {
-  const s = (v ?? '').trim();
+  const s = trimCss(v ?? '');
   if (s === '' || s === 'auto') return { open: '\uFF08', close: '\uFF09' };
   if (s === 'none') return { open: '', close: '' };
   const str = unescape ? String.raw`("(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*')` : String.raw`("[^"]*"|'[^']*')`;

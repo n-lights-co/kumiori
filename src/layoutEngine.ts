@@ -10,6 +10,7 @@
  *  4. 行は widows/orphans を考慮して分割。ルビ付き行は前行との行間アキを調整する。
  *  5. 表は行単位でページをまたぎ、ヘッダ行を各ページ先頭に複製する。
  */
+import { trimXml } from './whitespace';
 import { exifToOrientation, NO_ORIENTATION, orientationSwapsAxes, sameOrientation } from './exifOrientation';
 import { limits, limitsKey, limitTap, noteLimitReached, type LimitName } from './limits';
 import { TableMarkerScope, collectTableRetrieves, extendAreas, replaceRetrieves, type GroupMarkers, type MarkerArea } from './tableMarkers';
@@ -885,7 +886,7 @@ function tailSplitParagraph(b: LBlock): LBlock | undefined {
   let n: LBlock = b;
   for (let depth = 0; depth < 16; depth++) {
     if (n.keepTogether) return undefined;
-    const kids = n.children.filter((k) => typeof k !== 'string' || k.trim() !== '');
+    const kids = n.children.filter((k) => typeof k !== 'string' || trimXml(k) !== '');
     if (!kids.length) return undefined;
     if (kids.every((k) => isInlineChild(k))) return n;
     if (kids.length !== 1 || typeof kids[0] === 'string' || kids[0].type !== 'block') return undefined;
@@ -905,7 +906,7 @@ function wpTrailMargins(node: LBlock, wm: WritingMode): { direct: number; all: n
     for (let k = n.children.length - 1; k >= 0; k--) {
       const c = n.children[k];
       if (typeof c === 'string') {
-        if (c.trim()) return undefined;
+        if (trimXml(c)) return undefined;
         continue;
       }
       return c.type === 'block' ? (c as LBlock) : undefined;
@@ -5329,7 +5330,7 @@ class Flow {
           if (this.host.marginInPaddedBox) {
             if (lastKidAt === undefined) {
               lastKidAt = children.length - 1;
-              while (lastKidAt > 0 && typeof children[lastKidAt] === 'string' && !(children[lastKidAt] as string).trim()) lastKidAt--;
+              while (lastKidAt > 0 && typeof children[lastKidAt] === 'string' && !trimXml(children[lastKidAt] as string)) lastKidAt--;
             }
             this.kidLast = ci === lastKidAt;
           }
@@ -9815,7 +9816,7 @@ class Flow {
       if (!sp && last && !last.span) last.items.push(c);
       else groups.push({ span: sp, items: [c] });
     }
-    const real = groups.filter((g) => g.span || g.items.some((c) => typeof c !== 'string' || c.trim() !== ''));
+    const real = groups.filter((g) => g.span || g.items.some((c) => typeof c !== 'string' || trimXml(c) !== ''));
     const before = startSide(st.wm);
     const after = endSide(st.wm);
     const { columns: _c, rotation: _r, blockAlign: _a, layer: _l, top: _t, left: _x, right: _rt, bottom: _b, absolutePosition: _p, children: _ch, ...box } = node;
@@ -10462,7 +10463,7 @@ class Flow {
       let y = 0;
       let seg: typeof node.children = [];
       const flushSeg = (last = false) => {
-        if (seg.some((c) => typeof c !== 'string' || c.trim() !== '')) {
+        if (seg.some((c) => typeof c !== 'string' || trimXml(c) !== '')) {
           const h = last && contentB != null ? Math.max(contentB - y, 0) : undefined;
           // この段の組が取れる高さは、上に置いた段の組・またがる要素の分を引いたもの
           this.columnRoom = roomH !== undefined ? Math.max(roomH - y, 0) : undefined;
@@ -11214,7 +11215,7 @@ class Flow {
     for (const { cell, c: col, cs: span } of placeCells([rows]).placed) {
       // 中身の無いセル: 子が無く、行の方向の罫線と余白も無いもの (行の方向の罫線か余白があれば、max-content の幅が 0 でないので、
       // 余りをその比で配る列になる。CSS Tables 3 §3.10。Chromium と同じ。前は罫線のある空のセルの列も空とみなし、余りを配らなかった)
-      const blank = !cell.children.some((x) => (typeof x === 'string' ? !!x.trim() : true));
+      const blank = !cell.children.some((x) => (typeof x === 'string' ? !!trimXml(x) : true));
       const d = span === 1 ? describeBox(cell, resolveStyle(st, cell).wm) : undefined;
       for (let k = col; k < col + span; k++) empty[k] = (empty[k] ?? true) && blank && span === 1 && d!.bpI <= EPS;
       if (d) {
@@ -14583,7 +14584,7 @@ function combinePageBreaks(a: BreakKind | undefined, b: BreakKind | undefined): 
  */
 function columnEdgeBreak(children: ReadonlyArray<LBlockLevel | LInlineLevel>, side: 'before' | 'after'): BreakKind | undefined {
   const skip = (c: LBlockLevel | LInlineLevel) =>
-    typeof c === 'string' ? c.trim() === '' : c.type === 'marker' || c.type === 'float' || c.type === 'footnote' || (c.type === 'block-container' && !!c.absolutePosition);
+    typeof c === 'string' ? trimXml(c) === '' : c.type === 'marker' || c.type === 'float' || c.type === 'footnote' || (c.type === 'block-container' && !!c.absolutePosition);
   const list = side === 'before' ? children : [...children].reverse();
   const c = list.find((x) => !skip(x));
   if (!c || typeof c === 'string' || (c.type !== 'block' && c.type !== 'table' && c.type !== 'block-container')) return undefined;
@@ -14857,7 +14858,7 @@ function boxIntoBlock(node: LBlockContainer): LBlockContainer {
  */
 function hasEdgeFloats(children: ReadonlyArray<LNode | LInline | string | unknown>): boolean {
   const cs = children as Array<{ type?: string; float?: string } | string>;
-  return cs.some((c) => typeof c === 'object' && c.type === 'float' && /^(before|after|inside|outside)$/.test(c.float ?? '')) && cs.every((c) => (typeof c === 'string' ? !c.trim() : !isInlineChild(c as never)));
+  return cs.some((c) => typeof c === 'object' && c.type === 'float' && /^(before|after|inside|outside)$/.test(c.float ?? '')) && cs.every((c) => (typeof c === 'string' ? !trimXml(c) : !isInlineChild(c as never)));
 }
 
 /** c は、n と書字方向が直交するブロック・表か (行の中の箱は、行の長さに入っているので見ない) */
@@ -15338,7 +15339,7 @@ function replacedMinWidth(rm: NonNullable<LFlexItemColumn['replacedMin']>, own: 
 function itemImageOf(cell: LTableCell): { block: LBlock; img: LImage } | undefined {
   const b = cell.children.length === 1 ? cell.children[0] : undefined;
   if (!b || typeof b === 'string' || b.type !== 'block') return undefined;
-  const kids = b.children.filter((x) => typeof x !== 'string' || x.trim() !== '');
+  const kids = b.children.filter((x) => typeof x !== 'string' || trimXml(x) !== '');
   return kids.length === 1 && typeof kids[0] !== 'string' && kids[0].type === 'image' ? { block: b, img: kids[0] as LImage } : undefined;
 }
 

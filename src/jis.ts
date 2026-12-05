@@ -4,6 +4,7 @@
  */
 
 import { eastAsianWidth, verticalOrientation } from './lineBreak';
+import { trimCss } from './whitespace';
 
 const set = (s: string) => new Set([...s]);
 
@@ -216,7 +217,7 @@ export function kinsokuOf(get: (name: string) => string | undefined, prefix: str
   for (const [k, n] of Object.entries(names) as Array<[keyof typeof names, string]>) {
     const v = get(prefix + n);
     if (v === undefined) continue;
-    const t = v.trim();
+    const t = trimCss(v);
     (out ??= {})[k] = (/^(["']).*\1$/s.test(t) ? t.slice(1, -1) : t).replace(/[\t\n\f\r ]+/g, '');
   }
   return out;

@@ -5,11 +5,12 @@
  */
 import { nestLimit } from './limits';
 import { attr, elements, nameOf, virtual, MAX_MATH_NEST, type MNode } from './mathLayout';
+import { trimXml } from './whitespace';
 
 const mo = (t: string, a: Record<string, string> = {}) => virtual('mo', a, [], t);
 const mi = (t: string, a: Record<string, string> = {}) => virtual('mi', a, [], t);
 const mrow = (c: MNode[]) => virtual('mrow', {}, c);
-const text = (n: MNode) => (n.textContent ?? '').replace(/[\t\n\r ]+/g, ' ').trim();
+const text = (n: MNode) => trimXml((n.textContent ?? '').replace(/[\t\n\r ]+/g, ' '));
 
 const INFIX: Record<string, string> = {
   plus: '+',

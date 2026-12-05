@@ -1,3 +1,5 @@
+
+import { trimXml } from '../whitespace';
 /**
  * drawioXml — draw.io の図 (drawio.ts) と図形ライブラリ (drawioStencil.ts) の XML を読む、小さな XML の読み取り (Kumiori で書いたもの)。
  * 本体の XML のパーサ (Node は @xmldom/xmldom、ブラウザは DOMParser) を使わずにここで読むのは:
@@ -97,7 +99,7 @@ export function parseXml(src: string, maxNodes = MAX_NODES, maxDepth = MAX_DEPTH
       i = e < 0 ? src.length : e + (br >= 0 ? 2 : 1);
     } else if (src[lt + 1] === '/') {
       const gt = src.indexOf('>', lt);
-      const name = src.slice(lt + 2, gt < 0 ? src.length : gt).trim();
+      const name = trimXml(src.slice(lt + 2, gt < 0 ? src.length : gt));
       // 対応する開きの要素まで閉じる (閉じの無い要素は、そこで閉じたとみなす)。開いていない名前の閉じのタグは飛ばす
       if (open.get(name))
         for (let k = stack.length - 1; k > 0; k--) {

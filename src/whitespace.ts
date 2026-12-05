@@ -28,12 +28,38 @@ export const DOCUMENT_SPACE_CHARS = '\t\n\r ';
 /** PDF・PostScript の空白 (ISO 32000-1 §7.2.2) の字 */
 export const PDF_SPACE_CHARS = '\0\t\n\f\r ';
 
-/** CSS の空白を前後から除く (String.prototype.trim は Unicode の空白も除くので、CSS の値には使わない) */
-export function trimCss(s: string): string {
-  return s.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+/*
+ * 前後の空白を除く関数。String.prototype.trim・trimStart・trimEnd は Unicode の空白 (U+3000・U+00A0 など。ECMAScript の WhiteSpace と
+ * LineTerminator) も除くので、src では使わず (test/whitespaceRegex.test.ts が確かめる)、次のどれかを使う。Unicode の空白を除くのが正しい所
+ * だけは trim() を残し、同じ行のコメントに「Unicode の空白」と理由を書く。
+ * 正規表現の置き換えより速いように、字の番号で前後から見る (CSS の値の読み込みなど、何度も呼ぶ所で使うため)
+ */
+
+const isCss = (c: number) => c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0c || c === 0x0d;
+const isXml = (c: number) => c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d;
+const isPdf = (c: number) => c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0c || c === 0x0d || c === 0x00;
+
+function trimBy(s: string, sp: (c: number) => boolean, start: boolean, end: boolean): string {
+  let a = 0;
+  let b = s.length;
+  if (start) while (a < b && sp(s.charCodeAt(a))) a++;
+  if (end) while (b > a && sp(s.charCodeAt(b - 1))) b--;
+  return a === 0 && b === s.length ? s : s.slice(a, b);
 }
 
-/** XML の空白を前後から除く */
-export function trimXml(s: string): string {
-  return s.replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
-}
+/** CSS の空白 (CSS Syntax 3 §4.2) と HTML の ASCII の空白 (Infra §4.6) を前後から除く。CSS の値・HTML の属性の値・HTML の構文 */
+export const trimCss = (s: string): string => trimBy(s, isCss, true, true);
+/** CSS の空白・HTML の ASCII の空白を前から除く */
+export const trimCssStart = (s: string): string => trimBy(s, isCss, true, false);
+/** CSS の空白・HTML の ASCII の空白を後ろから除く */
+export const trimCssEnd = (s: string): string => trimBy(s, isCss, false, true);
+
+/** XML の空白 (XML 1.0 §2.3 の S) を前後から除く。XML の構文・属性の値と、文書の文字の空白 (CSS Text 3 §4.1。同じ字の組) */
+export const trimXml = (s: string): string => trimBy(s, isXml, true, true);
+/** XML の空白 (文書の文字の空白) を前から除く */
+export const trimXmlStart = (s: string): string => trimBy(s, isXml, true, false);
+/** XML の空白 (文書の文字の空白) を後ろから除く */
+export const trimXmlEnd = (s: string): string => trimBy(s, isXml, false, true);
+
+/** PDF・PostScript の空白 (ISO 32000-1 §7.2.2) を前後から除く。PDF・EPS の構文 */
+export const trimPdf = (s: string): string => trimBy(s, isPdf, true, true);

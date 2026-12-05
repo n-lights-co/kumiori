@@ -11,6 +11,7 @@
  *  - XSL-FO: src の url()、CSS と同じ url()
  * CSS の中の相対参照は、その CSS の URL を基準に解決する (CSS Values 4 §4.5.1: url() の相対 URL は、スタイルシートの URL が基準)
  */
+import { trimCss, trimCssEnd, trimCssStart } from './whitespace';
 import { limits, noteLimitReached } from './limits';
 import { COMPLEX_COUNTER, complexCounterSuffix, complexCounterText, predefinedCounterStyles } from './counterStylePredefined';
 import { applyTextTransform } from './textTransform';
@@ -133,7 +134,7 @@ export function addGeneratedChars(texts: readonly string[], chars: Set<number>):
   const transforms = new Set<string>();
   for (const m of all.matchAll(/text-transform[\t\n\f\r ]*:[\t\n\f\r ]*([^;}"'<>]+)/gi)) {
     const v = m[1].toLowerCase().replace(/capitalize/g, 'uppercase');
-    if (/uppercase|lowercase|full-width|full-size-kana/.test(v)) transforms.add(v.trim());
+    if (/uppercase|lowercase|full-width|full-size-kana/.test(v)) transforms.add(trimCss(v));
   }
   if (transforms.size) {
     const base = String.fromCodePoint(...chars);
@@ -171,7 +172,7 @@ export function decodeCharRefs(s: string): string {
 export function documentRefs(text: string): ResourceRef[] {
   const out: ResourceRef[] = [];
   const attr = (tag: string, name: string) => new RegExp(`\\b${name}[\\t\\n\\f\\r ]*=[\\t\\n\\f\\r ]*(?:"([^"]*)"|'([^']*)'|([^\\t\\n\\f\\r >]+))`, 'i').exec(tag);
-  const val = (m: RegExpExecArray | null) => (m ? decodeCharRefs(m[1] ?? m[2] ?? m[3] ?? '').trim() : undefined);
+  const val = (m: RegExpExecArray | null) => (m ? trimCss(decodeCharRefs(m[1] ?? m[2] ?? m[3] ?? '')) : undefined);
   for (const m of text.matchAll(/<link\b[^>]*>/gi)) {
     const rel = (val(attr(m[0], 'rel')) ?? '').toLowerCase().split(/[\t\n\f\r ]+/);
     const href = val(attr(m[0], 'href'));
@@ -248,7 +249,7 @@ export function cssRefs(css: string): ResourceRef[] {
   const out: ResourceRef[] = [];
   const imports = new Set<number>();
   for (const m of css.matchAll(/@import[\t\n\f\r ]+(?:url\([\t\n\f\r ]*)?(?:"([^"]*)"|'([^']*)'|([^"')\t\n\f\r ;]+))/gi)) {
-    out.push({ url: (m[1] ?? m[2] ?? m[3] ?? '').trim(), kind: 'css' });
+    out.push({ url: trimCss(m[1] ?? m[2] ?? m[3] ?? ''), kind: 'css' });
     imports.add(m.index!);
   }
   // @font-face の規則の範囲 (中の url() は書体。unicode-range も読む)
@@ -265,7 +266,7 @@ export function cssRefs(css: string): ResourceRef[] {
     // @import url(…) は上で拾った
     const before = css.slice(Math.max(0, m.index - 20), m.index);
     if (/@import[\t\n\f\r ]*$/i.test(before)) continue;
-    const url = m.raw.trim();
+    const url = trimCss(m.raw);
     while (fi < faces.length && faces[fi].end <= m.index) fi++;
     const face = fi < faces.length && m.index > faces[fi].start && m.index < faces[fi].end ? faces[fi] : undefined;
     out.push(face ? { url, kind: 'font', ...(face.ranges ? { ranges: face.ranges } : {}) } : { url, kind: 'other' });
@@ -283,14 +284,14 @@ export function cssRefs(css: string): ResourceRef[] {
  */
 export function urlFunctionBody(v: string, quotes: 'match' | 'any', lineBreaks = true): string | undefined {
   if (!/^url\(/i.test(v) || !v.endsWith(')')) return undefined;
-  const inner = v.slice(4, -1).trimStart();
+  const inner = trimCssStart(v.slice(4, -1));
   let body: string;
   if (quotes === 'match') {
-    const t = inner.trimEnd();
+    const t = trimCssEnd(inner);
     body = t.length >= 2 && (t[0] === '"' || t[0] === "'") && t.endsWith(t[0]) ? t.slice(1, -1) : t;
   } else {
     const head = inner[0] === '"' || inner[0] === "'" ? inner.slice(1) : inner;
-    const t = head.trimEnd();
+    const t = trimCssEnd(head);
     body = t.endsWith('"') || t.endsWith("'") ? t.slice(0, -1) : t;
   }
   return !lineBreaks && /[\n\r\u2028\u2029]/.test(body) ? undefined : body;
@@ -300,11 +301,11 @@ export function urlFunctionBody(v: string, quotes: 'match' | 'any', lineBreaks =
 function unwrapUrl(v: string): string {
   // /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')]*))\s*\)$/i と同じ照合。その正規表現は、空白の長い並びを含む値で 2 乗の時間がかかるので、
   // 前後を外してから中身を見る (中身は、引用符で包んだものか、引用符と「)」を含まないもの)
-  const t = v.trim();
+  const t = trimCss(v);
   if (!/^url\(/i.test(t) || !t.endsWith(')')) return v;
-  const inner = t.slice(4, -1).trim();
+  const inner = trimCss(t.slice(4, -1));
   const quoted = inner.length >= 2 && (inner[0] === '"' || inner[0] === "'") && inner.endsWith(inner[0]) && !inner.slice(1, -1).includes(inner[0]);
-  if (quoted) return inner.slice(1, -1).trim();
+  if (quoted) return trimCss(inner.slice(1, -1));
   return /["')]/.test(inner) ? v : inner;
 }
 
@@ -350,7 +351,7 @@ export function rebaseFontFaceUrls(css: string, base: string): string {
       let pos = 0;
       for (const m of scanUrls(rule)) {
         const all = rule.slice(m.index, m.end);
-        const ref = m.raw.trim();
+        const ref = trimCss(m.raw);
         const to = skip(ref) ? ref : resolveRef(ref, base);
         out += rule.slice(pos, m.index) + (to === ref || /["\\\n\r\f]/.test(to) ? all : `url("${to}")`);
         pos = m.end;
@@ -370,7 +371,7 @@ export function rebaseUrls(css: string, base: string): string {
   let pos = 0;
   for (const m of scanUrls(css)) {
     const all = css.slice(m.index, m.end);
-    const ref = m.raw.trim();
+    const ref = trimCss(m.raw);
     const to = skip(ref) ? ref : resolveRef(ref, base);
     out += css.slice(pos, m.index) + (to === ref || /["\\\n\r\f]/.test(to) ? all : `url("${to}")`);
     pos = m.end;

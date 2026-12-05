@@ -29,7 +29,8 @@ describe('正規表現の手間', () => {
   }, 60_000);
 
   it('repeat() の読み取りは、前の正規表現と同じ結果で、長い空白でも速い', () => {
-    const before = /^repeat\(\s*([^,]+?)\s*,\s*([\s\S]*)\)$/i;
+    // 前の正規表現の \s を、CSS の空白 (CSS Syntax 3 §4.2) にしたもの (全角の空白は値の字として残す)
+    const before = /^repeat\([\t\n\f\r ]*([^,]+?)[\t\n\f\r ]*,[\t\n\f\r ]*([\s\S]*)\)$/i;
     for (const c of ['repeat(3, 1fr)', 'repeat( auto-fill , minmax(1px, 1fr) )', 'REPEAT(2,a b)', 'repeat(,a)', 'repeat( ,a)', 'repeat(  ,a)', 'repeat(1 ,  a)', 'repeat(1,)', 'repeat( 2 3 , x)', 'repeat(\t4\n,\ny )', 'repeat(a,b,c)', 'repeat(1, a) x)', 'repeat(1, a', 'repeat(1 a)', 'repeat()', 'repeat(x,　y)', 'repeatx(1,a)', 'repeat(1,a)\n']) {
       const a = before.exec(c);
       const b = GRID_REPEAT.exec(c);

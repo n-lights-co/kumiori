@@ -25,6 +25,7 @@
  * (§6.2.3: 出力意図が 2 つ以上なら、DestOutputProfile は同じ間接オブジェクト)。書き出した PDF は pdfaVerify.ts で調べる。
  * 規格の本文は手元に無く、節の番号は ISO 19005-2・-3 の目次と公開の説明 (veraPDF の検査の規則の一覧など) による。
  */
+import { trimPdf } from './whitespace';
 import { PDFDict, PDFHexString, PDFName, PDFString } from './pdfObjects';
 import { PDFDocument } from './pdfDocument';
 import { GWG_SHEET_CMYK, type GwgVariant } from './pdfCheck';
@@ -92,7 +93,7 @@ export function pdfAOf(o: PdfAOptions | undefined): PdfA | undefined {
 
 /** ICC プロファイルの色空間 (頭の 16〜19 バイト目。ICC.1:2010 §7.2.6) と、その成分の数 (出力意図の流れの N) */
 export function iccSpace(profile: Uint8Array): { space: string; n: number } {
-  const space = profile.length >= 20 ? String.fromCharCode(...profile.subarray(16, 20)).trim() : '';
+  const space = profile.length >= 20 ? trimPdf(String.fromCharCode(...profile.subarray(16, 20))) : '';
   return { space, n: space === 'CMYK' ? 4 : space === 'GRAY' ? 1 : 3 };
 }
 
@@ -260,7 +261,7 @@ const PDF_X4: PdfStandard = {
   check: (o) => {
     checkCmykProfile(o.profile, 'PDF/X-4');
     const cls = iccDeviceClass(o.profile!);
-    if (cls !== 'prtr') throw new KumioriPdfError('pdfx/profile-invalid', msg(`PDF/X-4 の出力の ICC プロファイルは、出力機器のもの (機器の種類 prtr) にしてください (渡されたプロファイルの機器の種類: ${cls.trim() || '読めない'})`, `The output ICC profile for PDF/X-4 must be an output device profile (device class prtr) (device class of the given profile: ${cls.trim() || 'unreadable'})`));
+    if (cls !== 'prtr') throw new KumioriPdfError('pdfx/profile-invalid', msg(`PDF/X-4 の出力の ICC プロファイルは、出力機器のもの (機器の種類 prtr) にしてください (渡されたプロファイルの機器の種類: ${trimPdf(cls) || '読めない'})`, `The output ICC profile for PDF/X-4 must be an output device profile (device class prtr) (device class of the given profile: ${trimPdf(cls) || 'unreadable'})`));
   },
   verify: (bytes) => verifyPdfX4(bytes),
 };
@@ -286,7 +287,7 @@ function checkCmykProfile(profile: Uint8Array | undefined, label: string) {
   const problem = iccProfileProblem(profile);
   if (problem) throw new KumioriPdfError('pdfx/profile-invalid', msg(`${label} の出力の ICC プロファイルを読めません (ICC.1 の形に合いません: ${problem.ja})`, `The output ICC profile for ${label} cannot be read (it does not follow the ICC.1 format: ${problem.en})`));
   const space = profile.length >= 20 ? String.fromCharCode(...profile.subarray(16, 20)) : '';
-  if (space !== 'CMYK') throw new KumioriPdfError('pdfx/profile-required', msg(`${label} の出力の ICC プロファイルは、CMYK のものにしてください (渡されたプロファイルの色空間: ${space.trim() || '読めない'})`, `The output ICC profile for ${label} must be a CMYK profile (color space of the given profile: ${space.trim() || 'unreadable'})`));
+  if (space !== 'CMYK') throw new KumioriPdfError('pdfx/profile-required', msg(`${label} の出力の ICC プロファイルは、CMYK のものにしてください (渡されたプロファイルの色空間: ${trimPdf(space) || '読めない'})`, `The output ICC profile for ${label} must be a CMYK profile (color space of the given profile: ${trimPdf(space) || 'unreadable'})`));
 }
 
 /**

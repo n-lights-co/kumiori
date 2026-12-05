@@ -1,3 +1,8 @@
+
+import { trimXml } from './whitespace';
+
+/** 値が無い (undefined・null) ときは undefined、あれば XML の空白を前後から除く (無いこともある属性・プロパティの値に使う) */
+const trimXmlOpt = (s: string | null | undefined): string | undefined => (s == null ? undefined : trimXml(s));
 /**
  * pageFlow — 名前付きのページ (page) の切り替えが起きる箱の見分け方。
  *
@@ -41,7 +46,7 @@ export function bodyPageSwitchHolder(display: string): boolean {
 
 /** page の値の、ページの名前 (auto と空は undefined。名前は大文字小文字を区別する) */
 export function ownPageName(v: string | undefined): string | undefined {
-  const t = v?.trim();
+  const t = trimXmlOpt(v);
   return t && !/^auto$/i.test(t) ? t : undefined;
 }
 

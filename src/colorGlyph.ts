@@ -21,6 +21,7 @@ import { apply, mul } from './matrix';
 import { msg } from './messages';
 import { fontNotice } from './fontSanity';
 import { parseColor as parseCssColor } from './cssText';
+import { trimCss } from './whitespace';
 
 /** 色 (0〜1 の RGB) */
 export type Rgb = [number, number, number];
@@ -117,7 +118,7 @@ export interface FontPaletteMix {
 }
 
 /** font-family の名前の照合用の形 (大文字小文字と前後の空白・引用符の違いを無視する) */
-const familyKey = (n: string) => n.trim().replace(/^["']|["']$/g, '').trim().toLowerCase();
+const familyKey = (n: string) => trimCss(trimCss(n).replace(/^["']|["']$/g, '')).toLowerCase();
 
 /**
  * 書式の font-palette を、書体 font に当てたときのパレットの選び方。既定のパレットのまま (normal、パレットを持たない書体、
@@ -550,7 +551,7 @@ function bitmapSize(b: Uint8Array): { kind: 'png' | 'jpg'; width: number; height
 
 /** CSS の色 (#rgb・#rrggbb・#rrggbbaa) → [r, g, b, a] (0〜1)。読めなければ undefined */
 export function hexColor(css: string): [number, number, number, number] | undefined {
-  const m = /^#([0-9a-f]{3,8})$/i.exec(css.trim());
+  const m = /^#([0-9a-f]{3,8})$/i.exec(trimCss(css));
   if (!m) return undefined;
   let h = m[1];
   if (h.length === 3 || h.length === 4) h = [...h].map((c) => c + c).join('');

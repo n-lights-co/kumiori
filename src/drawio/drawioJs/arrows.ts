@@ -27,6 +27,7 @@
 
 import type { Pt, ShapeCanvas } from '../drawioCanvas';
 import type { ShapeEnv, ShapePainter } from '../drawioShapes';
+import { trimXml } from '../../whitespace';
 
 /** 線の形 (mxArrow 派生の paintEdgeShape) の描き方: 経路の点 (ページの座標) を受ける */
 export type EdgePainter = (c: ShapeCanvas, pts: Pt[], e: ShapeEnv) => void;
@@ -60,7 +61,7 @@ const truthy = (e: ShapeEnv, k: string) => {
 /** スタイルの値が数の 1 か (== 1・=== 1 の比べ。mxStylesheet が数に読んだ値だけ 1 になる) */
 const isOne = (e: ShapeEnv, k: string) => {
   const v = e.str(k, '');
-  return v.trim() !== '' && Number(v) === 1;
+  return trimXml(v) !== '' && Number(v) === 1;
 };
 
 // ───────────── 矢印 (mxArrows.js) ─────────────

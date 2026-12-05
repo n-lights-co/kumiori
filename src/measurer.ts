@@ -8,6 +8,7 @@
  *
  * 計測は 1000px の基準サイズで行い、実サイズへ線形スケールする（ヒンティングの影響を受けない）。
  */
+import { trimCss } from './whitespace';
 import { featureMap } from './featureValues';
 import type { FontManager, LoadedFont } from './fontManager';
 import { withOpticalSize } from './fontVariation';
@@ -1001,7 +1002,7 @@ export function fontLanguageTag(font: LoadedFont, tags: readonly string[]): stri
     try {
       for (const t of ['GSUB', 'GPOS'] as const) {
         const tab = (font.fk as unknown as Record<string, { scriptList?: Array<{ script: { langSysRecords: Array<{ tag: string }> } }> } | undefined>)[t];
-        for (const sc of tab?.scriptList ?? []) for (const l of sc.script.langSysRecords) set.add(l.tag.trim());
+        for (const sc of tab?.scriptList ?? []) for (const l of sc.script.langSysRecords) set.add(trimCss(l.tag));
       }
     } catch {
       /* 表の読めない書体は、言語系が無いものとする */

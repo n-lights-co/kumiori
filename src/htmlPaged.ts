@@ -17,6 +17,7 @@ import { FONT_WIDTH_KEYWORDS, parseVariationSettings } from './fontVariation';
 import type { AhFlags } from './cssCascade';
 import { msg } from './messages';
 import { currentCall } from './callContext';
+import { trimCss } from './whitespace';
 
 /** 特色の名前 → 濃度 100% の代わりの CMYK (0〜1)。PANTONE などの値は Kumiori は持たず、使う人が渡す */
 export type SpotColors = Record<string, [number, number, number, number]>;
@@ -59,11 +60,11 @@ export function splitDecls(body: string): Decl[] {
     const i = cur.indexOf(':');
     if (i > 0) {
       // カスタム プロパティ (--*) の名前は大文字・小文字を区別する (CSS Variables 1 §2)
-      const n0 = cur.slice(0, i).trim();
+      const n0 = trimCss(cur.slice(0, i));
       const name = n0.startsWith('--') ? n0 : n0.toLowerCase();
       const raw = cur.slice(i + 1);
       const important = /![\t\n\f\r ]*important[\t\n\f\r ]*$/i.test(raw);
-      const value = raw.replace(/![\t\n\f\r ]*important[\t\n\f\r ]*$/i, '').trim();
+      const value = trimCss(raw.replace(/![\t\n\f\r ]*important[\t\n\f\r ]*$/i, ''));
       // 宣言は書いた順のまま残す。同じ性質の宣言の勝ち負けは、カスケードが決める (後の宣言が勝つ。CSS Cascade 4 §6.1)。
       // 読めない値 (互換の指定の無いときの rgb-icc()・cmyk()) の宣言は、読む側が捨てる (CSS 2.1 §4.2。前の宣言が残る)
       out.push(important ? [name, value, true] : [name, value]);
@@ -160,7 +161,7 @@ function parseFeatureValues(body: string): FontFeatureValuesRule['values'] {
   while (i < text.length) {
     const open = text.indexOf('{', i);
     if (open < 0) break;
-    const head = text.slice(i, open).replace(/^[\s\S]*;/, '').trim().toLowerCase();
+    const head = trimCss(text.slice(i, open).replace(/^[\s\S]*;/, '')).toLowerCase();
     const close = matchBrace(text, open + 1);
     const inner = text.slice(open + 1, close);
     i = close + 1;
@@ -170,7 +171,7 @@ function parseFeatureValues(body: string): FontFeatureValuesRule['values'] {
     const [lo, hi] = FEATURE_VALUE_COUNTS[type];
     const tab = (out[type] ??= Object.create(null) as Record<string, number[]>);
     for (const [name, v] of splitDecls(inner)) {
-      const ns = v.trim().split(/[\t\n\f\r ]+/);
+      const ns = trimCss(v).split(/[\t\n\f\r ]+/);
       if (!/^-?[_a-zA-Z\u0080-\uffff][-\w\u0080-\uffff]*$/.test(name) || ns.length < lo || ns.length > hi || !ns.every((x) => /^\d+$/.test(x))) continue;
       tab[name] = ns.map((x) => parseInt(x, 10));
     }
@@ -261,19 +262,19 @@ export const mediaDependsOnPageSize = (list: string): boolean => /(?<![\w])(widt
  * (CSS Paged Media 3 §7.1: Media queries do not honor size)。読めない条件は合わないものとする (§3.2)
  */
 export function matchMedia(list: string, page: MediaPage = { width: 793.7, height: 1122.5 }): boolean {
-  const q = list.trim().toLowerCase();
+  const q = trimCss(list).toLowerCase();
   if (!q) return true;
   const one = (m: string): boolean => {
-    let s = m.trim();
+    let s = trimCss(m);
     let neg = false;
     if (/^not[\t\n\f\r ]/.test(s)) {
       neg = true;
-      s = s.slice(4).trim();
-    } else if (/^only[\t\n\f\r ]/.test(s)) s = s.slice(5).trim();
+      s = trimCss(s.slice(4));
+    } else if (/^only[\t\n\f\r ]/.test(s)) s = trimCss(s.slice(5));
     const parts = splitOnAnd(s);
     let ok = true;
     for (const part of parts) {
-      const t = part.trim();
+      const t = trimCss(part);
       if (!t) continue;
       if (/^[a-z-]+$/.test(t)) {
         // 媒体の種類
@@ -282,7 +283,7 @@ export function matchMedia(list: string, page: MediaPage = { width: 793.7, heigh
       }
       // 長さ → px (em・rem は既定の字の大きさ 16px)
       const px = (v: string) => {
-        const m2 = /^(-?[\d.]+)(px|cm|mm|in|pt|pc|em|rem)?$/.exec(v.trim());
+        const m2 = /^(-?[\d.]+)(px|cm|mm|in|pt|pc|em|rem)?$/.exec(trimCss(v));
         if (!m2) return NaN;
         const u = m2[2] ?? 'px';
         return parseFloat(m2[1]) * (u === 'em' || u === 'rem' ? 16 : UNIT_PX[u]);
@@ -315,11 +316,11 @@ export function matchMedia(list: string, page: MediaPage = { width: 793.7, heigh
         const d = dim(name);
         if (name.startsWith('min-') ? d < v : name.startsWith('max-') ? d > v : Math.abs(d - v) > 0.5) ok = false;
       } else if (name === 'orientation') {
-        if (raw !== undefined && raw.trim() !== (page.height >= page.width ? 'portrait' : 'landscape')) ok = false;
+        if (raw !== undefined && trimCss(raw) !== (page.height >= page.width ? 'portrait' : 'landscape')) ok = false;
       } else if (name === 'color' || name === 'min-color' || name === 'grid' || name === 'scripting' || name === 'hover' || name === 'pointer') {
         // 印刷 (白黒とは限らない): color は合う。grid・scripting・hover・pointer は合わない (none)
-        if (name === 'grid' || name === 'hover' || name === 'pointer') ok = ok && raw !== undefined && /^(0|none)$/.test(raw.trim());
-        if (name === 'scripting') ok = ok && raw !== undefined && raw.trim() === 'none';
+        if (name === 'grid' || name === 'hover' || name === 'pointer') ok = ok && raw !== undefined && /^(0|none)$/.test(trimCss(raw));
+        if (name === 'scripting') ok = ok && raw !== undefined && trimCss(raw) === 'none';
       } else return false;
     }
     return neg ? !ok : ok;
@@ -375,7 +376,7 @@ function supportsCondition(cond: string, ah: AhFlags | undefined, depth: number,
     return false;
   }
   const matchSupports = (x: string, a?: AhFlags) => supportsCondition(x, a, depth + 1, state);
-  const c = cond.trim();
+  const c = trimCss(cond);
   if (/^not[\t\n\f\r ]/i.test(c)) return !matchSupports(c.slice(4), ah);
   // 外側の括弧を外す
   if (c.startsWith('(') && c.endsWith(')')) {
@@ -402,8 +403,8 @@ function supportsCondition(cond: string, ah: AhFlags | undefined, depth: number,
     // 自前で読む宣言のうち、接頭辞の無い名前に書いたアンテナハウスの拡張の値 (float: top・width: 3gr・cmyk() など。compatOnlyValue) は、
     // 互換の指定のときだけ読むので、そのときだけ真 (§6.1: 宣言を受け付けるときだけ対応していると答える)
     // 値の文法の決まっている性質は、文法に合う値だけ (validPagedValue。互換の指定のときは、これまでどおり調べない)
-    const paged = isPagedDecl(prop, d[2].trim()) && (!!ah?.ahPagedValues || (compatOnlyValue(prop, d[2].trim()) === undefined && validPagedValue(prop, d[2].trim())));
-    return prop.startsWith('--') || paged || supportsDecl(prop, d[2].trim(), ah);
+    const paged = isPagedDecl(prop, trimCss(d[2])) && (!!ah?.ahPagedValues || (compatOnlyValue(prop, trimCss(d[2])) === undefined && validPagedValue(prop, trimCss(d[2]))));
+    return prop.startsWith('--') || paged || supportsDecl(prop, trimCss(d[2]), ah);
   }
   return true;
 }
@@ -421,7 +422,7 @@ function splitTopWord(s: string, word: string): string[] {
     }
   }
   out.push(s.slice(last));
-  return out.map((x) => x.trim()).filter(Boolean);
+  return out.map((x) => trimCss(x)).filter(Boolean);
 }
 
 /**
@@ -549,10 +550,10 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
     while (i < text.length) {
       const open = nextBraceOrSemi(text, i);
       if (open < 0) break;
-      const head = text.slice(i, open).trim();
+      const head = trimCss(text.slice(i, open));
       if (text[open] === ';') {
         // @layer a, b; は層の順だけを決める。ほか (@import / @charset) は読まない
-        if (/^@layer\b/i.test(head)) for (const n of head.slice(6).split(',').map((x) => x.trim()).filter(Boolean)) layerOf(curLayer ? `${curLayer}.${n}` : n);
+        if (/^@layer\b/i.test(head)) for (const n of head.slice(6).split(',').map((x) => trimCss(x)).filter(Boolean)) layerOf(curLayer ? `${curLayer}.${n}` : n);
         // @namespace (CSS Namespaces 3 §2): 接頭辞 (省けば既定の名前空間) と、名前空間の URI (文字列か url())。
         // @charset・@import と前の @namespace のほかの規則より後に書いたものと、書き方の誤ったものは無効 (読まない)。
         // 同じ接頭辞を 2 度宣言したら、後のもの
@@ -583,7 +584,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
       }
       // @page のセレクタの並び (Page 3 §4.3: <page-selector-list> = <page-selector>#) は、セレクタごとに同じ宣言の規則にする
       else if (/^@page\b/i.test(head)) {
-        const sels = head.slice(5).split(',').map((x) => x.trim());
+        const sels = head.slice(5).split(',').map((x) => trimCss(x));
         for (const sel of sels.length ? sels : ['']) {
           const rule = parsePageBody(sel, body);
           // 用紙の大きさに依るメディアクエリ (width・height・orientation など) で条件づけた size の宣言は無視する (Page 3 §7.1)。
@@ -597,7 +598,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
       }
       // @layer の塊: 中の規則を、その層の規則として読む (名前の無い層は、それぞれ別の層)
       else if (/^@layer\b/i.test(head)) {
-        const n = head.slice(6).trim() || `\0anon${anonLayers++}`;
+        const n = trimCss(head.slice(6)) || `\0anon${anonLayers++}`;
         const saved = curLayer;
         curLayer = saved ? `${saved}.${n}` : n;
         layerOf(curLayer);
@@ -606,20 +607,20 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
       }
       // @counter-style (Counter Styles 3 §3): 同じ名前の規則は後のものが勝つ。none は名前にできない
       else if (/^@counter-style[\t\n\f\r ]/i.test(head)) {
-        const name = head.slice(14).trim();
+        const name = trimCss(head.slice(14));
         if (name && !/^none$/i.test(name)) counterStyles.set(name, parseCounterStyleRule(splitDecls(body.replace(/\/\*[\s\S]*?\*\//g, '')).map(([k, v]) => [k, v])));
       } else if (/^@font-feature-values[\t\n\f\r ]/i.test(head)) {
         // @font-feature-values <family-name># { … } (Fonts 4 §6.9.1)。総称のファミリーの名前は書けない (書いた規則は無効)
-        const families = splitTop(head.slice(20), ',').map((f) => unquote(f.trim()).trim().replace(/[\t\n\f\r ]+/g, ' ').toLowerCase()).filter(Boolean);
+        const families = splitTop(head.slice(20), ',').map((f) => trimCss(unquote(trimCss(f))).replace(/[\t\n\f\r ]+/g, ' ').toLowerCase()).filter(Boolean);
         if (families.length && !families.some((f) => /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|math|emoji|fangsong|ui-serif|ui-sans-serif|ui-monospace|ui-rounded)$/.test(f))) fontFeatureValues.push({ families, values: parseFeatureValues(body) });
       } else if (/^@font-palette-values[\t\n\f\r ]/i.test(head)) {
         // @font-palette-values --名前 { font-family; base-palette; override-colors } (CSS Fonts 4 §9.2)。
         // 名前は <dashed-ident>。font-family の無い規則は無効 (§9.2: must be ignored entirely)。総称を含む並びは構文の誤り (§9.2.1)
-        const name = head.slice(20).trim();
+        const name = trimCss(head.slice(20));
         const d = Object.fromEntries(splitDecls(body.replace(/\/\*[\s\S]*?\*\//g, '')));
-        const families = splitTop(d['font-family'] ?? '', ',').filter((t) => t.trim()).map((f) => unquote(f.trim())).filter(Boolean);
+        const families = splitTop(d['font-family'] ?? '', ',').filter((t) => trimCss(t)).map((f) => unquote(trimCss(f))).filter(Boolean);
         if (/^--[^\t\n\f\r ]+$/.test(name) && families.length && !families.some((f) => /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|math|ui-serif|ui-sans-serif|ui-monospace|ui-rounded)$/i.test(f))) {
-          const bp = (d['base-palette'] ?? '').trim().toLowerCase();
+          const bp = trimCss(d['base-palette'] ?? '').toLowerCase();
           const base = bp === 'light' || bp === 'dark' ? bp : /^\d+$/.test(bp) ? parseInt(bp, 10) : undefined;
           // override-colors: 「番号 色」の、カンマ区切りの並び (§9.2.3)。色は絶対の色 (currentcolor・読めない色があれば、記述子ごと無効)。
           // 色は #rrggbb (半透明なら #rrggbbaa) にして持つ
@@ -627,7 +628,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
             const c = parseCssColor(v);
             return Array.isArray(c) ? `${rgbHex(c[0], c[1], c[2])}${c[3] < 1 ? hex2(c[3] * 255) : ''}` : undefined;
           };
-          const pairs = splitTop(d['override-colors'] ?? '', ',').filter((t) => t.trim()).map((item) => /^[\t\n\f\r ]*(\d+)[\t\n\f\r ]+(.+?)[\t\n\f\r ]*$/.exec(item)).map((m) => (m ? ([parseInt(m[1], 10), absolute(m[2])] as const) : undefined));
+          const pairs = splitTop(d['override-colors'] ?? '', ',').filter((t) => trimCss(t)).map((item) => /^[\t\n\f\r ]*(\d+)[\t\n\f\r ]+(.+?)[\t\n\f\r ]*$/.exec(item)).map((m) => (m ? ([parseInt(m[1], 10), absolute(m[2])] as const) : undefined));
           const colors = pairs.length && pairs.every((x) => x && x[1]) ? pairs.map((x) => [x![0], x![1]!] as [number, string]) : undefined;
           fontPaletteValues.push({ name, families, ...(base !== undefined ? { base } : {}), ...(colors ? { colors } : {}) });
         }
@@ -642,7 +643,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
         // unicode-range (Fonts 4 §4.5): U+0-7F・U+4??・U+0025-00FF の並び
         const ranges = String(d['unicode-range'] ?? '')
           .split(',')
-          .map((r: string) => r.trim().replace(/^u\+/i, ''))
+          .map((r: string) => trimCss(r).replace(/^u\+/i, ''))
           .filter(Boolean)
           .map((r: string): [number, number] | undefined => {
             if (/\?/.test(r)) return [parseInt(r.replace(/\?/g, '0'), 16), parseInt(r.replace(/\?/g, 'F'), 16)];
@@ -653,7 +654,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
         // 可変フォントに関わる記述子 (Fonts 4 §4.4: 範囲は、端を入れ替えて昇順にする。auto は範囲なし)
         const sorted = (a: number[]): [number, number] | undefined => (a.length && a.every((x) => Number.isFinite(x)) ? [Math.min(a[0], a[a.length - 1]), Math.max(a[0], a[a.length - 1])] : undefined);
         const weightRange = d['font-weight'] !== undefined && w !== 'auto' ? sorted(ws.slice(0, 2)) : undefined;
-        const fw = (d['font-width'] ?? d['font-stretch'] ?? 'auto').toLowerCase().trim();
+        const fw = trimCss((d['font-width'] ?? d['font-stretch'] ?? 'auto').toLowerCase());
         const widthRange = fw !== 'auto' ? sorted(fw.split(/[\t\n\f\r ]+/).slice(0, 2).map((x: string) => FONT_WIDTH_KEYWORDS[x] ?? (/%$/.test(x) ? parseFloat(x) : NaN))) : undefined;
         // font-style: oblique <角度>{1,2} (§4.4)。0deg を含む範囲は、立体も受け持つ face (可変フォントの slnt の軸)
         const ob = /^[\t\n\f\r ]*oblique[\t\n\f\r ]+(-?[\d.]+)deg(?:[\t\n\f\r ]+(-?[\d.]+)deg)?[\t\n\f\r ]*$/i.exec(d['font-style'] ?? '');
@@ -725,7 +726,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
       const semi = Math.max(body.lastIndexOf(';', open), body.lastIndexOf('}', open));
       const start = Math.max(semi + 1, i);
       rest += body.slice(i, start);
-      const head = body.slice(start, open).trim();
+      const head = trimCss(body.slice(start, open));
       const close = matchBrace(body, open + 1);
       const inner = body.slice(open + 1, close);
       i = close + 1;
@@ -765,7 +766,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
   // CSS の変数 (:root・html に書いた --名前) を、自前で読む宣言 (decls・@page) の中で展開する (var(--名前, 既定値))。
   // list は展開しない (カスケードが要素ごとに置き換える)
   const vars: Record<string, string> = {};
-  for (const r of rules) if (/^(:root|html|\*)$/i.test(r.selector.trim())) for (const [k, v] of Object.entries(r.decls)) if (k.startsWith('--')) vars[k] = v;
+  for (const r of rules) if (/^(:root|html|\*)$/i.test(trimCss(r.selector))) for (const [k, v] of Object.entries(r.decls)) if (k.startsWith('--')) vars[k] = v;
   const rootVars = Object.keys(vars).length ? vars : undefined;
   if (rootVars) {
     // カスタム プロパティ (--名前) の宣言そのものは置き換えない: その値は decls から名前で読まれることがなく (根元の変数の表 vars は
@@ -856,7 +857,7 @@ function nextBraceOrSemi(s: string, from: number): number {
     const c = s[k];
     // ; は @規則の文 (@layer a; @import …;) の終わり。規則の間の迷子の ; (b{} ; p{…}) も区切りとして読み飛ばす (p の規則を落とさない)
     if (c === ';' && (first === '@' || first === '')) return k;
-    if (!first && c.trim()) first = c;
+    if (!first && trimCss(c)) first = c;
     if (c === '"' || c === "'") k = skipString(s, k) - 1;
     else if (c === '{') return k;
   }
@@ -866,7 +867,7 @@ function nextBraceOrSemi(s: string, from: number): number {
 function parsePageBody(sel: string, body: string): PageRule {
   // ページの名前は識別子 (CSS Syntax 3 §4.2: ASCII でない字も使える。@page 表紙 { … })
   // 擬似クラスは :first などの名前と、:nth(An+B [of <custom-ident>]) (CSS GCPM 3 §3.1)
-  const m = /^(-?[a-z_\u0080-\uffff][-\w\u0080-\uffff]*)?((?::(?:[a-z-]+|nth\([^()]*\)))*)[\t\n\f\r ]*$/i.exec(sel.trim());
+  const m = /^(-?[a-z_\u0080-\uffff][-\w\u0080-\uffff]*)?((?::(?:[a-z-]+|nth\([^()]*\)))*)[\t\n\f\r ]*$/i.exec(trimCss(sel));
   // 余白の箱の表は、入力の名前 (@constructor { … } など) で引くので、原型を持たないものにする
   const rule: PageRule = { pseudos: [], decls: {}, boxes: Object.create(null) };
   if (m) {
@@ -987,7 +988,7 @@ function layerPageRule(decls: PageDecls, boxes: PageBoxes, r: PageRule, wm: stri
       if (sides) {
         const ws = splitWords(v);
         sides.forEach((sd, n) => (decls[`margin-${sd}`] = ws[n] ?? ws[0]));
-      } else if (k === 'size' && splitWords(v).some((w) => /^(-[\d.]|\+?0*\.?0+(?![\d.])[a-z]*$)/i.test(w.trim()))) {
+      } else if (k === 'size' && splitWords(v).some((w) => /^(-[\d.]|\+?0*\.?0+(?![\d.])[a-z]*$)/i.test(trimCss(w)))) {
         // 負の長さ・0 の長さの size は無効 (CSS Paged Media 3 §7.1: 負の長さは無効。0 の用紙は組めない)。
         // 無効な宣言は読み捨てる (CSS Syntax 3 §5.4.6) ので、前の規則の size が残る
         continue;
@@ -1258,7 +1259,7 @@ export function serializeCssString(s: string): string {
  * アンテナハウスの拡張の書き方 (rgb-icc() は XSL 1.1 §5.10.2 の関数で、CSS には無い) なので、互換の指定のときだけ読む (compatOnlyValue)
  */
 export function printColor(v: string, spots?: SpotColors, ahFunctions = true): string | undefined {
-  const num = (t: string) => (t.trim().endsWith('%') ? parseFloat(t) / 100 : parseFloat(t));
+  const num = (t: string) => (trimCss(t).endsWith('%') ? parseFloat(t) / 100 : parseFloat(t));
   let m = (ahFunctions ? /(?:device-|(?<![\w-]))cmyk\(([^)]*)\)/i : /\bdevice-cmyk\(([^)]*)\)/i).exec(v);
   if (m) {
     const p = m[1].split('/')[0].split(/[\t\n\f\r ,]+/).filter(Boolean).map(num);
@@ -1277,11 +1278,11 @@ export function printColor(v: string, spots?: SpotColors, ahFunctions = true): s
   if (kind === '#grayscale' && rest.length >= 1) return `gray(${num(rest[0])})`;
   if (kind === '#separation' || kind === '#registration') {
     // 特色の名前 (引用符で囲む) と濃度 (省くと 1)
-    const quoted = rest.length && /^["']/.test(rest[0].trim());
+    const quoted = rest.length && /^["']/.test(trimCss(rest[0]));
     const tint = rest.length > (quoted ? 1 : 0) ? num(rest[rest.length - 1]) : 1;
     const t = Number.isFinite(tint) ? tint : 1;
     // 特色の値 (使う人が渡したもの) があれば、特色 (PDF の Separation) にする
-    const name = kind === '#separation' && quoted ? unquote(rest[0].trim().replace(/^["']|["']$/g, '')) : undefined;
+    const name = kind === '#separation' && quoted ? unquote(trimCss(rest[0]).replace(/^["']|["']$/g, '')) : undefined;
     const sp = name !== undefined ? spots?.[name] : undefined;
     // 代わりの RGB は、特色の値が無いときの色 (下の行) と同じに濃度を掛けたもの。立体の罫線の明暗の色はこれから作る
     const alt = rgbArgs.length >= 3 ? (rgbArgs.slice(0, 3).map((c) => 255 - t * (255 - c)) as [number, number, number]) : undefined;
@@ -1294,7 +1295,7 @@ export function printColor(v: string, spots?: SpotColors, ahFunctions = true): s
 
 /** 引用符を外す (引用符が無ければそのまま) */
 export function unquote(s: string): string {
-  const t = s.trim();
+  const t = trimCss(s);
   return /^(["'])[\s\S]*\1$/.test(t) ? unescapeCss(t.slice(1, -1)) : t;
 }
 
@@ -1308,7 +1309,7 @@ export function unquote(s: string): string {
  */
 /** -ah-punctuation-trim の値 (start・end・allow-end・end-except-fullstop・adjacent・all・none の組) を text-spacing-trim に読み替える */
 function ahPunctuationTrim(v: string): string {
-  const t = v.trim().toLowerCase().split(/[\t\n\f\r ]+/);
+  const t = trimCss(v).toLowerCase().split(/[\t\n\f\r ]+/);
   if (t.includes('none')) return 'space-start space-adjacent allow-end';
   if (t.includes('all')) return 'trim-all';
   const start = t.includes('start');
@@ -1317,25 +1318,25 @@ function ahPunctuationTrim(v: string): string {
 }
 
 export const AH_ALIASES: Record<string, { prop: string; value: (v: string) => string }> = {
-  '-ah-text-autospace': { prop: 'text-autospace', value: (v) => (/^none$/i.test(v.trim()) ? 'no-autospace' : 'normal') },
+  '-ah-text-autospace': { prop: 'text-autospace', value: (v) => (/^none$/i.test(trimCss(v)) ? 'no-autospace' : 'normal') },
   '-ah-hanging-punctuation': { prop: 'hanging-punctuation', value: (v) => v },
-  '-ah-line-height-shift-adjustment': { prop: 'line-height-shift-adjustment', value: (v) => v.trim().toLowerCase() },
+  '-ah-line-height-shift-adjustment': { prop: 'line-height-shift-adjustment', value: (v) => trimCss(v).toLowerCase() },
   // XSL の line-stacking-strategy (§7.16.6。font-height は、どの行もブロックの字の高さと半行間で同じ高さにする。継承する)
-  '-ah-line-stacking-strategy': { prop: 'line-stacking-strategy', value: (v) => v.trim().toLowerCase() },
+  '-ah-line-stacking-strategy': { prop: 'line-stacking-strategy', value: (v) => trimCss(v).toLowerCase() },
   '-ah-image-resolution': { prop: 'image-resolution', value: (v) => v },
   '-ah-punctuation-trim': { prop: 'text-spacing-trim', value: ahPunctuationTrim },
-  '-ah-text-autospace-width': { prop: 'text-autospace-width', value: (v) => v.trim().toLowerCase() },
+  '-ah-text-autospace-width': { prop: 'text-autospace-width', value: (v) => trimCss(v).toLowerCase() },
   // 追込みで詰めてよいアキ (アンテナハウスの axf:text-justify-trim と同じ。継承する。htmlImport の textStyle・textJustifyTrim.ts)
-  '-ah-text-justify-trim': { prop: 'text-justify-trim', value: (v) => v.trim().toLowerCase() },
+  '-ah-text-justify-trim': { prop: 'text-justify-trim', value: (v) => trimCss(v).toLowerCase() },
   // XSL の linefeed-treatment (§7.16.7。ignore は改行を捨てる。継承する)
-  '-ah-linefeed-treatment': { prop: 'linefeed-treatment', value: (v) => v.trim().toLowerCase() },
+  '-ah-linefeed-treatment': { prop: 'linefeed-treatment', value: (v) => trimCss(v).toLowerCase() },
   // text-align の inside・outside (アンテナハウスの拡張の値。下の isPagedDecl) を、-ah-text-align でも読む
-  '-ah-text-align': { prop: 'text-align', value: (v) => v.trim().toLowerCase() },
+  '-ah-text-align': { prop: 'text-align', value: (v) => trimCss(v).toLowerCase() },
   // text-align-last の inside・outside も、-ah-text-align-last でも読む
-  '-ah-text-align-last': { prop: 'text-align-last', value: (v) => v.trim().toLowerCase() },
+  '-ah-text-align-last': { prop: 'text-align-last', value: (v) => trimCss(v).toLowerCase() },
   // float の拡張の値 (top・bottom・inside・outside・center・alternate・multicol など。下の isPagedDecl) を、-ah-float でも読む。
   // 接頭辞の付いた名前なので、どのスタイルでも読む (接頭辞の無い float に書いた拡張の値は、互換の指定のときだけ。compatOnlyValue)
-  '-ah-float': { prop: 'float', value: (v) => v.trim().toLowerCase() },
+  '-ah-float': { prop: 'float', value: (v) => trimCss(v).toLowerCase() },
   // 利用者が足す・外す禁則の文字 (アンテナハウスの拡張。XSL-FO の axf: の同じ名前と同じ。継承する。htmlImport の textStyle・jis.ts の kinsokuOf)
   '-ah-append-non-starter-characters': { prop: 'append-non-starter-characters', value: (v) => v },
   '-ah-except-non-starter-characters': { prop: 'except-non-starter-characters', value: (v) => v },
@@ -1343,12 +1344,12 @@ export const AH_ALIASES: Record<string, { prop: string; value: (v: string) => st
   '-ah-except-non-end-of-line-characters': { prop: 'except-non-end-of-line-characters', value: (v) => v },
   // 縁取り (アンテナハウスの拡張 -ah-text-stroke・-width・-color と、Compat Standard §5.5〜§5.7 の -webkit-text-stroke・-width・-color。
   // どれも継承する。接頭辞の付いた名前なので、どのスタイルでも読む。htmlImport の textStrokeOf)
-  '-ah-text-stroke': { prop: 'text-stroke', value: (v) => v.trim() },
-  '-ah-text-stroke-width': { prop: 'text-stroke-width', value: (v) => v.trim() },
-  '-ah-text-stroke-color': { prop: 'text-stroke-color', value: (v) => v.trim() },
-  '-webkit-text-stroke': { prop: 'text-stroke', value: (v) => v.trim() },
-  '-webkit-text-stroke-width': { prop: 'text-stroke-width', value: (v) => v.trim() },
-  '-webkit-text-stroke-color': { prop: 'text-stroke-color', value: (v) => v.trim() },
+  '-ah-text-stroke': { prop: 'text-stroke', value: (v) => trimCss(v) },
+  '-ah-text-stroke-width': { prop: 'text-stroke-width', value: (v) => trimCss(v) },
+  '-ah-text-stroke-color': { prop: 'text-stroke-color', value: (v) => trimCss(v) },
+  '-webkit-text-stroke': { prop: 'text-stroke', value: (v) => trimCss(v) },
+  '-webkit-text-stroke-width': { prop: 'text-stroke-width', value: (v) => trimCss(v) },
+  '-webkit-text-stroke-color': { prop: 'text-stroke-color', value: (v) => trimCss(v) },
 };
 
 /** float の値のうち、CSS の値 (CSS 2.1 §9.5.1 の left・right・none、Logical 1 §2.1 の inline-start・inline-end、GCPM 3 §2.4 の footnote) */
@@ -1414,7 +1415,7 @@ export type SpacingTrim = { all: true } | { all?: false; start: 'space' | 'trim'
  * 読めない値・auto は undefined (auto は、利用者エージェントが選ぶ値。Kumiori は初期値の normal と同じに組む)
  */
 export function parseSpacingTrim(value: string): SpacingTrim | undefined {
-  const ws = value.trim().toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
+  const ws = trimCss(value).toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
   if (ws.length === 1) {
     const w = ws[0];
     if (w === 'trim-all') return { all: true };
@@ -1532,17 +1533,17 @@ function splitTopLevelCommas(value: string): string[] {
       k = j;
     } else if (c === '(') (depth++, (cur += c));
     else if (c === ')') (depth--, (cur += c));
-    else if (c === ',' && depth <= 0) (out.push(cur.trim()), (cur = ''));
+    else if (c === ',' && depth <= 0) (out.push(trimCss(cur)), (cur = ''));
     else cur += c;
   }
-  out.push(cur.trim());
+  out.push(trimCss(cur));
   return out;
 }
 /** 値を語 (文字列・関数・語) に分ける (括弧・文字列の中では分けない) */
 function contentWords(value: string): string[] {
   const out: string[] = [];
   const re = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[-\w\u0080-\uffff]+\((?:[^()"']|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\([^()]*\))*\)|[^\t\n\f\r "'()]+|[^\t\n\f\r ]/gy;
-  const s = value.trim();
+  const s = trimCss(value);
   for (let k = 0; k < s.length; ) {
     if (/[\t\n\f\r ]/.test(s[k])) {
       k++;
@@ -1584,11 +1585,11 @@ export function isPagedDecl(prop: string, value: string): boolean {
   // CSS Text 3 §6.1 の text-align には無いので、カスケードは無効の値として捨てる。自前で読み、-ah-text-align に書いたものと、
   // アンテナハウス互換のスタイルのときの text-align に書いたものだけ使う (compatOnlyValue・HtmlImportOptions.textAlignInsideOutsideAh)
   // text-align-last も同じ (XSL 1.1 §7.16.10 の text-align-last の inside・outside)
-  if (prop === 'text-align' || prop === 'text-align-last') return /^(inside|outside)$/i.test(value.trim());
+  if (prop === 'text-align' || prop === 'text-align-last') return /^(inside|outside)$/i.test(trimCss(value));
   // float は left / right / none 以外 (footnote・アンテナハウスの top / bottom / center / alternate など) を自前で読む。
   // アンテナハウスの拡張の値は、-ah-float に書いたものと、アンテナハウス互換のスタイルのときの float に書いたものだけ使う (compatOnlyValue)
   // (知らない語を含む値 (float: zzz) は読まない。@supports にも対応していないと答える)
-  if (prop === 'float') return !/^(left|right|none|inline-start|inline-end)$/i.test(value.trim()) && isAhFloatValue(value.trim().toLowerCase());
+  if (prop === 'float') return !/^(left|right|none|inline-start|inline-end)$/i.test(trimCss(value)) && isAhFloatValue(trimCss(value).toLowerCase());
   // 和文組版の指定 (ブラウザによっては知らない。継承するので、祖先をたどって読む)
   if (prop === 'text-autospace' || prop === 'text-spacing-trim' || prop === 'text-spacing' || prop === 'hanging-punctuation') return true;
   // ルビの配置 (CSS Ruby 1 §4・§5.1。指定の有無を見分けるために、自前で読む。継承するので、祖先をたどって読む)

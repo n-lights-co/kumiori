@@ -84,6 +84,7 @@
  *  - 文言の言語: --lang ja|en → 環境変数 KUMIORI_LANG → OS のロケール (LC_ALL・LC_MESSAGES・LANG が en… なら英語)。既定は日本語 (messages.ts)
  *  - 未対応の CSS・XSL-FO の指定は、黙って無視せずに、診断 (typeset の diagnostics) として「警告 [名前] ファイル:行:列: 文」の形で知らせる
  */
+import { trimCss } from './whitespace';
 import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
@@ -328,15 +329,15 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     else if (a === '--dpi') {
       const v = value(k++);
       const n = Number(v);
-      if (!/^\d+(\.\d+)?$/.test(v.trim()) || !(n > 0) || n > 2400) throw new UsageError(msg(`--dpi の値 "${v}" は使えません (0 より大きく 2400 までの数を、150・72.5 のように数字と小数点で書きます)`, `--dpi cannot be "${v}" (a number above 0, up to 2400, written with digits and a decimal point, such as 150 or 72.5)`));
+      if (!/^\d+(\.\d+)?$/.test(trimCss(v)) || !(n > 0) || n > 2400) throw new UsageError(msg(`--dpi の値 "${v}" は使えません (0 より大きく 2400 までの数を、150・72.5 のように数字と小数点で書きます)`, `--dpi cannot be "${v}" (a number above 0, up to 2400, written with digits and a decimal point, such as 150 or 72.5)`));
       out.dpi = n;
     }
     else if (a === '--pages') out.pages = parsePageRanges(value(k++));
     else if (a === '--max-pages') {
       const v = value(k++);
       // 1 以上の整数を数字だけで書く (0x10・1e3・+3 などは誤り)
-      const n = Number(v.trim());
-      if (!/^\d+$/.test(v.trim()) || !Number.isSafeInteger(n) || n < 1) throw new UsageError(msg(`--max-pages の値 "${v}" は使えません (1 以上の整数を、3・100 のように数字で書きます)`, `--max-pages cannot be "${v}" (an integer of 1 or more, written in digits such as 3 or 100)`));
+      const n = Number(trimCss(v));
+      if (!/^\d+$/.test(trimCss(v)) || !Number.isSafeInteger(n) || n < 1) throw new UsageError(msg(`--max-pages の値 "${v}" は使えません (1 以上の整数を、3・100 のように数字で書きます)`, `--max-pages cannot be "${v}" (an integer of 1 or more, written in digits such as 3 or 100)`));
       out.maxPages = n;
     }
     else if (a === '--style') {
@@ -368,14 +369,14 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
       const m = /^([a-z-]+)=(.+)$/.exec(v);
       if (!m || !(GENERIC_FONT_KEYS as readonly string[]).includes(m[1]))
         throw new UsageError(msg(`--generic-font の値 "${v}" は使えません (${GENERIC_FONT_KEYS.join('・')} のどれか=<フォント名>)`, `--generic-font cannot be "${v}" (one of ${GENERIC_FONT_KEYS.join(', ')}=<family>)`));
-      out.genericFonts[m[1]] = m[2].trim();
+      out.genericFonts[m[1]] = trimCss(m[2]);
     }
     // フォント名の置き換え (<名前>=<フォント名>。何度でも。名前の = は最後の = の前まで)
     else if (a === '--font-alias') {
       const v = value(k++);
       const m = /^(.+)=([^=]+)$/.exec(v);
-      if (!m || !m[1].trim() || !m[2].trim()) throw new UsageError(msg(`--font-alias の値 "${v}" は使えません (<文書の中のフォント名>=<代わりに使うフォント名>)`, `--font-alias cannot be "${v}" (<font name in the document>=<font name to use>)`));
-      (out.fontAliases ??= {})[m[1].trim()] = m[2].trim();
+      if (!m || !trimCss(m[1]) || !trimCss(m[2])) throw new UsageError(msg(`--font-alias の値 "${v}" は使えません (<文書の中のフォント名>=<代わりに使うフォント名>)`, `--font-alias cannot be "${v}" (<font name in the document>=<font name to use>)`));
+      (out.fontAliases ??= {})[trimCss(m[1])] = trimCss(m[2]);
     }
     // ハイフネーションの例外の語 (<言語>=<ファイル>。何度でも)。ファイルは、分け目にハイフンを入れた語を空白・改行で区切ったもの
     // (アンテナハウスの例外辞書の XML なら、exceptions の要素の中の字を読み、hyphen の要素を分け目にする)
@@ -419,7 +420,7 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     } else if (a === '--ignore-warning') {
       // 名前が 1 つも無い値 ('' や ',') は、書き誤りと見なして誤りにする (黙って何も外さないままにしない)
       const v = value(k++);
-      const names = v.split(',').map((x) => x.trim()).filter(Boolean);
+      const names = v.split(',').map((x) => trimCss(x)).filter(Boolean);
       if (!names.length) throw new UsageError(msg(`${a} の値が空です (css/unknown-property のような診断の名前を書いてください)`, `${a} cannot be empty (give a diagnostic code such as css/unknown-property)`));
       out.ignoreWarnings.push(...names);
     }
@@ -432,7 +433,7 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     else if (a === '--no-tagged') out.tagged = false;
     else if (a === '--pdfua') out.pdfua = true;
     else if (a === '--document-lang') {
-      const v = value(k++).trim();
+      const v = trimCss(value(k++));
       // BCP 47 の言語の札 (RFC 5646 §2.1 の字: 英数字と - だけ)
       if (!/^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/.test(v)) throw new UsageError(msg(`--document-lang の値 "${v}" は言語のタグ (ja・en-US など) ではありません`, `--document-lang "${v}" is not a language tag (such as ja or en-US)`));
       out.documentLang = v;
@@ -440,7 +441,7 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     else if (a === '--link-schemes') {
       const v = value(k++);
       // スキームの名前 (RFC 3986 §3.1 の形) か * をカンマで区切る。末尾の : は付けても付けなくてもよい
-      const list = v.split(',').map((s) => s.trim().replace(/:$/, '').toLowerCase()).filter(Boolean);
+      const list = v.split(',').map((s) => trimCss(s).replace(/:$/, '').toLowerCase()).filter(Boolean);
       const bad = list.find((s) => s !== '*' && !/^[a-z][a-z0-9+.-]*$/.test(s));
       if (!list.length || bad !== undefined) throw new UsageError(msg(`--link-schemes の値 "${v}" は使えません (http,https のようにスキームの名前をカンマで区切る。* はすべて)`, `--link-schemes cannot be "${v}" (comma-separated scheme names such as http,https; * means all)`));
       out.linkSchemes = list;
@@ -479,14 +480,14 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     else if (a === '--perspective-dpi') {
       const v = value(k++);
       const n = Number(v);
-      if (!/^\d+(\.\d+)?$/.test(v.trim()) || !(n > 0) || n > 2400) throw new UsageError(msg(`--perspective-dpi の値 "${v}" は使えません (0 より大きく 2400 以下の数を、300・150.5 のように数字と小数点で書きます)`, `--perspective-dpi cannot be "${v}" (a number greater than 0 and at most 2400, written with digits and a decimal point, such as 300 or 150.5)`));
+      if (!/^\d+(\.\d+)?$/.test(trimCss(v)) || !(n > 0) || n > 2400) throw new UsageError(msg(`--perspective-dpi の値 "${v}" は使えません (0 より大きく 2400 以下の数を、300・150.5 のように数字と小数点で書きます)`, `--perspective-dpi cannot be "${v}" (a number greater than 0 and at most 2400, written with digits and a decimal point, such as 300 or 150.5)`));
       out.perspectiveDpi = n;
     }
     else if (a === '--image-max-dpi') {
       const v = value(k++);
       const n = Number(v);
       // 数の書き方は --dpi と同じ (数字と小数点。0x10・1e3・Infinity などは誤り)
-      if (!/^\d+(\.\d+)?$/.test(v.trim()) || !(n >= 1) || !Number.isFinite(n)) throw new UsageError(msg(`--image-max-dpi の値 "${v}" は使えません (1 以上の数を、300・150.5 のように数字と小数点で書きます)`, `--image-max-dpi cannot be "${v}" (a number of 1 or more, written with digits and a decimal point, such as 300 or 150.5)`));
+      if (!/^\d+(\.\d+)?$/.test(trimCss(v)) || !(n >= 1) || !Number.isFinite(n)) throw new UsageError(msg(`--image-max-dpi の値 "${v}" は使えません (1 以上の数を、300・150.5 のように数字と小数点で書きます)`, `--image-max-dpi cannot be "${v}" (a number of 1 or more, written with digits and a decimal point, such as 300 or 150.5)`));
       out.imageMaxDpi = n;
     }
     // PDF の作成日・更新日 (ISO 8601 の日付か日時。時差を書かなければ UTC)
@@ -500,20 +501,20 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     else if (a === '--page-layout' || a === '--page-mode') {
       const v = value(k++);
       const names = a === '--page-layout' ? ['SinglePage', 'OneColumn', 'TwoColumnLeft', 'TwoColumnRight', 'TwoPageLeft', 'TwoPageRight'] : ['UseNone', 'UseOutlines', 'UseThumbs', 'FullScreen', 'UseOC', 'UseAttachments'];
-      const f = names.find((x) => x.toLowerCase() === v.trim().toLowerCase());
+      const f = names.find((x) => x.toLowerCase() === trimCss(v).toLowerCase());
       if (!f) throw new UsageError(msg(`${a} の値 "${v}" は使えません (${names.join('・')})`, `${a} cannot be "${v}" (${names.join(', ')})`));
       if (a === '--page-layout') (out.viewer ??= {}).pageLayout = f as 'SinglePage';
       else (out.viewer ??= {}).pageMode = f as 'UseNone';
     }
     else if (a === '--duplex') {
-      const v = value(k++).trim().toLowerCase();
+      const v = trimCss(value(k++)).toLowerCase();
       const d = v === 'simplex' ? 'Simplex' : v === 'long-edge' ? 'DuplexFlipLongEdge' : v === 'short-edge' ? 'DuplexFlipShortEdge' : undefined;
       if (!d) throw new UsageError(msg(`--duplex の値 "${v}" は使えません (simplex・long-edge・short-edge)`, `--duplex cannot be "${v}" (simplex, long-edge or short-edge)`));
       (out.viewer ??= {}).duplex = d;
     }
     else if (a === '--open-page') {
       const v = value(k++);
-      if (!/^\d+$/.test(v.trim()) || parseInt(v, 10) < 1) throw new UsageError(msg(`--open-page の値 "${v}" は使えません (1 以上の整数)`, `--open-page cannot be "${v}" (an integer of 1 or more)`));
+      if (!/^\d+$/.test(trimCss(v)) || parseInt(v, 10) < 1) throw new UsageError(msg(`--open-page の値 "${v}" は使えません (1 以上の整数)`, `--open-page cannot be "${v}" (an integer of 1 or more)`));
       (out.viewer ??= {}).openAction = { page: parseInt(v, 10) };
     }
     else if (a === '--pdfx') {
@@ -533,8 +534,8 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     else if (a === '--deny') {
       const permissions: PdfPermissions = { ...out.encrypt?.permissions };
       const list = value(k++);
-      if (!list.trim()) throw new UsageError(msg(`--deny の値が空です (${Object.keys(DENY_NAMES).join('・')} を , で区切って書きます)`, `--deny cannot be empty (give ${Object.keys(DENY_NAMES).join(', ')}, separated by commas)`));
-      for (const name of list.split(',').map((x) => x.trim()).filter(Boolean)) {
+      if (!trimCss(list)) throw new UsageError(msg(`--deny の値が空です (${Object.keys(DENY_NAMES).join('・')} を , で区切って書きます)`, `--deny cannot be empty (give ${Object.keys(DENY_NAMES).join(', ')}, separated by commas)`));
+      for (const name of list.split(',').map((x) => trimCss(x)).filter(Boolean)) {
         // 名前の表の自前の項目だけを読む (toString・constructor など、Object.prototype の名前を権限として読まない)
         const key = Object.hasOwn(DENY_NAMES, name) ? DENY_NAMES[name] : undefined;
         if (!key) throw new UsageError(msg(`--deny の値 "${name}" は使えません (${Object.keys(DENY_NAMES).join('・')})`, `--deny cannot be "${name}" (${Object.keys(DENY_NAMES).join(', ')})`));
@@ -560,7 +561,7 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     else if (a === '--output-condition') {
       // 空の名前 (OutputConditionIdentifier が空の出力意図) は書かない
       const v = value(k++);
-      if (!v.trim()) throw new UsageError(msg(`${a} の値が空です (JC200103 のような印刷条件の名前を書いてください)`, `${a} cannot be empty (give a printing condition name such as JC200103)`));
+      if (!trimCss(v)) throw new UsageError(msg(`${a} の値が空です (JC200103 のような印刷条件の名前を書いてください)`, `${a} cannot be empty (give a printing condition name such as JC200103)`));
       out.outputCondition = v;
     }
     else if (a === '--lang') {
@@ -734,7 +735,7 @@ export function hyphenationWordsOf(text: string): string[] {
  * 読めない値・0〜9999 年の外は undefined
  */
 export function parseCliDate(v: string): Date | undefined {
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}(?::?\d{2})?)?)?$/.exec(v.trim());
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}(?::?\d{2})?)?)?$/.exec(trimCss(v));
   if (!m) return undefined;
   const [, y, mo, d, h = '00', mi = '00', se = '00', tz] = m;
   const zone = !tz || tz === 'Z' ? 'Z' : tz.length === 3 ? `${tz}:00` : tz.includes(':') ? tz : `${tz.slice(0, 3)}:${tz.slice(3)}`;
@@ -840,7 +841,7 @@ export function insideRealDir(dir: string, file: string): boolean {
  * 使う CSS を選ぶところと、ディレクトリの外のファイルを探すところで、同じ並びを使う
  */
 export function cssOptionFiles(value: string): string[] {
-  return value.split(',').map((c) => c.trim()).filter(Boolean);
+  return value.split(',').map((c) => trimCss(c)).filter(Boolean);
 }
 
 /**
@@ -1405,7 +1406,7 @@ export function fileIdKeys(p: string | number): string[] {
  * 出力でこれらを上書きしない (--drawio-stencils st -o st/x.svg で、st の下のファイルを書き直していた)
  */
 function stencilPaths(values: readonly string[]): string[] {
-  return values.flatMap((v) => v.split(',')).map((v) => v.trim()).filter(Boolean).flatMap((p) => {
+  return values.flatMap((v) => v.split(',')).map((v) => trimCss(v)).filter(Boolean).flatMap((p) => {
     try {
       return fs.statSync(p).isDirectory() ? listFiles(p).filter((f) => /\.(xml|js|svg|png|jpe?g)$/i.test(f)) : [p];
     } catch {
@@ -2015,7 +2016,7 @@ export function parseLimit(v: string): Partial<Record<LimitName, number>> {
   const name = m[1];
   if (!(LIMIT_NAMES as string[]).includes(name)) throw new UsageError(msg(`--limit の ${name} は知らない上限の名前です (kumiori --list-limits で一覧が出ます)`, `--limit: ${name} is not a known limit name (kumiori --list-limits shows the list)`));
   const bytes = name.endsWith('Bytes');
-  const n = (bytes ? /^(\d+)([KMG]B?)?$/i : /^(\d+)$/).exec(m[2].trim());
+  const n = (bytes ? /^(\d+)([KMG]B?)?$/i : /^(\d+)$/).exec(trimCss(m[2]));
   const unit = n?.[2] ? 1024 ** ('KMG'.indexOf(n[2][0].toUpperCase()) + 1) : 1;
   const value = n ? Number(n[1]) * unit : NaN;
   if (!Number.isSafeInteger(value) || value < 1)

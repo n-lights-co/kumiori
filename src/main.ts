@@ -1,3 +1,4 @@
+import { trimCss } from './whitespace';
 import { FontManager } from './fontManager';
 import { Measurer } from './measurer';
 import { LayoutEngine } from './layoutEngine';
@@ -1085,7 +1086,7 @@ const pageSizeChanged = () => {
   const ok = !!defaultPageOf();
   pageSizeCustom.setAttribute('aria-invalid', String(custom && !ok));
   if (!ok) {
-    if (pageSizeCustom.value.trim()) setStatus(msg(`既定の用紙 "${pageSizeCustom.value}" は読めません (A5 landscape・148mm 210mm のように、用紙の名前か幅と高さ)`, `cannot read the default page size "${pageSizeCustom.value}" (a paper name or a width and a height, like "A5 landscape" or "148mm 210mm")`));
+    if (trimCss(pageSizeCustom.value)) setStatus(msg(`既定の用紙 "${pageSizeCustom.value}" は読めません (A5 landscape・148mm 210mm のように、用紙の名前か幅と高さ)`, `cannot read the default page size "${pageSizeCustom.value}" (a paper name or a width and a height, like "A5 landscape" or "148mm 210mm")`));
     return;
   }
   if (lastSource === 'html') reloadCurrent();

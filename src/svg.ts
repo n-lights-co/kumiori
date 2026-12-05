@@ -29,6 +29,10 @@ import { msg } from './messages';
 import { lineBreakActions } from './lineBreak';
 import { IDENTITY as ID, invert, mul, transformSegs, type Matrix, type Seg } from './matrix';
 import { defaultSubregion, subregionAttrs, subregionRefs } from './svgFilterSubregion';
+import { trimCss, trimXml } from './whitespace';
+
+/** 値が無い (undefined・null) ときは undefined、あれば CSS の空白を前後から除く (無いこともある属性・プロパティの値に使う) */
+const trimCssOpt = (s: string | null | undefined): string | undefined => (s == null ? undefined : trimCss(s));
 
 export type { Seg } from './matrix';
 
@@ -395,7 +399,7 @@ function clampStops(stops: SvgGradient['stops']): SvgGradient['stops'] {
 function parseTransform(s: string | null | undefined, box?: { w: number; h: number }): M | null {
   let m = ID;
   if (!s) return m;
-  if (s.trim() === 'none') return ID;
+  if (trimCss(s) === 'none') return ID;
   // 空白: 特性の値は style 属性・<style> (CSS) からも来るので、CSS の空白 [\t\n\f\r ]。属性だけの値の並び (viewBox・points など) は XML の空白 [\t\n\r ]
   const re = /(?<!\w)([a-zA-Z][\w-]*)[\t\n\f\r ]*\(([^)]*)\)/g;
   let t: RegExpExecArray | null;
@@ -492,7 +496,7 @@ function parseTransform(s: string | null | undefined, box?: { w: number; h: numb
     m = mul(m, c);
   }
   if (s.slice(last).replace(/[\t\n\f\r ,]/g, '')) return null;
-  return any || !s.trim() ? m : null;
+  return any || !trimCss(s) ? m : null;
 }
 
 // ───────────── パス ─────────────
@@ -1106,8 +1110,8 @@ function parseDecls(text: string): Record<string, string> {
   for (const decl of text.split(';')) {
     const i = decl.indexOf(':');
     // カスタムプロパティ (--で始まる名前) は、大文字小文字を区別する (CSS Variables 1 §2)
-    const name = decl.slice(0, i).trim();
-    if (i > 0) out[name.startsWith('--') ? name : name.toLowerCase()] = decl.slice(i + 1).replace(/!important/i, '').trim();
+    const name = trimCss(decl.slice(0, i));
+    if (i > 0) out[name.startsWith('--') ? name : name.toLowerCase()] = trimCss(decl.slice(i + 1).replace(/!important/i, ''));
   }
   return out;
 }
@@ -1186,20 +1190,20 @@ export interface MediaEnv {
  * (width・height は §4.1・§4.2、orientation は §4.4、prefers-color-scheme は Media Queries 5 §12.5)。知らない特徴・読めない書き方の query は合わない (§3.2)
  */
 export function mediaMatches(list: string, env: MediaEnv): boolean {
-  const queries = list.split(',').map((q) => q.trim().toLowerCase());
+  const queries = list.split(',').map((q) => trimCss(q).toLowerCase());
   if (!queries.some(Boolean)) return true;
   const len = (v: string) => {
-    const m = /^(-?[\d.]+)(px|em|rem|pt|pc|mm|cm|in|q)?$/.exec(v.trim());
+    const m = /^(-?[\d.]+)(px|em|rem|pt|pc|mm|cm|in|q)?$/.exec(trimCss(v));
     if (!m) return NaN;
     const n = parseFloat(m[1]);
     const u = m[2] ?? 'px';
     return u === 'em' || u === 'rem' ? n * 16 : n * (PX_PER[u] ?? NaN);
   };
   const feature = (f: string): boolean => {
-    const m = /^\([\t\n\f\r ]*([a-z-]+)[\t\n\f\r ]*(?::[\t\n\f\r ]*([^)]*?))?[\t\n\f\r ]*\)$/.exec(f.trim());
+    const m = /^\([\t\n\f\r ]*([a-z-]+)[\t\n\f\r ]*(?::[\t\n\f\r ]*([^)]*?))?[\t\n\f\r ]*\)$/.exec(trimCss(f));
     if (!m) return false;
     const [, name, value] = m;
-    const v = value?.trim();
+    const v = trimCssOpt(value);
     const cmp = (actual: number) => {
       const pre = /^(min|max)-/.exec(name)?.[1];
       if (v === undefined) return actual > 0;
@@ -1296,7 +1300,7 @@ export function parseCss(css: string, env: MediaEnv = { width: 300, height: 150 
   for (let p = 0; ; ) {
     const open = nextBrace(text, p);
     if (open < 0) {
-      if (text.slice(p).trim()) throw new Unsupported('css');
+      if (trimCss(text.slice(p))) throw new Unsupported('css');
       break;
     }
     const close = text[open] === '{' && open > p ? nextBrace(text, open + 1) : -1;
@@ -1308,7 +1312,7 @@ export function parseCss(css: string, env: MediaEnv = { width: 300, height: 150 
   for (const [selectors, body] of blocks) {
     const decls = parseDecls(body);
     for (const raw of selectors.split(',')) {
-      const sel = raw.trim();
+      const sel = trimCss(raw);
       // * (すべての要素。matplotlib の出力など) は型の指定なしと同じ
       if (!sel || sel.startsWith('@')) throw new Unsupported(`css selector ${sel}`);
       const parsed = /^(\*|[a-zA-Z][\w-]*)?((?:[.#][\w-]+)*)$/.exec(sel);
@@ -1504,7 +1508,7 @@ function propsOf(n: XmlNode, css?: CssIndex): Record<string, string> {
   const names = ['color', 'fill', 'stroke', 'stroke-width', 'opacity', 'fill-opacity', 'stroke-opacity', 'fill-rule', 'clip-rule', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit', 'display', 'visibility', 'clip-path', 'mask', 'filter', 'stop-color', 'stop-opacity', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor', 'baseline-shift', 'dominant-baseline', 'alignment-baseline', 'paint-order', 'transform', 'transform-origin', 'transform-box', 'isolation', 'letter-spacing', 'word-spacing', 'text-decoration', 'text-decoration-line', 'mask-type', 'inline-size', 'line-height', 'text-align', 'white-space', 'writing-mode', 'text-orientation', 'glyph-orientation-vertical', 'overflow', 'marker', 'marker-start', 'marker-mid', 'marker-end', 'data-fill-cmyk', 'data-stroke-cmyk', 'vector-effect', 'mix-blend-mode', 'xml:space', 'color-scheme'];
   for (const k of names) {
     const v = n.getAttribute?.(k);
-    if (v !== null && v !== undefined) out[k] = v.trim();
+    if (v !== null && v !== undefined) out[k] = trimCss(v);
   }
   // 優先度: 表示属性 < <style> の規則 (詳細度・出現順) < style 属性
   if (css) Object.assign(out, cssDeclsOf(n, css));
@@ -1513,7 +1517,7 @@ function propsOf(n: XmlNode, css?: CssIndex): Record<string, string> {
   return out;
 }
 
-const isCurrentColor = (v: string) => /^currentcolor$/i.test(v.trim());
+const isCurrentColor = (v: string) => /^currentcolor$/i.test(trimCss(v));
 
 /** s の i 番目 (開き括弧の次) から、対応する閉じ括弧の位置。無ければ -1 */
 function closeParen(s: string, i: number): number {
@@ -1552,8 +1556,8 @@ export function substituteVars(v: string, vars: ReadonlyMap<string, string>, dep
       }
       return -1;
     })();
-    const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
-    const fallback = comma < 0 ? undefined : inner.slice(comma + 1).trim();
+    const name = trimCss(comma < 0 ? inner : inner.slice(0, comma));
+    const fallback = comma < 0 ? undefined : trimCss(inner.slice(comma + 1));
     const own = vars.get(name);
     // 空の値の置き換えも 1 と数える (長さの増えない置き換えを、指数的な回数だけ繰り返させない)
     if ((budget.left -= 1) < 0) return undefined;
@@ -1665,7 +1669,7 @@ function calcValue(src: string): CalcVal | undefined {
  * spot()・gray()・cmyk() だけを読む)。light-dark() は、呼ぶ側が要素の色の組で先に選ぶ (残っていれば light の色)
  */
 function cssColorText(v: string): string {
-  const t = v.trim();
+  const t = trimCss(v);
   if (t.startsWith('#') || /^(spot|gray|cmyk|rgb-icc|device-cmyk)\(/i.test(t) || !/[(]/.test(t)) return t;
   const c = parseCssColor(t);
   return Array.isArray(c) ? `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${c[3]})` : t;
@@ -1682,7 +1686,7 @@ function alphaOf(v: string): number {
 
 /** current は、currentColor の値 (その要素の color。無ければ color の初期値の黒) */
 function colorOf(v: string, allowRef = false, current = '#000000'): string | null | PaintRef {
-  const s = v.trim();
+  const s = trimCss(v);
   if (s === 'none' || s === 'transparent') return null;
   const u = /^url\([\t\n\f\r ]*['"]?#([^'")\t\n\f\r ]+)['"]?[\t\n\f\r ]*\)/i.exec(s);
   if (u) {
@@ -1719,7 +1723,7 @@ function inherit(parent: Style, p: Record<string, string>): Style {
   // fill・stroke: currentColor は語のまま継承するので、宣言の無い要素でも、自分の color で決め直す
   for (const [k, cur, alpha, frame] of [['fill', 'fillCurrent', 'fillAlpha', 'fillFrame'], ['stroke', 'strokeCurrent', 'strokeAlpha', 'strokeFrame']] as const) {
     const v = p[k];
-    const ctx = v?.trim() === 'context-fill' ? 'fill' : v?.trim() === 'context-stroke' ? 'stroke' : undefined;
+    const ctx = trimCssOpt(v) === 'context-fill' ? 'fill' : trimCssOpt(v) === 'context-stroke' ? 'stroke' : undefined;
     if (ctx) {
       // context-fill・context-stroke: context element の塗り・線 (無ければ塗らない)。模様・グラデーションは、context element の
       // 座標系と外接矩形で当てる (SVG 2 §13.2)
@@ -1774,35 +1778,35 @@ function inherit(parent: Style, p: Record<string, string>): Style {
   // sub・super は、書体の上付き・下付きの位置が無いので、CSS Inline 3 §4.2.3 の既定 (親の字の大きさの 1/5 下げる・1/3 上げる)
   delete s.alignmentBaseline;
   if (p['baseline-shift'] !== undefined) {
-    const v = p['baseline-shift'].trim();
+    const v = trimCss(p['baseline-shift']);
     const fs = parent.fontSize;
     const up = v === 'sub' ? -fs / 5 : v === 'super' ? fs / 3 : v === 'baseline' ? 0 : /%$/.test(v) ? (parseFloat(v) / 100) * fs : /em$/.test(v) ? parseFloat(v) * fs : userLen(v, fs);
     if (Number.isFinite(up) && up) s.baselineShift = (parent.baselineShift ?? 0) - up;
   }
-  if (p['dominant-baseline'] !== undefined && p['dominant-baseline'] !== 'inherit') s.dominantBaseline = p['dominant-baseline'].trim();
-  if (p['alignment-baseline'] !== undefined && !/^(auto|baseline|inherit)$/.test(p['alignment-baseline'].trim())) s.alignmentBaseline = p['alignment-baseline'].trim();
+  if (p['dominant-baseline'] !== undefined && p['dominant-baseline'] !== 'inherit') s.dominantBaseline = trimCss(p['dominant-baseline']);
+  if (p['alignment-baseline'] !== undefined && !/^(auto|baseline|inherit)$/.test(trimCss(p['alignment-baseline']))) s.alignmentBaseline = trimCss(p['alignment-baseline']);
   // visibility (CSS 2.1 §11.2。継承する): hidden・collapse の要素は描かないが、visible の子は描く
   if (p.visibility !== undefined && p.visibility !== 'inherit') {
-    const v = p.visibility.trim();
+    const v = trimCss(p.visibility);
     if (v === 'hidden' || v === 'collapse') s.hidden = true;
     else if (v === 'visible') delete s.hidden;
   }
   // writing-mode (SVG 1.1 §10.7.2 の lr-tb・rl-tb・tb-rl・lr・rl・tb、CSS Writing Modes 3 §2.1 の horizontal-tb・vertical-rl・vertical-lr、
   // Writing Modes 4 の sideways-rl・sideways-lr) と text-orientation (§5.1。mixed・upright・sideways)、SVG 1.1 の glyph-orientation-vertical
   // (0 は立てる、90 は寝かせる、auto は mixed)
-  const wm = p['writing-mode']?.trim();
+  const wm = trimCssOpt(p['writing-mode']);
   if (wm !== undefined && wm !== 'inherit') {
     if (/^(tb|tb-rl|vertical-rl|vertical-lr)$/.test(wm)) s.vertical = s.vertical ?? 'mixed';
     else if (/^sideways-(rl|lr)$/.test(wm)) s.vertical = 'sideways';
     else if (/^(lr|lr-tb|rl|rl-tb|horizontal-tb)$/.test(wm)) delete s.vertical;
   }
-  const to = p['text-orientation']?.trim();
-  const gov = p['glyph-orientation-vertical']?.trim();
+  const to = trimCssOpt(p['text-orientation']);
+  const gov = trimCssOpt(p['glyph-orientation-vertical']);
   if (s.vertical && to && /^(mixed|upright|sideways|sideways-right)$/.test(to)) s.vertical = to === 'sideways-right' ? 'sideways' : (to as 'mixed' | 'upright' | 'sideways');
   else if (s.vertical && gov) s.vertical = gov === 'auto' ? 'mixed' : /^0(deg)?$/.test(gov) ? 'upright' : /^90(deg)?$/.test(gov) ? 'sideways' : s.vertical;
   // letter-spacing・word-spacing: normal は 0。em は字の大きさに対して
   for (const [k, f] of [['letter-spacing', 'letterSpacing'], ['word-spacing', 'wordSpacing']] as const) {
-    const v = p[k]?.trim();
+    const v = trimCssOpt(p[k]);
     if (v === undefined || v === 'inherit') continue;
     if (v === 'normal') delete s[f];
     else {
@@ -1813,13 +1817,13 @@ function inherit(parent: Style, p: Record<string, string>): Style {
   }
   // text-decoration (SVG 1.1 §10.12・CSS Text Decoration 3 §2.1 の text-decoration-line): 線の種類と、指定した要素の塗り
   const deco = p['text-decoration-line'] ?? p['text-decoration'];
-  if (deco !== undefined && deco !== 'inherit' && deco.trim() !== 'none') {
+  if (deco !== undefined && deco !== 'inherit' && trimCss(deco) !== 'none') {
     const d = { under: /\bunderline\b/.test(deco), over: /\boverline\b/.test(deco), through: /\bline-through\b/.test(deco) };
     if (d.under || d.over || d.through) s.decorations = [...(parent.decorations ?? []), { ...d, fill: s.fill, opacity: s.fillOpacity * (s.fillAlpha ?? 1) }];
   }
   // paint-order (SVG 2 §13.8): normal | [ fill || stroke || markers ]。読めない値は無視する
   if (p['paint-order'] !== undefined && p['paint-order'] !== 'inherit') {
-    const ws = p['paint-order'].trim().split(/[\t\n\f\r ]+/);
+    const ws = trimCss(p['paint-order']).split(/[\t\n\f\r ]+/);
     const all = ['fill', 'stroke', 'markers'] as const;
     if (ws.length === 1 && ws[0] === 'normal') delete s.paintOrder;
     else if (ws.every((w) => (all as readonly string[]).includes(w)) && new Set(ws).size === ws.length) {
@@ -1830,7 +1834,7 @@ function inherit(parent: Style, p: Record<string, string>): Style {
   }
   // font-style (CSS Fonts 4 §2.4): normal | italic | oblique <角度>?
   if (p['font-style'] !== undefined && p['font-style'] !== 'inherit') {
-    const v = p['font-style'].trim().toLowerCase();
+    const v = trimCss(p['font-style']).toLowerCase();
     if (v === 'normal') delete s.fontStyle;
     else if (v === 'italic') s.fontStyle = 'italic';
     else if (/^oblique\b/.test(v)) s.fontStyle = 'oblique';
@@ -2012,9 +2016,9 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     const elementTransform = (n: XmlNode, bbox?: () => Box | undefined): M | null => {
       const p = props(n);
       const raw = p.transform;
-      if (!raw || raw.trim() === 'none') return ID;
+      if (!raw || trimCss(raw) === 'none') return ID;
       const originRaw = p['transform-origin'];
-      const boxKind = (p['transform-box'] ?? 'view-box').trim();
+      const boxKind = trimCss(p['transform-box'] ?? 'view-box');
       const needBox = /%/.test(raw) || originRaw !== undefined;
       if (!needBox) return tf(raw);
       let box: Box = { x: 0, y: 0, w: vp.w, h: vp.h };
@@ -2032,7 +2036,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       const t = parseTransform(raw, box);
       if (!t || originRaw === undefined) return t;
       // transform-origin (CSS Transforms 1 §5): 1〜3 個の値 (x y z。z は 2D では使わない)。語 (left・center・right・top・bottom)・長さ・百分率
-      const parts = originRaw.trim().split(/[\t\n\f\r ]+/);
+      const parts = trimCss(originRaw).split(/[\t\n\f\r ]+/);
       let ox: string | undefined;
       let oy: string | undefined;
       for (const v of parts.slice(0, 2)) {
@@ -2079,7 +2083,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     collectCss(root);
     // @media は、SVG の画像の大きさ (viewBox の幅・高さ) の印刷の画面として照らす
     const media: MediaEnv = { width: viewBox[2], height: viewBox[3] };
-    const css = cssText.trim() ? indexCss(parseCss(cssText, media)) : undefined;
+    const css = trimCss(cssText) ? indexCss(parseCss(cssText, media)) : undefined;
     /** 外のファイルの要素の、そのファイルの <style> の規則 (use で外のファイルを指したとき) */
     const extCss = new Map<XmlNode, CssIndex | undefined>();
     /** 読んだ外のファイル (名前 → 根の要素と id の索引。読めなければ null) */
@@ -2090,7 +2094,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
      * 同じ id の無いものを id の索引に足す。読むファイルは 8 つまで
      */
     const useRef = (n: XmlNode): XmlNode | undefined => {
-      const raw = (n.getAttribute?.('href') ?? n.getAttribute?.('xlink:href') ?? '').trim();
+      const raw = trimXml(n.getAttribute?.('href') ?? n.getAttribute?.('xlink:href') ?? '');
       const k = raw.indexOf('#');
       const file = k < 0 ? raw : raw.slice(0, k);
       const id = k < 0 ? '' : raw.slice(k + 1);
@@ -2118,7 +2122,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
                 }
             };
             walkExt(r);
-            const ix = extText.trim() ? indexCss(parseCss(extText, media)) : undefined;
+            const ix = trimCss(extText) ? indexCss(parseCss(extText, media)) : undefined;
             const mark = (e: XmlNode) => {
               extCss.set(e, ix);
               for (const c of Array.from(e.childNodes)) if (c.nodeType === 1) mark(c);
@@ -2152,7 +2156,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     /** 要素の色の組が dark だけか (color-scheme を祖先へさかのぼる。normal・指定なしは、外から渡された色の組 (opts.darkScheme)) */
     const darkAt = (n: XmlNode, own: Record<string, string>): boolean => {
       for (let e: XmlNode | undefined = n, p: Record<string, string> | undefined = own; e; e = parentOf.get(e), p = e && entryOf(e).p) {
-        const cs = (p ?? {})['color-scheme']?.trim().toLowerCase();
+        const cs = trimCssOpt((p ?? {})['color-scheme'])?.toLowerCase();
         if (!cs || cs === 'inherit' || cs === 'normal') continue;
         const words = cs.split(/[\t\n\f\r ]+/);
         return words.includes('dark') && !words.includes('light');
@@ -2362,7 +2366,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         const v = gradientAttr(g, k) ?? def;
         const n = parseFloat(v);
         if (!Number.isFinite(n)) return 0;
-        if (v.trim().endsWith('%')) return bboxUnits ? n / 100 : (n / 100) * (axis === 'x' ? vbW : axis === 'y' ? vbH : Math.hypot(vbW, vbH) / Math.SQRT2);
+        if (trimXml(v).endsWith('%')) return bboxUnits ? n / 100 : (n / 100) * (axis === 'x' ? vbW : axis === 'y' ? vbH : Math.hypot(vbW, vbH) / Math.SQRT2);
         return n;
       };
       let coords: number[];
@@ -2405,9 +2409,9 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         const raw = a(k) ?? '0';
         const n = parseFloat(raw);
         if (!Number.isFinite(n)) return 0;
-        const frac = raw.trim().endsWith('%') ? n / 100 : n;
+        const frac = trimXml(raw).endsWith('%') ? n / 100 : n;
         if (bboxUnits) return axis === 'x' ? b.x * (k === 'x' ? 1 : 0) + frac * b.w : b.y * (k === 'y' ? 1 : 0) + frac * b.h;
-        return raw.trim().endsWith('%') ? frac * (axis === 'x' ? vbW : vbH) : n;
+        return trimCss(raw).endsWith('%') ? frac * (axis === 'x' ? vbW : vbH) : n;
       };
       const x = v('x', 'x');
       const y = v('y', 'y');
@@ -2552,7 +2556,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
      * box は要素の外接矩形を受け取って、領域 (要素の座標) を返す関数
      */
     const filterRegion = (f: XmlNode) => (box: () => Box | undefined, view: { w: number; h: number }): Box | undefined => {
-      const ra = (k: string, d: string) => (f.getAttribute?.(k) ?? d).trim();
+      const ra = (k: string, d: string) => trimXml(f.getAttribute?.(k) ?? d);
       if ((f.getAttribute?.('filterUnits') ?? 'objectBoundingBox') === 'userSpaceOnUse')
         return { x: ulen(ra('x', '-10%'), view.w), y: ulen(ra('y', '-10%'), view.h), w: ulen(ra('width', '120%'), view.w), h: ulen(ra('height', '120%'), view.h) };
       const b = box();
@@ -2595,7 +2599,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       // color-interpolation-filters (継承する。初期値 linearRGB。Filter Effects 1 §10): 色を変える計算を、線形の RGB でするか sRGB でするか
       const linearOf = (e: XmlNode) => {
         for (let n: XmlNode | undefined = e; n; n = parentOf.get(n)) {
-          const v = (props(n)['color-interpolation-filters'] ?? n.getAttribute?.('color-interpolation-filters') ?? '').trim();
+          const v = trimCss(props(n)['color-interpolation-filters'] ?? n.getAttribute?.('color-interpolation-filters') ?? '');
           if (v === 'sRGB' || v === 'srgb') return false;
           if (v === 'linearRGB' || v === 'linearrgb') return true;
         }
@@ -2673,7 +2677,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       let prev: FilterLayer[] | undefined;
       // in・in2 (§9.2): 名前の無い・無い結果を指すものは、前の要素の結果 (最初の要素なら SourceGraphic)
       const input = (e: XmlNode, k: 'in' | 'in2'): FilterLayer[] => {
-        const v = a(e, k).trim();
+        const v = trimXml(a(e, k));
         if (v === 'SourceGraphic') return [{ kind: 'source', dx: 0, dy: 0, std: 0, opacity: 1, recolor: [] }];
         if (v === 'SourceAlpha') return [{ kind: 'alpha', dx: 0, dy: 0, std: 0, color: [0, 0, 0], opacity: 1 }];
         // BackgroundImage・BackgroundAlpha は、描くものが無い (Filter Effects 1 では透明の黒)
@@ -2821,7 +2825,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           case 'feblend': {
             // §9.5: in を in2 の上に、mode の描画モード (Compositing and Blending 1 の 16 通り) で重ねる。描画モードは in の層の図形に付け、
             // filter の結果を透明のグループにまとめる (in2 の外のもの (filter の外の図形) と混ぜない)
-            const mode = (a(e, 'mode') || 'normal').trim();
+            const mode = trimXml(a(e, 'mode') || 'normal');
             const i1 = input(e, 'in');
             if (mode !== 'normal') {
               if (!(SVG_BLENDS as readonly string[]).includes(mode) || i1.some((l) => l.kind === 'flood')) throw new Unsupported(`filter feBlend ${mode}`);
@@ -2836,7 +2840,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
             throw new Unsupported(`filter ${nm(e)}`);
         }
         if (out.length > LAYER_MAX) throw new Unsupported('filter layers');
-        const r = a(e, 'result').trim();
+        const r = trimXml(a(e, 'result'));
         // 部分領域 (§9.4): 要素の結果は、部分領域の外が透明。既定は参照する結果の部分領域の和で、x・y・width・height を書けばその値
         const own = subregionAttrs(attrOf(e), { obb: false, viewport: view });
         if (Object.keys(own).length || prevSub || subs.size) {
@@ -3038,7 +3042,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     const viewBoxOf = (el: XmlNode, w: number, h: number): { m: M; size: { w: number; h: number } } => {
       const vb = (el.getAttribute?.('viewBox') ?? '').split(/[\t\n\r ,]+/).filter(Boolean).map(Number);
       if (!(vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0)) return { m: ID, size: { w, h } };
-      const par = (el.getAttribute?.('preserveAspectRatio') ?? '').trim().split(/[\t\n\r ]+/);
+      const par = trimXml(el.getAttribute?.('preserveAspectRatio') ?? '').split(/[\t\n\r ]+/);
       const align = par[0] || 'xMidYMid';
       let sx = w / vb[2];
       let sy = h / vb[3];
@@ -3098,7 +3102,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           rest = v.slice(0, after);
         }
       }
-      const boxWord = rest.trim();
+      const boxWord = trimCss(rest);
       if (boxWord && !/^(content-box|padding-box|border-box|margin-box|fill-box|stroke-box|view-box)$/.test(boxWord)) return null;
       const kind = boxWord || 'border-box';
       let box: Box;
@@ -3139,11 +3143,11 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       if (!shape) segs = rect(box.x, box.y, box.w, box.h);
       else {
         const name = /^([a-z]+)\(/i.exec(shape)![1].toLowerCase();
-        const inner = shape.slice(name.length + 1, -1).trim();
+        const inner = trimCss(shape.slice(name.length + 1, -1));
         if (name === 'inset' || name === 'xywh' || name === 'rect') {
           // inset(上 右 下 左 [round 半径])・xywh(x y 幅 高さ [round 半径])・rect(上 右 下 左 [round 半径]。auto は箱の端)
           const [a, r] = inner.split(/[\t\n\f\r ]+round[\t\n\f\r ]+/);
-          const ws = a.trim().split(/[\t\n\f\r ]+/);
+          const ws = trimCss(a).split(/[\t\n\f\r ]+/);
           let x0: number, y0: number, x1: number, y1: number;
           if (name === 'xywh') {
             if (ws.length !== 4) return null;
@@ -3171,7 +3175,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           const w = Math.max(x1 - x0, 0);
           const h = Math.max(y1 - y0, 0);
           // 角の丸み (1 つの半径。横 / 縦の 2 つの値も)。辺の長さの半分までにする
-          const rs = (r ?? '').trim().split(/[\t\n\f\r ]*\/[\t\n\f\r ]*/);
+          const rs = trimCss(r ?? '').split(/[\t\n\f\r ]*\/[\t\n\f\r ]*/);
           const rx = r ? Math.min(L(rs[0].split(/[\t\n\f\r ]+/)[0], box.w), w / 2) : 0;
           const ry = r ? Math.min(L((rs[1] ?? rs[0]).split(/[\t\n\f\r ]+/)[0], box.h), h / 2) : 0;
           if (r && !(Number.isFinite(rx) && Number.isFinite(ry))) return null;
@@ -3184,9 +3188,9 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         } else if (name === 'circle' || name === 'ellipse') {
           // circle(半径 [at 位置])・ellipse(横の半径 縦の半径 [at 位置])。半径の既定は closest-side。circle の % は、箱の対角の長さ / √2 に対して
           const [sz, at] = inner.split(/[\t\n\f\r ]*\bat\b[\t\n\f\r ]*/);
-          const c = position(at ? at.trim().split(/[\t\n\f\r ]+/) : []);
+          const c = position(at ? trimCss(at).split(/[\t\n\f\r ]+/) : []);
           if (!c) return null;
-          const radii = sz.trim() ? sz.trim().split(/[\t\n\f\r ]+/) : [];
+          const radii = trimCss(sz) ? trimCss(sz).split(/[\t\n\f\r ]+/) : [];
           const side = (w: string, axis: 'x' | 'y' | 'r'): number => {
             const dx = [c[0] - box.x, box.x + box.w - c[0]];
             const dy = [c[1] - box.y, box.y + box.h - c[1]];
@@ -3208,7 +3212,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           segs = ellipseSegs(c[0], c[1], rx, ry);
         } else if (name === 'polygon') {
           // polygon([<fill-rule>,] x y, …)
-          const parts = inner.split(',').map((t) => t.trim());
+          const parts = inner.split(',').map((t) => trimCss(t));
           if (/^(nonzero|evenodd)$/.test(parts[0])) evenOdd = parts.shift() === 'evenodd';
           segs = [];
           for (const pt of parts) {
@@ -3323,7 +3327,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
      * 子を持つ要素 (g など。子をまとめて重ねる) のものと、ほかの値は扱わず、描画モード無しで描く (対応する前と同じ)
      */
     const walk = (n: XmlNode, st: Style, m: M, op: number, isRoot: boolean, clips: SvgClip[] = [], depth = 0) => {
-      const bm = n.nodeType === 1 ? (props(n)['mix-blend-mode'] ?? 'normal').trim() : 'normal';
+      const bm = n.nodeType === 1 ? trimCss(props(n)['mix-blend-mode'] ?? 'normal') : 'normal';
       if (!(SVG_BLENDS as readonly string[]).includes(bm) || ['g', 'svg', 'a', 'use', 'switch', 'text'].includes(nm(n))) return walk0(n, st, m, op, isRoot, clips, depth);
       const before = target.length;
       walk0(n, st, m, op, isRoot, clips, depth);
@@ -3378,7 +3382,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           const b = bboxOnce();
           if (!b) return;
           const f = (k: string, d: string) => {
-            const v = ra(k, d).trim();
+            const v = trimXml(ra(k, d));
             return /%$/.test(v) ? parseFloat(v) / 100 : parseFloat(v);
           };
           region = { x: b.x + f('x', '-10%') * b.w, y: b.y + f('y', '-10%') * b.h, w: f('width', '120%') * b.w, h: f('height', '120%') * b.h };
@@ -3397,7 +3401,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         } finally {
           target = savedTarget;
         }
-        const alpha = (props(mk)['mask-type'] ?? '').trim() === 'alpha';
+        const alpha = trimCss(props(mk)['mask-type'] ?? '') === 'alpha';
         const allMasks = [...savedMasks, { shapes: content, ...(alpha ? { alpha: true } : {}) }];
         const cl = [...clips, regionClip];
         // マスクは、要素の全体 (子を重ねた絵) に掛ける (CSS Masking 1 §7.1)。子ごとに掛けると、重なった子の下の色が透けるので、
@@ -3426,7 +3430,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       const s = inherit(st, p);
       // 透明のグループ (Compositing and Blending 1 §3.3): opacity が 1 未満の要素・mix-blend-mode の付いた子を持つ要素・isolation: isolate の要素は、
       // 子をまとめて描いてから、不透明度・描画モードで置く (子ごとに不透明度を掛けると、重なった所が濃くなる)
-      const bm = (p['mix-blend-mode'] ?? 'normal').trim();
+      const bm = trimCss(p['mix-blend-mode'] ?? 'normal');
       const container = ['g', 'svg', 'a', 'use', 'text'].includes(name);
       const blend = container && (SVG_BLENDS as readonly string[]).includes(bm) ? (bm as SvgBlend) : undefined;
       if (!grouping.has(n) && !filtering.has(n) && !measuring.has(n) && (s.opacity < 1 || blend || (container && p.isolation === 'isolate'))) {
@@ -3457,7 +3461,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       // 切り抜き: この要素の座標系 (transform 適用後) で clipPath の形を作る
       let cl = clips;
       if (p['clip-path'] && p['clip-path'] !== 'none' && !filtering.has(n) && !measuring.has(n)) {
-        const cp = p['clip-path'].trim();
+        const cp = trimCss(p['clip-path']);
         const u = /^url\([\t\n\f\r ]*['"]?#([^'")\t\n\f\r ]+)['"]?[\t\n\f\r ]*\)$/.exec(cp);
         const bbox = () => bboxOf(n, st, m, op, isRoot, depth, m);
         // 無い要素・clipPath でない要素を指す url() は、指定が無いものとする (CSS Masking 1 §5.1)
@@ -3529,7 +3533,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           const paintOf = (v: Style['fill']): number[] | undefined => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? [...[1, 3, 5].map((k) => parseInt(v.slice(k, k + 2), 16) / 255), 1] : undefined);
           // feImage: 画像 (data: と、呼ぶ側の引く外のファイル) は部分領域に preserveAspectRatio で合わせ、#id の要素はその要素を描く
           const imageFor = (e: XmlNode, box: Box): SvgShape[] | undefined => {
-            const href = (e.getAttribute?.('href') ?? e.getAttribute?.('xlink:href') ?? '').trim();
+            const href = trimXml(e.getAttribute?.('href') ?? e.getAttribute?.('xlink:href') ?? '');
             const saved = target;
             const tmp: SvgShape[] = [];
             target = tmp;
@@ -3636,7 +3640,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       }
       if (name === 'svg' || name === 'g' || name === 'a') {
         // a の href (SVG 2 の a 要素。xlink:href も): 絶対の URL (http(s)・mailto・ftp・tel) だけを、中の図形のリンクにする
-        const href = name === 'a' ? (n.getAttribute?.('href') ?? n.getAttribute?.('xlink:href') ?? '').trim() : '';
+        const href = name === 'a' ? trimXml(n.getAttribute?.('href') ?? n.getAttribute?.('xlink:href') ?? '') : '';
         const sa: Style = /^(https?|mailto|ftp|tel):/i.test(href) ? { ...s, link: href } : s;
         for (const c of Array.from(n.childNodes)) if (c.nodeType === 1) walk(c, sa, mm, o, false, cl, depth + 1);
         return;
@@ -3669,7 +3673,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       }
       if (name === 'image') {
         // PNG・JPEG を、枠 (x・y・width・height) に preserveAspectRatio で合わせて描く
-        const href = (n.getAttribute?.('href') ?? n.getAttribute?.('xlink:href') ?? '').trim();
+        const href = trimXml(n.getAttribute?.('href') ?? n.getAttribute?.('xlink:href') ?? '');
         // 外のファイルを指す href は、呼ぶ側 (opts.image) が引いた PNG・JPEG を描く。引けない画像と、href の無い image は描かない
         // (ほかの要素は描く。ブラウザも、読めない画像の image は描かない)
         let kind: 'png' | 'jpeg';
@@ -3705,7 +3709,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         if (!(iw > 0 && ih > 0)) return;
         // preserveAspectRatio (SVG 1.1 §7.8。既定は xMidYMid meet): 画像の縦横比を保って枠に収め、揃えの位置に置く。
         // slice は、枠を覆う大きさにして、はみ出しを枠で切る
-        const par = (n.getAttribute?.('preserveAspectRatio') ?? 'xMidYMid meet').trim().split(/[\t\n\r ]+/);
+        const par = trimXml(n.getAttribute?.('preserveAspectRatio') ?? 'xMidYMid meet').split(/[\t\n\r ]+/);
         let icl = cl;
         if (par[0] !== 'none') {
           if (!nat) throw new Unsupported('image');
@@ -3794,7 +3798,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     const imageFrame = (n: XmlNode, nat: { w?: number; h?: number; ratio?: number }): { x: number; y: number; w: number; h: number } => {
       const raw = (k: string) => {
         const v = n.getAttribute?.(k);
-        return v == null || !v.trim() || /^[\t\n\f\r ]*auto[\t\n\f\r ]*$/i.test(v) ? undefined : v;
+        return v == null || !trimXml(v) || /^[\t\n\f\r ]*auto[\t\n\f\r ]*$/i.test(v) ? undefined : v;
       };
       const x = ulen(raw('x') ?? '0', vp.w);
       const y = ulen(raw('y') ?? '0', vp.h);
@@ -3865,7 +3869,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       const { x: ix, y: iy, w: iw, h: ih } = imageFrame(n, { w: doc.size?.w, h: doc.size?.h, ratio: Number.isFinite(vbr) && vbr > 0 ? vbr : undefined });
       if (!(iw > 0 && ih > 0)) return;
       const [vx, vy, vw, vh] = doc.viewBox;
-      const par = (n.getAttribute?.('preserveAspectRatio') ?? 'xMidYMid meet').trim().split(/[\t\n\r ]+/);
+      const par = trimXml(n.getAttribute?.('preserveAspectRatio') ?? 'xMidYMid meet').split(/[\t\n\r ]+/);
       let t: M;
       if (par[0] === 'none') t = [iw / vw, 0, 0, ih / vh, ix - (vx * iw) / vw, iy - (vy * ih) / vh];
       else {
@@ -3970,7 +3974,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       const place = (id: string | undefined, v: (typeof verts)[number], isStart: boolean) => {
         const mk = id ? byId.get(id) : undefined;
         if (!mk || nm(mk) !== 'marker') return;
-        const orient = (mk.getAttribute?.('orient') ?? '0').trim();
+        const orient = trimXml(mk.getAttribute?.('orient') ?? '0');
         const a = orient === 'auto' ? angleOf(v) : orient === 'auto-start-reverse' ? angleOf(v) + (isStart ? Math.PI : 0) : (parseFloat(orient) * Math.PI) / 180 || 0;
         const sc = (mk.getAttribute?.('markerUnits') ?? 'strokeWidth') === 'strokeWidth' ? s.strokeWidth : 1;
         const mw = ulen(mk.getAttribute?.('markerWidth') ?? '3', 0);
@@ -4099,7 +4103,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     for (const f of allElements(root)) {
       if (nm(f) !== 'font') continue;
       const face = Array.from(f.childNodes).find((c) => c.nodeType === 1 && nm(c) === 'font-face');
-      const fam = face?.getAttribute?.('font-family')?.trim().replace(/^['"]|['"]$/g, '');
+      const fam = trimCssOpt(face?.getAttribute?.('font-family'))?.replace(/^['"]|['"]$/g, '');
       if (!fam) continue;
       const upm = parseFloat(face?.getAttribute?.('units-per-em') ?? '') || 1000;
       const adv = parseFloat(f.getAttribute?.('horiz-adv-x') ?? '') || upm;
@@ -4134,7 +4138,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     const textOutline: TextOutliner | undefined = !svgFonts.size
       ? opts.outline
       : (text, family, weight, size, style, vertical) => {
-          const name = family?.split(',')[0]?.trim().replace(/^['"]|['"]$/g, '');
+          const name = trimCssOpt(family?.split(',')[0])?.replace(/^['"]|['"]$/g, '');
           const sf = name ? svgFonts.get(name) : undefined;
           if (!sf) return opts.outline ? opts.outline(text, family, weight, size, style, vertical) : null;
           const k = size / sf.upm;
@@ -4447,7 +4451,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       }
       lines.push([start, chars.length]);
       const fs = runs[0].st.fontSize;
-      const lhRaw = (lineHeight ?? 'normal').trim();
+      const lhRaw = trimCss(lineHeight ?? 'normal');
       const lh = lhRaw === 'normal' ? fs * 1.2 : /^[\d.]+$/.test(lhRaw) ? parseFloat(lhRaw) * fs : /%$/.test(lhRaw) ? (parseFloat(lhRaw) / 100) * fs : userLen(lhRaw, fs) || fs * 1.2;
       const out: R[] = [];
       lines.forEach(([a, b], li) => {
@@ -4560,7 +4564,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         return {
           st,
           align: p['text-align'] ?? (tag === 'center' ? 'center' : ctx.align),
-          nowrap: ws !== undefined ? /^(nowrap|pre)$/.test(ws.trim()) : ctx.nowrap,
+          nowrap: ws !== undefined ? /^(nowrap|pre)$/.test(trimCss(ws)) : ctx.nowrap,
           lh: p['line-height'] ?? ctx.lh,
         };
       };
@@ -4583,7 +4587,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
             continue;
           }
           const ctx2 = styleOf(c, ctx);
-          const block = p.display ? !/^inline/.test(p.display.trim()) : BLOCK.test(tag);
+          const block = p.display ? !/^inline/.test(trimCss(p.display)) : BLOCK.test(tag);
           if (block) {
             cur = undefined;
             open(ctx2.align, ctx2.nowrap, ctx2.lh);
@@ -4605,7 +4609,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         const live = runs.filter((r) => r.text);
         if (!live.length || !textOutline) continue;
         const fs = maxOf(live.map((r) => r.st.fontSize));
-        const lhRaw = (b.lh ?? 'normal').trim();
+        const lhRaw = trimCss(b.lh ?? 'normal');
         const lh = lhRaw === 'normal' ? fs * 1.2 : /^[\d.]+$/.test(lhRaw) ? parseFloat(lhRaw) * fs : /%$/.test(lhRaw) ? (parseFloat(lhRaw) / 100) * fs : userLen(lhRaw, fs) || fs * 1.2;
         const align = b.align === 'center' ? 'middle' : b.align === 'right' || b.align === 'end' ? 'end' : 'start';
         const ax = align === 'middle' ? fx + fw / 2 : align === 'end' ? fx + fw : fx;
@@ -4655,7 +4659,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       if (!outline) throw new Unsupported('text');
       // 長さの並び (em・ex はその要素の字の大きさに対して。Visio の dy="1.2em" など)。読めない値は NaN (指定の無いもの)
       const list = (v: string | null | undefined, fs: number): number[] =>
-        (v?.trim() ? v.trim().split(/[\t\n\r ,]+/) : []).map((t) => {
+        (v && trimXml(v) ? trimXml(v).split(/[\t\n\r ,]+/) : []).map((t) => {
           const m = /^(-?[\d.]+(?:e-?\d+)?)(em|ex)$/i.exec(t);
           if (m) return parseFloat(m[1]) * fs * (m[2].toLowerCase() === 'ex' ? 0.5 : 1);
           return /[a-z%]$/i.test(t) ? ulen(t, 0) : parseFloat(t);
@@ -4990,9 +4994,9 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
 
     walk(root, ROOT_STYLE, ID, 1, true);
     chargeClipRuns(shapes);
-    const par = (root.getAttribute?.('preserveAspectRatio') ?? '').trim().split(/[\t\n\r ]+/).filter(Boolean);
+    const par = trimXml(root.getAttribute?.('preserveAspectRatio') ?? '').split(/[\t\n\r ]+/).filter(Boolean);
     const aspect = { align: par[0] ?? 'xMidYMid', slice: par[1] === 'slice' };
-    const rov = (props(root).overflow ?? '').trim();
+    const rov = trimCss(props(root).overflow ?? '');
     const noClip = !!opts.rootOverflowVisible && (rov === 'visible' || rov === 'auto');
     // image が指す SVG の画像なら、外の SVG の予算に、使った分を返す (svgImage)
     if (opts.nestedImage) {

@@ -7,6 +7,7 @@
  * 書体のファイルは全部を読まず、表の目次と、要る表 (cmap・name・OS/2) だけを読む (書体の全部を開くより、ずっと速い)。
  * 索引は部品が持ち、初めて find を呼んだときに 1 度だけ作る (ディスクには覚えない)
  */
+import { trimXml } from './whitespace';
 import { KumioriOptionError } from './errors';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -133,7 +134,7 @@ function fontconfigDirs(file: string, env: NodeJS.ProcessEnv, home: string | und
     parser.write(text);
     parser.end();
     for (const it of items) {
-      const t = it.text.trim();
+      const t = trimXml(it.text);
       if (!t) continue;
       if (it.name === 'dir') {
         const d = expand(t, it.attrs.prefix, base, xdg(env.XDG_DATA_HOME, ['.local', 'share']));

@@ -6,6 +6,7 @@
  * を同一バイト列から作る。Canvas と PDF が「同じフォントファイル」を見るため、
  * 文字幅の食い違いが原理的に発生しない。
  */
+import { trimCss } from './whitespace';
 import { memoryRuntime } from './memoryEstimate';
 import { limitsKey } from './limits';
 import { extractFromCollection, isCollection } from './fontLoader';
@@ -510,8 +511,8 @@ function openFontkit(buffer: ArrayBuffer, notice: (m: string, kind: string) => v
   if (dropped.length)
     notice(
       msg(
-        `表 (${dropped.map((t) => t.trim()).join('・')}) の読みが大きすぎるので、その表を使いません (合字・カーニングなどの機能が効かないことがあります)`,
-        `the table(s) ${dropped.map((t) => t.trim()).join(', ')} take too much to read and are not used (ligatures, kerning and other features may not apply)`,
+        `表 (${dropped.map((t) => trimCss(t)).join('・')}) の読みが大きすぎるので、その表を使いません (合字・カーニングなどの機能が効かないことがあります)`,
+        `the table(s) ${dropped.map((t) => trimCss(t)).join(', ')} take too much to read and are not used (ligatures, kerning and other features may not apply)`,
       ),
       'table-unused',
     );

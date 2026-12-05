@@ -10,6 +10,7 @@
  */
 import { NAMED_COLORS } from './color';
 import { hasNoneComponent, isColorFunction, needsColorFunction, parseColorFunction } from './cssColorFunctions';
+import { trimCss, trimCssEnd, trimCssStart } from './whitespace';
 
 // ───────────────────────── 区切り ─────────────────────────
 
@@ -39,7 +40,7 @@ export function splitTop(s: string, sep: string, opts: SplitTopOptions = {}): st
   let cur = '';
   let depth = 0;
   const push = () => {
-    const t = cur.trim();
+    const t = trimCss(cur);
     if (t || opts.keepEmpty) out.push(t);
     cur = '';
   };
@@ -53,7 +54,7 @@ export function splitTop(s: string, sep: string, opts: SplitTopOptions = {}): st
     else if (c === ')' || (opts.brackets && c === ']')) (depth--, (cur += c));
     else if (depth <= 0 && (sep === ' ' ? /[\t\n\f\r ]/.test(c) : c === sep)) {
       // 空白の区切りは、続く空白をまとめる (空の片を作らない)
-      if (sep !== ' ' || cur.trim() || opts.keepEmpty) push();
+      if (sep !== ' ' || trimCss(cur) || opts.keepEmpty) push();
     } else cur += c;
   }
   push();
@@ -66,9 +67,9 @@ export function splitTop(s: string, sep: string, opts: SplitTopOptions = {}): st
  * 空白の長い並びを含む値 (color: red + 空白 10 万個 + x) で、並びの長さの 2 乗の時間がかかった。末尾の空白を先に除いてから、「!」の位置だけで調べる
  */
 export function stripImportant(value: string, between = true): string {
-  const t = value.trimEnd();
+  const t = trimCssEnd(value);
   const m = (between ? /![\t\n\f\r ]*important$/i : /!important$/i).exec(t);
-  return (m ? t.slice(0, m.index) : t).trim();
+  return trimCss(m ? t.slice(0, m.index) : t);
 }
 
 /**
@@ -81,7 +82,7 @@ export function replaceUrls(value: string, f: (url: string, whole: string) => st
   const last = value.lastIndexOf(')');
   if (last < 0) return value;
   const re = ignoreCase ? /url\([\t\n\f\r ]*(?:"([^"]*)"[\t\n\f\r ]*\)|'([^']*)'[\t\n\f\r ]*\)|([^)]*)\))/gi : /url\([\t\n\f\r ]*(?:"([^"]*)"[\t\n\f\r ]*\)|'([^']*)'[\t\n\f\r ]*\)|([^)]*)\))/g;
-  return value.slice(0, last + 1).replace(re, (m, a?: string, b?: string, c?: string) => f((a ?? b ?? c ?? '').trim(), m)) + value.slice(last + 1);
+  return value.slice(0, last + 1).replace(re, (m, a?: string, b?: string, c?: string) => f(trimCss(a ?? b ?? c ?? ''), m)) + value.slice(last + 1);
 }
 
 /** 値の中の url(…) の中身 (引用符を外し、前後の空白を除いたもの) を、現れた順に並べる (replaceUrls と同じ読み方。url は大文字でもよい) */
@@ -116,7 +117,7 @@ const MAX_LEN_PT = 1e7;
  * 数は CSS の数の書き方 (CSS Syntax 3 §4.3.12: 符号の + -、小数、指数 e±n)。とても大きい値は ±MAX_LEN_PT に収める
  */
 export function cssLen(v: string | undefined): number | undefined {
-  const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(px|pt|mm|cm|in|pc|q)?$/i.exec((v ?? '').trim());
+  const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(px|pt|mm|cm|in|pc|q)?$/i.exec(trimCss(v ?? ''));
   if (!m) return undefined;
   const x = parseFloat(m[1]) * UNIT_PT[(m[2] ?? 'px').toLowerCase()];
   return Number.isNaN(x) ? undefined : Math.max(-MAX_LEN_PT, Math.min(x, MAX_LEN_PT));
@@ -137,7 +138,7 @@ export type RGBA = [number, number, number, number];
  * (無ければ color の初期値の黒)
  */
 export function parseColor(v: string, current?: RGBA): RGBA | 'current' | undefined {
-  const s = v.trim().toLowerCase();
+  const s = trimCss(v).toLowerCase();
   if (s === 'currentcolor') return 'current';
   if (s === 'transparent') return [0, 0, 0, 0];
   const hexName = Object.hasOwn(NAMED_COLORS, s) ? NAMED_COLORS[s].slice(1) : SYSTEM_COLORS[s];
@@ -192,7 +193,7 @@ export function parseColor(v: string, current?: RGBA): RGBA | 'current' | undefi
 /** light-dark(a, b) の 2 つの引数 (括弧の外のカンマで分ける)。light-dark() でなければ undefined。s は小文字で前後の空白の無い値 */
 function lightDarkArgs(s: string): [string, string] | undefined {
   if (!s.startsWith('light-dark(') || !s.endsWith(')')) return undefined;
-  const args = splitTop(s.slice(11, -1), ',').map((x) => x.trim());
+  const args = splitTop(s.slice(11, -1), ',').map((x) => trimCss(x));
   return args.length === 2 && args.every(Boolean) ? (args as [string, string]) : undefined;
 }
 
@@ -219,7 +220,7 @@ export function resolveLightDark(v: string, dark: boolean): string {
       }
     }
     if (end < 0) break;
-    const args = splitTop(v.slice(m.index + 11, end), ',').map((x) => x.trim());
+    const args = splitTop(v.slice(m.index + 11, end), ',').map((x) => trimCss(x));
     if (args.length !== 2) continue;
     out += v.slice(pos, m.index) + resolveLightDark(args[dark ? 1 : 0], dark);
     pos = end + 1;
@@ -233,7 +234,7 @@ export const fmtColor = (c: RGBA) => (c[3] >= 1 ? `rgb(${c[0]}, ${c[1]}, ${c[2]}
 
 /** 計算値の rgb(r, g, b) / rgba(r, g, b, a) (a は数か %) を読む。alpha が無ければ 1。読めなければ undefined */
 export function parseRgbFn(v: string): { r: number; g: number; b: number; a: number } | undefined {
-  const m = /^rgba?\([\t\n\f\r ]*([\d.]+)[\t\n\f\r ,]+([\d.]+)[\t\n\f\r ,]+([\d.]+)(?:[\t\n\f\r ,/]+([\d.]+%?))?[\t\n\f\r ]*\)$/i.exec(v.trim());
+  const m = /^rgba?\([\t\n\f\r ]*([\d.]+)[\t\n\f\r ,]+([\d.]+)[\t\n\f\r ,]+([\d.]+)(?:[\t\n\f\r ,/]+([\d.]+%?))?[\t\n\f\r ]*\)$/i.exec(trimCss(v));
   if (!m) return undefined;
   const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
   return { r: parseFloat(m[1]), g: parseFloat(m[2]), b: parseFloat(m[3]), a };
@@ -247,7 +248,7 @@ export const rgbHex = (r: number, g: number, b: number) => `#${hex2(r)}${hex2(g)
 
 /** 計算値の rgb(a) / #rgb → Kumiori の色 #rrggbb。半透明は白い紙の上に重ねた色にする (Kumiori の色は不透明)。透明なら undefined */
 export function cssColor(v: string): string | undefined {
-  const s = v.trim();
+  const s = trimCss(v);
   const c = parseRgbFn(s);
   if (c) {
     if (c.a === 0) return undefined;
@@ -287,7 +288,7 @@ export const GRID_REPEAT = {
     const comma = inner.indexOf(',');
     if (comma <= 0) return null;
     const count = inner.slice(0, comma);
-    return [t, count.trim() || count.slice(-1), inner.slice(comma + 1).trimStart()];
+    return [t, trimCss(count) || count.slice(-1), trimCssStart(inner.slice(comma + 1))];
   },
   test(t: string): boolean {
     return this.exec(t) !== null;
@@ -298,7 +299,7 @@ export const GRID_REPEAT = {
 export function gridMinmaxArgs(t: string): [string, string] | undefined {
   const m = /^minmax\(([\s\S]*)\)$/i.exec(t);
   const args = m ? splitTop(m[1], ',') : [];
-  return args.length === 2 ? [args[0].trim(), args[1].trim()] : undefined;
+  return args.length === 2 ? [trimCss(args[0]), trimCss(args[1])] : undefined;
 }
 
 /**
@@ -353,6 +354,6 @@ export function gridTrackSizeOk(t: string, isLength: (t: string) => boolean): bo
   if (mm) return breadth(mm[0], false) && breadth(mm[1], true);
   if (/^minmax\(/i.test(t)) return false;
   const fc = /^fit-content\(([\s\S]*)\)$/i.exec(t);
-  if (fc) return isLength(fc[1].trim()) && !(/^-/.test(fc[1].trim()) && parseFloat(fc[1].trim()) !== 0);
+  if (fc) return isLength(trimCss(fc[1])) && !(/^-/.test(trimCss(fc[1])) && parseFloat(trimCss(fc[1])) !== 0);
   return breadth(t, true);
 }

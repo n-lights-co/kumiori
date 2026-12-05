@@ -27,6 +27,7 @@
  */
 import { cssNestLimit } from './limits';
 import { maxOf, minOf } from './arrayLoop';
+import { trimCss } from './whitespace';
 
 /** 8 ビットの sRGB の色 (r・g・b は 0〜255 の整数、alpha は 0〜1)。cssText の RGBA と同じ形 */
 type Rgba8 = [number, number, number, number];
@@ -387,11 +388,11 @@ function splitOuter(s: string, sep: string): string[] {
     if (ch === '(') depth++;
     else if (ch === ')') depth--;
     if (depth === 0 && (sep === ' ' ? /[\t\n\f\r ]/.test(ch) : ch === sep)) {
-      if (sep !== ' ' || cur) out.push(cur.trim());
+      if (sep !== ' ' || cur) out.push(trimCss(cur));
       cur = '';
     } else cur += ch;
   }
-  if (sep !== ' ' || cur) out.push(cur.trim());
+  if (sep !== ' ' || cur) out.push(trimCss(cur));
   return out;
 }
 
@@ -585,7 +586,7 @@ function parseFunction(s: string, parseAny?: (v: string) => Col | undefined): Co
   const m = /^(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\((.*)\)$/s.exec(s);
   if (!m) return undefined;
   const fn = m[1].replace(/a$/, '') === 'rgb' ? 'rgb' : m[1].replace(/a$/, '') === 'hsl' ? 'hsl' : m[1];
-  let body = m[2].trim();
+  let body = trimCss(m[2]);
   let origin: Col | undefined;
   if (/^from[\t\n\f\r ]/.test(body)) {
     const words = splitOuter(body, ' ');
@@ -616,7 +617,7 @@ function parseFunction(s: string, parseAny?: (v: string) => Col | undefined): Co
   const ch = origin ? channelsOf(origin, space, names, fn === 'rgb' ? 255 : 1) : undefined;
   let alpha: Comp = ch ? ch.alpha : 1;
   if (halves.length === 2) {
-    const a = alphaComponent(halves[1].trim(), ch);
+    const a = alphaComponent(trimCss(halves[1]), ch);
     if (a === undefined) return undefined;
     alpha = a;
   }

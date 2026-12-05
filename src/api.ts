@@ -10,6 +10,7 @@
  * Node のコマンド (src/cli.ts) も、この関数で組む。
  */
 
+import { trimCss } from './whitespace';
 import * as fontkit from 'fontkit';
 import { estimateFontBytes, FontManager, FontPrepCache, type LoadedFont } from './fontManager';
 import { Measurer } from './measurer';
@@ -1450,11 +1451,11 @@ function setupOnlyWarnings(options: DocumentOptions, method: string): Diagnostic
  * 字面で探す (コメントの中も当たることがある)。見つからなければ undefined
  */
 function locateCssItem(sources: Array<{ name?: string; text: string; lineStarts?: number[] }>, item: string): DiagnosticSource | undefined {
-  const head = /^(@?[-\w]+)(\(\))?(?::[\t\n\f\r ]*([^()]*?))?(?:[\t\n\f\r ]*\(.*\))?[\t\n\f\r ]*$/.exec(item.trim());
+  const head = /^(@?[-\w]+)(\(\))?(?::[\t\n\f\r ]*([^()]*?))?(?:[\t\n\f\r ]*\(.*\))?[\t\n\f\r ]*$/.exec(trimCss(item));
   if (!head) return undefined;
   const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const name = esc(head[1]);
-  const re = head[2] ? new RegExp(`${name}\\(`, 'i') : head[1].startsWith('@') ? new RegExp(name, 'i') : new RegExp(`(?:^|[\\t\\n\\f\\r ;{"'])(${name}[\\t\\n\\f\\r ]*:${head[3] ? `[\\t\\n\\f\\r ]*${esc(head[3].trim())}` : ''})`, 'i');
+  const re = head[2] ? new RegExp(`${name}\\(`, 'i') : head[1].startsWith('@') ? new RegExp(name, 'i') : new RegExp(`(?:^|[\\t\\n\\f\\r ;{"'])(${name}[\\t\\n\\f\\r ]*:${head[3] ? `[\\t\\n\\f\\r ]*${esc(trimCss(head[3]))}` : ''})`, 'i');
   for (const s of sources) {
     const m = re.exec(s.text);
     if (!m) continue;
@@ -2323,7 +2324,7 @@ async function typesetDocumentBody(
    */
   const typesetForeign = async (content: string, width: number, height: number, context?: { css?: string }) => {
     // ページは縦に長くして、中身を 1 ページに組む (foreignObject の枠の外は、描くときに切る。SVG 2 の UA スタイルシートの overflow)
-    const svgCss = context?.css?.trim() ? `<style>${context.css.replace(/<\/(style)/gi, '<\\/$1')}</style>` : '';
+    const svgCss = context?.css !== undefined && trimCss(context.css) ? `<style>${context.css.replace(/<\/(style)/gi, '<\\/$1')}</style>` : '';
     const html = `<!DOCTYPE html><html><head><style>@page{size:${width}px ${Math.max(height, 20000)}px;margin:0}html,body{margin:0;padding:0}</style>${svgCss}</head><body>${content}</body></html>`;
     // 中身に MathML があれば、数式の書体を読み込む (本文に数式が無くても)
     const math = rejoin(thisCall(), await mathOptionsFor(content, fonts, () => loadSpec(fonts, MATH_SPEC).catch(() => {})));

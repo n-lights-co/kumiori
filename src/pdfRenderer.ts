@@ -10,6 +10,7 @@
  *   cm = [ sx·cosφ, sx·sinφ, −sinφ, cosφ, P.x, H−P.y ]   (φ = −θ : y 上向きでは時計回り = 負の回転)
  * を求め、その内側で原点 (0,0) に drawText する。縦書きの横倒し字・縦中横の圧縮が同じ式で表現できる。
  */
+import { trimCss } from './whitespace';
 import { featureMap } from './featureValues';
 import { limits, type LimitName } from './limits';
 import { formatPageNumber } from './pageNumber';
@@ -4694,13 +4695,13 @@ export async function registerSvgFonts(fonts: FontManager, svg: string) {
   for (const m of svg.matchAll(/@font-face[\t\n\f\r ]*\{([^{}]*)\}/gi)) {
     // CSS の文字列の中の「\ + 改行」は、行の続き (改行を取り除く)
     const body = m[1].replace(/\\\r?\n/g, '');
-    const fam = /font-family[\t\n\f\r ]*:[\t\n\f\r ]*(['"]?)([^;'"]+)\1/i.exec(body)?.[2]?.trim();
+    const fam = trimCss(/font-family[\t\n\f\r ]*:[\t\n\f\r ]*(['"]?)([^;'"]+)\1/i.exec(body)?.[2] ?? '') || undefined;
     const data = /url\([\t\n\f\r ]*(['"]?)data:[^;,]*(?:;[^;,]*)*;base64,([A-Za-z0-9+/=\t\n\f\r ]+)\1[\t\n\f\r ]*\)/i.exec(body)?.[2];
     if (!fam || !data) continue;
     // font-weight・font-style の記述子 (CSS Fonts 4 §4.4・§4.3): 太さ (bold は 700。範囲は最初の値) と、斜体・斜めの書体
-    const fw = /font-weight[\t\n\f\r ]*:[\t\n\f\r ]*([^;]+)/i.exec(body)?.[1].trim().split(/[\t\n\f\r ]+/)[0];
+    const fw = trimCss(/font-weight[\t\n\f\r ]*:[\t\n\f\r ]*([^;]+)/i.exec(body)?.[1] ?? '').split(/[\t\n\f\r ]+/)[0];
     const weight = fw === 'bold' ? 700 : fw && /^\d+$/.test(fw) ? Math.min(1000, Math.max(1, parseInt(fw, 10))) : 400;
-    const fs = /font-style[\t\n\f\r ]*:[\t\n\f\r ]*([^;]+)/i.exec(body)?.[1].trim();
+    const fs = trimCss(/font-style[\t\n\f\r ]*:[\t\n\f\r ]*([^;]+)/i.exec(body)?.[1] ?? '');
     const style = fs === 'italic' ? ('italic' as const) : fs && /^oblique\b/.test(fs) ? ('oblique' as const) : undefined;
     const key = `${fam}\0${weight}\0${style ?? ''}`;
     if (done.has(key) || (fonts.has(fam) && ![...done].some((k) => k.startsWith(`${fam}\0`)))) continue;
@@ -4719,7 +4720,7 @@ export async function registerSvgFonts(fonts: FontManager, svg: string) {
  * XSL-FO の language は ISO 639-2 の 3 字でもよいので、3 字の符号を 2 字に直す (languageTag.ts の primaryLanguage)
  */
 export function svgLanguageTag(lang: string): string {
-  const [base, ...rest] = lang.trim().replace(/_/g, '-').split('-');
+  const [base, ...rest] = trimCss(lang).replace(/_/g, '-').split('-');
   return [primaryLanguage(base), ...rest].join('-');
 }
 
@@ -4763,7 +4764,7 @@ async function typesetForeignObjects(
     c.ancestors.forEach((a, k) => {
       const name = FOREIGN_WRAPPERS.has(a.name) ? a.name : 'div';
       const last = k === c.ancestors.length - 1;
-      const style = [a.style?.trim().replace(/;?[\t\n\f\r ]*$/, ''), last ? c.inherited : '', 'display:contents!important'].filter(Boolean).join(';');
+      const style = [(a.style === undefined ? undefined : trimCss(a.style).replace(/;?[\t\n\f\r ]*$/, '')), last ? c.inherited : '', 'display:contents!important'].filter(Boolean).join(';');
       open += `<${name}${a.id ? ` id="${attr(a.id)}"` : ''}${a.className ? ` class="${attr(a.className)}"` : ''} style="${attr(style)}">`;
       close = `</${name}>${close}`;
     });
@@ -5104,7 +5105,7 @@ function outlineVertical(fonts: FontManager, text: string, family: string | unde
   // 輪郭の線分にメモリと時間を使い切らない)
   let one: { chars: TextChars; outline?: () => Seg[]; glyphMatrix: Matrix } | undefined;
   for (const ch of drawn) {
-    const font = fonts.getForChar(family?.split(',')[0]?.replace(/['"]/g, '').trim(), weight, ch);
+    const font = fonts.getForChar(family === undefined ? undefined : trimCss(family.split(',')[0].replace(/['"]/g, '')), weight, ch);
     const has = (c: string) => {
       try {
         return font.fk.hasGlyphForCodePoint(c.codePointAt(0)!);
@@ -5248,7 +5249,7 @@ export function outlineText(
   lazy = false,
 ): { segs: Seg[]; advance: number; chars?: TextChars; glyphMatrix?: Matrix; outline?: () => Seg[]; ascent?: number; descent?: number } | null {
   if (vertical) return outlineVertical(fonts, text, family, weight, size, uniqueNames, style, vertical, lazy);
-  const names = family?.split(',').map((f) => f.replace(/['"]/g, '').trim()) ?? [];
+  const names = family?.split(',').map((f) => trimCss(f.replace(/['"]/g, ''))) ?? [];
   // アンテナハウス互換: ファミリー名の前に、PostScript 名・完全な名前で探す (見つかれば、その書体の太さで描く)
   const unique = uniqueNames ? names.map((f) => (fonts.has(f) ? undefined : fonts.uniqueName(f))).find(Boolean) : undefined;
   if (unique && !names.some((f) => fonts.has(f))) return outlineText(fonts, text, unique.family, unique.weight, size, false, style, undefined, features, lazy);

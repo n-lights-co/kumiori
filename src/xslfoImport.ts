@@ -106,6 +106,10 @@ import { elementSource, tagNodeSource } from './sourceLocation';
 import { sameNode, sameSubtree } from './foImportReuse';
 import { nodeSource, shiftNodeSources, shiftSource } from './sourceRef';
 import { countryToRegion } from './languageTag';
+import { trimXml } from './whitespace';
+
+/** 値が無い (undefined・null) ときは undefined、あれば XML の空白を前後から除く (無いこともある属性・プロパティの値に使う) */
+const trimXmlOpt = (s: string | null | undefined): string | undefined => (s == null ? undefined : trimXml(s));
 
 /** 表の列の番号・数の上限の既定 (呼び出しの上限 limits.tableColumns で動く) */
 export const MAX_TABLE_COLUMNS = 1000;
@@ -130,9 +134,9 @@ const MAX_LIFTED_SPAN_PIECES = 20000;
  * や知らない字の付いた値は、互換の指定のときだけ読む拡張の値で、製品が読む書き方でないので、読めない色にする (呼ぶ側が知らせる)
  */
 function ahHslColor(s: string): string | undefined {
-  const m = /^hsl(a?)\(([^)]*)\)$/i.exec(s.trim());
+  const m = /^hsl(a?)\(([^)]*)\)$/i.exec(trimXml(s));
   if (!m) return undefined;
-  const p = m[2].split(',').map((x) => x.trim());
+  const p = m[2].split(',').map((x) => trimXml(x));
   if (p.length < 3 || p.length > 4) return undefined;
   const h = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(p[0]) ? parseFloat(p[0]) : NaN;
   /** 0%〜100% か 0.0〜1.0 → 0〜1 (切り詰める) */
@@ -451,7 +455,7 @@ function splitOutsideParens(v: string): string[] {
   const out: string[] = [];
   let depth = 0;
   let cur = '';
-  for (const ch of v.trim()) {
+  for (const ch of trimXml(v)) {
     if (ch === '(') depth++;
     else if (ch === ')') depth = Math.max(depth - 1, 0);
     if (/[\t\n\r ]/.test(ch) && depth === 0) {
@@ -524,7 +528,7 @@ class Importer {
   private foreignRoot(n: XEl): XEl | undefined {
     const el = this.els(n)[0];
     if (el) return el;
-    const t = (n.textContent ?? '').trim();
+    const t = trimXml(n.textContent ?? '');
     if (!t.startsWith('<') || !this.parseXml) return undefined;
     try {
       const d = this.parseXml(stripDoctype(t));
@@ -592,7 +596,7 @@ class Importer {
   /** line-height の成分 (数は字の大きさに掛け、長さ・百分率はそのまま) を pt にする */
   private lineHeightComponent(v: string | undefined, fs: number): number | undefined {
     if (v === undefined) return undefined;
-    if (/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(v.trim())) return Math.max(parseFloat(v) * fs, 0);
+    if (/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimXml(v))) return Math.max(parseFloat(v) * fs, 0);
     const n = this.len(v, fs, fs);
     return n === undefined ? undefined : Math.max(n, 0);
   }
@@ -863,7 +867,7 @@ class Importer {
           // 読んだ属性でも、決まった値しか取らない性質の値が、値の表に無いもの (綴りの誤り・他の組版ソフトの値) は、無視したことを報告する
           // (読む所は知らない値を初期値・継承した値のままにする)
           const ok = ENUMERATED_VALUES[k];
-          const v = a.value.trim();
+          const v = trimXml(a.value);
           if (ok && v !== 'inherit' && !ok.includes(v) && !(k === 'force-page-count' && /^\d+$/.test(v))) this.miss(`${k}="${v.slice(0, 30)}"`, 1, el as XEl);
           continue;
         }
@@ -949,7 +953,7 @@ class Importer {
     for (const a of Array.from((n.attributes ?? []) as ArrayLike<{ name: string; value: string; namespaceURI?: string | null; localName?: string | null }>)) {
       if (a.namespaceURI === KUMIORI_NS && (a.localName ?? a.name.replace(/^.*:/, '')) === local) {
         this.markAsked(n, a.name);
-        return a.value.trim();
+        return trimXml(a.value);
       }
     }
     return undefined;
@@ -1064,7 +1068,7 @@ class Importer {
     this.markAsked(n, k);
     if (n.hasAttribute && n.getAttribute && n.hasAttribute(k)) {
       const v = n.getAttribute(k);
-      return v === null ? undefined : v.trim();
+      return v === null ? undefined : trimXml(v);
     }
     // 一括指定 (font・background・page-break-*・size) から決まる個別の性質。個別に書いた性質が勝つ (XSL 1.1 §5.2:
     // 個別の性質は、どの一括指定よりも細かい指定として勝つ)
@@ -1094,7 +1098,7 @@ class Importer {
     if (!n.hasAttribute || !n.getAttribute || !this.isFo(n)) return null;
     const own = (k: string) => {
       this.markAsked(n, k);
-      return n.hasAttribute!(k) ? (n.getAttribute!(k) ?? '').trim() : undefined;
+      return n.hasAttribute!(k) ? trimXml(n.getAttribute!(k) ?? '') : undefined;
     };
     const out: Record<string, string> = {};
     // font: [ [ <font-style> || <font-variant> || <font-weight> ]? <font-size> [ / <line-height> ]? <font-family> ] | caption | icon | … | inherit
@@ -1227,7 +1231,7 @@ class Importer {
         set = true;
       }
     }
-    const keep = this.attrInh(el, 'hyphenation-keep')?.trim();
+    const keep = trimXmlOpt(this.attrInh(el, 'hyphenation-keep'));
     if (keep === 'column' || keep === 'page') {
       o.noBreakAfter = keep;
       set = true;
@@ -1243,7 +1247,7 @@ class Importer {
     //  - axf:hyphenation-minimum-character-count: 分ける語の最小の字数 (1 以上の整数)。hyphenate-limit-chars の 1 つ目と同じ受け皿 (minWord)
     //  - axf:hyphenate-caps-word: true | false (すべて大文字の語を分けない) | false-all (最初の字が大文字の語を分けない)
     //  - axf:hyphenate-hyphenated-word: true | false (ハイフンでつないだ語を分けない)
-    const zone = this.attrInh(el, 'axf:hyphenation-zone')?.trim();
+    const zone = trimXmlOpt(this.attrInh(el, 'axf:hyphenation-zone'));
     if (zone !== undefined) {
       if (zone === 'none') {
         delete o.zone;
@@ -1262,7 +1266,7 @@ class Importer {
         } else this.miss(`axf:hyphenation-zone="${zone.slice(0, 20)}"`);
       }
     }
-    const minc = this.attrInh(el, 'axf:hyphenation-minimum-character-count')?.trim();
+    const minc = trimXmlOpt(this.attrInh(el, 'axf:hyphenation-minimum-character-count'));
     if (minc !== undefined) {
       const n = parseFloat(minc);
       if (Number.isFinite(n) && n >= 1) {
@@ -1270,14 +1274,14 @@ class Importer {
         set = true;
       } else this.miss(`axf:hyphenation-minimum-character-count="${minc.slice(0, 20)}"`);
     }
-    const caps = this.attrInh(el, 'axf:hyphenate-caps-word')?.trim();
+    const caps = trimXmlOpt(this.attrInh(el, 'axf:hyphenate-caps-word'));
     if (caps !== undefined) {
       if (caps === 'true') delete o.noCapsWords;
       else if (caps === 'false' || caps === 'false-all') o.noCapsWords = caps === 'false' ? 'all-caps' : 'capitalized';
       else this.miss(`axf:hyphenate-caps-word="${caps.slice(0, 20)}"`);
       set = true;
     }
-    const hw = this.attrInh(el, 'axf:hyphenate-hyphenated-word')?.trim();
+    const hw = trimXmlOpt(this.attrInh(el, 'axf:hyphenate-hyphenated-word'));
     if (hw !== undefined) {
       if (hw === 'true') delete o.noHyphenatedWords;
       else if (hw === 'false') o.noHyphenatedWords = true;
@@ -1465,7 +1469,7 @@ class Importer {
    * 0・90・180・270 度の最も近い値に丸める (§7.29.2・§7.29.3: 角度は、許された値のうち最も近いものに丸める)。<angle> として読めなければ undefined
    */
   private angle90(v: string): 0 | 90 | 180 | 270 | undefined {
-    const m = /^([-+]?(?:\d+(?:\.\d*)?|\.\d+))(deg|grad|rad)$/.exec(v.trim());
+    const m = /^([-+]?(?:\d+(?:\.\d*)?|\.\d+))(deg|grad|rad)$/.exec(trimXml(v));
     if (!m) return undefined;
     const deg = parseFloat(m[1]) * (m[2] === 'grad' ? 0.9 : m[2] === 'rad' ? 180 / Math.PI : 1);
     const n = ((deg % 360) + 360) % 360;
@@ -1512,7 +1516,7 @@ class Importer {
     // 下限でも収まらないときの扱いは、最後に試す方法の下限の後ろの語 (次の方法があれば無視する)
     const last = written[written.length - 1];
     const act = last === 'font-size' ? lf?.act : last === 'line-height' ? ll?.act : undefined;
-    const mh = this.attrInh(el, 'max-height')?.trim();
+    const mh = trimXmlOpt(this.attrInh(el, 'max-height'));
     const pct = mh ? /^([\d.]+)%$/.exec(mh) : null;
     const maxBlock = mh && !pct && mh !== 'none' && mh !== 'auto' ? this.len(mh, fs, ctx.cbH) : pct && ctx.cbH !== undefined ? (ctx.cbH * parseFloat(pct[1])) / 100 : undefined;
     return {
@@ -1540,7 +1544,7 @@ class Importer {
    * axf:text-emphasis-offset・-font-family・-font-style・-font-weight・-font-stretch は読まず、未対応の属性として数える
    */
   private emphasisInherited(el: XEl, ctx: Ctx, wm: WritingMode, fs: number): Ctx['emphasis'] {
-    const get = (k: string) => this.attrInh(el, `axf:text-emphasis-${k}`)?.trim();
+    const get = (k: string) => trimXmlOpt(this.attrInh(el, `axf:text-emphasis-${k}`));
     const [style, pos, skip, size, color] = ['style', 'position', 'skip', 'font-size', 'color'].map(get);
     if (style === undefined && pos === undefined && skip === undefined && size === undefined && color === undefined) return ctx.emphasis;
     const e = { ...(ctx.emphasis ?? { mark: '', after: false, skip: 'spaces' }) };
@@ -1588,12 +1592,12 @@ class Importer {
    * all (要素の中身の全体) は inlineElement が扱う (継承しない)。emoji は読まずに報告する
    */
   private tcyInherited(el: XEl, parent: Ctx['tcy']): Ctx['tcy'] {
-    const v = this.attrInh(el, 'axf:text-combine-horizontal')?.trim().toLowerCase();
+    const v = trimXmlOpt(this.attrInh(el, 'axf:text-combine-horizontal'))?.toLowerCase();
     if (v === undefined || v === 'all') return parent;
     if (v === 'none') return undefined;
     const out: NonNullable<Ctx['tcy']> = {};
     const re = /(digits|alpha|alphanumeric)(?:[\t\n\r ]+(\d+))?|emoji/g;
-    if (v.replace(re, '').trim()) {
+    if (trimXml(v.replace(re, ''))) {
       this.miss(`axf:text-combine-horizontal="${v.slice(0, 30)}"`);
       return parent;
     }
@@ -1698,13 +1702,13 @@ class Importer {
   private condenseInherited(el: XEl, parent: Ctx['condense'], fs: number): Ctx['condense'] {
     let out = parent?.methods === 'none' ? { ...parent, methods: undefined } : parent;
     const m = this.attrInh(el, 'axf:overflow-condense');
-    if (m !== undefined) out = { ...out, methods: m.trim().toLowerCase() };
+    if (m !== undefined) out = { ...out, methods: trimXml(m).toLowerCase() };
     /** 値の頭と、後ろの語 (visible・hidden・error-if-overflow・repeat)。知らない語・repeat は知らせる */
     const split = (k: string): { head: string; act?: string } | undefined => {
       const v = this.attrInh(el, k);
       if (v === undefined) return undefined;
-      const [head = '', act] = v.trim().split(/[\t\n\r ]+/);
-      if (act !== undefined && !['visible', 'hidden', 'error-if-overflow'].includes(act)) this.miss(`${k}="${v.trim().slice(0, 30)}"`);
+      const [head = '', act] = trimXml(v).split(/[\t\n\r ]+/);
+      if (act !== undefined && !['visible', 'hidden', 'error-if-overflow'].includes(act)) this.miss(`${k}="${trimXml(v).slice(0, 30)}"`);
       return { head, ...(act === 'hidden' || act === 'error-if-overflow' ? { act } : {}) };
     };
     const f = split('axf:overflow-condense-limit-font-size');
@@ -1739,16 +1743,16 @@ class Importer {
     // dcem (アンテナハウスの拡張の単位: ドロップキャップの字の大きさ) も、標準の性質の値では互換モードのときだけ読む。ドロップキャップの
     // 字の大きさは組むときに決まるので、ここでは基準の字の大きさを em にする (製品の公開の説明の、単位の節: 基準の無い所の dcem の扱い)。
     // ドロップキャップを置くブロックの text-indent は、initialLettersOf が、字の大きさの倍数のまま読み直す
-    const r = evalLength(v.trim(), { fs, ...(pct !== undefined ? { pct } : {}), ...(useLh !== undefined ? { lh: useLh } : {}), ...(this.spec ? {} : { dcem: fs }) });
+    const r = evalLength(trimXml(v), { fs, ...(pct !== undefined ? { pct } : {}), ...(useLh !== undefined ? { lh: useLh } : {}), ...(this.spec ? {} : { dcem: fs }) });
     // 読めない性質の値の関数 (§5.10.4 の from-parent など) は、黙って捨てずに報告する
     if (r === undefined) {
       const fn = /\b(from-parent|inherited-property-value|from-nearest-specified-value|from-table-column|merge-property-values)[\t\n\r ]*\(/.exec(v);
       if (fn) this.miss(`function:${fn[1]}()`);
       // XSL 1.1 §5.9.13 に無い単位 (CSS の rem・ch・vw、アンテナハウスの q・jpt など) の長さも、黙って捨てずに報告する
-      const unit = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)([a-z]+)$/i.exec(v.trim());
-      if (this.spec && /\ddcem\b/i.test(v)) this.miss(msg(`単位 dcem (長さ "${v.trim().slice(0, 20)}"。--compat antenna のときだけ解釈する値)`, `unit dcem (length "${v.trim().slice(0, 20)}"; a value read only with --compat antenna)`));
-      else if (unit && this.spec && unit[1].toLowerCase() === 'lh') this.miss(msg(`単位 lh (長さ "${v.trim().slice(0, 20)}"。--compat antenna のときだけ解釈する値)`, `unit lh (length "${v.trim().slice(0, 20)}"; a value read only with --compat antenna)`));
-      else if (unit && !(this.grWidthOk && unit[1].toLowerCase() === 'gr')) this.miss(msg(`単位 ${unit[1].toLowerCase()} (長さ "${v.trim().slice(0, 20)}")`, `unit ${unit[1].toLowerCase()} (length "${v.trim().slice(0, 20)}")`));
+      const unit = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)([a-z]+)$/i.exec(trimXml(v));
+      if (this.spec && /\ddcem\b/i.test(v)) this.miss(msg(`単位 dcem (長さ "${trimXml(v).slice(0, 20)}"。--compat antenna のときだけ解釈する値)`, `unit dcem (length "${trimXml(v).slice(0, 20)}"; a value read only with --compat antenna)`));
+      else if (unit && this.spec && unit[1].toLowerCase() === 'lh') this.miss(msg(`単位 lh (長さ "${trimXml(v).slice(0, 20)}"。--compat antenna のときだけ解釈する値)`, `unit lh (length "${trimXml(v).slice(0, 20)}"; a value read only with --compat antenna)`));
+      else if (unit && !(this.grWidthOk && unit[1].toLowerCase() === 'gr')) this.miss(msg(`単位 ${unit[1].toLowerCase()} (長さ "${trimXml(v).slice(0, 20)}")`, `unit ${unit[1].toLowerCase()} (length "${trimXml(v).slice(0, 20)}")`));
     }
     return r;
   }
@@ -1795,14 +1799,14 @@ class Importer {
 
   color(v: string | undefined): string | undefined {
     if (!v) return undefined;
-    const s = v.trim();
+    const s = trimXml(v);
     if (s === 'transparent' || s === 'none' || s === '') return undefined;
     // inherit は親の値 (値を設定しなければ継承される)。未対応の色として報告しない
     if (s === 'inherit') return undefined;
     // rgb-icc(r,g,b,#profile,成分...): #CMYK プロファイルなら CMYK 値をそのまま使う (印刷向け)。それ以外は代替 RGB を使う
     const icc = /^rgb-icc\(([^)]*)\)$/i.exec(s);
     if (icc) {
-      const p = icc[1].split(',').map((x) => x.trim());
+      const p = icc[1].split(',').map((x) => trimXml(x));
       // fo:color-profile で宣言したプロファイルの名前 (XSL 1.1 §5.10.2・§6.4.4): 成分をそのプロファイルの色空間の値として、PDF で ICCBased の色空間に書く。
       // プロファイルが使えなければ、始めの 3 つの sRGB の値で描く (§6.4.4)。成分の数がプロファイルの色空間と合うかは、PDF を書くときに確かめる
       const prof = p.length >= 5 ? this.colorProfiles.get(p[3]) : undefined;
@@ -1914,7 +1918,7 @@ class Importer {
     let out = ctx.initialLetters;
     let own = false;
     for (const k of IL_INHERITED) {
-      const v = this.attr(n, `axf:initial-letters-${k}`)?.trim();
+      const v = trimXmlOpt(this.attr(n, `axf:initial-letters-${k}`));
       if (v === undefined || v === 'inherit' || v === '') continue;
       if (!own) out = { ...(out ?? {}) };
       own = true;
@@ -1963,8 +1967,8 @@ class Importer {
   /** 長さの式を、pt と dcem (ドロップキャップの字の大きさ) の倍数に分けて読む (式は dcem について 1 次なので、dcem を 0 と 1 にして 2 度評価する) */
   private dcemLength(v: string, fs: number, pct?: number): { pt: number; dcem: number } | undefined {
     const o = { fs, ...(pct !== undefined ? { pct } : {}), ...(this.spec ? {} : this.lenLh !== undefined ? { lh: this.lenLh } : {}) };
-    const a = evalLength(v.trim(), { ...o, dcem: 0 });
-    const b = evalLength(v.trim(), { ...o, dcem: 1 });
+    const a = evalLength(trimXml(v), { ...o, dcem: 0 });
+    const b = evalLength(trimXml(v), { ...o, dcem: 1 });
     return a === undefined || b === undefined ? undefined : { pt: a, dcem: b - a };
   }
 
@@ -1974,8 +1978,8 @@ class Importer {
    */
   private ilLength(v: string, fs: number, pct?: number): { pt: number; dcem: number } | undefined {
     const o = { fs, ic: fs, ...(pct !== undefined ? { pct } : {}), ...(this.spec ? {} : this.lenLh !== undefined ? { lh: this.lenLh } : {}) };
-    const a = evalLength(v.trim(), { ...o, dcem: 0 });
-    const b = evalLength(v.trim(), { ...o, dcem: 1 });
+    const a = evalLength(trimXml(v), { ...o, dcem: 0 });
+    const b = evalLength(trimXml(v), { ...o, dcem: 1 });
     return a === undefined || b === undefined ? undefined : { pt: a, dcem: b - a };
   }
 
@@ -1995,7 +1999,7 @@ class Importer {
    * 対応していない値 (先行する約物の大きさ・色・食い込ませ・ずらし、axf:initial-letters-start-intrusion="first-line"、ルビの最初の字) は報告する
    */
   private initialLettersOf(n: XEl, blk: LBlock, ctx: Ctx) {
-    const raw = this.attr(n, 'axf:initial-letters')?.trim();
+    const raw = trimXmlOpt(this.attr(n, 'axf:initial-letters'));
     if (!raw || raw === 'normal' || raw === 'inherit') return;
     const fs = ctx.fontSize;
     const spec = this.parseInitialLetters(raw, fs);
@@ -2012,7 +2016,7 @@ class Importer {
       for (let i = 0; i < list.length; i++) {
         const k = list[i];
         if (typeof k === 'string') {
-          if (!k.trim()) continue;
+          if (!trimXml(k)) continue;
           return { list, i, host, chain, outer: outer ?? { list, i } };
         }
         if (k.type === 'inline') {
@@ -2410,7 +2414,7 @@ class Importer {
       for (const c of this.els(d)) {
         if (!this.isFo(c) || this.name(c) !== 'color-profile') continue;
         const name = this.attr(c, 'color-profile-name');
-        const raw = this.attr(c, 'src')?.trim();
+        const raw = trimXmlOpt(this.attr(c, 'src'));
         const src = raw ? normalizeSrc(raw) : '';
         const ri = this.attr(c, 'rendering-intent') ?? 'auto';
         const intent = (['auto', 'perceptual', 'relative-colorimetric', 'saturation', 'absolute-colorimetric'] as const).find((v) => v === ri);
@@ -2482,7 +2486,7 @@ class Importer {
         (doc.info ??= {}).title = value;
         if (value) doc.title = value;
       } else if (key === 'author' || key === 'subject' || key === 'keywords') (doc.info ??= {})[key] = value;
-      else if (key) this.viewerInfo(key, value.trim(), doc);
+      else if (key) this.viewerInfo(key, trimXml(value), doc);
     };
     const sequencesOf = (el: XEl): XEl[] => this.els(el).flatMap((c) => (this.name(c) === 'page-sequence-wrapper' ? sequencesOf(c) : [c]));
     this.indexFolios(sequencesOf(root).filter((c) => this.name(c) === 'page-sequence'));
@@ -2493,7 +2497,7 @@ class Importer {
       if (n === 'page-sequence') {
         // 両面印刷 (アンテナハウスの拡張 axf:printer-duplex。製品の説明: 1 は片面、2 は裏面を左右に開く両面、3 は上下に開く両面。プリンターへの
         // 出力の指定なので、PDF の印刷の既定 (ViewerPreferences の Duplex) にする。最初に書いた page-sequence の値)
-        const dup = this.attr(c, 'axf:printer-duplex')?.trim();
+        const dup = trimXmlOpt(this.attr(c, 'axf:printer-duplex'));
         if (dup !== undefined && !doc.info?.viewer?.duplex) {
           const d = dup === '1' ? 'Simplex' : dup === '2' ? 'DuplexFlipLongEdge' : dup === '3' ? 'DuplexFlipShortEdge' : undefined;
           if (d) ((doc.info ??= {}).viewer ??= {}).duplex = d;
@@ -2572,7 +2576,7 @@ class Importer {
     seqItems: Array<{ entries: Array<{ when: PageMasterCondition; info: MasterInfo }> }>,
     wm: WritingMode,
   ) {
-    const usage = this.attr(root, 'media-usage')?.trim() ?? 'auto';
+    const usage = trimXmlOpt(this.attr(root, 'media-usage')) ?? 'auto';
     if (usage === 'paginate') {
       // paginate では indefinite は使えない (XSL 1.1 §7.27.13・§7.27.15: 誤りとして、既定の大きさで組む)。読まなかったことを知らせる
       const ind = [def, ...alts.map((a) => a.info), ...seqItems.flatMap((x) => x.entries.map((e) => e.info))].find((i) => i.indefinite?.width || i.indefinite?.height)?.indefinite;
@@ -3508,7 +3512,7 @@ class Importer {
     }
     // 脚注の並べ方 (アンテナハウスの拡張 axf:footnote-stacking。page-sequence、無ければ region-body。block (既定) | inline)。
     // 接頭辞の付いた名前なので、互換の指定に関わらず読む。inline は、アンテナハウスのサンプル FO 集の axf-footnote-1 に合わせる (FootnoteOptions.stacking)
-    const stacking = this.attr(ps, 'axf:footnote-stacking')?.trim() ?? def.footnoteStacking;
+    const stacking = trimXmlOpt(this.attr(ps, 'axf:footnote-stacking')) ?? def.footnoteStacking;
     if (stacking === 'inline') seq.footnotes = { ...seq.footnotes, stacking: 'inline' };
     else if (stacking !== undefined && stacking !== 'block') this.miss(`axf:footnote-stacking="${stacking}"`);
     const fnInit = parseInt(this.attr(ps, 'axf:footnote-number-initial') ?? '', 10);
@@ -3553,8 +3557,8 @@ class Importer {
     if (fpc === 'auto' || fpc === 'even' || fpc === 'odd' || fpc === 'end-on-even' || fpc === 'end-on-odd' || fpc === 'no-force') seq.forcePageCount = fpc;
     // 数値 (アンテナハウスの拡張): そのページ数になるまで、末尾に白ページを足す。XSL 1.1 §7.27.6 の値 (auto・even・odd・end-on-even・
     // end-on-odd・no-force) に無い、標準の属性に足された値なので、互換モードのときだけ読む。仕様モードでは、書かなかったものとして報告する
-    else if (fpc && /^\d+$/.test(fpc.trim())) {
-      if (this.spec) this.miss(msg(`force-page-count="${fpc.trim()}" (--compat antenna のときだけ解釈する値)`, `force-page-count="${fpc.trim()}" (a value read only with --compat antenna)`));
+    else if (fpc && /^\d+$/.test(trimXml(fpc))) {
+      if (this.spec) this.miss(msg(`force-page-count="${trimXml(fpc)}" (--compat antenna のときだけ解釈する値)`, `force-page-count="${trimXml(fpc)}" (a value read only with --compat antenna)`));
       else seq.forcePageCount = parseInt(fpc, 10);
     }
     if (flowEl) {
@@ -3715,7 +3719,7 @@ class Importer {
         fs = v;
         s.fontSize = v;
         // 絶対の大きさ (相対の % ・em・ex・lh・larger・smaller でないもの): 詰め込み (overflow="condense") で変えない
-        if (!/(%|em|ex|lh)[\t\n\r ]*$/i.test(fsAttr.trim()) && fsAttr !== 'larger' && fsAttr !== 'smaller') s.fontSizeFixed = true;
+        if (!/(%|em|ex|lh)[\t\n\r ]*$/i.test(trimXml(fsAttr)) && fsAttr !== 'larger' && fsAttr !== 'smaller') s.fontSizeFixed = true;
       }
     }
     const ff = this.attr(el, 'font-family');
@@ -3724,7 +3728,7 @@ class Importer {
     const inhW = ctx.inh?.fontWeight ?? 400;
     const weightOf = (v: string): number | undefined =>
       v === 'bold' ? 700 : v === 'normal' ? 400 : v === 'bolder' ? (inhW < 350 ? 400 : inhW < 550 ? 700 : 900) : v === 'lighter' ? (inhW < 550 ? 100 : inhW < 750 ? 400 : 700) : /^\d+$/.test(v) ? parseInt(v, 10) : undefined;
-    const fwN = fw !== undefined ? weightOf(fw.trim()) : undefined;
+    const fwN = fw !== undefined ? weightOf(trimXml(fw)) : undefined;
     if (fwN !== undefined) s.fontWeight = fwN;
     const bold = fwN !== undefined && fwN >= 600;
     let families = ctx.families;
@@ -3824,7 +3828,7 @@ class Importer {
     const lle = this.len(this.attrInh(el, 'last-line-end-indent'), fs, this.cbW(ctx));
     if (lle !== undefined) s.lastLineEndIndent = lle;
     // font-size-adjust (§7.9.6。CSS2 の定義。継承される): 数は、字の大きさに対する x の高さの比 (CSS Fonts 5 §3.4 の ex-height の値と同じ)。none は打ち消す
-    const fsa = this.attrInh(el, 'font-size-adjust')?.trim();
+    const fsa = trimXmlOpt(this.attrInh(el, 'font-size-adjust'));
     if (fsa === 'none') s.fontSizeAdjust = null;
     else if (fsa !== undefined) {
       const v = /^\+?(\d+(?:\.\d*)?|\.\d+)$/.test(fsa) ? parseFloat(fsa) : NaN;
@@ -3832,7 +3836,7 @@ class Importer {
       else this.miss(`font-size-adjust="${fsa.slice(0, 20)}"`);
     }
     // text-shadow (§7.17.5。CSS2 の定義): 色・ずらし (横・縦)・ぼかしの並び。色を書かない影は、その要素の color
-    const tsh = this.attrInh(el, 'text-shadow')?.trim();
+    const tsh = trimXmlOpt(this.attrInh(el, 'text-shadow'));
     if (tsh === 'none') s.textShadow = [];
     else if (tsh !== undefined) {
       const shadows = this.textShadows(tsh, s.color ?? ctx.color ?? '#000000', fs);
@@ -3841,22 +3845,22 @@ class Importer {
     }
     // text-altitude・text-depth (§7.29.4・§7.29.5。継承しない。百分率は字の大きさに対する値): 行の高さを決める字の上下を、書体の値に代える
     for (const [k, f] of [['text-altitude', 'textAltitude'], ['text-depth', 'textDepth']] as const) {
-      const v = this.attrInh(el, k)?.trim();
+      const v = trimXmlOpt(this.attrInh(el, k));
       if (v === undefined || v === 'use-font-metrics') continue;
       const n = this.len(v, fs, fs);
       if (n !== undefined && n >= 0) s[f] = n;
       else this.miss(`${k}="${v.slice(0, 20)}"`);
     }
     // score-spaces (§7.30.15。継承される): false は、空白の字に text-decoration の線を引かない
-    const ssp = this.attrInh(el, 'score-spaces')?.trim();
+    const ssp = trimXmlOpt(this.attrInh(el, 'score-spaces'));
     if (ssp === 'true' || ssp === 'false') s.scoreSpaces = ssp === 'true';
     else if (ssp !== undefined) this.miss(`score-spaces="${ssp.slice(0, 20)}"`);
     // font-selection-strategy (§7.9.3。継承される): auto は処理系が選び、character-by-character は字ごとに書体を選ぶ。Kumiori はいつも字ごとに
     // (その字を持つ書体を) 選ぶので、どちらも同じ組み方になる。値だけを確かめる
-    const fss = this.attrInh(el, 'font-selection-strategy')?.trim();
+    const fss = trimXmlOpt(this.attrInh(el, 'font-selection-strategy'));
     if (fss !== undefined && fss !== 'auto' && fss !== 'character-by-character') this.miss(`font-selection-strategy="${fss.slice(0, 30)}"`);
     // intrusion-displace (§7.19.3。継承される): 回り込みが食い込んだときの、行とブロックのずらし方
-    const idp = this.attrInh(el, 'intrusion-displace')?.trim();
+    const idp = trimXmlOpt(this.attrInh(el, 'intrusion-displace'));
     if (idp === 'auto' || idp === 'none' || idp === 'line' || idp === 'indent' || idp === 'block') s.intrusionDisplace = idp;
     else if (idp !== undefined) this.miss(`intrusion-displace="${idp.slice(0, 20)}"`);
     const lsAttr = this.attr(el, 'letter-spacing') ?? this.attr(el, 'letter-spacing.optimum');
@@ -3903,7 +3907,7 @@ class Importer {
     const psp = this.attr(el, 'axf:punctuation-spacing');
     if (psp) {
       const fs = s.fontSize ?? ctx.fontSize;
-      const v = /%$/.test(psp.trim()) ? (parseFloat(psp) / 100) * fs : this.len(psp, fs);
+      const v = /%$/.test(trimXml(psp)) ? (parseFloat(psp) / 100) * fs : this.len(psp, fs);
       if (v !== undefined && v >= 0 && fs > 0) s.punctuationSpacing = v / fs;
     }
     const pt = this.attrInh(el, 'axf:punctuation-trim');
@@ -3924,7 +3928,7 @@ class Importer {
     // (アンテナハウスの公開の見本 axf-avoid-widow-words-1・axf-avoid-widow-words-cjk-punctuation-1 の説明と組んだ結果に合わせる)
     const aw = this.attr(el, 'axf:avoid-widow-words');
     if (aw !== undefined) {
-      const v = aw.trim();
+      const v = trimXml(aw);
       const fs = s.fontSize ?? ctx.fontSize;
       if (v === 'false') s.avoidWidowWords = false;
       else if (v === 'true') s.avoidWidowWords = {};
@@ -3937,7 +3941,7 @@ class Importer {
     }
     const awp = this.attr(el, 'axf:avoid-widow-words-cjk-punctuation');
     if (awp !== undefined) {
-      const v = awp.trim();
+      const v = trimXml(awp);
       s.avoidWidowPunctuation = v === 'false' || v === 'auto' ? false : v === 'true' ? {} : { extra: v };
     }
     // line-stacking-strategy (§7.16.6): line-height は行の高さを line-height そのものに。font-height・max-height は従来どおり
@@ -3981,7 +3985,7 @@ class Importer {
     // line-height.precedence: line-height を数・長さで指定すると force (§7.16.4)
     const lhp = this.attr(el, 'line-height.precedence');
     if (lhp === 'force') s.lineHeightPrecedence = 'force';
-    else if (lhp !== undefined && /^-?\d+$/.test(lhp.trim())) s.lineHeightPrecedence = parseInt(lhp, 10);
+    else if (lhp !== undefined && /^-?\d+$/.test(trimXml(lhp))) s.lineHeightPrecedence = parseInt(lhp, 10);
     else if (this.attr(el, 'line-height') !== undefined) s.lineHeightPrecedence = 'force';
     const ro = this.attr(el, 'axf:ruby-overhang');
     if (ro) s.rubyOverhang = ro !== 'none';
@@ -4095,7 +4099,7 @@ class Importer {
     // axf:text-orientation (アンテナハウスの拡張。製品の説明: CSS Writing Modes の text-orientation と同じ値で、継承される。どのモードでも読む):
     // mixed・upright・sideways (sideways-rl も同じ)。none・auto は mixed とみなす (製品の説明: auto は mixed、none は mixed に近い旧版の動き)。
     // glyph-orientation-vertical と両方あれば、こちらを使う
-    const ato = this.attrInh(el, 'axf:text-orientation')?.trim().toLowerCase();
+    const ato = trimXmlOpt(this.attrInh(el, 'axf:text-orientation'))?.toLowerCase();
     if (ato !== undefined) {
       const to = ato === 'upright' ? ('upright' as const) : ato === 'sideways' || ato === 'sideways-rl' ? ('sideways' as const) : /^(mixed|none|auto)$/.test(ato) ? ('mixed' as const) : undefined;
       if (!to) this.miss(`axf:text-orientation="${ato.slice(0, 20)}"`);
@@ -4107,9 +4111,9 @@ class Importer {
     }
     // 縁取り (アンテナハウスの拡張 axf:text-stroke・-width・-color。製品の公開の説明: 一括の名前は <length> <color>? | <color>、初期値は 0pt・
     // transparent。どれも継承される。どのモードでも読む)。個別の名前が一括の名前に勝つ。幅が 0 以下か、色が透明なら線なし (null)
-    const tsShort = this.attrInh(el, 'axf:text-stroke')?.trim();
-    const tsW = this.attrInh(el, 'axf:text-stroke-width')?.trim();
-    const tsC = this.attrInh(el, 'axf:text-stroke-color')?.trim();
+    const tsShort = trimXmlOpt(this.attrInh(el, 'axf:text-stroke'));
+    const tsW = trimXmlOpt(this.attrInh(el, 'axf:text-stroke-width'));
+    const tsC = trimXmlOpt(this.attrInh(el, 'axf:text-stroke-color'));
     if (tsShort !== undefined || tsW !== undefined || tsC !== undefined) {
       const prev = this.strokeOf.get(this.parents.get(el) ?? el);
       let w = prev?.width ?? 0;
@@ -4215,7 +4219,7 @@ class Importer {
     }
     parts.push(cur);
     for (const p of parts) {
-      const toks = p.trim().match(/[a-z-]+\([^)]*\)|[^\t\n\r ]+/gi) ?? [];
+      const toks = trimXml(p).match(/[a-z-]+\([^)]*\)|[^\t\n\r ]+/gi) ?? [];
       const lens: number[] = [];
       let color: string | undefined;
       for (const t of toks) {
@@ -4240,7 +4244,7 @@ class Importer {
   private borderPrecedence(el: XEl, wm: WritingMode, rtl?: boolean): BorderPrecedence | undefined {
     let out: BorderPrecedence | undefined;
     for (const rel of ['before', 'after', 'start', 'end'] as const) {
-      const v = this.attrInh(el, `border-${rel}-precedence`)?.trim();
+      const v = trimXmlOpt(this.attrInh(el, `border-${rel}-precedence`));
       if (v === undefined) continue;
       const n = v === 'force' ? Number.MAX_SAFE_INTEGER : /^[+-]?\d+$/.test(v) ? Math.max(-Number.MAX_SAFE_INTEGER + 1, Math.min(Number.MAX_SAFE_INTEGER - 1, parseInt(v, 10))) : undefined;
       if (n === undefined) this.miss(`border-${rel}-precedence="${v.slice(0, 20)}"`);
@@ -4291,7 +4295,7 @@ class Importer {
    */
   private borderStyleValue(v: string | undefined, attr: string, ah = !this.spec): string | undefined {
     if (v === undefined) return undefined;
-    const t = v.trim();
+    const t = trimXml(v);
     if (CSS2_BORDER_STYLE.test(t) || (ah && AH_BORDER_STYLE.test(t))) return t;
     if (t && t !== 'inherit') this.miss(AH_BORDER_STYLE.test(t) ? msg(`${attr}="${t}" (--compat antenna のときだけ解釈する値)`, `${attr}="${t}" (a value read only with --compat antenna)`) : `${attr}="${t.slice(0, 20)}"`);
     return undefined;
@@ -4344,7 +4348,7 @@ class Importer {
       const colorAttr = this.attr(el, `border-${p}-color`) ?? this.attr(el, `border-${rel}-color`) ?? sh.color ?? gColor?.[i] ?? all.color;
       // transparent: 罫線の場所は取るが、線は見えない
       // 見えない要素 (visibility。§7.30.17) の罫線も、場所だけ取って描かない
-      const color = colorAttr?.trim() === 'transparent' || ctx.hidden ? 'transparent' : (this.color(colorAttr) ?? '#000000');
+      const color = trimXmlOpt(colorAttr) === 'transparent' || ctx.hidden ? 'transparent' : (this.color(colorAttr) ?? '#000000');
       if (style === 'hidden') {
         // hidden: 線は描かない。表の罫線の重ね合わせ (collapse) では、ほかのすべての罫線に勝って線を消す (§6.7.10)
         out[p] = { width: 0, color, style: 'hidden' };
@@ -4535,7 +4539,7 @@ class Importer {
     if (ba) o.breakAfter = ba;
     // axf:break-distance (アンテナハウスの拡張。<length> | <percentage>): 区切りは、ページ (段) の残りの高さがこの値より小さいときだけ効かせる
     // (製品の説明と見本 axf-break-distance-1。百分率は本文の高さに対する割合。拡張の名前空間の名前なので、どのモードでも読む)
-    const bd = this.attr(el, 'axf:break-distance')?.trim();
+    const bd = trimXmlOpt(this.attr(el, 'axf:break-distance'));
     if (bd !== undefined && (bb || ba)) {
       const pm = /^(\d+(?:\.\d+)?|\.\d+)%$/.exec(bd);
       const len = pm ? undefined : this.len(bd, ctx.fontSize, undefined);
@@ -4597,14 +4601,14 @@ class Importer {
     } else if (ov && ov !== 'auto' && ov !== 'visible') this.miss(`overflow:${ov}`);
     // background-attachment (§7.8.2): 背景の画像を表示の窓に止めるか (fixed)、中身と一緒に動かすか (scroll)。印刷のページは動かさないので、
     // どちらも同じに組む (値だけを確かめる)
-    const bat = this.attr(el, 'background-attachment')?.trim();
+    const bat = trimXmlOpt(this.attr(el, 'background-attachment'));
     if (bat !== undefined && bat !== 'scroll' && bat !== 'fixed' && bat !== 'inherit') this.miss(`background-attachment="${bat.slice(0, 20)}"`);
     // clip (§7.21.1。CSS2 §11.1.2 と、その正誤表): overflow が visible でない要素の、切り抜きの矩形。rect(上, 右, 下, 左) の 4 つは、
     // 箱のそれぞれの辺からの距離 (CSS2 の定義。CSS 2.1 の、左・上の端から測る定義とは違う)。auto はその辺のまま。値はカンマでも空白でも区切れる (正誤表)
-    const clip = this.attr(el, 'clip')?.trim();
+    const clip = trimXmlOpt(this.attr(el, 'clip'));
     if (clip && clip !== 'auto') {
       const m = /^rect\((.*)\)$/.exec(clip);
-      const parts = m?.[1].trim().split(/[\t\n\r ]*,[\t\n\r ]*|[\t\n\r ]+/);
+      const parts = trimXmlOpt(m?.[1])?.split(/[\t\n\r ]*,[\t\n\r ]*|[\t\n\r ]+/);
       const vals = parts?.length === 4 ? parts.map((t) => (t === 'auto' ? null : this.len(t, ctx.fontSize))) : undefined;
       if (!vals || vals.some((v) => v === undefined)) this.miss(`clip:${clip.slice(0, 20)}`);
       else if (o.overflow === 'hidden') {
@@ -4666,7 +4670,7 @@ class Importer {
     const known = ['none', 'auto', 'all', 'start', 'start-except-first', 'end', 'allow-end', 'end-except-fullstop', 'adjacent'];
     for (const t of toks) if (!known.includes(t)) this.miss(`axf:punctuation-trim:${t}`);
     const off = { punctuationSqueeze: false, punctuationTrimStart: false, punctuationTrimParagraphStart: false, punctuationTrimStartExceptFirst: false, punctuationTrimEnd: false, punctuationTrimEndExceptFullstop: false, punctuationTrimAll: false };
-    if (has('none') || (/^["']/.test(v.trim()) && !toks.length)) return off;
+    if (has('none') || (/^["']/.test(trimXml(v)) && !toks.length)) return off;
     // auto: 指定の無いときの既定 (ページ順序の既定の書式と同じ値)
     if (has('auto')) return { ...off, punctuationSqueeze: !this.spec, punctuationTrimParagraphStart: !this.spec, punctuationTrimEnd: !this.spec };
     if (has('all')) return { ...off, punctuationTrimAll: true };
@@ -4743,7 +4747,7 @@ class Importer {
    * fo:block-container・fo:table-and-caption は、clear だけの無名のブロックで包む (withClear)
    */
   private clearOf(n: XEl): LBlock['clear'] | undefined {
-    const v = this.attr(n, 'clear')?.trim();
+    const v = trimXmlOpt(this.attr(n, 'clear'));
     if (!v || v === 'none') return undefined;
     const side = v === 'both' || v === 'inside' || v === 'outside' ? v : v === 'start' || v === 'left' ? 'start' : v === 'end' || v === 'right' ? 'end' : undefined;
     if (!side) this.miss(`clear:${v.slice(0, 20)}`);
@@ -4814,7 +4818,7 @@ class Importer {
       .filter((e) => this.name(e) === 'bookmark')
       .map((b) => {
         const titleEl = this.els(b).find((e) => this.name(e) === 'bookmark-title');
-        const bm: LBookmark = { title: (titleEl?.textContent ?? '').replace(/[\t\n\r ]+/g, ' ').trim(), ref: this.attr(b, 'internal-destination') ?? '' };
+        const bm: LBookmark = { title: trimXml((titleEl?.textContent ?? '').replace(/[\t\n\r ]+/g, ' ')), ref: this.attr(b, 'internal-destination') ?? '' };
         // external-destination (§7.23.6): 文書の外への飛び先。internal-destination もあれば、そちらを使う (§6.11.2)。
         // 外への飛び先は href に入れる (PDF のしおりの動作になる。fo:basic-link の external-destination と同じ扱い)
         const ext = this.attr(b, 'external-destination');
@@ -4880,7 +4884,7 @@ class Importer {
         this.miss(fn);
         return undefined;
       }
-      bi = { src: '', gradient: v.trim(), gradientFontSize: ctx.fontSize };
+      bi = { src: '', gradient: trimXml(v), gradientFontSize: ctx.fontSize };
     } else {
       // 互換の指定のときのページの範囲は、背景には最初のページだけを敷く (backgroundPdfSrc)
       const src = this.spec ? normalizeSrc(v) : backgroundPdfSrc(normalizeSrc(v));
@@ -4939,7 +4943,7 @@ class Importer {
    * 百分率は、背景を置く領域 (padding の箱) の幅・高さに対する割合で、組版で箱の大きさが決まってから長さにする
    */
   private backgroundSize(el: XEl, bi: BackgroundImage, fs: number) {
-    const v = this.attr(el, 'axf:background-size')?.trim();
+    const v = trimXmlOpt(this.attr(el, 'axf:background-size'));
     if (!v || v === 'auto' || v === 'auto auto') return;
     const bad = () => this.miss(`axf:background-size:${v.slice(0, 20)}`);
     if (v === 'cover' || v === 'contain') {
@@ -5153,7 +5157,7 @@ class Importer {
     // (使うと、箱の下端が基線に乗っている前提で、揃えた分を打ち消す向きにずらしていた)。alignment-adjust・dominant-baseline は、揃えた位置からのずらし
     if (target.type === 'image' && !(!this.spec && (target as LImage).alignmentBaseline)) {
       ba.box = true;
-      const aa = this.attrInh(n, 'alignment-adjust')?.trim();
+      const aa = trimXmlOpt(this.attrInh(n, 'alignment-adjust'));
       const pm = aa && /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))%$/.exec(aa);
       if (pm && typeof ba.adjust === 'number') {
         delete ba.adjust;
@@ -5271,7 +5275,7 @@ class Importer {
     if (Number.isFinite(ol) && ol > 0 && ctx.inStatic) this.miss(msg('axf:outline-level (fo:static-content の中)', 'axf:outline-level (in fo:static-content)'));
     else if (Number.isFinite(ol) && ol > 0) {
       blk.id ??= `kumiori-outline-${this.scoped(++this.outlineSeq)}`;
-      const title = this.attr(n, 'axf:outline-title') ?? (n.textContent ?? '').replace(/[\t\n\r ]+/g, ' ').trim();
+      const title = this.attr(n, 'axf:outline-title') ?? trimXml((n.textContent ?? '').replace(/[\t\n\r ]+/g, ' '));
       this.outlines.push({ level: ol, title, id: blk.id, group: this.attr(n, 'axf:outline-group') });
     }
     return one(blk, true);
@@ -5289,7 +5293,7 @@ class Importer {
     const wrapper = kids.find((c) => this.name(c) === 'wrapper');
     let inLink = false;
     for (let p = this.parents.get(n); p && !inLink; p = this.parents.get(p)) inLink = this.isFo(p) && this.name(p) === 'basic-link';
-    const chosen = inLink ? sets.filter((c) => (this.attr(c, 'active-state') ?? '').trim() === 'link') : [];
+    const chosen = inLink ? sets.filter((c) => trimXml(this.attr(c, 'active-state') ?? '') === 'link') : [];
     for (const c of sets) if (!chosen.includes(c)) this.markAllAsked(c);
     if (!wrapper) return [];
     let c2 = ctx;
@@ -5311,8 +5315,8 @@ class Importer {
     const { style, ctx: c2 } = this.textStyle(n, ctx);
     // axf:text-combine-horizontal="all" (アンテナハウスの拡張。製品の説明: 字だけから成る要素の全体を縦中横にする。縦書きのときだけ):
     // 中身が字だけなら、その全体を 1 つの縦中横にする (CSS の text-combine-upright: all と同じ受け皿。1em に収める)
-    if (this.attr(n, 'axf:text-combine-horizontal')?.trim().toLowerCase() === 'all' && c2.wm !== 'horizontal-tb' && tag !== 'basic-link' && this.els(n).length === 0) {
-      const text = (n.textContent ?? '').replace(/[\t\n\r ]+/g, ' ').trim();
+    if (trimXmlOpt(this.attr(n, 'axf:text-combine-horizontal'))?.toLowerCase() === 'all' && c2.wm !== 'horizontal-tb' && tag !== 'basic-link' && this.els(n).length === 0) {
+      const text = trimXml((n.textContent ?? '').replace(/[\t\n\r ]+/g, ' '));
       if (text) {
         const tcy: LInlineLevel = { type: 'tate-chu-yoko', text, fit: true };
         const id = this.idOf(n);
@@ -5390,12 +5394,12 @@ class Importer {
   private baselineAlign(n: XEl, c2: Ctx): LInline['baselineAlign'] {
     const names = new Set(['alphabetic', 'ideographic', 'hanging', 'mathematical', 'central', 'middle', 'text-before-edge', 'text-after-edge', 'before-edge', 'after-edge']);
     const out: NonNullable<LInline['baselineAlign']> = {};
-    const ab = this.attrInh(n, 'alignment-baseline')?.trim();
+    const ab = trimXmlOpt(this.attrInh(n, 'alignment-baseline'));
     if (ab !== undefined && ab !== 'auto' && ab !== 'baseline') {
       if (names.has(ab)) out.alignment = ab as BaselineName;
       else this.miss(`alignment-baseline="${ab.slice(0, 20)}"`);
     }
-    const aa = this.attrInh(n, 'alignment-adjust')?.trim();
+    const aa = trimXmlOpt(this.attrInh(n, 'alignment-adjust'));
     if (aa !== undefined && aa !== 'auto') {
       if (aa === 'baseline') out.adjust = 0;
       else if (names.has(aa)) out.adjust = aa as BaselineName;
@@ -5405,11 +5409,11 @@ class Importer {
         else this.miss(`alignment-adjust="${aa.slice(0, 20)}"`);
       }
     }
-    const db = this.attrInh(n, 'dominant-baseline')?.trim();
+    const db = trimXmlOpt(this.attrInh(n, 'dominant-baseline'));
     // use-script (§7.14.5): 用字 (script。auto は中身の字) の基線を、主な基線にする
     if (db === 'use-script') {
-      const sc = this.attrInh(n, 'script')?.trim();
-      const sb = sc && sc !== 'auto' && sc !== 'none' ? scriptTagBaseline(sc) : scriptBaseline((n.textContent ?? '').trim());
+      const sc = trimXmlOpt(this.attrInh(n, 'script'));
+      const sb = sc && sc !== 'auto' && sc !== 'none' ? scriptTagBaseline(sc) : scriptBaseline(trimXml(n.textContent ?? ''));
       if (sb !== 'alphabetic') out.dominant = sb;
     } else if (db !== undefined && db !== 'auto' && db !== 'no-change') {
       if (db === 'reset-size' || (names.has(db) && db !== 'before-edge' && db !== 'after-edge')) out.dominant = db as BaselineName | 'reset-size';
@@ -5675,7 +5679,7 @@ class Importer {
   /** 数式の図形の拡大縮小の倍率 (content-width を先に見て、無ければ content-height) */
   private mathScale(el: XEl, ctx: Ctx, w: number, h: number): number {
     const one = (v: string | undefined, base: number) => {
-      const t = v?.trim();
+      const t = trimXmlOpt(v);
       if (!t || /^(auto|scale-to-fit|scale-down-to-fit|scale-up-to-fit)$/.test(t) || !(base > 0)) return undefined;
       if (/^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(t)) return parseFloat(t) / 100;
       const len = this.len(t, ctx.fontSize, ctx.width);
@@ -5735,7 +5739,7 @@ class Importer {
     const opts = this.els(n).filter((e) => this.name(e) === 'form-field-option');
     if (opts.length) {
       field.options = opts.map((o) => {
-        const label = (o.textContent ?? '').trim();
+        const label = trimXml(o.textContent ?? '');
         const v = this.attr(o, 'axf:field-value') ?? this.attr(o, 'field-value') ?? label;
         return { value: v, label, ...(this.attr(o, 'selected') === 'true' || this.attr(o, 'axf:field-selected') === 'true' ? { selected: true } : {}) };
       });
@@ -5918,7 +5922,7 @@ class Importer {
     const an: Annotation = { kind };
     if (kind === 'file-attachment') {
       // 添付するファイル (uri-specification: url(...) か、そのままの URI) と、PDF の中のファイル名
-      const faRaw = this.attr(n, 'axf:annotation-file-attachment')?.trim();
+      const faRaw = trimXmlOpt(this.attr(n, 'axf:annotation-file-attachment'));
       const fa = faRaw === undefined ? undefined : (urlFunctionBody(faRaw, 'any', false) ?? faRaw);
       if (fa) {
         const name = this.attr(n, 'axf:annotation-file-name') || (fa.startsWith('data:') ? undefined : fa.split(/[\\/]/).pop());
@@ -5953,7 +5957,7 @@ class Importer {
     // axf:annotation-flags: 空白区切りの名前 (大文字小文字は区別しない) → ISO 32000-2 §12.5.3 Table 167 のビット (1 から数える)
     const flagNames = ['invisible', 'hidden', 'print', 'nozoom', 'norotate', 'noview', 'readonly', 'locked', 'togglenoview', 'lockedcontents'];
     let flags = 0;
-    for (const t of (this.attr(n, 'axf:annotation-flags') ?? '').trim().toLowerCase().split(/[\t\n\r ]+/).filter(Boolean)) {
+    for (const t of trimXml(this.attr(n, 'axf:annotation-flags') ?? '').toLowerCase().split(/[\t\n\r ]+/).filter(Boolean)) {
       const bit = flagNames.indexOf(t);
       if (bit < 0) this.miss(`axf:annotation-flags="${t}"`);
       else flags |= 1 << bit;
@@ -5978,9 +5982,7 @@ class Importer {
   private axfRuby(n: XEl, ctx: Ctx): Array<{ v: LBlockLevel | LInlineLevel; block: boolean }> {
     const { style, ctx: c2 } = this.textStyle(n, ctx);
     const collapse = (s: string) =>
-      s
-        .replace(/[\t\n\r ]+/g, ' ')
-        .trim()
+      trimXml(s.replace(/[\t\n\r ]+/g, ' '))
         // 和字の間の空白は詰める。欧文の語の間の空白は 1 つ残す (inlineContainer の読み替えと同じ)
         .replace(/ (?=[^\x21-\x7e])|(?<=[^\x21-\x7e]) /g, '');
     // 継承される axf:ruby-* (製品の説明の Inherited: yes): axf:ruby から祖先へたどって、最初に書いた値
@@ -5989,7 +5991,7 @@ class Importer {
       let found: string | undefined;
       for (let el: XEl | undefined = n; el; el = this.parents.get(el)) {
         const v = this.attrInh(el, k);
-        if (v !== undefined && found === undefined) found = v.trim();
+        if (v !== undefined && found === undefined) found = trimXml(v);
       }
       return found;
     };
@@ -6045,13 +6047,13 @@ class Importer {
       let inner: LRuby | undefined;
       // 親文字の中の axf:ruby (両側のルビ): 中のルビの組が 1 つで、ほかに字が無いときだけ読む
       const nested = this.els(b).filter((e) => isAxf(e, 'ruby'));
-      if (nested.length === 1 && this.els(b).length === 1 && !(b.textContent ?? '').replace(nested[0].textContent ?? '', '').trim()) {
+      if (nested.length === 1 && this.els(b).length === 1 && !trimXml((b.textContent ?? '').replace(nested[0].textContent ?? '', ''))) {
         const ib = this.els(nested[0]).filter((e) => isAxf(e, 'ruby-base'));
         const it = this.els(nested[0]).filter((e) => isAxf(e, 'ruby-text'));
         if (ib.length === 1 && it.length === 1 && !this.els(ib[0]).length) {
           [nested[0], ib[0], it[0]].forEach(seen);
           baseText = collapse(ib[0].textContent ?? '');
-          const ipos = this.attrInh(nested[0], 'axf:ruby-position')?.trim().toLowerCase() ?? pos;
+          const ipos = trimXmlOpt(this.attrInh(nested[0], 'axf:ruby-position'))?.toLowerCase() ?? pos;
           inner = { type: 'ruby', baseText, rubyText: collapse(it[0].textContent ?? '') };
           if (posUnder(ipos)) inner.rubyPosition = 'under';
         }
@@ -6104,7 +6106,7 @@ class Importer {
    * hyphen-char・hyphen-min・non-eol-words
    */
   private hyphenationInfo(el: XEl, doc: LDocument) {
-    const lang = this.attr(el, 'language')?.trim();
+    const lang = trimXmlOpt(this.attr(el, 'language'));
     if (this.attr(el, 'src') !== undefined) this.miss(msg('axf:hyphenation-info の src (外の例外辞書)', 'axf:hyphenation-info src (external exception dictionary)'));
     if (!lang) {
       this.miss(msg('axf:hyphenation-info (language が無い)', 'axf:hyphenation-info (no language)'));
@@ -6144,19 +6146,19 @@ class Importer {
    */
   private decorationLineStyle(el: XEl, d: NonNullable<TextStyle['textDecoration']>, fs: number, ctx: Ctx) {
     const lines = (['underline', 'overline', 'lineThrough'] as const).filter((k) => d[k]);
-    const col = this.attr(el, 'axf:text-line-color')?.trim();
+    const col = trimXmlOpt(this.attr(el, 'axf:text-line-color'));
     if (col !== undefined) {
       const c = this.color(col);
       if (c) d.colors = Object.fromEntries(lines.map((k) => [k, c]));
       else this.miss(`axf:text-line-color="${col.slice(0, 20)}"`);
     }
-    const sty = this.attr(el, 'axf:text-line-style')?.trim().toLowerCase();
+    const sty = trimXmlOpt(this.attr(el, 'axf:text-line-style'))?.toLowerCase();
     if (sty !== undefined) {
       const v = sty === 'wave' || sty === 'wavy' ? 'wavy' : sty;
       if (/^(solid|double|dotted|dashed|wavy)$/.test(v)) d.styles = Object.fromEntries(lines.map((k) => [k, v as TextDecorationStyle]));
       else this.miss(`axf:text-line-style="${sty.slice(0, 20)}"`);
     }
-    const wid = this.attr(el, 'axf:text-line-width')?.trim().toLowerCase();
+    const wid = trimXmlOpt(this.attr(el, 'axf:text-line-width'))?.toLowerCase();
     if (wid !== undefined && wid !== 'auto') {
       const kw: Record<string, number> = { thin: 0.5, medium: 1, thick: 2 };
       const v = kw[wid] ?? this.len(wid, fs);
@@ -6164,8 +6166,8 @@ class Importer {
       else this.miss(`axf:text-line-width="${wid.slice(0, 20)}"`);
     }
     if (!d.underline) return;
-    const pos = this.attrInhAncestors(el, 'axf:text-underline-position')?.trim().toLowerCase();
-    const side = this.attrInhAncestors(el, 'axf:vertical-underline-side')?.trim().toLowerCase();
+    const pos = trimXmlOpt(this.attrInhAncestors(el, 'axf:text-underline-position'))?.toLowerCase();
+    const side = trimXmlOpt(this.attrInhAncestors(el, 'axf:vertical-underline-side'))?.toLowerCase();
     const up: NonNullable<NonNullable<TextStyle['textDecoration']>['underlinePosition']> = {};
     if (pos !== undefined && pos !== 'auto') {
       if (pos === 'after-edge') up.under = true;
@@ -6242,9 +6244,7 @@ class Importer {
     const blocks = this.els(n).filter((e) => this.isFo(e) && this.name(e) === 'block');
     // 空白は詰める。ただし欧文の語の間の空白 (前後がどちらも ASCII の字) は 1 つ残す (「Full Ruby」)
     const text = (e: XEl) =>
-      (e.textContent ?? '')
-        .replace(/[\t\n\r ]+/g, ' ')
-        .trim()
+      trimXml((e.textContent ?? '').replace(/[\t\n\r ]+/g, ' '))
         .replace(/ (?=[^\x21-\x7e])|(?<=[^\x21-\x7e]) /g, '');
     // ルビとして読む (アンテナハウス互換だけ): XSL-FO にルビの要素は無く、AH Formatter 向けの文書は「小さな字のブロック + 親文字のブロック」を
     // inline-container に積んでルビを表す。これは推測の読み替えで、仕様どおりの組み方 (§6.6.8: 中のブロックを積んだ行内の参照領域。
@@ -6275,7 +6275,7 @@ class Importer {
     if (['hidden', 'scroll', 'error-if-overflow'].includes(this.attr(n, 'overflow') ?? '')) ic.overflow = 'hidden';
     // axf:inline-overflow-align (アンテナハウスの拡張。接頭辞の付いた名前なので、どのモードでも読む): 中身が、この箱を含む参照領域の端から
     // はみ出すときに、指定の側の端に収まるようにずらす。normal (既定) はずらさない。製品の公開の説明とサンプルの値は normal・start・end・left・right
-    const ioa = this.attr(n, 'axf:inline-overflow-align')?.trim();
+    const ioa = trimXmlOpt(this.attr(n, 'axf:inline-overflow-align'));
     if (ioa === 'start' || ioa === 'end' || ioa === 'left' || ioa === 'right') ic.overflowAlign = ioa;
     else if (ioa && ioa !== 'normal') this.miss(`axf:inline-overflow-align="${ioa.slice(0, 20)}"`);
     const ab = this.attr(n, 'alignment-baseline') ?? this.attr(n, 'vertical-align');
@@ -6295,10 +6295,10 @@ class Importer {
     const ch = n.getAttribute?.('character') ?? '';
     const { style, ctx: c2 } = this.textStyle(n, ctx);
     // suppress-at-line-break (§7.17.3)・treat-as-word-space (§7.17.7): fo:character だけ。auto は字による (書かないのと同じ)
-    const sab = this.attrInh(n, 'suppress-at-line-break')?.trim();
+    const sab = trimXmlOpt(this.attrInh(n, 'suppress-at-line-break'));
     if (sab === 'suppress' || sab === 'retain') style.suppressAtBreak = sab;
     else if (sab !== undefined && sab !== 'auto') this.miss(`suppress-at-line-break="${sab.slice(0, 20)}"`);
-    const taws = this.attrInh(n, 'treat-as-word-space')?.trim();
+    const taws = trimXmlOpt(this.attrInh(n, 'treat-as-word-space'));
     if (taws === 'true' || taws === 'false') style.treatAsWordSpace = taws === 'true';
     else if (taws !== undefined && taws !== 'auto') this.miss(`treat-as-word-space="${taws.slice(0, 20)}"`);
     const id = this.idOf(n);
@@ -6339,7 +6339,7 @@ class Importer {
     const parts = cit.physical ? undefined : this.withFolio(cit, cit.last ? cited?.last : cited?.first, c2);
     // page-citation-strategy (§7.30.10。継承しない。初期値 all): 引くページに、外に置く領域 (脚注の続き・送った float) のページ
     // (all・non-blank) と、要素が生んだ白ページ (all) を含めるか。最初のページは、どれでも普通の領域のページと同じなので、-last だけ
-    const pcs = this.attr(n, 'page-citation-strategy')?.trim() ?? 'all';
+    const pcs = trimXmlOpt(this.attr(n, 'page-citation-strategy')) ?? 'all';
     if (pcs !== 'all' && pcs !== 'normal' && pcs !== 'non-blank') this.miss(`page-citation-strategy="${pcs.slice(0, 20)}"`);
     else if (cit.last && pcs !== 'normal' && cit.refId) cit.refId += PCS_SEP + pcs;
     return Object.keys(style).length || parts ? ({ type: 'inline', ...style, children: parts ?? [cit] } as LInline) : cit;
@@ -6354,7 +6354,7 @@ class Importer {
     const opt = this.inheritedAttr(n, 'scale-option');
     if (opt !== undefined && opt !== 'width' && opt !== 'height') this.miss(`scale-option="${opt.slice(0, 20)}"`);
     const isv = this.inheritedAttr(n, 'intrinsic-scale-value');
-    const isvN = isv !== undefined && /^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(isv.trim()) ? parseFloat(isv) / 100 : undefined;
+    const isvN = isv !== undefined && /^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(trimXml(isv)) ? parseFloat(isv) / 100 : undefined;
     if (isv !== undefined && isvN === undefined) this.miss(`intrinsic-scale-value="${isv.slice(0, 20)}"`);
     let fmt = this.attr(n, 'format');
     if (fmt && fmt.length > MAX_COUNTER_LENGTH && [...fmt].length > MAX_COUNTER_LENGTH) {
@@ -6376,7 +6376,7 @@ class Importer {
     const fs = ctx.fontSize;
     const sized = (v: string | undefined) => (v && !/^(auto|scale-to-fit|scale-down-to-fit|scale-up-to-fit)$/.test(v) ? this.len(v, fs, ctx.width) : undefined);
     // content-width / content-height の百分率は、画像本来の大きさに対する倍率 (周りの幅に対する割合ではない)
-    const pct = (v: string | undefined) => (v && /^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(v.trim()) ? parseFloat(v) / 100 : undefined);
+    const pct = (v: string | undefined) => (v && /^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(trimXml(v)) ? parseFloat(v) / 100 : undefined);
     const cwScale = pct(this.attr(n, 'content-width'));
     const chScale = pct(this.attr(n, 'content-height'));
     // 画像の大きさ: content-* の長さ。scale-to-fit などなら枠の大きさ (枠に合わせる)。auto・百分率は本来の大きさから (組むときに決める)
@@ -6405,7 +6405,7 @@ class Importer {
       const fr = this.foreignRoot(n);
       const svgEl = fr && this.name(fr).toLowerCase() === 'svg' ? fr : undefined;
       // 中身が EPS の PostScript (文字が %!PS で始まる): data URI の EPS にする
-      const ps = !this.els(n).length ? (n.textContent ?? '').trim() : '';
+      const ps = !this.els(n).length ? trimXml(n.textContent ?? '') : '';
       if (svgEl) {
         src = `data:image/svg+xml;base64,${utf8Base64(serializeSvg(svgEl))}`;
         this.addImage(src);
@@ -6471,7 +6471,7 @@ class Importer {
     // scaling-method (§7.15.13): ビットマップの画像を拡大・縮小するときの描き方の好み。integer-pixels は画素を補間せずに整数倍で描く
     // (PDF は機器の画素を持たないので、大きさは変えず、補間しない描き方にする: image-rendering の pixelated と同じ受け皿)。
     // resample-any-method は補間して描く (smooth)。auto は描く側に任せる
-    const sm = this.attr(n, 'scaling-method')?.trim();
+    const sm = trimXmlOpt(this.attr(n, 'scaling-method'));
     if (sm === 'integer-pixels') img.imageRendering = 'pixelated';
     else if (sm === 'resample-any-method') img.imageRendering = 'smooth';
     else if (sm !== undefined && sm !== 'auto') this.miss(`scaling-method="${sm.slice(0, 20)}"`);
@@ -6479,7 +6479,7 @@ class Importer {
     // 枠に合わせる (content-* が scale-to-fit・scale-down-to-fit・scale-up-to-fit) ときだけ、組版が倍率を並びの値にする
     if (fitW || fitH) {
       const allowed = (k: 'allowed-width-scale' | 'allowed-height-scale') => {
-        const v = this.inheritedAttr(n, k)?.trim();
+        const v = trimXmlOpt(this.inheritedAttr(n, k));
         if (!v) return undefined;
         const toks = v.split(/[\t\n\r ]+/);
         const values: number[] = [];
@@ -6542,7 +6542,7 @@ class Importer {
       l.pattern = 'dots';
       // 中身の文字列 (改行などの空白の並びは空白 1 つに畳む。前後の空白も繰り返しの単位に含める)
       const t = (n.textContent ?? '').replace(/[\t\n\r ]+/g, ' ');
-      if (t.trim()) l.patternText = t;
+      if (trimXml(t)) l.patternText = t;
     } else l.pattern = 'space';
     // rule-thickness の初期値は 1.0pt (§7.22.6)
     l.ruleThickness = this.len(this.attr(n, 'rule-thickness'), ctx.fontSize) ?? 1;
@@ -6559,7 +6559,7 @@ class Importer {
     const length: NonNullable<LLeader['length']> = {};
     const pct: NonNullable<LLeader['lengthPct']> = {};
     for (const k of ['minimum', 'optimum', 'maximum'] as const) {
-      const v = (this.attr(n, `leader-length.${k}`) ?? all)?.trim();
+      const v = trimXmlOpt(this.attr(n, `leader-length.${k}`) ?? all);
       if (v === undefined) continue;
       const p = /^([\d.]+)%$/.exec(v);
       if (p) pct[k] = parseFloat(p[1]) / 100;
@@ -6653,7 +6653,7 @@ class Importer {
     const c: LBlockContainer = { type: 'block-container', ...this.idOf(n), ...style, ...(box as object), children: kids };
     // intrusion-displace の auto (初期値) は、参照領域 (fo:block-container) では block と同じ (XSL 1.1 §7.19.3)。中の要素へは auto のまま伝える
     // (継承される値を block にせず、このコンテナーの印にする。LBlockContainer.displaceAsBlock)
-    if (!abs && (this.inheritedAttr(n, 'intrusion-displace')?.trim() ?? 'auto') === 'auto') c.displaceAsBlock = true;
+    if (!abs && (trimXmlOpt(this.inheritedAttr(n, 'intrusion-displace')) ?? 'auto') === 'auto') c.displaceAsBlock = true;
     // 書字方向の裏返し: 自分で writing-mode を決めたコンテナは、裏返さない値でも印 ({}) を付ける (外の裏返しを中へ持ち込まない)。
     // 受け継いだ裏返しも、参照領域ごとに当てる
     const ownWm = this.attr(n, 'writing-mode');
@@ -6766,7 +6766,7 @@ class Importer {
   }
   private ahFloatRead(n: XEl): { x?: string; y?: string; ref?: string; move?: string; wrap?: string } | undefined {
     const o: { x?: string; y?: string; ref?: string; move?: string; wrap?: string } = {};
-    const sh = this.attr(n, 'axf:float')?.trim().toLowerCase();
+    const sh = trimXmlOpt(this.attr(n, 'axf:float'))?.toLowerCase();
     if (sh && sh !== 'none') {
       const ts = sh.split(/[\t\n\r ]+/);
       const abs: string[] = [];
@@ -6787,11 +6787,11 @@ class Importer {
         else if (o.y === undefined) o.y = t;
       }
     }
-    const lx = this.attr(n, 'axf:float-x')?.trim().toLowerCase();
-    const ly = this.attr(n, 'axf:float-y')?.trim().toLowerCase();
-    const lr = this.attr(n, 'axf:float-reference')?.trim().toLowerCase();
-    const lm = this.attr(n, 'axf:float-move')?.trim().toLowerCase();
-    const lw = this.attr(n, 'axf:float-wrap')?.trim().toLowerCase();
+    const lx = trimXmlOpt(this.attr(n, 'axf:float-x'))?.toLowerCase();
+    const ly = trimXmlOpt(this.attr(n, 'axf:float-y'))?.toLowerCase();
+    const lr = trimXmlOpt(this.attr(n, 'axf:float-reference'))?.toLowerCase();
+    const lm = trimXmlOpt(this.attr(n, 'axf:float-move'))?.toLowerCase();
+    const lw = trimXmlOpt(this.attr(n, 'axf:float-wrap'))?.toLowerCase();
     if (lx) o.x = lx;
     if (ly) o.y = ly;
     if (lr) o.ref = lr;
@@ -6868,7 +6868,7 @@ class Importer {
       // 段の角の float の上下に残る本文の高さの下限・中央に置く高さ。長さか百分率 (百分率の基準は組版が決める。LFloat.ahPlace)
       const fs = ctx.fontSize;
       const lens = (k: string): AhLength[] | undefined => {
-        const raw = this.attr(n, k)?.trim();
+        const raw = trimXmlOpt(this.attr(n, k));
         if (!raw || raw === 'normal' || raw === 'none') return undefined;
         const vs = raw.split(/[\t\n\r ]+/).map((t): AhLength | undefined => {
           const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))%$/.exec(t);
@@ -6898,7 +6898,7 @@ class Importer {
       if (ofy !== undefined) place.offsetY = ofy;
       const mwx = nz(lens('axf:float-min-wrap-x')?.[0]);
       if (mwx !== undefined) place.minWrapX = mwx;
-      const cxRaw = this.attr(n, 'axf:float-centering-x')?.trim();
+      const cxRaw = trimXmlOpt(this.attr(n, 'axf:float-centering-x'));
       if (cxRaw === 'auto') {
         if (mwx !== undefined) place.centerX = mwx;
       } else {
@@ -6906,8 +6906,8 @@ class Importer {
         if (cx !== undefined) place.centerX = cx;
       }
       // 上下の本文の高さ (段の角の float だけ。説明書の auto-next・auto-move のアンカーの高さの float の min-wrap-y は、まだ組まない)
-      const mwyRaw = this.attr(n, 'axf:float-min-wrap-y')?.trim();
-      const cyRaw = this.attr(n, 'axf:float-centering-y')?.trim();
+      const mwyRaw = trimXmlOpt(this.attr(n, 'axf:float-min-wrap-y'));
+      const cyRaw = trimXmlOpt(this.attr(n, 'axf:float-centering-y'));
       if ((mwyRaw && mwyRaw !== 'normal') || (cyRaw && cyRaw !== 'none')) {
         if (!atY) {
           // アンカーの高さの float: min-wrap-y・centering-y は、送り方が auto・auto-next・auto-move のときだけ効く (min-wrap-y の説明書のとおり。
@@ -6935,20 +6935,20 @@ class Importer {
       // (説明書の float-breaking-y の項: float-y が before で、参照領域が page・multicol・column の float)。アンカーの高さの横の float も分ける
       // (説明書の制限の項: float-y が none の float は、ページ・段で分かれることがある)。中央・下端の角の float は分けない (説明書は before だけ)。
       // false・auto (設定ファイルの値。既定は分けない) は分けない
-      const by = this.attr(n, 'axf:float-breaking-y')?.trim();
+      const by = trimXmlOpt(this.attr(n, 'axf:float-breaking-y'));
       if (by === 'true' && (side === 'before' || (sideways && (!atY || atY === 'top')))) breakY = true;
       else if (by === 'true') this.miss(`axf:float-breaking-y="${by}"`);
       // float-float-margin-x: 同じ角に横に並べた float どうしの間 (説明書の float-float-margin-x の項。auto は float-margin-x と同じ値で、
       // float-margin-x を超えない)。値は start・end の順で、並べる float は、前の float の行の向きの内側 (start の側の float なら end の側) に
       // 置くので、前の float との間は、start の側の float なら 1 つ目の値、end の側の float なら 2 つ目の値
       if (atY) {
-        const ffxRaw = this.attr(n, 'axf:float-float-margin-x')?.trim();
+        const ffxRaw = trimXmlOpt(this.attr(n, 'axf:float-float-margin-x'));
         const ffx = ffxRaw && ffxRaw !== 'auto' ? lens('axf:float-float-margin-x') : undefined;
         const v = ffx ? (textStart ? (ffx[1] ?? ffx[0]) : ffx[0]) : undefined;
         if (v !== undefined) place.floatMarginI = v;
       }
       // float-float-margin-y: 同じ側に積んだ、前の float との間 (auto は、本文との間と同じ。1 つ目の値を使う)
-      const ffy = this.attr(n, 'axf:float-float-margin-y')?.trim();
+      const ffy = trimXmlOpt(this.attr(n, 'axf:float-float-margin-y'));
       if (ffy && ffy !== 'auto' && ffy !== 'none' && ffy !== 'normal') {
         const v = lens('axf:float-float-margin-y')?.[0];
         if (v !== undefined) place.floatMarginB = v;
@@ -7006,7 +7006,7 @@ class Importer {
     const els = this.els(n);
     const refEl = els.find((e) => this.name(e) !== 'footnote-body');
     const body = els.find((e) => this.name(e) === 'footnote-body');
-    const label = (refEl?.textContent ?? '').replace(/[\t\n\r ]+/g, '').trim();
+    const label = trimXml((refEl?.textContent ?? '').replace(/[\t\n\r ]+/g, ''));
     // fo:footnote・fo:footnote-body に書いた継承される特性 (font-weight・color・text-align・line-height など。§5.1.4) は、
     // footnote → footnote-body の順に重ねて、本体へ伝える
     const fnStyle = this.textStyle(n, ctx);
@@ -7118,11 +7118,11 @@ class Importer {
 
   /** 要素そのものに書いた言語 (書いていなければ undefined。language="none" は '') */
   private ownLang(e: XEl): string | undefined {
-    const x = e.getAttribute?.('xml:lang')?.trim() || e.getAttribute?.('language')?.trim();
+    const x = trimXmlOpt(e.getAttribute?.('xml:lang')) || trimXmlOpt(e.getAttribute?.('language'));
     if (!x) return undefined;
     if (x === 'none') return '';
     // country は ISO 3166 の符号 (3 字・3 桁の数字でもよい)。言語のタグの地域の 2 字に直す (RFC 5646 §2.2.4)
-    const c = e.getAttribute?.('country')?.trim();
+    const c = trimXmlOpt(e.getAttribute?.('country'));
     const country = c && c !== 'none' ? countryToRegion(c) : undefined;
     return !x.includes('-') && country ? `${x}-${country}` : x;
   }
@@ -7222,7 +7222,7 @@ class Importer {
     if (expansion) node.expansion = expansion;
     // 構造の型の名前の指定: axf:pdftag (拡張)、role (標準の性質。標準の型の名前のときだけ型にし、ほかの名前は独自の型)
     const pdftag = this.attr(e, 'axf:pdftag');
-    const named = pdftag !== undefined ? pdftag.replace(/^(['"])(.*)\1$/, '$2').trim() : this.attr(e, 'role');
+    const named = pdftag !== undefined ? trimXml(pdftag.replace(/^(['"])(.*)\1$/, '$2')) : this.attr(e, 'role');
     if (pdftag !== undefined && named === '') return undefined;
     if (named === 'Artifact') return 'Artifact';
     const inline = /^(inline|wrapper|bidi-override|character|page-number|page-number-citation|page-number-citation-last|inline-container)$/.test(name);
@@ -7295,7 +7295,7 @@ class Importer {
     if (!row) return false;
     return this.els(row).some((c) => {
       if (this.name(c) !== 'table-cell') return false;
-      const tag = (c.getAttribute?.('axf:pdftag') ?? c.getAttribute?.('role') ?? '').replace(/^(['"])(.*)\1$/, '$2').trim();
+      const tag = trimXml((c.getAttribute?.('axf:pdftag') ?? c.getAttribute?.('role') ?? '').replace(/^(['"])(.*)\1$/, '$2'));
       return tag !== 'TH';
     });
   }
@@ -7320,7 +7320,7 @@ class Importer {
     const captionBlocks = () => {
       const cap = this.element(caption!, c2);
       // intrusion-displace の auto (§7.19.3): fo:table-caption は参照領域 (§6.7.5) なので block と同じ (LBlock.displaceAsBlock)
-      if ((this.inheritedAttr(caption!, 'intrusion-displace')?.trim() ?? 'auto') === 'auto')
+      if ((trimXmlOpt(this.inheritedAttr(caption!, 'intrusion-displace')) ?? 'auto') === 'auto')
         for (const o of cap) if (typeof o.v !== 'string' && o.v.type === 'block') (o.v as LBlock).displaceAsBlock = true;
       if (!this.spec)
         for (const o of cap)
@@ -7530,7 +7530,7 @@ class Importer {
       // column-number があればその位置に置く (飛ばした列は幅の指定の無い列)
       const num = this.colInt(this.attr(c, 'column-number'), 'column-number');
       let at = num > 0 ? num - 1 : columns.length;
-      if (this.attr(c, 'visibility')?.trim() === 'collapse') for (let k = 0; k < rep; k++) collapsedCols.add(at + k);
+      if (trimXmlOpt(this.attr(c, 'visibility')) === 'collapse') for (let k = 0; k < rep; k++) collapsedCols.add(at + k);
       const bgc = this.color(this.attr(c, 'background-color'));
       if (bgc && bgc !== 'transparent') for (let k = 0; k < rep; k++) colBg[at + k] = bgc;
       for (let k = 0; k < rep; k++, at++) {
@@ -7561,7 +7561,7 @@ class Importer {
     // 罫線を分ける表のセルの間隔 (border-separation §7.28.5。一括指定 border-spacing は「inline 方向 block 方向」の順)
     if (tbl.borderCollapse === 'separate') {
       const fsT = c2.fontSize;
-      const sh = (this.attr(n, 'border-separation') ?? this.attr(n, 'border-spacing'))?.trim().split(/[\t\n\r ]+/);
+      const sh = trimXmlOpt(this.attr(n, 'border-separation') ?? this.attr(n, 'border-spacing'))?.split(/[\t\n\r ]+/);
       const si = this.len(this.attr(n, 'border-separation.inline-progression-direction') ?? sh?.[0], fsT) ?? 0;
       const sb = this.len(this.attr(n, 'border-separation.block-progression-direction') ?? sh?.[1] ?? sh?.[0], fsT) ?? 0;
       if (si > 0 || sb > 0) tbl.borderSpacing = { i: si, b: sb };
@@ -7619,7 +7619,7 @@ class Importer {
         flush();
       }
       this.placeByColumnNumber(out, columns.length);
-      if (this.attr(e, 'visibility')?.trim() === 'collapse') for (const r of out) this.collapsedRows.add(r);
+      if (trimXmlOpt(this.attr(e, 'visibility')) === 'collapse') for (const r of out) this.collapsedRows.add(r);
       if (Object.keys(gs).length) out = out.map((r) => {
         const r2 = { ...gs, ...r };
         if (this.collapsedRows.has(r)) this.collapsedRows.add(r2);
@@ -7795,7 +7795,7 @@ class Importer {
         return cell;
       });
     const row: LTableRow = { type: 'table-row', ...this.idOf(r), ...style, cells };
-    if (this.attr(r, 'visibility')?.trim() === 'collapse') this.collapsedRows.add(row);
+    if (trimXmlOpt(this.attr(r, 'visibility')) === 'collapse') this.collapsedRows.add(row);
     this.sb?.tag(row, r);
     // 行の罫線は、罫線を重ねる表 (collapse) でだけ使われる (§6.7.9)。使うかどうかは組むときに決まる
     const rb = this.border(r, c2);
@@ -7897,7 +7897,7 @@ class Importer {
     if (box.padding) cell.padding = box.padding;
     // intrusion-displace の auto (§7.19.3): セルは参照領域 (§6.7.10) なので block と同じ (LTableCell.displaceAsBlock。fo:block-container と同じ)。
     // 表 (§6.7.3: 参照領域でない block-area) の auto は line のまま (表のボックスは回り込みを避けない)
-    if ((this.inheritedAttr(c, 'intrusion-displace')?.trim() ?? 'auto') === 'auto') cell.displaceAsBlock = true;
+    if ((trimXmlOpt(this.inheritedAttr(c, 'intrusion-displace')) ?? 'auto') === 'auto') cell.displaceAsBlock = true;
     const cp = this.borderPrecedence(c, c2.wm, c2.rtl);
     if (cp) cell.borderPrecedence = cp;
     // empty-cells="hide" (継承される。罫線を分ける表で): 中身の無いセルは、罫線と背景を描かない (§7.28.10・CSS2 §17.6.1.1)
@@ -8245,7 +8245,7 @@ function pairText(kids: ReadonlyArray<LBlockLevel | LInlineLevel>): Array<LBlock
 
 function splitFontFamily(ff: string): string[] {
   return splitTopLevel(ff, ',')
-    .map((n) => n.replace(/['"]/g, '').trim())
+    .map((n) => trimXml(n.replace(/['"]/g, '')))
     .filter(Boolean);
 }
 
@@ -8265,11 +8265,11 @@ function splitTopLevel(s: string, sep: ',' | ' '): string[] {
     if (ch === '(') depth++;
     if (ch === ')') depth--;
     if (depth === 0 && (sep === ' ' ? /[\t\n\r ]/.test(ch) : ch === sep)) {
-      if (cur.trim()) out.push(cur.trim());
+      if (trimXml(cur)) out.push(trimXml(cur));
       cur = '';
     } else cur += ch;
   }
-  if (cur.trim()) out.push(cur.trim());
+  if (trimXml(cur)) out.push(trimXml(cur));
   return out;
 }
 

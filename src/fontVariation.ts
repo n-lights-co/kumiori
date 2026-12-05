@@ -3,6 +3,8 @@
  * 書体は「名前と太さ」で引くので、太さ以外の軸の値 (幅・傾き・光学サイズ・font-variation-settings) は、名前の後ろの印で渡す。
  */
 
+import { trimCss } from './whitespace';
+
 /**
  * 書体の名前に付ける、軸の値の指定 (CSS の font-width・font-style・font-optical-sizing・font-variation-settings から)。
  * 太さ (font-weight) は、書体を引くときの weight で渡すので、ここには無い
@@ -90,7 +92,7 @@ export function withVariation(family: string, r: VariationRequest): string {
  * 札は、引用符で囲んだ 4 字 (U+20〜7E)。同じ札が重なれば後のもの。normal は空。書き方が正しくなければ undefined (宣言ごと無効)
  */
 export function parseVariationSettings(value: string): Record<string, number> | undefined {
-  const v = value.trim();
+  const v = trimCss(value);
   if (/^normal$/i.test(v)) return {};
   const out: Record<string, number> = {};
   for (const item of v.split(',')) {
