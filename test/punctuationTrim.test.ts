@@ -132,6 +132,11 @@ describe('text-spacing-trim の行末と追込み (CSS Text 4 §8.5・§7 の te
     // 読めない値は無視する (親の値のまま)
     expect(await lines('-kumiori-line-adjust: zzz; text-spacing-trim: space-end', '-kumiori-line-adjust: push-out')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
   });
+  it('-kumiori-line-adjust: push-out と -ah-text-justify-trim: none の組は、行末の約物も詰めずに送る (push-in と none の組と同じ。push-out は push-in より詰めない)', async () => {
+    expect(await lines('-ah-text-justify-trim: none')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+    // 前は、push-out の所で -ah-text-justify-trim を見ずに行末の約物を半角にし、push-in と none の組より詰めた
+    expect(await lines('-kumiori-line-adjust: push-out; -ah-text-justify-trim: none')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+  });
   it('-kumiori-line-adjust: push-out は、和欧間のアキも詰めない (追出し: どの段階も詰めない。JLREQ §3.8.2)', async () => {
     // 約物の無い、和字と欧字の混じった段落: 追込みで詰めるのは和欧間のアキ (段階 5。八分アキまで) だけ。
     // (HTML は、欧文の語間 (段階 0) を既定のどのスタイルでも詰めないので、ここでは比べない)

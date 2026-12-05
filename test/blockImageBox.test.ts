@@ -45,6 +45,15 @@ describe('ブロックの画像の箱は、画像の大きさ', () => {
       expect(w).toBeCloseTo(162.75 + 4.5, 1);
     }
   });
+  it('data: の URL の JPEG の大きさは、SOF の印が後ろ (大きな APP1 の後) にあっても読む (先頭から少しずつデコードする)', async () => {
+    // SOI・APP1 (20,000 バイト)・SOF0 (高さ 36・幅 217)・EOI。大きさだけを読むので、字形の中身は無くてよい
+    const app1 = new Uint8Array(4 + 20_000);
+    app1.set([0xff, 0xe1, (20_002 >> 8) & 0xff, 20_002 & 0xff]);
+    const sof = [0xff, 0xc0, 0x00, 0x11, 8, 0, 36, 0, 217, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0];
+    const jpeg = new Uint8Array([0xff, 0xd8, ...app1, ...sof, 0xff, 0xd9]);
+    const [w] = await box(`<img src="data:image/jpeg;base64,${Buffer.from(jpeg).toString('base64')}" style="background:#123456;display:block">`);
+    expect(w).toBeCloseTo(162.75, 1);
+  });
   it('grid の項目の画像 (justify-self: normal) は、領域の幅に伸ばさない', async () => {
     const [w] = await box(`<div style="display:grid"><img src="${dataUrl}" style="background:#123456"></div>`);
     expect(w).toBeCloseTo(162.75, 1);
