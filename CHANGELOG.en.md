@@ -4,6 +4,11 @@
 
 Version numbers follow [Semantic Versioning](https://semver.org/). During 0.x, incompatible changes may also be released in a minor version (such as 0.2.0).
 
+## Unreleased
+
+- **Block-level images get a box the size of the image** (changes typesetting results): the box of an `img` or `svg` with `display: block`, and of an image that is a grid item, is now the used width of the image instead of the full width of the parent (CSS 2.1 §10.3.4, §10.3.2; for grid items, `justify-self: normal` behaves as `start` for replaced elements: CSS Grid 1 §10.3). Before, the box of an image without a specified width filled the parent, and backgrounds, borders and padding on the image were drawn wider than the image. Images given directly as `data:` URIs in `src` are now also measured when the document is read.
+- **The default size of an SVG with no size and no `viewBox` is no longer used as an aspect ratio** (changes typesetting results): the default 300×150 of an SVG without `width`, `height` and `viewBox` (an image with no natural size or aspect ratio) is a default for each of the width and the height (CSS Images 3 §5.2, CSS 2.1 §10.3.2, §10.6.2). Before, it was kept as a 2:1 aspect ratio, so giving only a width changed the height too, and `max-width` and `min-width` on an `svg` written directly in the document had no effect. The `width` and `height` attributes of `svg` are also read as its size when the CSS size is `auto`.
+
 ## 0.9.1 (2026-12-05)
 
 A fix release for 0.9.0. It fixes line breaking and line-end punctuation in Japanese and Chinese, text and images in SVG, and the size of `display: block` images with a percentage width or limit; makes PDFs smaller with leaner CFF font subsets; and reduces the memory used by TTC fonts. It also adds a Kumiori CSS extension that selects the line adjustment method (`-kumiori-line-adjust`). Entries that can change the typeset result say so.
