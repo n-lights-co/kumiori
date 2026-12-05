@@ -4,7 +4,9 @@
 
 Version numbers follow [Semantic Versioning](https://semver.org/). During 0.x, incompatible changes may also be released in a minor version (such as 0.2.0).
 
-## Unreleased
+## 0.9.2 (2026-12-05)
+
+A fix release for 0.9.1. It fixes the box size of `display: block` images and of images that are grid items, the default size of an SVG with no size and no `viewBox`, and the compression of closing punctuation at the end of a line (`allow-end` of `text-spacing-trim`) with `-kumiori-line-adjust: push-out` (pushing out). Each of these entries can change the typeset result.
 
 - **`allow-end` of `text-spacing-trim` (part of the initial value `normal`) now applies with `-kumiori-line-adjust: push-out` (pushing out)** (changes typesetting results): where `push-out` applied, closing punctuation at the end of a line was not compressed either, and was pushed to the next line when it did not fit. `push-out` stops the pulling in of JLREQ §3.8.2 (compressing inter-word spaces, punctuation spacing and spacing between Japanese and Latin text), while `text-spacing-trim` is a standard setting, so with `push-out` too, closing punctuation at the end of a line is now set half width to fit the line when it does not otherwise fit (CSS Text 4 §8.6; as in browsers). **Japanese and Chinese documents that use `push-out` may break lines differently.** To keep line-end punctuation uncompressed as well, also write `text-spacing-trim: space-end` ([`docs/en/html-css-plan.md`](docs/en/html-css-plan.md)).
 - **Block-level images get a box the size of the image** (changes typesetting results): the box of an `img` or `svg` with `display: block`, and of an image that is a grid item, is now the used width of the image instead of the full width of the parent (CSS 2.1 §10.3.4, §10.3.2; for grid items, `justify-self: normal` behaves as `start` for replaced elements: CSS Grid 1 §10.3). Before, the box of an image without a specified width filled the parent, and backgrounds, borders and padding on the image were drawn wider than the image. Images given directly as `data:` URIs in `src` are now also measured when the document is read.
