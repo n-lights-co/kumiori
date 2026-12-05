@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60" viewBox="0 0 80 60">
+  <!-- 外の SVG の image が指す SVG の画像。目印の色 #12ab34 の四角 -->
+  <rect width="80" height="60" fill="#12ab34"/>
+  <text x="40" y="38" font-size="18" text-anchor="middle" fill="#ffffff">内</text>
+</svg>

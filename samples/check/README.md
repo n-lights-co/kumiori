@@ -10,6 +10,7 @@ FO の各文書には、確認する箇所の近くに、読み方ごとに文�
 | 文書 | 確認すること |
 | --- | --- |
 | `fo/indent-inheritance-1.fo` | 字下げ (start-indent) の、表のセルの中・リストの本体の中への受け継ぎ (XSL 1.1 §5.3.2・§6.7.10・§6.8.4・§6.8.5・§7.30.4)。全 10 ケース |
+| `eval/mixed-ja.html` | 外の評価で組んだ文書に似せて作った、日本語の文書 (画像・SVG も自作)。表のセルの中の `max-width: 100%` の大きな画像 (PNG と SVG) がセルの幅に縮み、表が版面の外に出ないこと、SVG の中の `image` が指す SVG の画像を描画すること、全角空白を詰めずに残すこと、`line-break: normal` と `strict` の小書きの仮名の前の改行、行末の約物、フォントのコレクション (Noto Sans CJK・Noto Serif CJK の TTC) で組んだ PDF の大きさを確認する (`test/evalLikeDocument.test.ts`)。フォントは `eval/fonts.json` の URL から取得し、リポジトリには入れない |
 | `pdfx/pdfx-check.html` | PDF/X の出力 (RGB の色と画像の CMYK への変換・灰色・K だけの黒のオーバープリント・透明のフラット化・特色・リンク・ページのボックスと塗り足し) を、手元のプリフライトと出力プレビューで確認するための文書。目印は無く、節ごとに見る所を書いている。`scripts/pdfx-preflight-set.mjs` で PDF/X の 4 つのバージョンで組む (`docs/development.md` の「PDF/X の出力をプリフライトで確認する」)。特色の値 `spot-colors.json` と画像 `rgb-gradient.png` も自作 |
 
 ## indent-inheritance-1.fo の、いまの Kumiori の結果

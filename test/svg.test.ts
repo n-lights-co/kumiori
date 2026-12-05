@@ -513,6 +513,29 @@ describe('SVG のグラデーション・clipPath・use (O-01)', () => {
     expect(count(parseSvg(svg('<text x="0" y="20" font-size="10">\u3000a\u00a0\u00a0b\u3000</text>'), parse, { outline }))).toBe(6);
   });
 
+  it('foreignObject の HTML の文字の近似でも、詰めるのは HTML の ASCII の空白だけ。全角空白・ノーブレークスペースは字として残す (CSS Text 3 §4.1)', () => {
+    // 1 字 (空白も) = 幅 5 の四角。字の数は M の数で数える
+    const outline = (t: string, _f: string | undefined, _w: number, size: number) => {
+      const segs: import('../src/svg').Seg[] = [];
+      [...t].forEach((_, k) => segs.push({ op: 'M', x: (k * size) / 2, y: -size }, { op: 'L', x: (k * size) / 2 + size / 2, y: 0 }, { op: 'Z' }));
+      return { segs, advance: ([...t].length * size) / 2 };
+    };
+    const fo = (inner: string) => svg(`<foreignObject x="0" y="0" width="100" height="50"><div xmlns="http://www.w3.org/1999/xhtml" style="font-size:10px">${inner}</div></foreignObject>`);
+    /** 描いた字の左上の点 */
+    const pts = (inner: string) =>
+      parseSvg(fo(inner), parse, { outline, approximateFilters: true })!.shapes.flatMap((sh) => sh.segs.filter((g) => g.op === 'M').map((g) => +(g as { x: number }).x.toFixed(3)));
+    // ASCII の空白・タブ・改行の並びは 1 つにまとめ、行の先頭と末尾では落とす → "a b"
+    expect(pts(' \t a \n\t b \n')).toHaveLength(3);
+    // 全角空白 (U+3000) は詰めず、行の先頭・間・末尾のどれでも字として残る → 「　a　　b　」の 6 字
+    expect(pts('\u3000a\u3000\u3000b\u3000')).toHaveLength(6);
+    // ノーブレークスペース (U+00A0) も詰めない → "a  b" の 4 字。b は a から 3 字ぶん右 (幅 5 の 3 つ)
+    const nbsp = pts('a\u00a0\u00a0b');
+    expect(nbsp).toHaveLength(4);
+    expect(nbsp[3] - nbsp[0]).toBe(15);
+    // ASCII の空白と全角空白が混じるとき: ASCII の空白だけをまとめる → 「a　 b」は "a" "　" " " "b" の 4 字 (ASCII の空白 2 つは 1 つに)
+    expect(pts('a\u3000  b')).toHaveLength(4);
+  });
+
   it('PDF では SVG の text を書体の文字として描く (画像にしない)。グラデーションで塗る字は輪郭 (図形) にする', async () => {
     const { fonts, measurer } = await makeEngine();
     const assets = new AssetStore();
