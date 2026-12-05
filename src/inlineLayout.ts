@@ -375,7 +375,10 @@ function canBreakAtoms(a: Atom, b: Atom): boolean {
     const ka = a.st.kinsoku;
     const headNo = !!kb?.noStart?.includes(b.first) || (!kb?.allowStart?.includes(b.first) && isLineHeadProhibited(b.first, b.st.looseLineStart));
     const endNo = !!ka?.noEnd?.includes(a.last) || (!ka?.allowEnd?.includes(a.last) && isLineEndProhibited(a.last));
-    return wb === 'break-all' && !headNo && !endNo;
+    // line-break で決めた改行の機会 (lineBreak.ts。loose・anywhere の、小書きの仮名・句読点などの前の機会) は、break-all でも残す
+    // (break-all は改行の機会を足すだけで、line-break の決まりを強めない: CSS Text 3 §5.2・§5.3)。前は、break-all の字の間を
+    // 行頭禁則の字の一覧だけで決め、line-break: loose・anywhere でも小書きの仮名・句読点の前で改行しなかった
+    return wb === 'break-all' && ((!headNo && !endNo) || !!b.lbBefore);
   }
   return b.lbBefore ?? false;
 }
@@ -1359,6 +1362,10 @@ function breakOneAt(atoms: Atom[], start: number, L: number, indent: number, han
     cand.st.hanging &&
     hangingDefault &&
     k > start &&
+    // 句読点の前で改行できるとき (line-break: anywhere。CSS Text 3 §5.2: 禁則を掛けない) は、ぶら下げずに次の行へ送る。
+    // ぶら下げは、行頭に置けない句読点を行に入れる組み方 (JLREQ §3.8.1 の 2 の a・CSS Text 3 §8.2.1 の allow-end: ほかに収まらないときだけ)。
+    // 前は、anywhere でも行末の 、。 をぶら下げ、句読点の前で改行しなかった
+    !canBreakAtoms(atoms[k - 1], cand) &&
     // 前の字の後ろの letter-spacing まで行に収まるときだけ (字間を空けた行では、約物が版面の外へ大きくはみ出すので、ぶら下げずに追い出す)
     x <= avail + FIT_EPS &&
     (k + 1 >= n || atoms[k + 1].kind === 'break' || canBreakAtoms(cand, atoms[k + 1]))
