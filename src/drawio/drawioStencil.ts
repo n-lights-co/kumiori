@@ -212,7 +212,7 @@ function decodeBinary(d: Uint8Array, maxNodes = LIMITS.nodes): XEl | undefined {
 function decodeCompressed(b64: string, limit = LIMITS.inflated, nodes = LIMITS.nodes, stats?: { bytes: number }): XEl | undefined {
   let bytes: Uint8Array;
   try {
-    bytes = Uint8Array.from(atob(b64.replace(/\s+/g, '')), (c) => c.charCodeAt(0));
+    bytes = Uint8Array.from(atob(b64.replace(/[\t\n\r ]+/g, '')), (c) => c.charCodeAt(0));
   } catch {
     return undefined;
   }
@@ -293,7 +293,7 @@ export class StencilRegistry {
     }
     // 配布物: f['<ファイル>'] = '<base64>' の並び (JavaScript として実行せず、文字の並びとして読む)
     const files = new Map<string, string>();
-    for (const m of t.matchAll(/\bf\['([^'\\]+)'\]\s*=\s*'([A-Za-z0-9+/=\s]*)'/g)) files.set(m[1], m[2]);
+    for (const m of t.matchAll(/\bf\['([^'\\]+)'\][\t\n\r ]*=[\t\n\r ]*'([A-Za-z0-9+/=\t\n\r ]*)'/g)) files.set(m[1], m[2]);
     if (files.size) this.bundles.push(files);
     return files.size;
   }
@@ -402,7 +402,7 @@ export function imageMime(b: Uint8Array): DrawioImage['mime'] | undefined {
 export const isRemoteImage = (src: string) => /^https?:\/\//i.test(src);
 
 /** SVG の頭: XML の宣言・注釈 (XML_COMMENT。手間が長さに比例する形)・DOCTYPE の後ろに <svg */
-const SVG_HEAD = new RegExp(String.raw`^(?:<\?xml[^>]*\?>\s*)?(?:${XML_COMMENT}\s*|<!DOCTYPE[^>]*>\s*)*<svg[\s>]`, 'i');
+const SVG_HEAD = new RegExp(String.raw`^(?:<\?xml[^>]*\?>[\t\n\r ]*)?(?:${XML_COMMENT}[\t\n\r ]*|<!DOCTYPE[^>]*>[\t\n\r ]*)*<svg[\t\n\r >]`, 'i');
 /** SVG の文字か (根の要素が svg。XML の宣言・注釈・DOCTYPE は飛ばす) */
 const isSvgText = (t: string) => SVG_HEAD.test(t.slice(0, 4096));
 
@@ -469,9 +469,9 @@ interface State {
 }
 
 /** #… と関数の形の色 (rgb(…) など) */
-const isColorValue = (v: string) => /^#[0-9a-f]{3,8}$/i.test(v) || /^(?:rgb|rgba|hsl|hsla)\([\d\s.,%]+\)$/i.test(v);
+const isColorValue = (v: string) => /^#[0-9a-f]{3,8}$/i.test(v) || /^(?:rgb|rgba|hsl|hsla)\([\d\t\n\r .,%]+\)$/i.test(v);
 /** SVG に書ける色 (色の名前を含む) */
-const isColor = (v: string) => /^#[0-9a-f]{3,8}$/i.test(v) || /^(?:rgb|rgba|hsl|hsla)\([\d\s.,%]+\)$/i.test(v) || /^[a-z]+$/i.test(v);
+const isColor = (v: string) => /^#[0-9a-f]{3,8}$/i.test(v) || /^(?:rgb|rgba|hsl|hsla)\([\d\t\n\r .,%]+\)$/i.test(v) || /^[a-z]+$/i.test(v);
 
 /**
  * 形 (<shape>) を、枠 box に描く SVG。向き (direction) と反転は呼ぶ側で回す (box は回した後の縦横)。
@@ -554,7 +554,7 @@ export function stencilSvg(shape: XEl, box: StencilBox, paint: StencilPaint, ctx
         if (st.dashed) {
           // 破線の長さは線の太さの倍 (fixDash=1 なら倍にしない。mxSvgCanvas2D.createDashPattern)
           const k = paint.fixDash ? 1 : st.sw;
-          const pat = st.dash.split(/\s+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0);
+          const pat = st.dash.split(/[\t\n\r ]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0);
           if (pat.some((n) => n > 0)) attrs.push(`stroke-dasharray="${pat.map((n) => f(n * k)).join(' ')}"`);
         }
       } else attrs.push('stroke="none"');
@@ -746,7 +746,7 @@ export function stencilSvg(shape: XEl, box: StencilBox, paint: StencilPaint, ctx
       }
       case 'image': {
         const src = g('src') ?? '';
-        const m = /^data:image\/(png|jpeg|jpg)(;base64)?,([A-Za-z0-9+/=\s]*)$/i.exec(src);
+        const m = /^data:image\/(png|jpeg|jpg)(;base64)?,([A-Za-z0-9+/=\t\n\r ]*)$/i.exec(src);
         if (!m) {
           ctx.warn(msg('形の中の画像は、data: の PNG・JPEG だけを描画する', 'images in shapes are drawn only from data: PNG and JPEG'));
           break;
@@ -756,7 +756,7 @@ export function stencilSvg(shape: XEl, box: StencilBox, paint: StencilPaint, ctx
         const w = num(g('w'), 0) * sx;
         const h = num(g('h'), 0) * sy;
         const kind = m[1].toLowerCase() === 'png' ? 'png' : 'jpeg';
-        out.push(`<image x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" preserveAspectRatio="none" href="data:image/${kind};base64,${m[3].replace(/\s+/g, '')}"/>`);
+        out.push(`<image x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" preserveAspectRatio="none" href="data:image/${kind};base64,${m[3].replace(/[\t\n\r ]+/g, '')}"/>`);
         break;
       }
       case 'include-shape': {

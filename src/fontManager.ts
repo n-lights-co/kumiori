@@ -1481,7 +1481,7 @@ export class FontManager {
   private findForCharPlain(family: string | undefined, weight: number, ch: string): LoadedFont {
     const listed = family ? this.stacks.get(family)?.list : undefined;
     if (listed) return this.findInList(family!, listed, weight, ch);
-    if (family && this.ranged.has(family) && !/[\s\u0000-\u001f]/.test(ch)) {
+    if (family && this.ranged.has(family) && !/[\s\u0000-\u001f]/.test(ch)) { // Unicode の空白: 空白の字か (U+3000・U+00A0 なども。幅を持つ空白は WIDE_SPACE で別に見る)
       const r = this.pickRanged(family, weight, ch);
       if (r) return r;
     }
@@ -1489,16 +1489,16 @@ export class FontManager {
     const stack = family ? this.stacks.get(family) : undefined;
     const lf = stack ? stack.latin : this.latinFor.get(groupOf(base));
     // 欧文の書体が範囲つきの書体の組なら、字ごとに face を選ぶ
-    if (lf && this.ranged.has(lf) && (this.latinChar(ch) || (stack?.first && !/[\s\u0000-\u001f]/.test(ch)))) {
+    if (lf && this.ranged.has(lf) && (this.latinChar(ch) || (stack?.first && !/[\s\u0000-\u001f]/.test(ch)))) { // Unicode の空白: 空白の字か (U+3000・U+00A0 なども。幅を持つ空白は WIDE_SPACE で別に見る)
       const r = this.pickRanged(lf, weight, ch);
       if (r) return r;
     }
-    if (lf && (this.latinChar(ch) || (stack?.first && !/[\s\u0000-\u001f]/.test(ch)))) {
+    if (lf && (this.latinChar(ch) || (stack?.first && !/[\s\u0000-\u001f]/.test(ch)))) { // Unicode の空白: 空白の字か (U+3000・U+00A0 なども。幅を持つ空白は WIDE_SPACE で別に見る)
       const f = this.isLoaded(lf) ? this.get(lf, weight) : undefined;
       if (f && this.hasGlyph(f, ch)) return f;
     }
     // 欧文の文書の記号: 欧文の書体が持たなければ、和文の書体より先に記号用の欧文の書体で
-    if (stack?.symbol && !isCjkChar(ch) && !/\s/.test(ch) && this.isLoaded(stack.symbol)) {
+    if (stack?.symbol && !isCjkChar(ch) && !/\s/.test(ch) && this.isLoaded(stack.symbol)) { // Unicode の空白: 空白の字 (U+3000 なども) は記号の書体で探さない
       const f = this.get(stack.symbol, weight);
       if (this.hasGlyph(f, ch)) return f;
     }
@@ -1506,7 +1506,7 @@ export class FontManager {
     // 幅を持つ空白 (U+0020・U+00A0・U+3000 など) も同じ: 空白の字形を持たない書体 (絵文字の書体・アイコンの書体など) を指定した行で、
     // 空白を「字が無い」しるしにしない (CSS Fonts 4 §5.2 の書体の選び方に、空白の特別な扱いは無い。HTML の font-family の並び
     // (findInList) と同じ)。改行・タブなどの制御の字は、字形を探さない
-    if ((!/[\s\u0000-\u001f]/.test(ch) || WIDE_SPACE.test(ch)) && !this.hasGlyph(base, ch)) {
+    if ((!/[\s\u0000-\u001f]/.test(ch) || WIDE_SPACE.test(ch)) && !this.hasGlyph(base, ch)) { // Unicode の空白: 空白の字か (U+3000・U+00A0 なども。幅を持つ空白は WIDE_SPACE で別に見る)
       // 探す順は、いまの指定の傾き・幅にもよる (fallbackOrder) ので、指定の印 (varKey) ごとに覚える
       const key = `${base.key}|${this.varKey}|${ch}`;
       let hit = this.charFallback.get(key);
@@ -1558,7 +1558,7 @@ export class FontManager {
    * 項目の外 (読み込み済みのほかの書体) へは探しに行かない
    */
   private pickInEntry(entry: string, weight: number, ch: string): LoadedFont | undefined {
-    const blank = /[\s\u0000-\u001f]/.test(ch);
+    const blank = /[\s\u0000-\u001f]/.test(ch); // Unicode の空白: 空白の字か (U+3000・U+00A0 なども。幅を持つ空白は WIDE_SPACE で別に見る)
     if (this.ranged.has(entry)) {
       if (!blank) return this.pickRanged(entry, weight, ch);
       // 空白は、空白を受け持つ face (get)。face が 1 つも読み込まれていなければ、この項目は無い
@@ -1578,7 +1578,7 @@ export class FontManager {
         if (this.hasGlyph(f, ch)) return f;
       }
     }
-    if (stack?.symbol && !isCjkChar(ch) && !/\s/.test(ch) && this.isLoaded(stack.symbol)) {
+    if (stack?.symbol && !isCjkChar(ch) && !/\s/.test(ch) && this.isLoaded(stack.symbol)) { // Unicode の空白: 空白の字 (U+3000 なども) は記号の書体で探さない
       const f = this.get(stack.symbol, weight);
       if (this.hasGlyph(f, ch)) return f;
     }
@@ -1605,7 +1605,7 @@ export class FontManager {
       const f = this.pickInEntry(entry, weight, ch);
       if (f) return f;
     }
-    if (!/[\s\u0000-\u001f]/.test(ch)) {
+    if (!/[\s\u0000-\u001f]/.test(ch)) { // Unicode の空白: 空白の字か (U+3000・U+00A0 なども。幅を持つ空白は WIDE_SPACE で別に見る)
       const hit = orderByPresentation(this.fallbackOrder(weight, this.get(family, weight)), ch).find((f) => this.hasGlyph(f, ch));
       if (hit) return this.use(hit, weight);
     }

@@ -32,7 +32,7 @@ export interface ResourceRef {
 export function parseUnicodeRange(v: string): Array<[number, number]> | undefined {
   const out: Array<[number, number]> = [];
   for (const part of v.split(',')) {
-    const m = /^\s*u\+([0-9a-f?]{1,6})(?:-([0-9a-f]{1,6}))?\s*$/i.exec(part);
+    const m = /^[\t\n\f\r ]*u\+([0-9a-f?]{1,6})(?:-([0-9a-f]{1,6}))?[\t\n\f\r ]*$/i.exec(part);
     if (!m) return undefined;
     if (m[1].includes('?')) out.push([parseInt(m[1].replace(/\?/g, '0'), 16), parseInt(m[1].replace(/\?/g, 'f'), 16)]);
     else out.push([parseInt(m[1], 16), parseInt(m[2] ?? m[1], 16)]);
@@ -101,11 +101,11 @@ export function addGeneratedChars(texts: readonly string[], chars: Set<number>):
   counterNames ??= [...predefined.keys(), ...COMPLEX_COUNTER].sort((a, b) => b.length - a.length);
   const lower = all.toLowerCase();
   for (const name of counterNames) if (new RegExp(`(?:^|[^a-z0-9-])${name}(?![a-z0-9-])`).test(lower)) used.add(name);
-  for (const m of all.matchAll(/<ol\b[^>]*\btype\s*=\s*["']?([1aAiI])\b/g)) used.add(OL_TYPES[m[1]]);
+  for (const m of all.matchAll(/<ol\b[^>]*\btype[\t\n\f\r ]*=[\t\n\f\r ]*["']?([1aAiI])\b/g)) used.add(OL_TYPES[m[1]]);
   // リストの印の既定 (ol は decimal、ul と入れ子の ul は disc・circle・square、details の summary は disclosure-open・disclosure-closed)。
   // counter()・counters() の既定は decimal (CSS Lists 3 §4.1)
   if (/<(?:ol|ul|li|menu|summary)\b|list-item|list-style/i.test(all)) for (const n of ['decimal', 'disc', 'circle', 'square', 'disclosure-open', 'disclosure-closed']) used.add(n);
-  else if (/counters?\s*\(/i.test(all)) used.add('decimal');
+  else if (/counters?[\t\n\f\r ]*\(/i.test(all)) used.add('decimal');
   const seen = new Set<string>();
   const addStyle = (name: string) => {
     if (seen.has(name)) return;
@@ -131,7 +131,7 @@ export function addGeneratedChars(texts: readonly string[], chars: Set<number>):
   for (const n of used) addStyle(n);
   // text-transform の値で変わる字
   const transforms = new Set<string>();
-  for (const m of all.matchAll(/text-transform\s*:\s*([^;}"'<>]+)/gi)) {
+  for (const m of all.matchAll(/text-transform[\t\n\f\r ]*:[\t\n\f\r ]*([^;}"'<>]+)/gi)) {
     const v = m[1].toLowerCase().replace(/capitalize/g, 'uppercase');
     if (/uppercase|lowercase|full-width|full-size-kana/.test(v)) transforms.add(v.trim());
   }
@@ -170,10 +170,10 @@ export function decodeCharRefs(s: string): string {
 /** HTML・XSL-FO・SVG の文字から参照を拾う */
 export function documentRefs(text: string): ResourceRef[] {
   const out: ResourceRef[] = [];
-  const attr = (tag: string, name: string) => new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag);
+  const attr = (tag: string, name: string) => new RegExp(`\\b${name}[\\t\\n\\f\\r ]*=[\\t\\n\\f\\r ]*(?:"([^"]*)"|'([^']*)'|([^\\t\\n\\f\\r >]+))`, 'i').exec(tag);
   const val = (m: RegExpExecArray | null) => (m ? decodeCharRefs(m[1] ?? m[2] ?? m[3] ?? '').trim() : undefined);
   for (const m of text.matchAll(/<link\b[^>]*>/gi)) {
-    const rel = (val(attr(m[0], 'rel')) ?? '').toLowerCase().split(/\s+/);
+    const rel = (val(attr(m[0], 'rel')) ?? '').toLowerCase().split(/[\t\n\f\r ]+/);
     const href = val(attr(m[0], 'href'));
     if (href && rel.includes('stylesheet')) out.push({ url: unwrapUrl(href), kind: 'css' });
   }
@@ -194,7 +194,7 @@ function dedupe(refs: ResourceRef[]): ResourceRef[] {
   return [...m.values()];
 }
 
-const isSpace = (c: string | undefined) => c !== undefined && /\s/.test(c);
+const isSpace = (c: string | undefined) => c !== undefined && /[\t\n\f\r ]/.test(c);
 
 /**
  * CSS の中の url(…) を順に拾う (index〜end が url(…) の全体、raw が中身。引用符は外すが、空白は除かない)。
@@ -228,7 +228,7 @@ function scanUrls(css: string): Array<{ index: number; end: number; raw: string 
       if (i < runFrom || i > runEnd) {
         runFrom = i;
         runEnd = i;
-        while (runEnd < css.length && !/["')\s]/.test(css[runEnd])) runEnd++;
+        while (runEnd < css.length && !/["')\t\n\f\r ]/.test(css[runEnd])) runEnd++;
         runClose = runEnd;
         while (isSpace(css[runClose])) runClose++;
         if (css[runClose] !== ')') runClose = -1;
@@ -247,7 +247,7 @@ function scanUrls(css: string): Array<{ index: number; end: number; raw: string 
 export function cssRefs(css: string): ResourceRef[] {
   const out: ResourceRef[] = [];
   const imports = new Set<number>();
-  for (const m of css.matchAll(/@import\s+(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^"')\s;]+))/gi)) {
+  for (const m of css.matchAll(/@import[\t\n\f\r ]+(?:url\([\t\n\f\r ]*)?(?:"([^"]*)"|'([^']*)'|([^"')\t\n\f\r ;]+))/gi)) {
     out.push({ url: (m[1] ?? m[2] ?? m[3] ?? '').trim(), kind: 'css' });
     imports.add(m.index!);
   }
@@ -255,8 +255,8 @@ export function cssRefs(css: string): ResourceRef[] {
   const faces: Array<{ start: number; end: number; ranges?: Array<[number, number]> }> = [];
   // 「}」は最後のものより後ろには無いので、そこまでだけを探す: 閉じない「@font-face {」が並ぶ CSS (5 万個。650KB) で、
   // 1 つごとに末尾まで「}」を探して、長さの 2 乗の時間 (15 秒) がかかった (その先の @font-face は、どのみち閉じないので合わない)
-  for (const m of css.slice(0, css.lastIndexOf('}') + 1).matchAll(/@font-face\s*\{([^}]*)\}/gi)) {
-    const ur = /unicode-range\s*:\s*([^;}]+)/i.exec(m[1]);
+  for (const m of css.slice(0, css.lastIndexOf('}') + 1).matchAll(/@font-face[\t\n\f\r ]*\{([^}]*)\}/gi)) {
+    const ur = /unicode-range[\t\n\f\r ]*:[\t\n\f\r ]*([^;}]+)/i.exec(m[1]);
     faces.push({ start: m.index!, end: m.index! + m[0].length, ...(ur ? { ranges: parseUnicodeRange(ur[1]) } : {}) });
   }
   // faces は位置の順で重ならず、url() も位置の順に来るので、過ぎた規則は見直さない (規則の数 × url() の数の手間にしない)
@@ -264,7 +264,7 @@ export function cssRefs(css: string): ResourceRef[] {
   for (const m of scanUrls(css)) {
     // @import url(…) は上で拾った
     const before = css.slice(Math.max(0, m.index - 20), m.index);
-    if (/@import\s*$/i.test(before)) continue;
+    if (/@import[\t\n\f\r ]*$/i.test(before)) continue;
     const url = m.raw.trim();
     while (fi < faces.length && faces[fi].end <= m.index) fi++;
     const face = fi < faces.length && m.index > faces[fi].start && m.index < faces[fi].end ? faces[fi] : undefined;
@@ -345,7 +345,7 @@ export function rebaseFontFaceUrls(css: string, base: string): string {
   // 「}」のある所までだけを探す (cssRefs と同じ。閉じない @font-face の並びで 2 乗の時間をかけない)
   const last = css.lastIndexOf('}') + 1;
   return (
-    css.slice(0, last).replace(/@font-face\s*\{[^}]*\}/gi, (rule) => {
+    css.slice(0, last).replace(/@font-face[\t\n\f\r ]*\{[^}]*\}/gi, (rule) => {
       let out = '';
       let pos = 0;
       for (const m of scanUrls(rule)) {

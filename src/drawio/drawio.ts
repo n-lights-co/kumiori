@@ -293,7 +293,7 @@ function graphModel(root: XEl, fragment: string | undefined, warn: (m: string) =
   if (!data) return undefined;
   let bin: string;
   try {
-    bin = atob(data.replace(/\s+/g, ''));
+    bin = atob(data.replace(/[\t\n\r ]+/g, ''));
   } catch {
     return undefined;
   }
@@ -436,10 +436,10 @@ function color(cell: Cell | undefined, key: string, def: string, depth = 0): str
   if (!v || v === 'none') return undefined;
   if (v === 'inherit') return depth < 64 ? color(cell?.parent, key, def, depth + 1) : undefined;
   if (v === 'default') return def;
-  const ld = /^light-dark\(\s*([^,]+),/i.exec(v);
+  const ld = /^light-dark\([\t\n\r ]*([^,]+),/i.exec(v);
   if (ld) v = ld[1].trim();
   if (v === 'default') return def;
-  return /^#[0-9a-f]{3,8}$/i.test(v) || /^(?:rgb|rgba|hsl|hsla)\([\d\s.,%]+\)$/i.test(v) || /^[a-z]+$/i.test(v) ? v : undefined;
+  return /^#[0-9a-f]{3,8}$/i.test(v) || /^(?:rgb|rgba|hsl|hsla)\([\d\t\n\r .,%]+\)$/i.test(v) || /^[a-z]+$/i.test(v) ? v : undefined;
 }
 
 
@@ -468,7 +468,7 @@ const BLOCK = new Set(['div', 'p', 'li', 'ul', 'ol', 'tr', 'table', 'h1', 'h2', 
 
 /** CSS の長さ (font-size) を px に。em・% は親の大きさに対して */
 function cssSize(v: string, parent: number): number | undefined {
-  const m = /^\s*([\d.]+)\s*(px|pt|em|rem|%)?\s*$/i.exec(v);
+  const m = /^[\t\n\r ]*([\d.]+)[\t\n\r ]*(px|pt|em|rem|%)?[\t\n\r ]*$/i.exec(v);
   if (!m) return undefined;
   const n = parseFloat(m[1]);
   const u = (m[2] ?? 'px').toLowerCase();
@@ -495,9 +495,9 @@ function applyCss(css: string, st: RunStyle) {
 }
 const cssColor = (v: string) => {
   const t = v.trim();
-  return /^#[0-9a-f]{3,8}$/i.test(t) || /^(?:rgb|rgba|hsl|hsla)\([\d\s.,%]+\)$/i.test(t) || /^[a-z]+$/i.test(t) ? t : undefined;
+  return /^#[0-9a-f]{3,8}$/i.test(t) || /^(?:rgb|rgba|hsl|hsla)\([\d\t\n\r .,%]+\)$/i.test(t) || /^[a-z]+$/i.test(t) ? t : undefined;
 };
-const attrOf = (attrs: string, k: string) => decodeEntities(new RegExp(`\\b${k}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(attrs)?.slice(1).find((x) => x !== undefined) ?? '');
+const attrOf = (attrs: string, k: string) => decodeEntities(new RegExp(`\\b${k}[\\t\\n\\r ]*=[\\t\\n\\r ]*(?:"([^"]*)"|'([^']*)'|([^\\t\\n\\r >]+))`, 'i').exec(attrs)?.slice(1).find((x) => x !== undefined) ?? '');
 
 /**
  * HTML のラベルの字句 (注釈・開きと閉じのタグ・文字・閉じない '<')。正規表現
@@ -711,11 +711,11 @@ function svgInBox(svg: string, b: { x: number; y: number; w: number; h: number }
   const end = svg.lastIndexOf('</svg>');
   if (!open[0].endsWith('/>') && end < open.index) return undefined;
   // 根の xmlns:xlink などの名前空間の宣言は残す (xlink:href を使う画像がある)
-  const ns = [...open[0].matchAll(/\sxmlns:[\w-]+\s*=\s*(?:"[^"]*"|'[^']*')/g)].map((m) => m[0]).join('');
+  const ns = [...open[0].matchAll(/[\t\n\r ]xmlns:[\w-]+[\t\n\r ]*=[\t\n\r ]*(?:"[^"]*"|'[^']*')/g)].map((m) => m[0]).join('');
   const inner = open[0].endsWith('/>') ? '<svg/>' : `<svg${ns}>` + svg.slice(open.index + open[0].length, end + 6);
   // 入れ子の svg の大きさは、外の svg の枠で決める (SVG 1.1 §7.9)。元の viewBox が無ければ、width・height から作る
-  const vb = /\bviewBox\s*=\s*["']([^"']+)["']/i.exec(open[0])?.[1];
-  const wh = (k: string) => parseFloat(new RegExp(`\\b${k}\\s*=\\s*["']\\s*([\\d.]+)`, 'i').exec(open[0])?.[1] ?? '');
+  const vb = /\bviewBox[\t\n\r ]*=[\t\n\r ]*["']([^"']+)["']/i.exec(open[0])?.[1];
+  const wh = (k: string) => parseFloat(new RegExp(`\\b${k}[\\t\\n\\r ]*=[\\t\\n\\r ]*["'][\\t\\n\\r ]*([\\d.]+)`, 'i').exec(open[0])?.[1] ?? '');
   const view = vb ?? (wh('width') > 0 && wh('height') > 0 ? `0 0 ${wh('width')} ${wh('height')}` : undefined);
   const par = aspect ? 'xMidYMid meet' : 'none';
   return `<svg x="${f(b.x)}" y="${f(b.y)}" width="${f(b.w)}" height="${f(b.h)}"${view ? ` viewBox="${esc(view)}"` : ''} preserveAspectRatio="${par}" overflow="hidden">${inner}</svg>`;
@@ -735,14 +735,14 @@ let nestedSvgs = 0;
  * 1 つの図に置く SVG どうしで id がぶつかると (draw.io の SAP のアイコンは、どれも A・B… の名前のグラデーションを持つ)、後の画像が前の画像の定義を指す
  */
 function scopeIds(svg: string): string {
-  const ids = new Set([...svg.matchAll(/\sid\s*=\s*["']([^"']+)["']/g)].map((m) => m[1]));
+  const ids = new Set([...svg.matchAll(/[\t\n\r ]id[\t\n\r ]*=[\t\n\r ]*["']([^"']+)["']/g)].map((m) => m[1]));
   if (!ids.size) return svg;
   const pre = `dio-i${nestedSvgs++}-`;
   const ref = (id: string) => (ids.has(id) ? pre + id : id);
   return svg
-    .replace(/(\sid\s*=\s*["'])([^"']+)(["'])/g, (_, a, id, z) => a + ref(id) + z)
-    .replace(/url\(\s*(["']?)#([^"')\s]+)\1\s*\)/g, (_, q, id) => `url(${q}#${ref(id)}${q})`)
-    .replace(/(\s(?:xlink:)?href\s*=\s*["'])#([^"']+)(["'])/g, (_, a, id, z) => a + '#' + ref(id) + z);
+    .replace(/([\t\n\r ]id[\t\n\r ]*=[\t\n\r ]*["'])([^"']+)(["'])/g, (_, a, id, z) => a + ref(id) + z)
+    .replace(/url\([\t\n\r ]*(["']?)#([^"')\t\n\r ]+)\1[\t\n\r ]*\)/g, (_, q, id) => `url(${q}#${ref(id)}${q})`)
+    .replace(/([\t\n\r ](?:xlink:)?href[\t\n\r ]*=[\t\n\r ]*["'])#([^"']+)(["'])/g, (_, a, id, z) => a + '#' + ref(id) + z);
 }
 
 
@@ -998,7 +998,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
       if (so < 100) a.push(`stroke-opacity="${f(Math.max(0, so) / 100)}"`);
       if (flag(s, 'dashed')) {
         const k = flag(s, 'fixDash') ? 1 : sw;
-        const pat = (s.dashPattern ?? '3 3').split(/\s+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0);
+        const pat = (s.dashPattern ?? '3 3').split(/[\t\n\r ]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0);
         if (pat.length && pat.some((n) => n > 0)) a.push(`stroke-dasharray="${pat.map((n) => f(n * k)).join(' ')}"`);
       }
     } else a.push('stroke="none"');
@@ -1292,7 +1292,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
       let svg: string;
       try {
         // draw.io は SVG の画像も base64 で書く (;base64 は書かない)。base64 と読めなければ %xx の文字として読む
-        svg = new TextDecoder().decode(Uint8Array.from(atob(m[3].replace(/\s+/g, '')), (ch) => ch.charCodeAt(0)));
+        svg = new TextDecoder().decode(Uint8Array.from(atob(m[3].replace(/[\t\n\r ]+/g, '')), (ch) => ch.charCodeAt(0)));
       } catch {
         try {
           svg = decodeURIComponent(m[3]);
@@ -1302,7 +1302,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
       }
       return svgInBox(svg, b, aspect);
     }
-    const data = m[3].replace(/\s+/g, '');
+    const data = m[3].replace(/[\t\n\r ]+/g, '');
     return `<image x="${f(b.x)}" y="${f(b.y)}" width="${f(b.w)}" height="${f(b.h)}" preserveAspectRatio="${aspect ? 'xMidYMid meet' : 'none'}" href="data:image/${kind === 'jpg' ? 'jpeg' : kind};base64,${esc(data)}"/>`;
   };
 
@@ -1332,7 +1332,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     // 置き換えた結果も長さの上限 (LIMITS.label) までにする (前は、%a% を 2 万個と、1 万字の a で、2 億字のラベルを作った)
     if (c.vars && flag(c.style, 'placeholders')) {
       let n = 0;
-      v = v.replace(/%([^%\s]+)%/g, (m, k: string) => {
+      v = v.replace(/%([^%\t\n\r ]+)%/g, (m, k: string) => {
         if (n > LIMITS.label) return '';
         const r = c.vars!.get(k) ?? m;
         n += r.length;
@@ -2355,7 +2355,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     const so = num(s.strokeOpacity, 100);
     if (stroke && !THICK_EDGES.has(shape) && !Object.hasOwn(JS_EDGES, shape)) {
       const dashOf = (w: number) => {
-        const dash = flag(s, 'dashed') ? (s.dashPattern ?? '3 3').split(/\s+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0) : [];
+        const dash = flag(s, 'dashed') ? (s.dashPattern ?? '3 3').split(/[\t\n\r ]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0) : [];
         const k = flag(s, 'fixDash') ? 1 : w;
         return dash.length && dash.some((n) => n > 0) ? ` stroke-dasharray="${dash.map((n) => f(n * k)).join(' ')}"` : '';
       };

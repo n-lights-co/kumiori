@@ -22,7 +22,7 @@ export const DRAWIO_MIME = 'application/vnd.jgraph.mxfile';
 export const XML_COMMENT = String.raw`<!--(?:(?!-->)[\s\S])*-->`;
 
 /** draw.io の図の頭: XML 宣言・注釈・空白 (XML 1.0 §2.8 の prolog の XMLDecl・Misc) の後ろに <mxfile か <mxGraphModel */
-const DRAWIO_HEAD = new RegExp(String.raw`^\s*(?:<\?xml[^>]*\?>\s*)?(?:${XML_COMMENT}\s*)*<(?:mxfile|mxGraphModel)[\s>/]`);
+const DRAWIO_HEAD = new RegExp(String.raw`^[\t\n\r ]*(?:<\?xml[^>]*\?>[\t\n\r ]*)?(?:${XML_COMMENT}[\t\n\r ]*)*<(?:mxfile|mxGraphModel)[\t\n\r >/]`);
 
 /**
  * 先頭が <mxfile か <mxGraphModel の XML (前の XML 宣言・コメント・空白は飛ばす)

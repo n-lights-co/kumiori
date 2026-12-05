@@ -68,7 +68,7 @@ interface Line {
 
 const CJK = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}　-〿＀-￯]/u;
 /** 段落の最後の行で数えない字 (句読点・閉じ括弧・中点・空白。JLREQ の附属書 A の終わり括弧類・句点類・読点類・中点類に当たるもの) */
-const TRAILING = /[\s、。，．・：；！？!?.,;:」』】〕〉》）〗〙〟)\]}’”…‥]/u;
+const TRAILING = /[\s、。，．・：；！？!?.,;:」』】〕〉》）〗〙〟)\]}’”…‥]/u; // Unicode の空白: 行末の字形の無い空白 (U+3000 も含める) は数えない
 /** 約物 (Unicode の句読点の類と、和文の括弧類) */
 const PUNCT = /[\p{P}]/u;
 /** リーダー (目次の点線など) の字の並び */
@@ -226,8 +226,8 @@ function shortLast(l: Line): boolean {
     return chars.length === 1;
   }
   if (!SPACED.test(t)) return false;
-  const words = t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
-  return words.length === 1 && !/\s/.test(t);
+  const words = t.split(/[\t\n\r ]+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  return words.length === 1 && !/[\t\n\r ]/.test(t);
 }
 
 /** 行頭・行末の約物 (無ければ undefined)。行末のハイフネーションの字は、約物に数えない (consecutive-hyphens が見る) */

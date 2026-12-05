@@ -129,8 +129,8 @@ export async function loadHtml(
   };
   // iframe に入れる CSS だけを置き換える (Kumiori が読む CSS は元のファイル名のまま。@font-face をファイル名で突き合わせる)
   const withFonts = (text: string) =>
-    text.replace(/@font-face\s*\{[^}]*\}/gi, (block) =>
-      block.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (m, _q: string, u: string) => {
+    text.replace(/@font-face[\t\n\f\r ]*\{[^}]*\}/gi, (block) =>
+      block.replace(/url\([\t\n\f\r ]*(["']?)([^"')]+)\1[\t\n\f\r ]*\)/gi, (m, _q: string, u: string) => {
         const url = fontUrl(u);
         return url ? `url("${url}")` : m;
       }),

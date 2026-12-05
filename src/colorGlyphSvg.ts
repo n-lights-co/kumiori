@@ -142,7 +142,7 @@ export function svgGlyphReader(parseXml: (xml: string) => XmlNode): SvgGlyphRead
       try {
         const text = new TextDecoder().decode(gunzip(doc));
         // 字形の範囲を読むのは、2 つ以上の字形の要素のありうる文書だけ
-        const many = (text.match(/\bid\s*=\s*["']glyph\d+["']/g)?.length ?? 0) > 1;
+        const many = (text.match(/\bid[\t\n\r ]*=[\t\n\r ]*["']glyph\d+["']/g)?.length ?? 0) > 1;
         p = { text, ...(many ? { split: glyphElementRanges(text) } : {}) };
       } catch {
         p = null;
@@ -173,8 +173,8 @@ export function svgGlyphReader(parseXml: (xml: string) => XmlNode): SvgGlyphRead
     text = hideGlyphElements(text, (name, n) => `glyph${n}` === own || name === 'svg');
     // 根の要素: viewBox を読んでおき、svg.ts には、利用者座標のまま (viewBox の変換を掛けない) の図形を作らせる。
     // currentColor の目印に、根の color を入れる
-    const vb = /\bviewBox\s*=\s*["']([^"']*)["']/.exec(tag)?.[1].split(/[\s,]+/).filter(Boolean).map(Number);
-    const cleaned = tag.replace(/\s(?:viewBox|width|height|color|overflow|clip|preserveAspectRatio)\s*=\s*(?:"[^"]*"|'[^']*')/g, '').replace(/^<svg\b/, `<svg width="${unitsPerEm}" height="${unitsPerEm}" color="${FOREGROUND}"`);
+    const vb = /\bviewBox[\t\n\r ]*=[\t\n\r ]*["']([^"']*)["']/.exec(tag)?.[1].split(/[\t\n\r ,]+/).filter(Boolean).map(Number);
+    const cleaned = tag.replace(/[\t\n\r ](?:viewBox|width|height|color|overflow|clip|preserveAspectRatio)[\t\n\r ]*=[\t\n\r ]*(?:"[^"]*"|'[^']*')/g, '').replace(/^<svg\b/, `<svg width="${unitsPerEm}" height="${unitsPerEm}" color="${FOREGROUND}"`);
     text = text.replace(tag, cleaned);
     let parsed: ReturnType<typeof parseSvg>;
     try {

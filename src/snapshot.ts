@@ -264,7 +264,7 @@ async function settled(win: Window, doc: Document): Promise<void> {
 /** 要素の短い記述 (警告の文と args に使う: canvas#chart・my-card.big) */
 export function describeElement(e: Element): string {
   const id = e.getAttribute('id');
-  const cls = (e.getAttribute('class') ?? '').trim().split(/\s+/)[0];
+  const cls = (e.getAttribute('class') ?? '').trim().split(/[\t\n\f\r ]+/)[0];
   return `${e.localName}${id ? `#${id}` : cls ? `.${cls}` : ''}`;
 }
 
@@ -398,14 +398,14 @@ class Snapshot {
     // noscript は、画面では JS が動いていたので中身が出ていない (Kumiori は scripting の無い文書として読み、中身を組んでしまう)
     if (name === 'script' || (html && name === 'noscript')) return null;
     if (html && name === 'base') return null;
-    if (html && name === 'meta' && /^\s*refresh\s*$/i.test(o.getAttribute('http-equiv') ?? '')) return null;
+    if (html && name === 'meta' && /^[\t\n\f\r ]*refresh[\t\n\f\r ]*$/i.test(o.getAttribute('http-equiv') ?? '')) return null;
     if (html && name === 'source' && o.parentElement?.localName === 'picture') return null;
     // URL の属性を javascript: に動かす SVG のアニメーション (set・animate など) は写さない
     if (ns === SVG_NS && animatesToScript(o)) return null;
     // 無効にしたスタイルシート (HTML §4.2.6 の disabled・CSSOM §6.1 の disabled の旗) は、画面にも当たっていない
     if ((name === 'style' || (html && name === 'link')) && (o as HTMLStyleElement | HTMLLinkElement).sheet?.disabled) return null;
     // 影の木の中のスタイルシートは、囲った規則にして文書に置く (addShadowStyles) ので、要素は写さない
-    if (scope !== undefined && (name === 'style' || (html && name === 'link' && /(^|\s)stylesheet(\s|$)/i.test(o.getAttribute('rel') ?? '')))) return null;
+    if (scope !== undefined && (name === 'style' || (html && name === 'link' && /(^|[\t\n\f\r ])stylesheet([\t\n\f\r ]|$)/i.test(o.getAttribute('rel') ?? '')))) return null;
     if (html && name === 'slot' && scope !== undefined) return this.copySlot(o as HTMLSlotElement, scope);
     if (html && name === 'template') {
       // 中身 (template.content。HTML §4.12.3) も、ほかの所と同じ取り除きを通して写す (組むときは中を組まないが、写しには鍵などを残さない)
@@ -1225,7 +1225,7 @@ function sanitizeHtml(doc: Document, html: string): string {
   const walk = (root: ParentNode) => {
     for (const e of [...root.querySelectorAll('*')]) {
       const name = e.localName;
-      if (name === 'script' || name === 'noscript' || name === 'base' || (name === 'meta' && /^\s*refresh\s*$/i.test(e.getAttribute('http-equiv') ?? '')) || (e.namespaceURI === SVG_NS && animatesToScript(e))) {
+      if (name === 'script' || name === 'noscript' || name === 'base' || (name === 'meta' && /^[\t\n\f\r ]*refresh[\t\n\f\r ]*$/i.test(e.getAttribute('http-equiv') ?? '')) || (e.namespaceURI === SVG_NS && animatesToScript(e))) {
         e.remove();
         found = true;
         continue;

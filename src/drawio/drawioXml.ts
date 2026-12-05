@@ -59,7 +59,7 @@ export function parseXml(src: string, maxNodes = MAX_NODES, maxDepth = MAX_DEPTH
   // 開いている要素の名前ごとの数 (閉じのタグが、開いていない名前なら、並びをたどらずに飛ばす)。
   // 前は、閉じのタグごとに開いている要素の並びを後ろから探した: 開きのタグ 10 万段と、対応しない閉じのタグ 17 万個 (980KB) で 75 秒
   const open = new Map<string, number>();
-  const attrRe = /\s*([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+  const attrRe = /[\t\n\r ]*([^\t\n\r =/>]+)[\t\n\r ]*=[\t\n\r ]*(?:"([^"]*)"|'([^']*)')/y;
   let count = 0;
   // 読み飛ばした宣言・処理命令・コメントの数 (要素の数と同じ上限。<!x> を 400 万個並べたものを読ませない)
   let skipped = 0;
@@ -110,7 +110,7 @@ export function parseXml(src: string, maxNodes = MAX_NODES, maxDepth = MAX_DEPTH
         }
       i = gt < 0 ? src.length : gt + 1;
     } else {
-      const m = /^<([^\s/>]+)/.exec(src.slice(lt, lt + 256));
+      const m = /^<([^\t\n\r />]+)/.exec(src.slice(lt, lt + 256));
       if (!m) {
         top.text += '<';
         i = lt + 1;

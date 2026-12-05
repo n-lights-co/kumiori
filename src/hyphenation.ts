@@ -159,7 +159,7 @@ function withoutCssComments(s: string): string {
  * 分綴を使いうる指定か: hyphens: auto (大文字も。注釈を挟んだものも) と、値を var() で書いた hyphens (カスタムプロパティの値は、
  * 組むまで分からないので、使うものとして読み込む。前は読み込まず、同じ文書が、プロセスで前に組んだ文書によって分綴されたりされなかったりした)
  */
-const usesHyphens = (s: string): boolean => /hyphens\s*:\s*(?:auto|var\()/i.test(withoutCssComments(s));
+const usesHyphens = (s: string): boolean => /hyphens[\t\n\f\r ]*:[\t\n\f\r ]*(?:auto|var\()/i.test(withoutCssComments(s));
 
 /**
  * 分綴を使う文書 (CSS か要素の style 属性に hyphens: auto か、値を var() で書いた hyphens がある) なら、文書に出てくる言語

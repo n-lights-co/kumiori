@@ -66,7 +66,7 @@ function lenPct(t: string, nonNegative = false): ShapeLength | undefined {
   const c = /^calc\((.*)\)$/.exec(s);
   if (c) {
     // calc(a ± b) (割合と長さの和だけ)
-    const parts = c[1].trim().split(/\s+([+-])\s+/);
+    const parts = c[1].trim().split(/[\t\n\f\r ]+([+-])[\t\n\f\r ]+/);
     let acc: ShapeLength | undefined = one(parts[0]);
     for (let i = 1; acc && i + 1 < parts.length; i += 2) {
       const b = one(parts[i + 1]);
@@ -175,7 +175,7 @@ function basicShape(name: string, body: string): BasicShape | undefined {
     case 'inset':
     case 'rect':
     case 'xywh': {
-      const k = b.search(/\sround\s/);
+      const k = b.search(/[\t\n\f\r ]round[\t\n\f\r ]/);
       const head = k < 0 ? b : b.slice(0, k);
       const rr = k < 0 ? undefined : radii(b.slice(k + 7));
       if (k >= 0 && !rr) return undefined;
@@ -236,7 +236,7 @@ function basicShape(name: string, body: string): BasicShape | undefined {
     case 'polygon': {
       const parts = splitTop(b, ',').map((p) => p.trim());
       // 先頭の塗りの規則 (nonzero・evenodd) と round <length> は、外側の範囲に関わらないので、読んで捨てる
-      if (parts.length && /^(nonzero|evenodd)?(\s*round\s+\S+)?$/.test(parts[0]) && /^(nonzero|evenodd|round)/.test(parts[0])) parts.shift();
+      if (parts.length && /^(nonzero|evenodd)?([\t\n\f\r ]*round[\t\n\f\r ]+[^\t\n\f\r ]+)?$/.test(parts[0]) && /^(nonzero|evenodd|round)/.test(parts[0])) parts.shift();
       if (!parts.length) return undefined;
       const points: Array<[ShapeLength, ShapeLength]> = [];
       for (const p of parts) {
@@ -269,9 +269,9 @@ const BOXES = new Set(['margin-box', 'border-box', 'padding-box', 'content-box']
 export function parseShapeOutside(v: string, src: (url: string) => string = (u) => u): Omit<ShapeOutside, 'margin' | 'threshold'> | null | undefined {
   const s = v.trim();
   if (/^none$/i.test(s)) return null;
-  const u = /^url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)$/i.exec(s);
+  const u = /^url\([\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^)\t\n\f\r ]*))[\t\n\f\r ]*\)$/i.exec(s);
   if (u) return { image: { src: src(u[1] ?? u[2] ?? u[3] ?? '') } };
-  if (isCssGradient(s) && !/\)\s*\S/.test(s.replace(/^[^(]*\(/, '').replace(/\([^()]*\)/g, ''))) {
+  if (isCssGradient(s) && !/\)[\t\n\f\r ]*[^\t\n\f\r ]/.test(s.replace(/^[^(]*\(/, '').replace(/\([^()]*\)/g, ''))) {
     return /^(repeating-)?(linear|radial|conic)-gradient\(/i.test(s) ? { image: { gradient: s } } : undefined;
   }
   let box: ShapeOutside['box'];
@@ -294,7 +294,7 @@ export function parseShapeOutside(v: string, src: (url: string) => string = (u) 
 
 /** shape-outside の値が正しいか (カスケードの値の検査。url() と画像の関数は形だけを見る) */
 export function isShapeOutsideValue(v: string): boolean {
-  if (/^\s*(image-set|cross-fade|element|image)\(/i.test(v)) return false;
+  if (/^[\t\n\f\r ]*(image-set|cross-fade|element|image)\(/i.test(v)) return false;
   return parseShapeOutside(v) !== undefined;
 }
 

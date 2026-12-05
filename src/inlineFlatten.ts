@@ -128,7 +128,7 @@ function tableFeaturesOf(features: readonly string[]): string[] {
 }
 
 /** 合字の並びに入れない字 (空白・改行・制御の字)。空白をまたぐ合字は作らない (行の折り返し・語間の処理は空白を 1 つの単位として扱う) */
-const NOT_IN_LIGATURE = /^[\s\u0000-\u001f\u00ad\u200b-\u200f\u2028-\u202e\u2066-\u2069]$/;
+const NOT_IN_LIGATURE = /^[\s\u0000-\u001f\u00ad\u200b-\u200f\u2028-\u202e\u2066-\u2069]$/; // Unicode の空白: 空白の字 (U+3000 も) をまたぐ合字は作らない
 
 /**
  * 書体の合字の表 (ligature.ts) で、chars の i 字目から始まる合字の並びの字の数 (無ければ 1)。
@@ -1239,7 +1239,7 @@ function warichuAtoms(c: LInline, kids: Atom[], cx: FlattenCtx, s2: ResolvedStyl
   const w = c.warichu!;
   const { st, m, wm } = cx;
   const text = kids.filter((a) => a.kind !== 'break' && a.kind !== 'leader');
-  const blankAtom = (a: Atom) => !!a.idMark || a.isSpace || (/^\s$/u.test(a.first) && /^\s$/u.test(a.last));
+  const blankAtom = (a: Atom) => !!a.idMark || a.isSpace || (/^\s$/u.test(a.first) && /^\s$/u.test(a.last)); // Unicode の空白: 字形の無い空白の字 (U+3000 も)
   if (text.every(blankAtom)) return text;
   const outerRatio = fontBaselineRatio(st, m, wm) ?? m.glyph(primaryChar(st), runStyleOf(st), wm).font.baselineRatio;
   // 字を描く em の箱の基線の比 (字の領域は、字の書体の基線の比で置く: inlineLayout.ts の buildLineNode・glyphNode)

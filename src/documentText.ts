@@ -16,9 +16,9 @@ export function decodeDocumentText(bytes: Uint8Array): string {
   // 見るのは先頭の 2048 バイトだけ (HTML §13.2.3.2 の prescan と同じ大きさ) なので、下の正規表現の手間は入力の大きさによらず上限がある
   const head = String.fromCharCode(...bytes.subarray(0, 2048));
   const label =
-    /^\s*<\?xml[^>]*?\sencoding\s*=\s*["']([\w.:-]+)["']/i.exec(head)?.[1] ??
-    /<meta[^>]*?\scharset\s*=\s*["']?\s*([\w.:-]+)/i.exec(head)?.[1] ??
-    /<meta[^>]*?\scontent\s*=\s*["'][^"']*?charset=\s*([\w.:-]+)/i.exec(head)?.[1];
+    /^[\t\n\r ]*<\?xml[^>]*?[\t\n\r ]encoding[\t\n\r ]*=[\t\n\r ]*["']([\w.:-]+)["']/i.exec(head)?.[1] ??
+    /<meta[^>]*?[\t\n\f\r ]charset[\t\n\f\r ]*=[\t\n\f\r ]*["']?[\t\n\f\r ]*([\w.:-]+)/i.exec(head)?.[1] ??
+    /<meta[^>]*?[\t\n\f\r ]content[\t\n\f\r ]*=[\t\n\f\r ]*["'][^"']*?charset=[\t\n\f\r ]*([\w.:-]+)/i.exec(head)?.[1];
   if (!label || /^utf-?8$/i.test(label)) return utf8();
   try {
     return new TextDecoder(label).decode(bytes);

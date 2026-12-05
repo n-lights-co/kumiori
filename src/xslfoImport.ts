@@ -454,7 +454,7 @@ function splitOutsideParens(v: string): string[] {
   for (const ch of v.trim()) {
     if (ch === '(') depth++;
     else if (ch === ')') depth = Math.max(depth - 1, 0);
-    if (/\s/.test(ch) && depth === 0) {
+    if (/[\t\n\r ]/.test(ch) && depth === 0) {
       if (cur) out.push(cur);
       cur = '';
     } else cur += ch;
@@ -567,7 +567,7 @@ class Importer {
       const prev = chars[k - 1];
       const next = chars[k + 1];
       const isDigit = (c: string | undefined) => !!c && /\d/.test(c);
-      const free = (c: string | undefined) => !!c && !/\s/.test(c) && c !== '\u00A0';
+      const free = (c: string | undefined) => !!c && !/\s/.test(c) && c !== '\u00A0'; // Unicode の空白: 記号の隣が空白の字 (U+3000 も) ならアキを入れない
       let left = 0;
       let right = 0;
       for (const r of rules) {
@@ -1036,7 +1036,7 @@ class Importer {
     let content = false;
     for (const c of Array.from(e.childNodes)) {
       if (c.nodeType === 3 || c.nodeType === 4) {
-        if (/\S/.test(c.textContent ?? '')) content = true;
+        if (/[^\t\n\r ]/.test(c.textContent ?? '')) content = true;
         continue;
       }
       if (c.nodeType !== 1 || !this.isFo(c as XEl)) continue;
@@ -1113,7 +1113,7 @@ class Importer {
       }
       // 残りは「大きさ [ / 行送り ] 書体の並び」。/ の前後の空白はあってもよい (CSS2 §15.2.5 の文法)
       const rest = toks.slice(k).join(' ');
-      const m = /^(\S+)\s*\/\s*(\S+)\s+(\S.*)$/.exec(rest) ?? /^(\S+)()\s+(\S.*)$/.exec(rest);
+      const m = /^([^\t\n\r ]+)[\t\n\r ]*\/[\t\n\r ]*([^\t\n\r ]+)[\t\n\r ]+([^\t\n\r ].*)$/.exec(rest) ?? /^([^\t\n\r ]+)()[\t\n\r ]+([^\t\n\r ].*)$/.exec(rest);
       if (/^(caption|icon|menu|message-box|small-caption|status-bar)$/.test(font)) {
         // システムのフォントの語 (CSS2 §15.2.5。XSL 1.1 §7.31.13 が引く): 画面の部品 (見出し・アイコン・メニューなど) のフォントで、
         // 個別のプロパティをすべてその値にする。印刷にはその機械のフォントが無いので、ゴシック系 (sans-serif) の標準の大きさ (medium) にする。
@@ -1497,7 +1497,7 @@ class Importer {
     }
     const raw = ctx.condense?.methods ?? 'auto';
     if (raw === 'none') return undefined;
-    const written = raw === 'auto' ? ['font-size'] : raw.split(/\s+/);
+    const written = raw === 'auto' ? ['font-size'] : raw.split(/[\t\n\r ]+/);
     const methods: Array<'font-size' | 'line-height'> = [];
     for (const t of written) {
       if (t === 'font-size' || t === 'line-height') methods.push(t);
@@ -1550,7 +1550,7 @@ class Importer {
       else if (/^["']/.test(style)) e.mark = graphemeClusters(style.slice(1, -1))[0] ?? '';
       else {
         const shapes: Record<string, [string, string]> = { dot: ['•', '◦'], circle: ['●', '○'], 'double-circle': ['◉', '◎'], triangle: ['▲', '△'], sesame: ['﹅', '﹆'] };
-        const ws = v.split(/\s+/);
+        const ws = v.split(/[\t\n\r ]+/);
         const shape = ws.find((w) => w in shapes);
         const fill = ws.find((w) => w === 'filled' || w === 'open');
         if (ws.some((w) => !(w in shapes) && w !== 'filled' && w !== 'open') || ws.length > 2) this.miss(`axf:text-emphasis-style="${style.slice(0, 30)}"`);
@@ -1562,7 +1562,7 @@ class Importer {
       else this.miss(`axf:text-emphasis-position="${pos.slice(0, 20)}"`);
     }
     if (skip !== undefined) {
-      const ws = skip.toLowerCase().split(/\s+/);
+      const ws = skip.toLowerCase().split(/[\t\n\r ]+/);
       if (skip === 'none' || ws.every((w) => /^(spaces|punctuation|symbols|narrow)$/.test(w))) e.skip = skip.toLowerCase();
       else this.miss(`axf:text-emphasis-skip="${skip.slice(0, 30)}"`);
     }
@@ -1592,7 +1592,7 @@ class Importer {
     if (v === undefined || v === 'all') return parent;
     if (v === 'none') return undefined;
     const out: NonNullable<Ctx['tcy']> = {};
-    const re = /(digits|alpha|alphanumeric)(?:\s+(\d+))?|emoji/g;
+    const re = /(digits|alpha|alphanumeric)(?:[\t\n\r ]+(\d+))?|emoji/g;
     if (v.replace(re, '').trim()) {
       this.miss(`axf:text-combine-horizontal="${v.slice(0, 30)}"`);
       return parent;
@@ -1623,7 +1623,7 @@ class Importer {
     const skipRe = em
       ? new RegExp(
           [
-            /\bspaces\b/.test(em.skip) ? '\\s' : '',
+            /\bspaces\b/.test(em.skip) ? '\\s' : '', // Unicode の空白: 圏点を付けない空白の字 (U+3000 も含める)
             /\bpunctuation\b/.test(em.skip) ? '\\p{P}' : '',
             /\bsymbols\b/.test(em.skip) ? '\\p{S}' : '',
             // 幅の広くない字: 東アジアの幅の広い字 (UAX #11 の W・F のおもな範囲) のほか
@@ -1703,7 +1703,7 @@ class Importer {
     const split = (k: string): { head: string; act?: string } | undefined => {
       const v = this.attrInh(el, k);
       if (v === undefined) return undefined;
-      const [head = '', act] = v.trim().split(/\s+/);
+      const [head = '', act] = v.trim().split(/[\t\n\r ]+/);
       if (act !== undefined && !['visible', 'hidden', 'error-if-overflow'].includes(act)) this.miss(`${k}="${v.trim().slice(0, 30)}"`);
       return { head, ...(act === 'hidden' || act === 'error-if-overflow' ? { act } : {}) };
     };
@@ -1742,7 +1742,7 @@ class Importer {
     const r = evalLength(v.trim(), { fs, ...(pct !== undefined ? { pct } : {}), ...(useLh !== undefined ? { lh: useLh } : {}), ...(this.spec ? {} : { dcem: fs }) });
     // 読めない性質の値の関数 (§5.10.4 の from-parent など) は、黙って捨てずに報告する
     if (r === undefined) {
-      const fn = /\b(from-parent|inherited-property-value|from-nearest-specified-value|from-table-column|merge-property-values)\s*\(/.exec(v);
+      const fn = /\b(from-parent|inherited-property-value|from-nearest-specified-value|from-table-column|merge-property-values)[\t\n\r ]*\(/.exec(v);
       if (fn) this.miss(`function:${fn[1]}()`);
       // XSL 1.1 §5.9.13 に無い単位 (CSS の rem・ch・vw、アンテナハウスの q・jpt など) の長さも、黙って捨てずに報告する
       const unit = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)([a-z]+)$/i.exec(v.trim());
@@ -1763,7 +1763,7 @@ class Importer {
   private indentAttr(el: XEl, k: 'start-indent' | 'end-indent', parent: Ctx): string | undefined {
     const v = this.attr(el, k);
     if (v === undefined || !this.spec) return v;
-    return v.replace(/\b(?:from-parent|inherited-property-value)\(\s*([a-z-]*)\s*\)/g, (all, name: string) => {
+    return v.replace(/\b(?:from-parent|inherited-property-value)\([\t\n\r ]*([a-z-]*)[\t\n\r ]*\)/g, (all, name: string) => {
       const prop = name || k;
       if (prop === 'start-indent') return `(${parent.startIndent}pt)`;
       if (prop === 'end-indent') return `(${parent.endIndent}pt)`;
@@ -1933,7 +1933,7 @@ class Importer {
    */
   private parseInitialLetters(v: string, fs: number): { size: number; length?: number; sink: number; adjacent?: number } | undefined {
     if (/dcem/i.test(v)) return undefined;
-    const toks = v.split(/\s+/);
+    const toks = v.split(/[\t\n\r ]+/);
     let i = 0;
     let kw: string | undefined;
     if (toks[i] === 'drop' || toks[i] === 'raise') kw = toks[i++];
@@ -2057,7 +2057,7 @@ class Importer {
         letter += rest[0];
         rest = rest.slice(1);
       }
-      lead = /^[\p{Ps}\p{Pi}\p{Po}\s]*/u.exec(letter)![0];
+      lead = /^[\p{Ps}\p{Pi}\p{Po}\s]*/u.exec(letter)![0]; // Unicode の空白: 先頭の字の前の約物と空白の字 (U+3000 も含める)
       // 先行する約物 (axf:initial-letters-leading-punctuation): hide は描かない。<length>・<color> (約物の大きさ・色) は対応していない
       const lp = il['leading-punctuation'];
       if (lead && lp === 'hide') {
@@ -3715,7 +3715,7 @@ class Importer {
         fs = v;
         s.fontSize = v;
         // 絶対の大きさ (相対の % ・em・ex・lh・larger・smaller でないもの): 詰め込み (overflow="condense") で変えない
-        if (!/(%|em|ex|lh)\s*$/i.test(fsAttr.trim()) && fsAttr !== 'larger' && fsAttr !== 'smaller') s.fontSizeFixed = true;
+        if (!/(%|em|ex|lh)[\t\n\r ]*$/i.test(fsAttr.trim()) && fsAttr !== 'larger' && fsAttr !== 'smaller') s.fontSizeFixed = true;
       }
     }
     const ff = this.attr(el, 'font-family');
@@ -3778,7 +3778,7 @@ class Importer {
       if (/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(lh)) {
         const r = parseFloat(lh);
         if (r > 0) s.lineHeight = r;
-      } else if (!this.spec && /(?:\d|\.)\s*lh\b/i.test(lh)) {
+      } else if (!this.spec && /(?:\d|\.)[\t\n\r ]*lh\b/i.test(lh)) {
         // lh の単位は、line-height の値には使えない (アンテナハウスの説明 ahf-ext.html の「単位」の lh)。読まずに知らせる
         this.miss(msg(`line-height:${lh.slice(0, 20)} (line-height に lh の単位は使えない)`, `line-height:${lh.slice(0, 20)} (the lh unit cannot be used in line-height)`));
       } else {
@@ -4037,7 +4037,7 @@ class Importer {
     const td = this.attr(el, 'text-decoration');
     if (td) {
       const d: NonNullable<TextStyle['textDecoration']> = {};
-      for (const t of td.split(/\s+/)) {
+      for (const t of td.split(/[\t\n\r ]+/)) {
         if (t === 'underline') d.underline = true;
         else if (t === 'overline') d.overline = true;
         else if (t === 'line-through') d.lineThrough = true;
@@ -4115,7 +4115,7 @@ class Importer {
       let w = prev?.width ?? 0;
       let c = prev?.color;
       if (tsShort !== undefined) {
-        const parts = tsShort.split(/\s+(?![^(]*\))/);
+        const parts = tsShort.split(/[\t\n\r ]+(?![^(]*\))/);
         const l = this.len(parts[0], fs);
         if (l !== undefined) {
           w = l;
@@ -4215,7 +4215,7 @@ class Importer {
     }
     parts.push(cur);
     for (const p of parts) {
-      const toks = p.trim().match(/[a-z-]+\([^)]*\)|\S+/gi) ?? [];
+      const toks = p.trim().match(/[a-z-]+\([^)]*\)|[^\t\n\r ]+/gi) ?? [];
       const lens: number[] = [];
       let color: string | undefined;
       for (const t of toks) {
@@ -4449,11 +4449,11 @@ class Importer {
     const bgi = this.backgroundImage(el, ctx);
     if (bgi) o.backgroundImage = bgi;
     // 角丸 (axf:border-radius="水平半径 垂直半径") と影 (axf:box-shadow="横 縦 ぼかし 広がり 色")
-    const rad = this.borderRadiusAttr(el)?.split(/\s+/).map((v) => this.len(v, fs));
+    const rad = this.borderRadiusAttr(el)?.split(/[\t\n\r ]+/).map((v) => this.len(v, fs));
     if (rad?.[0] !== undefined && rad[0] > 0) o.borderRadius = { rx: rad[0], ry: rad[1] ?? rad[0] };
     // 角ごとの半径 (axf:border-top-left-radius など。最初の値は水平方向、縦書きでは垂直方向の径。省略した二番目は最初と同じ)
     const cornerNames = ['top-left', 'top-right', 'bottom-right', 'bottom-left'] as const;
-    const cornerVals = cornerNames.map((k) => this.attr(el, `axf:border-${k}-radius`)?.split(/\s+/).map((v) => this.len(v, fs)));
+    const cornerVals = cornerNames.map((k) => this.attr(el, `axf:border-${k}-radius`)?.split(/[\t\n\r ]+/).map((v) => this.len(v, fs)));
     if (cornerVals.some((v) => v?.[0] !== undefined)) {
       const base: [number, number] = o.borderRadius ? [o.borderRadius.rx, o.borderRadius.ry] : [0, 0];
       const vert = ctx.wm !== 'horizontal-tb';
@@ -4604,7 +4604,7 @@ class Importer {
     const clip = this.attr(el, 'clip')?.trim();
     if (clip && clip !== 'auto') {
       const m = /^rect\((.*)\)$/.exec(clip);
-      const parts = m?.[1].trim().split(/\s*,\s*|\s+/);
+      const parts = m?.[1].trim().split(/[\t\n\r ]*,[\t\n\r ]*|[\t\n\r ]+/);
       const vals = parts?.length === 4 ? parts.map((t) => (t === 'auto' ? null : this.len(t, ctx.fontSize))) : undefined;
       if (!vals || vals.some((v) => v === undefined)) this.miss(`clip:${clip.slice(0, 20)}`);
       else if (o.overflow === 'hidden') {
@@ -4814,7 +4814,7 @@ class Importer {
       .filter((e) => this.name(e) === 'bookmark')
       .map((b) => {
         const titleEl = this.els(b).find((e) => this.name(e) === 'bookmark-title');
-        const bm: LBookmark = { title: (titleEl?.textContent ?? '').replace(/\s+/g, ' ').trim(), ref: this.attr(b, 'internal-destination') ?? '' };
+        const bm: LBookmark = { title: (titleEl?.textContent ?? '').replace(/[\t\n\r ]+/g, ' ').trim(), ref: this.attr(b, 'internal-destination') ?? '' };
         // external-destination (§7.23.6): 文書の外への飛び先。internal-destination もあれば、そちらを使う (§6.11.2)。
         // 外への飛び先は href に入れる (PDF のしおりの動作になる。fo:basic-link の external-destination と同じ扱い)
         const ext = this.attr(b, 'external-destination');
@@ -4874,7 +4874,7 @@ class Importer {
     if (!v || v === 'none') return undefined;
     let bi: BackgroundImage;
     if (isCssGradient(v)) {
-      const fn = `${prefix}background-image:${/^\s*([a-z-]+)\(/i.exec(v)![1].toLowerCase()}()`;
+      const fn = `${prefix}background-image:${/^[\t\n\r ]*([a-z-]+)\(/i.exec(v)![1].toLowerCase()}()`;
       // 仕様モード・読めない書き方 (試しに 100pt 角の画像にしてみる) は、描かずに報告する
       if ((this.spec && !prefix) || gradientSvg(v, 100, 100, ctx.fontSize) === undefined) {
         this.miss(fn);
@@ -4894,7 +4894,7 @@ class Importer {
     if (rep === 'repeat' || rep === 'no-repeat' || rep === 'repeat-x' || rep === 'repeat-y') bi.repeat = rep;
     // background-position (一括指定。§7.31.2・CSS2 §14.2.1): 長さ・百分率は「横 縦」の順で、1 つだけなら横の位置 (縦は 50%)。
     // キーワードは top・bottom が縦、left・right が横で、順はどちらでもよく、1 つだけならもう一方は center (50%)
-    const short = (at('background-position') ?? '').split(/\s+/).filter(Boolean);
+    const short = (at('background-position') ?? '').split(/[\t\n\r ]+/).filter(Boolean);
     let sh: string | undefined;
     let sv: string | undefined;
     if (short.length === 1) [sh, sv] = short[0] === 'top' || short[0] === 'bottom' ? ['center', short[0]] : [short[0], 'center'];
@@ -4946,7 +4946,7 @@ class Importer {
       bi.size = v;
       return;
     }
-    const parts = v.split(/\s+/);
+    const parts = v.split(/[\t\n\r ]+/);
     if (parts.length > 2 || v.includes(',')) return bad();
     const read = (t: string): { len?: number; pct?: number } | undefined => {
       if (t === 'auto') return {};
@@ -5271,7 +5271,7 @@ class Importer {
     if (Number.isFinite(ol) && ol > 0 && ctx.inStatic) this.miss(msg('axf:outline-level (fo:static-content の中)', 'axf:outline-level (in fo:static-content)'));
     else if (Number.isFinite(ol) && ol > 0) {
       blk.id ??= `kumiori-outline-${this.scoped(++this.outlineSeq)}`;
-      const title = this.attr(n, 'axf:outline-title') ?? (n.textContent ?? '').replace(/\s+/g, ' ').trim();
+      const title = this.attr(n, 'axf:outline-title') ?? (n.textContent ?? '').replace(/[\t\n\r ]+/g, ' ').trim();
       this.outlines.push({ level: ol, title, id: blk.id, group: this.attr(n, 'axf:outline-group') });
     }
     return one(blk, true);
@@ -5312,7 +5312,7 @@ class Importer {
     // axf:text-combine-horizontal="all" (アンテナハウスの拡張。製品の説明: 字だけから成る要素の全体を縦中横にする。縦書きのときだけ):
     // 中身が字だけなら、その全体を 1 つの縦中横にする (CSS の text-combine-upright: all と同じ受け皿。1em に収める)
     if (this.attr(n, 'axf:text-combine-horizontal')?.trim().toLowerCase() === 'all' && c2.wm !== 'horizontal-tb' && tag !== 'basic-link' && this.els(n).length === 0) {
-      const text = (n.textContent ?? '').replace(/\s+/g, ' ').trim();
+      const text = (n.textContent ?? '').replace(/[\t\n\r ]+/g, ' ').trim();
       if (text) {
         const tcy: LInlineLevel = { type: 'tate-chu-yoko', text, fit: true };
         const id = this.idOf(n);
@@ -5356,7 +5356,7 @@ class Importer {
     // 背景の色は padding の矩形までに塗る (XSL 1.1 §4.9.4。ブロックの背景と同じく、罫線の下が見える箱だけ)
     this.clipBackground(inl);
     // 角丸 (axf:border-radius="水平半径 垂直半径"。ブロックと同じ書き方)
-    const ir = this.borderRadiusAttr(n)?.split(/\s+/).map((v) => this.len(v, c2.fontSize));
+    const ir = this.borderRadiusAttr(n)?.split(/[\t\n\r ]+/).map((v) => this.len(v, c2.fontSize));
     if (ir?.[0] !== undefined && ir[0] > 0) inl.borderRadius = { rx: ir[0], ry: ir[1] ?? ir[0] };
     // 行の進む方向の外側の空き: space-start・space-end (§7.12.5・§7.12.6)。無ければ、その辺の margin (§7.11.4 の対応)
     {
@@ -5953,7 +5953,7 @@ class Importer {
     // axf:annotation-flags: 空白区切りの名前 (大文字小文字は区別しない) → ISO 32000-2 §12.5.3 Table 167 のビット (1 から数える)
     const flagNames = ['invisible', 'hidden', 'print', 'nozoom', 'norotate', 'noview', 'readonly', 'locked', 'togglenoview', 'lockedcontents'];
     let flags = 0;
-    for (const t of (this.attr(n, 'axf:annotation-flags') ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean)) {
+    for (const t of (this.attr(n, 'axf:annotation-flags') ?? '').trim().toLowerCase().split(/[\t\n\r ]+/).filter(Boolean)) {
       const bit = flagNames.indexOf(t);
       if (bit < 0) this.miss(`axf:annotation-flags="${t}"`);
       else flags |= 1 << bit;
@@ -5979,7 +5979,7 @@ class Importer {
     const { style, ctx: c2 } = this.textStyle(n, ctx);
     const collapse = (s: string) =>
       s
-        .replace(/\s+/g, ' ')
+        .replace(/[\t\n\r ]+/g, ' ')
         .trim()
         // 和字の間の空白は詰める。欧文の語の間の空白は 1 つ残す (inlineContainer の読み替えと同じ)
         .replace(/ (?=[^\x21-\x7e])|(?<=[^\x21-\x7e]) /g, '');
@@ -6007,13 +6007,13 @@ class Importer {
     }
     const pos = inh('axf:ruby-position')?.toLowerCase();
     const posUnder = (v: string | undefined) => !!v && /\b(after|under|left)\b/.test(v);
-    if (pos && !/^(before|after|over|under|right|left)(\s+(over|under|right|left))?$/.test(pos)) this.miss(`axf:ruby-position="${pos.slice(0, 30)}"`);
+    if (pos && !/^(before|after|over|under|right|left)([\t\n\r ]+(over|under|right|left))?$/.test(pos)) this.miss(`axf:ruby-position="${pos.slice(0, 30)}"`);
     // axf:ruby-align: auto (処理系の既定) | [space-between | space-around] || [center | start | end | start-if-vertical]。
     // 受け皿は CSS Ruby 1 §4.3 の 4 つ。space-* に添えた語 (注釈が 1 文字のときの中付き・肩付き) と end は受けられないので、報告して近い値にする
     const alignRaw = inh('axf:ruby-align')?.toLowerCase();
     let align: RubyAlign | undefined;
     if (alignRaw && alignRaw !== 'auto') {
-      const ws = alignRaw.split(/\s+/);
+      const ws = alignRaw.split(/[\t\n\r ]+/);
       const vertical = c2.wm !== 'horizontal-tb';
       const space = ws.find((w) => w === 'space-between' || w === 'space-around');
       const side = ws.find((w) => w !== space);
@@ -6125,7 +6125,7 @@ class Importer {
           text += '-';
         } else if (n.nodeType === 1) this.missElement(n as XEl, msg(`${n.nodeName} (exceptions の中)`, `${n.nodeName} (in exceptions)`));
       }
-      pushAll(words, text.split(/\s+/).filter(Boolean));
+      pushAll(words, text.split(/[\t\n\r ]+/).filter(Boolean));
     }
     if (!words.length) return;
     doc.hyphenationExceptions ??= {};
@@ -6243,7 +6243,7 @@ class Importer {
     // 空白は詰める。ただし欧文の語の間の空白 (前後がどちらも ASCII の字) は 1 つ残す (「Full Ruby」)
     const text = (e: XEl) =>
       (e.textContent ?? '')
-        .replace(/\s+/g, ' ')
+        .replace(/[\t\n\r ]+/g, ' ')
         .trim()
         .replace(/ (?=[^\x21-\x7e])|(?<=[^\x21-\x7e]) /g, '');
     // ルビとして読む (アンテナハウス互換だけ): XSL-FO にルビの要素は無く、AH Formatter 向けの文書は「小さな字のブロック + 親文字のブロック」を
@@ -6481,7 +6481,7 @@ class Importer {
       const allowed = (k: 'allowed-width-scale' | 'allowed-height-scale') => {
         const v = this.inheritedAttr(n, k)?.trim();
         if (!v) return undefined;
-        const toks = v.split(/\s+/);
+        const toks = v.split(/[\t\n\r ]+/);
         const values: number[] = [];
         let any = false;
         for (const t of toks) {
@@ -6541,7 +6541,7 @@ class Importer {
     else if (pat === 'use-content') {
       l.pattern = 'dots';
       // 中身の文字列 (改行などの空白の並びは空白 1 つに畳む。前後の空白も繰り返しの単位に含める)
-      const t = (n.textContent ?? '').replace(/\s+/g, ' ');
+      const t = (n.textContent ?? '').replace(/[\t\n\r ]+/g, ' ');
       if (t.trim()) l.patternText = t;
     } else l.pattern = 'space';
     // rule-thickness の初期値は 1.0pt (§7.22.6)
@@ -6768,7 +6768,7 @@ class Importer {
     const o: { x?: string; y?: string; ref?: string; move?: string; wrap?: string } = {};
     const sh = this.attr(n, 'axf:float')?.trim().toLowerCase();
     if (sh && sh !== 'none') {
-      const ts = sh.split(/\s+/);
+      const ts = sh.split(/[\t\n\r ]+/);
       const abs: string[] = [];
       for (const t of ts) {
         if (/^(before|after|anchor)$/.test(t)) o.y = t;
@@ -6870,7 +6870,7 @@ class Importer {
       const lens = (k: string): AhLength[] | undefined => {
         const raw = this.attr(n, k)?.trim();
         if (!raw || raw === 'normal' || raw === 'none') return undefined;
-        const vs = raw.split(/\s+/).map((t): AhLength | undefined => {
+        const vs = raw.split(/[\t\n\r ]+/).map((t): AhLength | undefined => {
           const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))%$/.exec(t);
           return m ? { pct: parseFloat(m[1]) } : this.len(t, fs);
         });
@@ -6959,7 +6959,7 @@ class Importer {
     let spanGr: number | undefined;
     if (atY && ah && (ah.ref === 'multicol' || ah.ref === 'page')) {
       const firstEl = this.els(n).find((e) => this.name(e) === 'block-container' || this.name(e) === 'block');
-      const w = firstEl ? /^\s*([\d.]+)gr\s*$/i.exec(this.attr(firstEl, 'width') ?? '') : null;
+      const w = firstEl ? /^[\t\n\r ]*([\d.]+)gr[\t\n\r ]*$/i.exec(this.attr(firstEl, 'width') ?? '') : null;
       if (w) spanGr = parseFloat(w[1]);
     }
     const { style, ctx: c2 } = this.textStyle(n, ctx);
@@ -7006,7 +7006,7 @@ class Importer {
     const els = this.els(n);
     const refEl = els.find((e) => this.name(e) !== 'footnote-body');
     const body = els.find((e) => this.name(e) === 'footnote-body');
-    const label = (refEl?.textContent ?? '').replace(/\s+/g, '').trim();
+    const label = (refEl?.textContent ?? '').replace(/[\t\n\r ]+/g, '').trim();
     // fo:footnote・fo:footnote-body に書いた継承される特性 (font-weight・color・text-align・line-height など。§5.1.4) は、
     // footnote → footnote-body の順に重ねて、本体へ伝える
     const fnStyle = this.textStyle(n, ctx);
@@ -7229,7 +7229,7 @@ class Importer {
     if (named && STANDARD_STRUCT_TYPES.has(named)) node.role = named;
     // 名前の長さの上限は 127 バイト (ISO 32000-1 付録 C.2 Table C.1・ISO 19005-2 §6.1.13)。PDF の名前は UTF-8 のバイトで書くので、
     // 字の数でなくバイトの数で数える (和字は 1 字 3 バイト)。超える名前は独自の型にせず、標準の型にする
-    else if (named && named.length <= 127 && new TextEncoder().encode(named).length <= 127 && /^[^\s()<>[\]{}/%#]+$/.test(named)) {
+    else if (named && named.length <= 127 && new TextEncoder().encode(named).length <= 127 && /^[^\0\t\n\f\r ()<>[\]{}/%#]+$/.test(named)) {
       node.custom = named;
       node.role ||= inline ? 'Span' : 'Div';
     }
@@ -7561,7 +7561,7 @@ class Importer {
     // 罫線を分ける表のセルの間隔 (border-separation §7.28.5。一括指定 border-spacing は「inline 方向 block 方向」の順)
     if (tbl.borderCollapse === 'separate') {
       const fsT = c2.fontSize;
-      const sh = (this.attr(n, 'border-separation') ?? this.attr(n, 'border-spacing'))?.trim().split(/\s+/);
+      const sh = (this.attr(n, 'border-separation') ?? this.attr(n, 'border-spacing'))?.trim().split(/[\t\n\r ]+/);
       const si = this.len(this.attr(n, 'border-separation.inline-progression-direction') ?? sh?.[0], fsT) ?? 0;
       const sb = this.len(this.attr(n, 'border-separation.block-progression-direction') ?? sh?.[1] ?? sh?.[0], fsT) ?? 0;
       if (si > 0 || sb > 0) tbl.borderSpacing = { i: si, b: sb };
@@ -7999,7 +7999,7 @@ class Importer {
       const label = this.els(it).find((e) => this.name(e) === 'list-item-label');
       const body = this.els(it).find((e) => this.name(e) === 'list-item-body');
       // 本体の start-indent="body-start()" は、いつもその位置に置くので読んだことにする (ほかの値は、最初の項目の本体のものだけを読む)
-      if (body && /^\s*body-start\(\s*\)\s*$/.test(body.getAttribute?.('start-indent') ?? '')) this.markAsked(body, 'start-indent');
+      if (body && /^[\t\n\r ]*body-start\([\t\n\r ]*\)[\t\n\r ]*$/.test(body.getAttribute?.('start-indent') ?? '')) this.markAsked(body, 'start-indent');
       const itemBox = this.boxStyle(it, c3, c2);
       const endSide = this.phys('end', c3.wm, c3.rtl);
       const startSide = this.phys('start', c3.wm, c3.rtl);
@@ -8182,7 +8182,7 @@ export function importXslFo(xml: string, parse: (xml: string) => XNode, opts: Im
   importer.reuseCalls = calls;
   importer.xmlSize = xml.length;
   // 先頭の BOM・空白は XML 宣言の前に置けない (サンプルにも存在する) ので取り除く
-  const dom = parse(xml.replace(/^[\uFEFF\s]+/, ''));
+  const dom = parse(xml.replace(/^[\uFEFF\t\n\r ]+/, ''));
   const root = dom.nodeType === 9 ? (Array.from(dom.childNodes).find((c) => c.nodeType === 1) as XEl) : dom;
   if (!root || (importer.name(root) !== 'root' && !root.nodeName.endsWith('root'))) throw new KumioriInputError('input/not-xsl-fo', msg('fo:root が見つかりません (XSL-FO ではないようです)', 'fo:root was not found (this does not look like XSL-FO)'));
   let document: LDocument;
@@ -8232,7 +8232,7 @@ export function flipOf(v: string): WritingFlip | undefined {
 function pairText(kids: ReadonlyArray<LBlockLevel | LInlineLevel>): Array<LBlockLevel | LInlineLevel> {
   return kids.flatMap((k): Array<LBlockLevel | LInlineLevel> => {
     if (typeof k === 'string') {
-      const chars = [...k.replace(/\s+/g, '')];
+      const chars = [...k.replace(/[\t\n\r ]+/g, '')];
       const out: LInlineLevel[] = [];
       for (let i = 0; i < chars.length; i += 2) out.push({ type: 'tate-chu-yoko', text: chars.slice(i, i + 2).join(''), fit: true });
       return out;
@@ -8264,7 +8264,7 @@ function splitTopLevel(s: string, sep: ',' | ' '): string[] {
     if (ch === '"' || ch === "'") quote = ch;
     if (ch === '(') depth++;
     if (ch === ')') depth--;
-    if (depth === 0 && (sep === ' ' ? /\s/.test(ch) : ch === sep)) {
+    if (depth === 0 && (sep === ' ' ? /[\t\n\r ]/.test(ch) : ch === sep)) {
       if (cur.trim()) out.push(cur.trim());
       cur = '';
     } else cur += ch;

@@ -386,7 +386,7 @@ function splitOuter(s: string, sep: string): string[] {
   for (const ch of s) {
     if (ch === '(') depth++;
     else if (ch === ')') depth--;
-    if (depth === 0 && (sep === ' ' ? /\s/.test(ch) : ch === sep)) {
+    if (depth === 0 && (sep === ' ' ? /[\t\n\f\r ]/.test(ch) : ch === sep)) {
       if (sep !== ' ' || cur) out.push(cur.trim());
       cur = '';
     } else cur += ch;
@@ -404,7 +404,7 @@ type MathVal = { v: number; u: '' | '%' | 'deg' };
 const ANGLE_DEG: Record<string, number> = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 };
 /** 式の括弧・関数の入れ子の深さの上限 (手で書く式は数段。細工した入れ子で呼び出しのスタックが尽きないように) */
 const MATH_MAX_DEPTH = 32;
-const MATH_TOKEN = /\s*(?:((?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(%|deg|grad|rad|turn)?|([a-z][a-z0-9-]*)\(|([a-z][a-z0-9-]*)|([-+*/(),]))/y;
+const MATH_TOKEN = /[\t\n\f\r ]*(?:((?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(%|deg|grad|rad|turn)?|([a-z][a-z0-9-]*)\(|([a-z][a-z0-9-]*)|([-+*/(),]))/y;
 
 /**
  * 数学の関数 calc()・min()・max()・clamp()・abs()・sign() の式 t (関数の名前から閉じ括弧まで) を値にする (CSS Values 4 §10.1〜§10.7)。
@@ -419,7 +419,7 @@ function evalMath(t: string, ch: Channels | undefined): MathVal | undefined {
     MATH_TOKEN.lastIndex = pos;
     const m = MATH_TOKEN.exec(t);
     if (!m) {
-      if (/^\s*$/.test(t.slice(pos))) break;
+      if (/^[\t\n\f\r ]*$/.test(t.slice(pos))) break;
       return undefined;
     }
     toks.push(m[1] !== undefined ? m[1] + (m[2] ?? '') : m[3] !== undefined ? m[3] + '(' : (m[4] ?? m[5]));
@@ -587,7 +587,7 @@ function parseFunction(s: string, parseAny?: (v: string) => Col | undefined): Co
   const fn = m[1].replace(/a$/, '') === 'rgb' ? 'rgb' : m[1].replace(/a$/, '') === 'hsl' ? 'hsl' : m[1];
   let body = m[2].trim();
   let origin: Col | undefined;
-  if (/^from\s/.test(body)) {
+  if (/^from[\t\n\f\r ]/.test(body)) {
     const words = splitOuter(body, ' ');
     origin = words[1] !== undefined && parseAny ? parseAny(words[1]) : undefined;
     if (!origin) return undefined;
@@ -596,7 +596,7 @@ function parseFunction(s: string, parseAny?: (v: string) => Col | undefined): Co
   const commas = splitOuter(body, ',');
   if (commas.length > 1) {
     // カンマの構文: rgb()・hsl() だけ。3 つか 4 つの成分、none は書けない
-    if (origin || (fn !== 'rgb' && fn !== 'hsl') || commas.length > 4 || commas.length < 3 || commas.some((c) => !c || c === 'none' || /\s/.test(c.replace(/\(.*\)/s, '')))) return undefined;
+    if (origin || (fn !== 'rgb' && fn !== 'hsl') || commas.length > 4 || commas.length < 3 || commas.some((c) => !c || c === 'none' || /[\t\n\f\r ]/.test(c.replace(/\(.*\)/s, '')))) return undefined;
     body = `${commas.slice(0, 3).join(' ')}${commas[3] !== undefined ? ` / ${commas[3]}` : ''}`;
   }
   const halves = splitOuter(body, '/');
@@ -783,8 +783,8 @@ function parseColorMix(s: string, parseAny: (v: string) => Col | undefined): Col
   const args = splitOuter(m[1], ',');
   let space: Space = 'oklab';
   let hue: HueMethod = 'shorter';
-  if (/^in\s/.test(args[0] ?? '')) {
-    const w = args.shift()!.split(/\s+/);
+  if (/^in[\t\n\f\r ]/.test(args[0] ?? '')) {
+    const w = args.shift()!.split(/[\t\n\f\r ]+/);
     const sp = MIX_SPACES[w[1] ?? ''];
     if (!sp) return undefined;
     space = sp;
@@ -852,13 +852,13 @@ export function parseColorFunction(s: string, legacy: (v: string) => Rgba8 | 'cu
  * none の成分を書いた rgb()・rgba()・hsl()・hsla() か (新しい構文。Color 4 §4.4)。cssText の parseColor が、ここ (parseColorFunction) へ回すかを決める。
  * 欠けた成分は、色を描くときは 0 にする (§4.4.1「treat it as zero」)
  */
-export const hasNoneComponent = (s: string) => /^(rgba?|hsla?)\(/.test(s) && /(^|[\s(/])none([\s)/]|$)/.test(s);
+export const hasNoneComponent = (s: string) => /^(rgba?|hsla?)\(/.test(s) && /(^|[\t\n\f\r (/])none([\t\n\f\r )/]|$)/.test(s);
 
 /**
  * 相対色 (rgb(from …)。Color 5 §4) か、成分に数学の関数 (calc() など。CSS Values 4 §10) を書いた rgb()・rgba()・hsl()・hsla() か。
  * cssText の parseColor が、ここ (parseColorFunction) へ回すかを決める
  */
-export const needsColorFunction = (s: string) => /^(rgba?|hsla?)\(/.test(s) && (/^[a-z]+\(\s*from\s/.test(s) || /^[a-z]+\(.*\(/s.test(s));
+export const needsColorFunction = (s: string) => /^(rgba?|hsla?)\(/.test(s) && (/^[a-z]+\([\t\n\f\r ]*from[\t\n\f\r ]/.test(s) || /^[a-z]+\(.*\(/s.test(s));
 
 // 入力の名前 (プロパティ・値・属性の値) で引く定数の表は、原型を持たないものにする: 原型があると、constructor・__proto__・toString などの名前で
 // Object.prototype の関数を拾い、30 バイトほどの入力 (p { constructor: 1 }) で、文書の全体が TypeError で組めなくなる

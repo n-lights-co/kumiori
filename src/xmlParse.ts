@@ -23,8 +23,8 @@ export const ENTITY_MAX_ADDED = 2 ** 27;
  * 2 万個並べた 22 万字で 4.3 秒)。次の '[' か '>' の位置を覚えて使い回す (見つからなければ、それより後ろにも無い)
  */
 function doctypeSubset(xml: string): { index: number; 0: string; 1: string } | undefined {
-  const open = /<!DOCTYPE\s/gi;
-  const close = /\]\s*>/g;
+  const open = /<!DOCTYPE[\t\n\r ]/gi;
+  const close = /\][\t\n\r ]*>/g;
   let stop = -2;
   for (let m: RegExpExecArray | null; (m = open.exec(xml)); ) {
     const from = m.index + m[0].length;
@@ -89,7 +89,7 @@ export function expandInternalEntities(xml: string): string {
   const dt = doctypeSubset(xml);
   if (!dt) return xml;
   const ents = new Map<string, string>();
-  for (const m of dt[1].matchAll(/<!ENTITY\s+([A-Za-z_:][\w.:-]*)\s+(?:"([^"]*)"|'([^']*)')\s*>/g)) if (!ents.has(m[1])) ents.set(m[1], m[2] ?? m[3] ?? '');
+  for (const m of dt[1].matchAll(/<!ENTITY[\t\n\r ]+([A-Za-z_:][\w.:-]*)[\t\n\r ]+(?:"([^"]*)"|'([^']*)')[\t\n\r ]*>/g)) if (!ents.has(m[1])) ents.set(m[1], m[2] ?? m[3] ?? '');
   if (!ents.size) return xml;
   // 上限は、元の長さの ENTITY_MAX_GROWTH 倍と、元の長さ + ENTITY_MAX_ADDED の小さい方
   const lim = limits();
@@ -150,7 +150,7 @@ export const xmlParse = (xml: string, sourceName?: string): XNode => {
   const errors: string[] = [];
   // Kumiori の拡張の属性 (kumiori:warichu など) を、名前空間を宣言せずに書いた文書は、接頭辞の宣言が無いので XML の誤りになる
   // (Namespaces in XML 1.0 §5.1: 接頭辞は宣言しなければ使えない)。宣言の書き方を案内する
-  const undeclared = /\skumiori:[\w.-]+\s*=/.test(xml) && !/\sxmlns:kumiori\s*=/.test(xml);
+  const undeclared = /[\t\n\r ]kumiori:[\w.-]+[\t\n\r ]*=/.test(xml) && !/[\t\n\r ]xmlns:kumiori[\t\n\r ]*=/.test(xml);
   const hint = undeclared ? msg(` (kumiori: の属性を使うときは、fo:root に xmlns:kumiori="${KUMIORI_NS}" を書いてください)`, ` (to use kumiori: attributes, write xmlns:kumiori="${KUMIORI_NS}" on fo:root)`) : '';
   const parseError = (m: string, cause?: unknown) => new KumioriInputError('input/xml-parse', msg(`XML の解析に失敗しました: ${m.slice(0, 200)}`, `XML parse error: ${m.slice(0, 200)}`) + hint, cause !== undefined ? { cause } : {});
   const expanded = expandInternalEntities(xml);

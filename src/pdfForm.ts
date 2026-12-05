@@ -273,7 +273,7 @@ function layoutSingleline(text: string, alignment: Alignment, fontSize: number |
 }
 
 function lastIndexOfWhitespace(line: string): number | undefined {
-  for (let i = line.length; i > 0; i--) if (/\s/.test(line[i])) return i;
+  for (let i = line.length; i > 0; i--) if (/\s/.test(line[i])) return i; // Unicode の空白: 折り返せる空白の字 (U+3000 も)
   return undefined;
 }
 

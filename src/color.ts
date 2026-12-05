@@ -107,7 +107,7 @@ export function parseColor(input: string): ParsedColor {
   if (m) {
     const parts = m[1].split(',');
     const [r, g, b] = parts.map((v) => parseFloat(v) / 255);
-    const a = parts.length > 3 ? (/%\s*$/.test(parts[3]) ? parseFloat(parts[3]) / 100 : parseFloat(parts[3])) : undefined;
+    const a = parts.length > 3 ? (/%[\t\n\f\r ]*$/.test(parts[3]) ? parseFloat(parts[3]) / 100 : parseFloat(parts[3])) : undefined;
     return { mode: 'rgb', r, g, b, ...(a !== undefined && Number.isFinite(a) && a < 1 ? { a: Math.max(0, a) } : {}) };
   }
   m = /^icc\(([^)]+)\)$/i.exec(s);

@@ -63,7 +63,7 @@ export function splitCommasOutsideParens(v: string): string[] {
   return out;
 }
 
-const LEAD_SPACE = /\s*/uy;
+const LEAD_SPACE = /\s*/uy; // Unicode の空白: 約物と最初の字の間の空白は Zs (U+3000 も。CSS Pseudo 4 §2.4)
 const OPEN_PUNCT = /[\p{Ps}\p{Pi}\p{Po}]*/uy;
 const LETTER = /[\p{L}\p{N}\p{S}]/uy;
 const MARKS = /\p{M}*/uy;
@@ -97,7 +97,7 @@ export function firstLetterOf(text: string): [string, string] | undefined {
 }
 
 const isDigit = (c: string | undefined): boolean => c !== undefined && c >= '0' && c <= '9';
-const SPACE_CHAR = /^\s$/;
+const SPACE_CHAR = /^[\t\n\f\r ]$/; // CSS の空白 (CSS の値と、XML の DOCTYPE を読む。XML の空白も含む)
 const isSpace = (c: string | undefined): boolean => c !== undefined && SPACE_CHAR.test(c);
 
 /**
@@ -144,7 +144,7 @@ const isAsciiLetter = (c: string | undefined): boolean => c !== undefined && /^[
 export function hideGlyphElements(text: string, keep: (name: string, n: string) => boolean): string {
   const occ: number[] = [];
   const num: string[] = [];
-  for (const m of text.matchAll(/\bid\s*=\s*["']glyph(\d+)["']/g)) {
+  for (const m of text.matchAll(/\bid[\t\n\r ]*=[\t\n\r ]*["']glyph(\d+)["']/g)) {
     occ.push(m.index);
     num.push(m[1]);
   }
@@ -200,7 +200,7 @@ export function hideGlyphElements(text: string, keep: (name: string, n: string) 
  * ranges は、字形の番号 → 要素の [始め, 終わり) (文書の字の位置)。refsOutside は、ほかの字形の要素の中の id を参照する字形の番号
  */
 export function glyphElementRanges(text: string): { ranges: Map<string, [number, number]>; refsOutside: Set<string>; sharedRefsOutside: boolean } | undefined {
-  if (/<!--|<!\[CDATA\[|<\?(?!xml\s)|<!DOCTYPE|<style[\s>/]/i.test(text)) return undefined;
+  if (/<!--|<!\[CDATA\[|<\?(?!xml[\t\n\r ])|<!DOCTYPE|<style[\t\n\r >/]/i.test(text)) return undefined;
   const ranges = new Map<string, [number, number]>();
   const stack: Array<{ name: string; glyph?: string; start: number }> = [];
   let inGlyph: string | undefined;
@@ -213,7 +213,7 @@ export function glyphElementRanges(text: string): { ranges: Map<string, [number,
       continue;
     }
     if (tag.startsWith('</')) {
-      const name = /^<\/\s*([A-Za-z_][\w:.-]*)\s*>$/.exec(tag)?.[1];
+      const name = /^<\/[\t\n\r ]*([A-Za-z_][\w:.-]*)[\t\n\r ]*>$/.exec(tag)?.[1];
       const top = stack.pop();
       if (!name || !top || top.name !== name) return undefined;
       if (top.glyph !== undefined) {
@@ -223,9 +223,9 @@ export function glyphElementRanges(text: string): { ranges: Map<string, [number,
       i = j + 1;
       continue;
     }
-    const m = /^<([A-Za-z_][\w:.-]*)((?:\s+[\w:.-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>$/.exec(tag);
+    const m = /^<([A-Za-z_][\w:.-]*)((?:[\t\n\r ]+[\w:.-]+[\t\n\r ]*=[\t\n\r ]*(?:"[^"<]*"|'[^'<]*'))*)[\t\n\r ]*(\/?)>$/.exec(tag);
     if (!m) return undefined;
-    const glyph = /(?:^|\s)id\s*=\s*["']glyph(\d+)["']/.exec(m[2])?.[1];
+    const glyph = /(?:^|[\t\n\r ])id[\t\n\r ]*=[\t\n\r ]*["']glyph(\d+)["']/.exec(m[2])?.[1];
     if (glyph !== undefined) {
       // 入れ子の字形の要素・同じ番号の字形の要素が 2 つは、読み分けない
       if (inGlyph !== undefined || ranges.has(glyph) || m[1] === 'svg') return undefined;
@@ -245,13 +245,13 @@ export function glyphElementRanges(text: string): { ranges: Map<string, [number,
     return undefined;
   };
   const defined = new Map<string, string>();
-  for (const d of text.matchAll(/\sid\s*=\s*["']([^"']*)["']/g)) {
+  for (const d of text.matchAll(/[\t\n\r ]id[\t\n\r ]*=[\t\n\r ]*["']([^"']*)["']/g)) {
     const n = owner(d.index);
     if (n !== undefined) defined.set(d[1], n);
   }
   const refsOutside = new Set<string>();
   let sharedRefsOutside = false;
-  for (const r of text.matchAll(/(?:url\(\s*["']?#([^"')\s]+)|href\s*=\s*["']#([^"']+))/g)) {
+  for (const r of text.matchAll(/(?:url\([\t\n\r ]*["']?#([^"')\t\n\r ]+)|href[\t\n\r ]*=[\t\n\r ]*["']#([^"']+))/g)) {
     const target = defined.get(r[1] ?? r[2]);
     if (target === undefined) continue;
     const from = owner(r.index);

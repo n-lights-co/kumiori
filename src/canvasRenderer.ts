@@ -308,7 +308,7 @@ class Base64Head {
       // 4 字が 3 バイト。少しずつ戻し直さないように、少なくとも 4,096 字、または戻した分と同じだけ戻す
       const want = Math.max(4096, this.got.length, Math.ceil(((n - this.got.length) * 4) / 3) + 8);
       let chunk = this.s.slice(this.pos, Math.min(this.end, this.pos + want));
-      const stop = chunk.search(/[^A-Za-z0-9+/=\s]/);
+      const stop = chunk.search(/[^A-Za-z0-9+/=\t\n\f\r ]/);
       if (stop >= 0) {
         chunk = chunk.slice(0, stop);
         this.end = this.pos + stop;
@@ -419,7 +419,7 @@ export async function prepareSvgImagesForCanvas(assets: AssetStore, fonts: FontM
         continue;
       }
       if (!head?.undecodable) continue;
-      const body = /[A-Za-z0-9+/=\s]*/y;
+      const body = /[A-Za-z0-9+/=\t\n\f\r ]*/y;
       body.lastIndex = start;
       const b64 = body.exec(text)?.[0] ?? '';
       re.lastIndex = start + b64.length;
@@ -492,7 +492,7 @@ function svgAspect(bytes: Uint8Array | undefined): { align: string; slice: boole
   if (hit) return hit;
   const head = new TextDecoder().decode(bytes.subarray(0, 4096));
   const tag = /<svg\b[^>]*>/i.exec(head)?.[0] ?? '';
-  const m = /\bpreserveAspectRatio\s*=\s*["']\s*(?:defer\s+)?(none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max))(?:\s+(meet|slice))?/i.exec(tag);
+  const m = /\bpreserveAspectRatio[\t\n\r ]*=[\t\n\r ]*["'][\t\n\r ]*(?:defer[\t\n\r ]+)?(none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max))(?:[\t\n\r ]+(meet|slice))?/i.exec(tag);
   const v = m ? { align: m[1] === 'none' ? 'none' : m[1], slice: m[2]?.toLowerCase() === 'slice' } : dflt;
   svgAspectCache.set(bytes, v);
   return v;

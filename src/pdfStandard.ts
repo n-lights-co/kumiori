@@ -447,7 +447,7 @@ export function finishDocumentId(bytes: Uint8Array, places: DocumentIdPlaces = {
  */
 function lastXrefOffset(bytes: Uint8Array, base: number): number | undefined {
   const tail = new TextDecoder('latin1').decode(bytes.subarray(Math.max(0, bytes.length - 1024)));
-  const m = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(tail);
+  const m = /startxref[\0\t\n\f\r ]+(\d+)[\0\t\n\f\r ]+%%EOF[\0\t\n\f\r ]*$/.exec(tail);
   if (!m) return undefined;
   const at = Number(m[1]) - base;
   return at >= 0 && at < bytes.length ? at : undefined;

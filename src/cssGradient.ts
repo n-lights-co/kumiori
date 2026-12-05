@@ -14,7 +14,7 @@ import { parseColor, splitTop, UNIT_PT } from './cssText';
 
 /** グラデーションの関数か */
 export function isCssGradient(v: string): boolean {
-  return /^\s*(repeating-)?(linear|radial)-gradient\(/i.test(v);
+  return /^[\t\n\f\r ]*(repeating-)?(linear|radial)-gradient\(/i.test(v);
 }
 
 /** 最初のグラデーションの関数の文字列 (background-image の最初の層)。無ければ undefined */
@@ -194,7 +194,7 @@ function position(tokens: string[], W: number, H: number, fontSize: number): [nu
  * fontSize: em の基準
  */
 export function gradientSvg(text: string, W: number, H: number, fontSize = 12): string | undefined {
-  const m = /^\s*(repeating-)?(linear|radial|conic)-gradient\(([\s\S]*)\)\s*$/i.exec(text);
+  const m = /^[\t\n\f\r ]*(repeating-)?(linear|radial|conic)-gradient\(([\s\S]*)\)[\t\n\f\r ]*$/i.exec(text);
   if (!m || W <= 0 || H <= 0) return undefined;
   if (m[2].toLowerCase() === 'conic') return conicSvg(!!m[1], splitTop(m[3], ','), W, H, fontSize);
   const repeating = !!m[1];
@@ -214,7 +214,7 @@ export function gradientSvg(text: string, W: number, H: number, fontSize = 12): 
       dy = -Math.cos(r);
       stopItems = args.slice(1);
     } else if (head.startsWith('to ')) {
-      const ws = head.slice(3).trim().split(/\s+/);
+      const ws = head.slice(3).trim().split(/[\t\n\f\r ]+/);
       // to の後ろは、横と縦の辺のキーワードを 1 つずつまで (それ以外は読めない)
       const hz = ws.filter((w) => w === 'left' || w === 'right').length;
       const vt = ws.filter((w) => w === 'top' || w === 'bottom').length;
@@ -437,7 +437,7 @@ export type GradientPaint =
  * グラデーションの画像は組版の中で作る (同期) ので、ブラウザの画像 (読み込みが非同期) にできない
  */
 export function readGradientSvg(svg: string): GradientPaint | undefined {
-  const root = /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="[^"]*" height="[^"]*" viewBox="0 0 (\S+) (\S+)">/.exec(svg);
+  const root = /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="[^"]*" height="[^"]*" viewBox="0 0 ([^\t\n\r ]+) ([^\t\n\r ]+)">/.exec(svg);
   if (!root) return undefined;
   const width = parseFloat(root[1]);
   const height = parseFloat(root[2]);
@@ -446,7 +446,7 @@ export function readGradientSvg(svg: string): GradientPaint | undefined {
   const solid = /^<rect width="[^"]*" height="[^"]*" fill="(#[0-9a-f]{6})"\/><\/svg>$/.exec(rest);
   if (solid) return { kind: 'solid', width, height, color: solid[1] };
   if (rest.startsWith('<path d="M')) {
-    const wedges = [...rest.matchAll(/<path d="M(\S+) (\S+) L(\S+) (\S+) L(\S+) (\S+) Z" fill="(#[0-9a-f]{6})"(?: fill-opacity="([^"]*)")?\/>/g)].map((m) => ({
+    const wedges = [...rest.matchAll(/<path d="M([^\t\n\r ]+) ([^\t\n\r ]+) L([^\t\n\r ]+) ([^\t\n\r ]+) L([^\t\n\r ]+) ([^\t\n\r ]+) Z" fill="(#[0-9a-f]{6})"(?: fill-opacity="([^"]*)")?\/>/g)].map((m) => ({
       pts: m.slice(1, 7).map(parseFloat) as [number, number, number, number, number, number],
       color: m[7],
       opacity: m[8] === undefined ? 1 : parseFloat(m[8]),

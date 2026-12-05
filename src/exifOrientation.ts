@@ -195,7 +195,7 @@ export function orientationMatrix(o: ImageOrientation, sw: number, sh: number): 
  * 0〜360 度に収める。読めなければ null
  */
 export function parseImageOrientation(v: string): ImageOrientation | undefined | null {
-  const w = v.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const w = v.trim().toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
   if (w.length === 1 && w[0] === 'from-image') return undefined;
   if (w.length === 1 && w[0] === 'none') return NO_ORIENTATION;
   if (!w.length || w.length > 2) return null;

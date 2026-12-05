@@ -9,7 +9,7 @@ import { attr, elements, nameOf, virtual, MAX_MATH_NEST, type MNode } from './ma
 const mo = (t: string, a: Record<string, string> = {}) => virtual('mo', a, [], t);
 const mi = (t: string, a: Record<string, string> = {}) => virtual('mi', a, [], t);
 const mrow = (c: MNode[]) => virtual('mrow', {}, c);
-const text = (n: MNode) => (n.textContent ?? '').replace(/\s+/g, ' ').trim();
+const text = (n: MNode) => (n.textContent ?? '').replace(/[\t\n\r ]+/g, ' ').trim();
 
 const INFIX: Record<string, string> = {
   plus: '+',
