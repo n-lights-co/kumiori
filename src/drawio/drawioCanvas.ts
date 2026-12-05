@@ -424,7 +424,7 @@ export class ShapeCanvas {
         a.push(`stroke-miterlimit="${f(st.miter)}"`);
         if (st.dashed) {
           const k = st.fixDash ? 1 : st.sw;
-          const pat = st.dash.split(/\s+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0);
+          const pat = st.dash.split(/[\t\n\r ]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0);
           if (pat.some((n) => n > 0)) a.push(`stroke-dasharray="${pat.map((n) => f(n * k)).join(' ')}"`);
         }
       } else a.push('stroke="none"');

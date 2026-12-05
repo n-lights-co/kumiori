@@ -62,8 +62,8 @@ export function splitDecls(body: string): Decl[] {
       const n0 = cur.slice(0, i).trim();
       const name = n0.startsWith('--') ? n0 : n0.toLowerCase();
       const raw = cur.slice(i + 1);
-      const important = /!\s*important\s*$/i.test(raw);
-      const value = raw.replace(/!\s*important\s*$/i, '').trim();
+      const important = /![\t\n\f\r ]*important[\t\n\f\r ]*$/i.test(raw);
+      const value = raw.replace(/![\t\n\f\r ]*important[\t\n\f\r ]*$/i, '').trim();
       // 宣言は書いた順のまま残す。同じ性質の宣言の勝ち負けは、カスケードが決める (後の宣言が勝つ。CSS Cascade 4 §6.1)。
       // 読めない値 (互換の指定の無いときの rgb-icc()・cmyk()) の宣言は、読む側が捨てる (CSS 2.1 §4.2。前の宣言が残る)
       out.push(important ? [name, value, true] : [name, value]);
@@ -170,7 +170,7 @@ function parseFeatureValues(body: string): FontFeatureValuesRule['values'] {
     const [lo, hi] = FEATURE_VALUE_COUNTS[type];
     const tab = (out[type] ??= Object.create(null) as Record<string, number[]>);
     for (const [name, v] of splitDecls(inner)) {
-      const ns = v.trim().split(/\s+/);
+      const ns = v.trim().split(/[\t\n\f\r ]+/);
       if (!/^-?[_a-zA-Z\u0080-\uffff][-\w\u0080-\uffff]*$/.test(name) || ns.length < lo || ns.length > hi || !ns.every((x) => /^\d+$/.test(x))) continue;
       tab[name] = ns.map((x) => parseInt(x, 10));
     }
@@ -266,10 +266,10 @@ export function matchMedia(list: string, page: MediaPage = { width: 793.7, heigh
   const one = (m: string): boolean => {
     let s = m.trim();
     let neg = false;
-    if (/^not\s/.test(s)) {
+    if (/^not[\t\n\f\r ]/.test(s)) {
       neg = true;
       s = s.slice(4).trim();
-    } else if (/^only\s/.test(s)) s = s.slice(5).trim();
+    } else if (/^only[\t\n\f\r ]/.test(s)) s = s.slice(5).trim();
     const parts = splitOnAnd(s);
     let ok = true;
     for (const part of parts) {
@@ -289,7 +289,7 @@ export function matchMedia(list: string, page: MediaPage = { width: 793.7, heigh
       };
       const dim = (key: string) => (key.includes('width') ? page.width : page.height);
       // 範囲の書き方 (Media Queries 4 §2.4.4): (width >= 600px)・(400px < width <= 800px)
-      const range = /^\(\s*(?:([^<>=()]+?)\s*(<=|<|>=|>|=)\s*)?(width|height|device-width|device-height)\s*(<=|<|>=|>|=)?\s*([^<>=()]+?)?\s*\)$/.exec(t);
+      const range = /^\([\t\n\f\r ]*(?:([^<>=()]+?)[\t\n\f\r ]*(<=|<|>=|>|=)[\t\n\f\r ]*)?(width|height|device-width|device-height)[\t\n\f\r ]*(<=|<|>=|>|=)?[\t\n\f\r ]*([^<>=()]+?)?[\t\n\f\r ]*\)$/.exec(t);
       if (range && (range[1] !== undefined || range[4] !== undefined)) {
         const d = dim(range[3]);
         const cmp = (a: number, op: string, b: number) => (op === '<' ? a < b : op === '<=' ? a <= b + 0.5 : op === '>' ? a > b : op === '>=' ? a >= b - 0.5 : Math.abs(a - b) <= 0.5);
@@ -305,7 +305,7 @@ export function matchMedia(list: string, page: MediaPage = { width: 793.7, heigh
         }
         continue;
       }
-      const f = /^\(\s*([a-z-]+)\s*(?::\s*([^)]+))?\)$/.exec(t);
+      const f = /^\([\t\n\f\r ]*([a-z-]+)[\t\n\f\r ]*(?::[\t\n\f\r ]*([^)]+))?\)$/.exec(t);
       if (!f) return false;
       const [, name, raw] = f;
       if (/^(min-|max-)?(device-)?(width|height)$/.test(name)) {
@@ -333,13 +333,13 @@ export function matchMedia(list: string, page: MediaPage = { width: 793.7, heigh
  */
 function splitOnAnd(s: string): string[] {
   const out: string[] = [];
-  const re = /\sand\s/g;
+  const re = /[\t\n\f\r ]and[\t\n\f\r ]/g;
   let from = 0;
   for (let m = re.exec(s); m; m = re.exec(s)) {
     let a = m.index;
-    while (a > from && /\s/.test(s[a - 1])) a--;
+    while (a > from && /[\t\n\f\r ]/.test(s[a - 1])) a--;
     let b = m.index + 5;
-    while (b < s.length && /\s/.test(s[b])) b++;
+    while (b < s.length && /[\t\n\f\r ]/.test(s[b])) b++;
     out.push(s.slice(from, a));
     from = re.lastIndex = b;
   }
@@ -376,7 +376,7 @@ function supportsCondition(cond: string, ah: AhFlags | undefined, depth: number,
   }
   const matchSupports = (x: string, a?: AhFlags) => supportsCondition(x, a, depth + 1, state);
   const c = cond.trim();
-  if (/^not\s/i.test(c)) return !matchSupports(c.slice(4), ah);
+  if (/^not[\t\n\f\r ]/i.test(c)) return !matchSupports(c.slice(4), ah);
   // 外側の括弧を外す
   if (c.startsWith('(') && c.endsWith(')')) {
     let depth = 0;
@@ -396,7 +396,7 @@ function supportsCondition(cond: string, ah: AhFlags | undefined, depth: number,
   const and = splitTopWord(c, 'and');
   if (and.length > 1) return and.every((x) => matchSupports(x, ah));
   // 宣言 (prop: value)
-  const d = /^([-\w\u0080-\uffff]+)\s*:\s*([\s\S]*)$/.exec(c);
+  const d = /^([-\w\u0080-\uffff]+)[\t\n\f\r ]*:[\t\n\f\r ]*([\s\S]*)$/.exec(c);
   if (d) {
     const prop = d[1].startsWith('--') ? d[1] : d[1].toLowerCase();
     // 自前で読む宣言のうち、接頭辞の無い名前に書いたアンテナハウスの拡張の値 (float: top・width: 3gr・cmyk() など。compatOnlyValue) は、
@@ -411,7 +411,7 @@ function splitTopWord(s: string, word: string): string[] {
   const out: string[] = [];
   let depth = 0;
   let last = 0;
-  const re = new RegExp(`^\\s${word}\\s`, 'i');
+  const re = new RegExp(`^[\\t\\n\\f\\r ]${word}[\\t\\n\\f\\r ]`, 'i');
   for (let i = 0; i < s.length; i++) {
     if (s[i] === '(') depth++;
     else if (s[i] === ')') depth--;
@@ -534,7 +534,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
   let nesting = 0;
   const walk = (text: string) => {
     if (nesting >= cssNestLimit(MAX_CSS_NESTING)) {
-      if (/\S/.test(text)) ignored.push(tooDeep());
+      if (/[^\t\n\f\r ]/.test(text)) ignored.push(tooDeep());
       return;
     }
     nesting++;
@@ -557,7 +557,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
         // @charset・@import と前の @namespace のほかの規則より後に書いたものと、書き方の誤ったものは無効 (読まない)。
         // 同じ接頭辞を 2 度宣言したら、後のもの
         else if (/^@namespace\b/i.test(head)) {
-          const m = /^@namespace\s+(?:(-?[_a-zA-Z\u0080-\uffff][-\w\u0080-\uffff]*)\s+)?(?:"([^"]*)"|'([^']*)'|url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']*))\s*\))\s*$/i.exec(head);
+          const m = /^@namespace[\t\n\f\r ]+(?:(-?[_a-zA-Z\u0080-\uffff][-\w\u0080-\uffff]*)[\t\n\f\r ]+)?(?:"([^"]*)"|'([^']*)'|url\([\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^)\t\n\f\r "']*))[\t\n\f\r ]*\))[\t\n\f\r ]*$/i.exec(head);
           if (m && !ruleSeen && nesting === 1) {
             const uri = m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? '';
             // 宣言は規則より前にしか無いので、1 つの表に足していく (宣言ごとに表を写さない。宣言の数の 2 乗の手間にしない)
@@ -605,20 +605,20 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
         curLayer = saved;
       }
       // @counter-style (Counter Styles 3 §3): 同じ名前の規則は後のものが勝つ。none は名前にできない
-      else if (/^@counter-style\s/i.test(head)) {
+      else if (/^@counter-style[\t\n\f\r ]/i.test(head)) {
         const name = head.slice(14).trim();
         if (name && !/^none$/i.test(name)) counterStyles.set(name, parseCounterStyleRule(splitDecls(body.replace(/\/\*[\s\S]*?\*\//g, '')).map(([k, v]) => [k, v])));
-      } else if (/^@font-feature-values\s/i.test(head)) {
+      } else if (/^@font-feature-values[\t\n\f\r ]/i.test(head)) {
         // @font-feature-values <family-name># { … } (Fonts 4 §6.9.1)。総称のファミリーの名前は書けない (書いた規則は無効)
-        const families = splitTop(head.slice(20), ',').map((f) => unquote(f.trim()).trim().replace(/\s+/g, ' ').toLowerCase()).filter(Boolean);
+        const families = splitTop(head.slice(20), ',').map((f) => unquote(f.trim()).trim().replace(/[\t\n\f\r ]+/g, ' ').toLowerCase()).filter(Boolean);
         if (families.length && !families.some((f) => /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|math|emoji|fangsong|ui-serif|ui-sans-serif|ui-monospace|ui-rounded)$/.test(f))) fontFeatureValues.push({ families, values: parseFeatureValues(body) });
-      } else if (/^@font-palette-values\s/i.test(head)) {
+      } else if (/^@font-palette-values[\t\n\f\r ]/i.test(head)) {
         // @font-palette-values --名前 { font-family; base-palette; override-colors } (CSS Fonts 4 §9.2)。
         // 名前は <dashed-ident>。font-family の無い規則は無効 (§9.2: must be ignored entirely)。総称を含む並びは構文の誤り (§9.2.1)
         const name = head.slice(20).trim();
         const d = Object.fromEntries(splitDecls(body.replace(/\/\*[\s\S]*?\*\//g, '')));
         const families = splitTop(d['font-family'] ?? '', ',').filter((t) => t.trim()).map((f) => unquote(f.trim())).filter(Boolean);
-        if (/^--[^\s]+$/.test(name) && families.length && !families.some((f) => /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|math|ui-serif|ui-sans-serif|ui-monospace|ui-rounded)$/i.test(f))) {
+        if (/^--[^\t\n\f\r ]+$/.test(name) && families.length && !families.some((f) => /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|math|ui-serif|ui-sans-serif|ui-monospace|ui-rounded)$/i.test(f))) {
           const bp = (d['base-palette'] ?? '').trim().toLowerCase();
           const base = bp === 'light' || bp === 'dark' ? bp : /^\d+$/.test(bp) ? parseInt(bp, 10) : undefined;
           // override-colors: 「番号 色」の、カンマ区切りの並び (§9.2.3)。色は絶対の色 (currentcolor・読めない色があれば、記述子ごと無効)。
@@ -627,7 +627,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
             const c = parseCssColor(v);
             return Array.isArray(c) ? `${rgbHex(c[0], c[1], c[2])}${c[3] < 1 ? hex2(c[3] * 255) : ''}` : undefined;
           };
-          const pairs = splitTop(d['override-colors'] ?? '', ',').filter((t) => t.trim()).map((item) => /^\s*(\d+)\s+(.+?)\s*$/.exec(item)).map((m) => (m ? ([parseInt(m[1], 10), absolute(m[2])] as const) : undefined));
+          const pairs = splitTop(d['override-colors'] ?? '', ',').filter((t) => t.trim()).map((item) => /^[\t\n\f\r ]*(\d+)[\t\n\f\r ]+(.+?)[\t\n\f\r ]*$/.exec(item)).map((m) => (m ? ([parseInt(m[1], 10), absolute(m[2])] as const) : undefined));
           const colors = pairs.length && pairs.every((x) => x && x[1]) ? pairs.map((x) => [x![0], x![1]!] as [number, string]) : undefined;
           fontPaletteValues.push({ name, families, ...(base !== undefined ? { base } : {}), ...(colors ? { colors } : {}) });
         }
@@ -637,7 +637,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
         const w = (d['font-weight'] ?? 'normal').toLowerCase();
         const srcs = urlsIn(d.src ?? '');
         // font-weight は 1 つの値か範囲 (可変の書体。Fonts 4 §4.4)。範囲は 400 を含めば 400、含まなければ下の端で登録する
-        const ws = String(w).split(/\s+/).map((x: string) => (x === 'bold' ? 700 : x === 'normal' ? 400 : parseInt(x, 10) || 400));
+        const ws = String(w).split(/[\t\n\f\r ]+/).map((x: string) => (x === 'bold' ? 700 : x === 'normal' ? 400 : parseInt(x, 10) || 400));
         const weight = ws.length > 1 ? (ws[0] <= 400 && 400 <= ws[1] ? 400 : ws[0]) : ws[0];
         // unicode-range (Fonts 4 §4.5): U+0-7F・U+4??・U+0025-00FF の並び
         const ranges = String(d['unicode-range'] ?? '')
@@ -654,21 +654,21 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
         const sorted = (a: number[]): [number, number] | undefined => (a.length && a.every((x) => Number.isFinite(x)) ? [Math.min(a[0], a[a.length - 1]), Math.max(a[0], a[a.length - 1])] : undefined);
         const weightRange = d['font-weight'] !== undefined && w !== 'auto' ? sorted(ws.slice(0, 2)) : undefined;
         const fw = (d['font-width'] ?? d['font-stretch'] ?? 'auto').toLowerCase().trim();
-        const widthRange = fw !== 'auto' ? sorted(fw.split(/\s+/).slice(0, 2).map((x: string) => FONT_WIDTH_KEYWORDS[x] ?? (/%$/.test(x) ? parseFloat(x) : NaN))) : undefined;
+        const widthRange = fw !== 'auto' ? sorted(fw.split(/[\t\n\f\r ]+/).slice(0, 2).map((x: string) => FONT_WIDTH_KEYWORDS[x] ?? (/%$/.test(x) ? parseFloat(x) : NaN))) : undefined;
         // font-style: oblique <角度>{1,2} (§4.4)。0deg を含む範囲は、立体も受け持つ face (可変フォントの slnt の軸)
-        const ob = /^\s*oblique\s+(-?[\d.]+)deg(?:\s+(-?[\d.]+)deg)?\s*$/i.exec(d['font-style'] ?? '');
+        const ob = /^[\t\n\f\r ]*oblique[\t\n\f\r ]+(-?[\d.]+)deg(?:[\t\n\f\r ]+(-?[\d.]+)deg)?[\t\n\f\r ]*$/i.exec(d['font-style'] ?? '');
         const obRange = ob ? sorted([parseFloat(ob[1]), parseFloat(ob[2] ?? ob[1])]) : undefined;
         const obliqueRange = obRange && obRange[0] <= 0 && 0 <= obRange[1] ? obRange : undefined;
         const variationSettings = d['font-variation-settings'] !== undefined ? parseVariationSettings(d['font-variation-settings']) : undefined;
         // ascent-override・descent-override・line-gap-override (Fonts 4 §4.11: [ normal | <percentage [0,∞]> ]{1,2})。百分率は字の大きさに
         // 対する割合。2 つ目の値 (§4.11 は、合成した斜体・縦書きなどのためにとってある) は読まない。読めない値の記述子は無視する (normal と同じ)
         const pctOf = (v: string | undefined) => {
-          const m = /^\s*(\d+(?:\.\d*)?|\.\d+)%(?:\s+(?:normal|(?:\d+(?:\.\d*)?|\.\d+)%))?\s*$/.exec(v ?? '');
+          const m = /^[\t\n\f\r ]*(\d+(?:\.\d*)?|\.\d+)%(?:[\t\n\f\r ]+(?:normal|(?:\d+(?:\.\d*)?|\.\d+)%))?[\t\n\f\r ]*$/.exec(v ?? '');
           return m ? parseFloat(m[1]) / 100 : undefined;
         };
         const mo = { ascent: pctOf(d['ascent-override']), descent: pctOf(d['descent-override']), lineGap: pctOf(d['line-gap-override']) };
         const metricsOverride = Object.fromEntries(Object.entries(mo).filter(([, v]) => v !== undefined)) as NonNullable<FontFaceRule['metricsOverride']>;
-        const ni = /^\s*(?:"([^"]*)"|'([^']*)')\s*$/.exec(d['font-named-instance'] ?? '');
+        const ni = /^[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)')[\t\n\f\r ]*$/.exec(d['font-named-instance'] ?? '');
         const namedInstance = ni ? (ni[1] ?? ni[2]) : undefined;
         if (family && srcs.length)
           fontFaces.push({
@@ -676,7 +676,7 @@ export function parseCss(css: string, mediaPage?: MediaPage, ah?: AhFlags): Pars
             weight,
             italic: /italic|oblique/i.test(d['font-style'] ?? '') && !obliqueRange,
             ...(/oblique/i.test(d['font-style'] ?? '') && !obliqueRange ? { oblique: true } : {}),
-            ...(d['font-style'] === undefined || /^\s*auto\s*$/i.test(d['font-style']) ? { styleAuto: true } : {}),
+            ...(d['font-style'] === undefined || /^[\t\n\f\r ]*auto[\t\n\f\r ]*$/i.test(d['font-style']) ? { styleAuto: true } : {}),
             srcs,
             ...(ranges.length ? { ranges } : {}),
             ...(obliqueRange ? { obliqueRange } : {}),
@@ -820,7 +820,7 @@ export function spendVarChars(n: number): boolean {
 export function resolveVars(v: string, vars: Record<string, string>, depth = 0, budget: { left: number } = { left: MAX_VAR_LENGTH }): string {
   if (depth > 10) return v;
   // 名前は識別子の字 (CSS Syntax 3 §4.2 の ident code point: 英数字・_・-・ASCII でない字。cssCascade の VAR_RE・cssSelector の IDENT と同じ範囲)
-  const out = v.replace(/var\(\s*(--[-\w\u0080-\uffff]+)\s*(?:,\s*((?:[^()]|\([^()]*\))*))?\)/g, (_m, name: string, fb: string | undefined) => {
+  const out = v.replace(/var\([\t\n\f\r ]*(--[-\w\u0080-\uffff]+)[\t\n\f\r ]*(?:,[\t\n\f\r ]*((?:[^()]|\([^()]*\))*))?\)/g, (_m, name: string, fb: string | undefined) => {
     if (budget.left < 0) return '';
     const val = vars[name] ?? fb ?? '';
     // 空の値の置き換えも 1 と数える (長さが増えない置き換えを、指数的な回数だけ繰り返させない)
@@ -866,7 +866,7 @@ function nextBraceOrSemi(s: string, from: number): number {
 function parsePageBody(sel: string, body: string): PageRule {
   // ページの名前は識別子 (CSS Syntax 3 §4.2: ASCII でない字も使える。@page 表紙 { … })
   // 擬似クラスは :first などの名前と、:nth(An+B [of <custom-ident>]) (CSS GCPM 3 §3.1)
-  const m = /^(-?[a-z_\u0080-\uffff][-\w\u0080-\uffff]*)?((?::(?:[a-z-]+|nth\([^()]*\)))*)\s*$/i.exec(sel.trim());
+  const m = /^(-?[a-z_\u0080-\uffff][-\w\u0080-\uffff]*)?((?::(?:[a-z-]+|nth\([^()]*\)))*)[\t\n\f\r ]*$/i.exec(sel.trim());
   // 余白の箱の表は、入力の名前 (@constructor { … } など) で引くので、原型を持たないものにする
   const rule: PageRule = { pseudos: [], decls: {}, boxes: Object.create(null) };
   if (m) {
@@ -874,7 +874,7 @@ function parsePageBody(sel: string, body: string): PageRule {
     rule.pseudos = [...(m[2] ?? '').matchAll(/:(nth\(([^()]*)\)|[a-z-]+)/gi)].map((x) => {
       if (x[2] === undefined) return x[1].toLowerCase();
       // 引数の読めない :nth() は、セレクタごと無効 (どのページにも当たらない)
-      const of = /^(.*?)\s+of\s+(-?[a-z_\u0080-\uffff][-\w\u0080-\uffff]*)\s*$/i.exec(x[2]);
+      const of = /^(.*?)[\t\n\f\r ]+of[\t\n\f\r ]+(-?[a-z_\u0080-\uffff][-\w\u0080-\uffff]*)[\t\n\f\r ]*$/i.exec(x[2]);
       const ab = parseNth(of ? of[1] : x[2]);
       return ab ? nthKey(ab[0], ab[1], of?.[2]) : 'unknown';
     });
@@ -882,7 +882,7 @@ function parsePageBody(sel: string, body: string): PageRule {
   // 入れ子の余白の箱を取り出し、残りを宣言として読む
   let rest = '';
   let i = 0;
-  const re = /@([a-z-]+)\s*\{/gi;
+  const re = /@([a-z-]+)[\t\n\f\r ]*\{/gi;
   let mm: RegExpExecArray | null;
   while ((mm = re.exec(body))) {
     rest += body.slice(i, mm.index);
@@ -1179,7 +1179,7 @@ export function parseContent(v: string): ContentToken[] {
   let k = 0;
   while (k < v.length) {
     const c = v[k];
-    if (/\s/.test(c)) {
+    if (/[\t\n\f\r ]/.test(c)) {
       k++;
     } else if (c === '"' || c === "'") {
       const j = skipString(v, k);
@@ -1261,7 +1261,7 @@ export function printColor(v: string, spots?: SpotColors, ahFunctions = true): s
   const num = (t: string) => (t.trim().endsWith('%') ? parseFloat(t) / 100 : parseFloat(t));
   let m = (ahFunctions ? /(?:device-|(?<![\w-]))cmyk\(([^)]*)\)/i : /\bdevice-cmyk\(([^)]*)\)/i).exec(v);
   if (m) {
-    const p = m[1].split('/')[0].split(/[\s,]+/).filter(Boolean).map(num);
+    const p = m[1].split('/')[0].split(/[\t\n\f\r ,]+/).filter(Boolean).map(num);
     if (p.length >= 4) return `cmyk(${p.slice(0, 4).join(',')})`;
   }
   m = ahFunctions ? /rgb-icc\(([^)]*)\)/i.exec(v) : null;
@@ -1308,7 +1308,7 @@ export function unquote(s: string): string {
  */
 /** -ah-punctuation-trim の値 (start・end・allow-end・end-except-fullstop・adjacent・all・none の組) を text-spacing-trim に読み替える */
 function ahPunctuationTrim(v: string): string {
-  const t = v.trim().toLowerCase().split(/\s+/);
+  const t = v.trim().toLowerCase().split(/[\t\n\f\r ]+/);
   if (t.includes('none')) return 'space-start space-adjacent allow-end';
   if (t.includes('all')) return 'trim-all';
   const start = t.includes('start');
@@ -1377,7 +1377,7 @@ const PRINT_COLOR_PROP = /^(color|background-color|background|border(-(top|right
  */
 export function compatOnlyValue(prop: string, value: string): string | undefined {
   const v = stripImportant(value).toLowerCase();
-  if (prop === 'float') return isAhFloatValue(v) && !CSS_FLOAT_VALUE.test(v) ? `float: ${v.replace(/\s+/g, ' ')}` : undefined;
+  if (prop === 'float') return isAhFloatValue(v) && !CSS_FLOAT_VALUE.test(v) ? `float: ${v.replace(/[\t\n\f\r ]+/g, ' ')}` : undefined;
   if (prop === 'width') return /\dgr\b/.test(v) ? msg('width: <数>gr', 'width: <number>gr') : undefined;
   if (prop === 'text-align' || prop === 'text-align-last') return /^(inside|outside)$/.test(v) ? `${prop}: ${v}` : undefined;
   if (prop === 'text-autospace') return v === 'none' ? 'text-autospace: none' : undefined;
@@ -1414,7 +1414,7 @@ export type SpacingTrim = { all: true } | { all?: false; start: 'space' | 'trim'
  * 読めない値・auto は undefined (auto は、利用者エージェントが選ぶ値。Kumiori は初期値の normal と同じに組む)
  */
 export function parseSpacingTrim(value: string): SpacingTrim | undefined {
-  const ws = value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const ws = value.trim().toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
   if (ws.length === 1) {
     const w = ws[0];
     if (w === 'trim-all') return { all: true };
@@ -1444,7 +1444,7 @@ export const SPACING_TRIM_WORD = /^(space-all|normal|trim-both|trim-all|(trim|sp
 export function validPagedValue(prop: string, value: string): boolean {
   const v = stripImportant(value).toLowerCase();
   if (/^(inherit|initial|unset|revert|revert-layer)$/.test(v)) return true;
-  const ws = v.split(/\s+/).filter(Boolean);
+  const ws = v.split(/[\t\n\f\r ]+/).filter(Boolean);
   switch (prop) {
     case 'footnote-policy':
       // auto | line | block (CSS GCPM 3 §2.8)
@@ -1541,10 +1541,10 @@ function splitTopLevelCommas(value: string): string[] {
 /** 値を語 (文字列・関数・語) に分ける (括弧・文字列の中では分けない) */
 function contentWords(value: string): string[] {
   const out: string[] = [];
-  const re = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[-\w\u0080-\uffff]+\((?:[^()"']|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\([^()]*\))*\)|[^\s"'()]+|\S/gy;
+  const re = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[-\w\u0080-\uffff]+\((?:[^()"']|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\([^()]*\))*\)|[^\t\n\f\r "'()]+|[^\t\n\f\r ]/gy;
   const s = value.trim();
   for (let k = 0; k < s.length; ) {
-    if (/\s/.test(s[k])) {
+    if (/[\t\n\f\r ]/.test(s[k])) {
       k++;
       continue;
     }
@@ -1565,7 +1565,7 @@ function contentListWord(w: string): boolean {
 
 /** float の値が、自前で読む語 (footnote と、アンテナハウスの拡張の語) だけから成るか */
 function isAhFloatValue(v: string): boolean {
-  const ws = v.split(/\s+/).filter(Boolean);
+  const ws = v.split(/[\t\n\f\r ]+/).filter(Boolean);
   return ws.length > 0 && ws.every((w) => w === 'footnote' || AH_FLOAT_WORDS.test(w));
 }
 
@@ -1615,7 +1615,7 @@ export function isPagedDecl(prop: string, value: string): boolean {
   // 行の中の揃え (CSS Inline 3 の alignment-baseline・アンテナハウスの -ah-alignment-baseline)
   if (prop === 'alignment-baseline' || prop === '-ah-alignment-baseline') return true;
   if (prop === 'text-combine-upright') return /digits/i.test(value);
-  if (prop === 'content') return /(target-counters?|target-text|leader|string|element)\(|counter\(\s*pages?\s*[,)]/i.test(value);
+  if (prop === 'content') return /(target-counters?|target-text|leader|string|element)\(|counter\([\t\n\f\r ]*pages?[\t\n\f\r ]*[,)]/i.test(value);
   return false;
 }
 

@@ -348,13 +348,13 @@ export function parseArgs(argv: string[], isDir: (p: string) => boolean = existi
     else if (a === '--page-size') {
       // CSS の size の書き方 (CSS Paged Media 3 §7.1)。語の区切りは空白のほか、カンマでもよい (148mm,210mm。シェルで引用符を付けずに書ける)
       const v = value(k++);
-      const size = v.split(/[\s,]+/).filter(Boolean).join(' ');
+      const size = v.split(/[\t\n\f\r ,]+/).filter(Boolean).join(' ');
       if (!parsePageSize(size)) throw new UsageError(msg(`--page-size の値 "${v}" は使えません (A5・"A5 landscape"・148mm,210mm のように、用紙の名前か幅と高さ。長さは 1pt 以上)`, `--page-size cannot be "${v}" (a paper name or a width and height, such as A5, "A5 landscape" or 148mm,210mm; lengths of 1pt or more)`));
       out.pageSize = size;
     }
     else if (a === '--svg-lang') {
       const v = value(k++);
-      const langs = v.split(/[\s,]+/).filter(Boolean);
+      const langs = v.split(/[\t\n\f\r ,]+/).filter(Boolean);
       if (!langs.length || !langs.every((l) => /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/.test(l))) throw new UsageError(msg(`--svg-lang の値 "${v}" は使えません (ja,en のように、言語タグをカンマで区切る)`, `--svg-lang cannot be "${v}" (language tags separated by commas, such as ja,en)`));
       out.svgLanguages = langs;
     }
@@ -633,7 +633,7 @@ export interface PageRange {
 export function parsePageRanges(v: string): PageRange[] {
   const out: PageRange[] = [];
   for (const part of v.split(',')) {
-    const m = /^\s*(\d+)\s*(?:(-)\s*(\d*)\s*)?$/.exec(part);
+    const m = /^[\t\n\f\r ]*(\d+)[\t\n\f\r ]*(?:(-)[\t\n\f\r ]*(\d*)[\t\n\f\r ]*)?$/.exec(part);
     const from = m ? parseInt(m[1], 10) : 0;
     const to = m?.[2] ? (m[3] ? parseInt(m[3], 10) : undefined) : from;
     if (!m || from < 1 || (to !== undefined && to < from)) throw new UsageError(msg(`--pages の値 "${v}" を読めません (1-3,5,7- のように、1 から数えた番号と範囲を , で区切って書きます)`, `cannot read --pages "${v}" (write 1-based page numbers and ranges separated by commas, such as 1-3,5,7-)`));
@@ -721,12 +721,12 @@ export function pdfPageNumbers(ranges: PageRange[]): number[] {
  */
 export function hyphenationWordsOf(text: string): string[] {
   let t = text;
-  if (/<\s*([\w-]+:)?exceptions\b/.test(t)) {
-    t = [...t.matchAll(/<\s*(?:[\w-]+:)?exceptions\b[^>]*>([\s\S]*?)<\s*\/\s*(?:[\w-]+:)?exceptions\s*>/g)].map((m) => m[1]).join(' ');
-    t = t.replace(/<\s*(?:[\w-]+:)?hyphen\b[^>]*\/\s*>/g, '-').replace(/<[^>]*>/g, ' ');
+  if (/<[\t\n\r ]*([\w-]+:)?exceptions\b/.test(t)) {
+    t = [...t.matchAll(/<[\t\n\r ]*(?:[\w-]+:)?exceptions\b[^>]*>([\s\S]*?)<[\t\n\r ]*\/[\t\n\r ]*(?:[\w-]+:)?exceptions[\t\n\r ]*>/g)].map((m) => m[1]).join(' ');
+    t = t.replace(/<[\t\n\r ]*(?:[\w-]+:)?hyphen\b[^>]*\/[\t\n\r ]*>/g, '-').replace(/<[^>]*>/g, ' ');
     t = t.replace(/&(amp|lt|gt|quot|apos);/g, (_m, k: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[k as 'amp']!);
   }
-  return t.split(/\s+/).filter(Boolean);
+  return t.split(/[\t\n\r ]+/).filter(Boolean);
 }
 
 /**
@@ -983,7 +983,7 @@ async function convert(input: string, output: string, args: Args, text: string) 
   // --css で選んだ CSS が @import する CSS も使う
   for (const name of onlyCss ?? []) {
     const file = all.find((f) => path.basename(f).toLowerCase() === name);
-    if (file) for (const m of fs.readFileSync(file, 'utf8').matchAll(/@import\s+(?:url\(\s*)?["']?([^"')\s;]+)/gi)) onlyCss!.add(path.basename(m[1]).toLowerCase());
+    if (file) for (const m of fs.readFileSync(file, 'utf8').matchAll(/@import[\t\n\f\r ]+(?:url\([\t\n\f\r ]*)?["']?([^"')\t\n\f\r ;]+)/gi)) onlyCss!.add(path.basename(m[1]).toLowerCase());
   }
   const chosen = all.filter((f) => !/\.css$/i.test(f) || !onlyCss || onlyCss.has(path.basename(f).toLowerCase()));
   // --css に入力のディレクトリの外のファイルを書いたら、そのファイルを読む。どこにも無ければ誤り

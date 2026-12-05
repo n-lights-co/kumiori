@@ -73,7 +73,7 @@ export function topFirstArray(from: readonly unknown[]): unknown[] {
 /** 替える配列の名前 (Parser の持ち物) */
 const LISTS = ['stack', 'foreignContext'] as const;
 /** ここで受け持つ使い方 (Parser の中の、これらの配列への操作) */
-const SUPPORTED_USE = /^(?:\.(?:shift|unshift|indexOf|length)\b|\[|\s*=\s*\[)/;
+const SUPPORTED_USE = /^(?:\.(?:shift|unshift|indexOf|length)\b|\[|[\t\n\f\r ]*=[\t\n\f\r ]*\[)/;
 
 /**
  * Parser の作り (クラスの元の字) が、2 つの配列を、ここで受け持つ使い方だけでたどっているか。
@@ -88,7 +88,7 @@ export function parserUsesSupportedListOps(source: string): boolean {
       seen++;
       const rest = source.slice(m.index + m[0].length, m.index + m[0].length + 40);
       if (!SUPPORTED_USE.test(rest)) return false;
-      if (/^\s*=\s*\[/.test(rest)) assigned++;
+      if (/^[\t\n\f\r ]*=[\t\n\f\r ]*\[/.test(rest)) assigned++;
     }
     if (assigned !== 1) return false;
   }

@@ -211,7 +211,7 @@ export function setFlexReflow(container: LBlock, r: Omit<FlexReflow, 'nodes'>): 
 
 /** 列 (行) の並びに repeat(auto-fill | auto-fit, …) があるか */
 export function hasAutoRepeat(v: string): boolean {
-  return /repeat\(\s*auto-(fill|fit)\s*,/i.test(v ?? '');
+  return /repeat\([\t\n\f\r ]*auto-(fill|fit)[\t\n\f\r ]*,/i.test(v ?? '');
 }
 
 /**
@@ -255,7 +255,7 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
   const tracks = colSizes.join(' ');
   // auto-fit の、項目の無い繰り返しの列 (幅 0 にして、両側の間隔を畳む: §7.2.3.2)
   let collapse: number[] | undefined;
-  if (P.colAuto && /repeat\(\s*auto-fit/i.test(spec.columns)) {
+  if (P.colAuto && /repeat\([\t\n\f\r ]*auto-fit/i.test(spec.columns)) {
     const used = new Uint8Array(P.cols);
     for (const b of P.items) for (let c = b.c0; c < b.c1; c++) used[c] = 1;
     collapse = [];

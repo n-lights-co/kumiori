@@ -65,7 +65,7 @@ export function splitSymbols(v: string): string[] {
   };
   while (i < v.length) {
     const c = v[i];
-    if (/\s/.test(c) || c === ",") {
+    if (/[\t\n\f\r ]/.test(c) || c === ",") {
       i++;
       continue;
     }
@@ -83,7 +83,7 @@ export function splitSymbols(v: string): string[] {
       continue;
     }
     let s = "";
-    while (i < v.length && !/[\s"',]/.test(v[i]))
+    while (i < v.length && !/[\t\n\f\r "',]/.test(v[i]))
       s += v[i] === "\\" ? esc() : v[i++];
     out.push(s);
   }
@@ -111,7 +111,7 @@ export function parseCounterStyleRule(
           r.system = "fixed";
           const n = parseInt(v.slice(5).trim(), 10);
           if (Number.isFinite(n)) r.first = n;
-        } else if (/^extends\s+/i.test(v))
+        } else if (/^extends[\t\n\f\r ]+/i.test(v))
           r.extends = splitSymbols(v.slice(7).trim())[0];
         break;
       }
@@ -124,8 +124,8 @@ export function parseCounterStyleRule(
         const list: Array<[number, string]> = [];
         for (const part of v.split(",")) {
           const m =
-            /^\s*(\d+)\s+([\s\S]+?)\s*$/.exec(part) ??
-            /^\s*([\s\S]+?)\s+(\d+)\s*$/.exec(part);
+            /^[\t\n\f\r ]*(\d+)[\t\n\f\r ]+([\s\S]+?)[\t\n\f\r ]*$/.exec(part) ??
+            /^[\t\n\f\r ]*([\s\S]+?)[\t\n\f\r ]+(\d+)[\t\n\f\r ]*$/.exec(part);
           if (!m) continue;
           const numFirst = /^\d+$/.test(m[1]);
           const w = parseInt(numFirst ? m[1] : m[2], 10);
@@ -151,7 +151,7 @@ export function parseCounterStyleRule(
         else {
           const ranges: Array<[number, number]> = [];
           for (const part of v.split(",")) {
-            const t = part.trim().split(/\s+/);
+            const t = part.trim().split(/[\t\n\f\r ]+/);
             if (t.length !== 2) continue;
             const num = (x: string, inf: number) =>
               /^infinite$/i.test(x) ? inf : parseInt(x, 10);
@@ -166,8 +166,8 @@ export function parseCounterStyleRule(
       }
       case "pad": {
         const m =
-          /^\s*(\d+)\s+([\s\S]+)$/.exec(v) ??
-          /^\s*([\s\S]+?)\s+(\d+)\s*$/.exec(v);
+          /^[\t\n\f\r ]*(\d+)[\t\n\f\r ]+([\s\S]+)$/.exec(v) ??
+          /^[\t\n\f\r ]*([\s\S]+?)[\t\n\f\r ]+(\d+)[\t\n\f\r ]*$/.exec(v);
         if (!m) break;
         const numFirst = /^\d+$/.test(m[1]);
         const sym = splitSymbols(numFirst ? m[2] : m[1])[0];

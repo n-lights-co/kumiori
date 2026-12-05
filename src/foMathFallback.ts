@@ -255,7 +255,7 @@ export class FoMathFallback {
   private accentShape(ch: string, base: XEl, fs: number): LInlineLevel | undefined {
     const arrow = /^[→⃗⟶]$/.test(ch) ? 'r' : /^[←⟵]$/.test(ch) ? 'l' : /^[↔⟷]$/.test(ch) ? 'b' : /^[‾¯―−_]$/.test(ch) ? 'n' : undefined;
     if (!arrow) return undefined;
-    const t = [...(base.textContent ?? '').replace(/\s+/g, '')];
+    const t = [...(base.textContent ?? '').replace(/[\t\n\r ]+/g, '')];
     const w = Math.max(fs * 0.5, t.reduce((a, c) => a + (/[\u3000-\u9fff\uff00-\uffef]/.test(c) ? fs : /[A-Zmw]/.test(c) ? fs * 0.65 : fs * 0.5), 0));
     const sw = Math.max(fs * 0.045, 0.4);
     const head = fs * 0.12;
@@ -319,7 +319,7 @@ export class FoMathFallback {
 
   private mathmlBody(n: XEl, fs: number): LInlineLevel {
     const kids = (e: XEl, size: number) => this.fo.els(e).map((c) => this.mathml(c, size));
-    const text = (e: XEl) => (e.textContent ?? '').replace(/\s+/g, ' ').trim();
+    const text = (e: XEl) => (e.textContent ?? '').replace(/[\t\n\r ]+/g, ' ').trim();
     const small = Math.max(fs * 0.71, 4);
     const inl = (children: LInlineLevel[], extra: Partial<LInline> = {}): LInline => ({ type: 'inline', fontSize: fs, children, ...extra });
     // 縦に積む箱 (分数・上下の添え字): 各段を中央揃えの 1 行のブロックにする
@@ -465,7 +465,7 @@ export class FoMathFallback {
         // 式番号 (mlabeledtr の最初の子。§3.5.3) は、別行立ての数式の全体の表なら、行の幅いっぱいの表の端 (side="left" なら左端、既定は右端) に置き、
         // 表の中身を行の中央に置く (§3.5.1.2 の side の説明。mathLayout と同じ)。ほかの表では、行の末尾 (side="left" なら先頭) の列に置く
         const line = (v: string | undefined, k: number) => {
-          const l = (v ?? 'none').trim().split(/\s+/);
+          const l = (v ?? 'none').trim().split(/[\t\n\r ]+/);
           const t = l[Math.min(k, l.length - 1)];
           return t === 'solid' || t === 'dashed' ? { width: 0.5, color: '#000000', ...(t === 'dashed' ? { style: 'dashed' as const } : {}) } : undefined;
         };
@@ -505,7 +505,7 @@ export class FoMathFallback {
         const nGroups = Array.from({ length: nBody }, (_, ci) => maxOf(cellGroups.map((g) => g[ci]?.length ?? 0), 0));
         // 行の間・列の間 (rowspacing 既定 1ex・columnspacing 既定 0.8em)。単位の無い数は em とみなす。セルの上下・左右の余白に半分ずつ配る
         const spacing = (name: string, def: number) => {
-          const t = (this.fo.attr(n, name) ?? '').trim().split(/\s+/)[0];
+          const t = (this.fo.attr(n, name) ?? '').trim().split(/[\t\n\r ]+/)[0];
           if (!t) return def;
           const v = /^-?[\d.]+$/.test(t) ? parseFloat(t) * fs : this.fo.len(t, fs, fs);
           return v === undefined || !Number.isFinite(v) ? def : Math.max(v, 0);
@@ -513,12 +513,12 @@ export class FoMathFallback {
         const pad = spacing('columnspacing', fs * 0.8) / 2;
         const vpad = spacing('rowspacing', fs * 0.43) / 2;
         // 負の rowspacing (行を重ねて詰める) は、セルの行の高さを詰めて表す
-        const rs = (this.fo.attr(n, 'rowspacing') ?? '').trim().split(/\s+/)[0];
+        const rs = (this.fo.attr(n, 'rowspacing') ?? '').trim().split(/[\t\n\r ]+/)[0];
         const neg = /^-[\d.]+$/.test(rs) ? parseFloat(rs) : /^-/.test(rs) ? (this.fo.len(rs, fs, fs) ?? 0) / fs : 0;
         const cellLh = neg < 0 ? Math.max(0.5, 1 + neg) : 1;
         // 列の揃え (columnalign: 列ごとの left / center / right の並び。最後の値を残りの列に使う)。行 (mtr)・セル (mtd) の指定が優先
         const alignOf = (v: string | undefined, k: number): TextAlign | undefined => {
-          const l = (v ?? '').trim().split(/\s+/).filter(Boolean);
+          const l = (v ?? '').trim().split(/[\t\n\r ]+/).filter(Boolean);
           const t = l[Math.min(k, l.length - 1)];
           return t === 'left' ? 'start' : t === 'right' ? 'end' : t === 'center' ? 'center' : undefined;
         };

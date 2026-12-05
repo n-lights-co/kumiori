@@ -19,7 +19,7 @@ const INTEGER = /^[+-]?\d+$/;
 
 /** <grid-line> を読む。読めなければ undefined (宣言ごと無効。§8.3: 0 の整数・負の span も無効) */
 export function parseGridLine(v: string): GridLine | undefined {
-  const ws = (v ?? '').trim().split(/\s+/).filter(Boolean);
+  const ws = (v ?? '').trim().split(/[\t\n\f\r ]+/).filter(Boolean);
   if (ws.length === 1 && /^auto$/i.test(ws[0])) return { kind: 'auto' };
   if (ws.length === 1 && isIdent(ws[0])) return { kind: 'ident', name: ws[0] };
   if (!ws.length || ws.length > 3) return undefined;
@@ -62,7 +62,7 @@ export function parseGridAreas(v: string): GridAreas | undefined | null {
     if (!m) return null;
     const cells: string[] = [];
     // 識別子の字 (CSS Syntax 3 §4.2 の ident code point: 英数字・_・-・U+0080 以上) の並び、「.」の並び、空白
-    const re = /([-\w\u0080-￿]+)|(\.+)|(\s+)|([\s\S])/g;
+    const re = /([-\w\u0080-￿]+)|(\.+)|([\t\n\f\r ]+)|([\s\S])/g;
     let t: RegExpExecArray | null;
     while ((t = re.exec(m[2]))) {
       if (t[1] !== undefined) cells.push(t[1]);
@@ -106,7 +106,7 @@ export function expandTrackList(v: string, times: number, max: number): { sizes:
   if (!src || /^none$/i.test(src)) return { sizes, names };
   const addNames = (t: string) => {
     const inner = t.slice(1, -1).trim();
-    if (inner) pushAll(names[names.length - 1], inner.split(/\s+/));
+    if (inner) pushAll(names[names.length - 1], inner.split(/[\t\n\f\r ]+/));
   };
   const addTrack = (t: string) => {
     if (sizes.length >= max) {

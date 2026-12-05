@@ -59,7 +59,7 @@ function lineColumn(entry: { text?: string; lines?: number[] }, offset: number):
 export function elementHint(el: ElementLike): string {
   const name = el.nodeName && el.nodeName.includes(':') ? el.nodeName : (el.localName ?? el.nodeName ?? '');
   const id = el.getAttribute?.('id');
-  const cls = el.getAttribute?.('class')?.trim().split(/\s+/)[0];
+  const cls = el.getAttribute?.('class')?.trim().split(/[\t\n\f\r ]+/)[0];
   return `${name}${id ? `#${id.slice(0, 60)}` : ''}${!id && cls ? `.${cls.slice(0, 60)}` : ''}`;
 }
 

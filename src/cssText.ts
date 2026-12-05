@@ -51,7 +51,7 @@ export function splitTop(s: string, sep: string, opts: SplitTopOptions = {}): st
       k = j - 1;
     } else if (c === '(' || (opts.brackets && c === '[')) (depth++, (cur += c));
     else if (c === ')' || (opts.brackets && c === ']')) (depth--, (cur += c));
-    else if (depth <= 0 && (sep === ' ' ? /\s/.test(c) : c === sep)) {
+    else if (depth <= 0 && (sep === ' ' ? /[\t\n\f\r ]/.test(c) : c === sep)) {
       // 空白の区切りは、続く空白をまとめる (空の片を作らない)
       if (sep !== ' ' || cur.trim() || opts.keepEmpty) push();
     } else cur += c;
@@ -67,7 +67,7 @@ export function splitTop(s: string, sep: string, opts: SplitTopOptions = {}): st
  */
 export function stripImportant(value: string, between = true): string {
   const t = value.trimEnd();
-  const m = (between ? /!\s*important$/i : /!important$/i).exec(t);
+  const m = (between ? /![\t\n\f\r ]*important$/i : /!important$/i).exec(t);
   return (m ? t.slice(0, m.index) : t).trim();
 }
 
@@ -80,7 +80,7 @@ export function stripImportant(value: string, between = true): string {
 export function replaceUrls(value: string, f: (url: string, whole: string) => string, ignoreCase = false): string {
   const last = value.lastIndexOf(')');
   if (last < 0) return value;
-  const re = ignoreCase ? /url\(\s*(?:"([^"]*)"\s*\)|'([^']*)'\s*\)|([^)]*)\))/gi : /url\(\s*(?:"([^"]*)"\s*\)|'([^']*)'\s*\)|([^)]*)\))/g;
+  const re = ignoreCase ? /url\([\t\n\f\r ]*(?:"([^"]*)"[\t\n\f\r ]*\)|'([^']*)'[\t\n\f\r ]*\)|([^)]*)\))/gi : /url\([\t\n\f\r ]*(?:"([^"]*)"[\t\n\f\r ]*\)|'([^']*)'[\t\n\f\r ]*\)|([^)]*)\))/g;
   return value.slice(0, last + 1).replace(re, (m, a?: string, b?: string, c?: string) => f((a ?? b ?? c ?? '').trim(), m)) + value.slice(last + 1);
 }
 
@@ -161,7 +161,7 @@ export function parseColor(v: string, current?: RGBA): RGBA | 'current' | undefi
   // 括弧の中の前の空白は、下の split で落とす (\s* と [^)]* を並べると、閉じ括弧の無い長い空白で時間が 2 乗に伸びる)
   const m = /^(rgba?|hsla?)\(([^)]*)\)$/.exec(s);
   if (!m) return isColorFunction(s) ? parseColorFunction(s, (x) => parseColor(x), current ?? [0, 0, 0, 1]) : undefined;
-  const parts = m[2].split(/[\s,/]+/).filter(Boolean);
+  const parts = m[2].split(/[\t\n\f\r ,/]+/).filter(Boolean);
   if (parts.length < 3 || parts.length > 4) return undefined;
   // 成分は数か百分率 (Color 4 §5.1・§7)。数として読めない成分 (rgb(1, 2, 3, foo) など) があれば、色として読めない
   const NUM = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?$/;
@@ -233,7 +233,7 @@ export const fmtColor = (c: RGBA) => (c[3] >= 1 ? `rgb(${c[0]}, ${c[1]}, ${c[2]}
 
 /** 計算値の rgb(r, g, b) / rgba(r, g, b, a) (a は数か %) を読む。alpha が無ければ 1。読めなければ undefined */
 export function parseRgbFn(v: string): { r: number; g: number; b: number; a: number } | undefined {
-  const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/i.exec(v.trim());
+  const m = /^rgba?\([\t\n\f\r ]*([\d.]+)[\t\n\f\r ,]+([\d.]+)[\t\n\f\r ,]+([\d.]+)(?:[\t\n\f\r ,/]+([\d.]+%?))?[\t\n\f\r ]*\)$/i.exec(v.trim());
   if (!m) return undefined;
   const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
   return { r: parseFloat(m[1]), g: parseFloat(m[2]), b: parseFloat(m[3]), a };

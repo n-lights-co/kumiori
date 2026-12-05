@@ -62,8 +62,8 @@ export function xhtmlToHtml(text: string): string {
   for (const n of Array.from(doc.childNodes)) {
     if (n.nodeType === 7 && n.target === 'xml-stylesheet') {
       const d = n.data ?? '';
-      const href = /href\s*=\s*["']([^"']*)["']/.exec(d)?.[1];
-      const type = /type\s*=\s*["']([^"']*)["']/.exec(d)?.[1];
+      const href = /href[\t\n\r ]*=[\t\n\r ]*["']([^"']*)["']/.exec(d)?.[1];
+      const type = /type[\t\n\r ]*=[\t\n\r ]*["']([^"']*)["']/.exec(d)?.[1];
       if (href && (!type || type === 'text/css')) sheets.push(`<link rel="stylesheet" href="${escAttr(href)}">`);
     }
   }

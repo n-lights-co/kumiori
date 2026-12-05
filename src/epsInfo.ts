@@ -10,7 +10,7 @@ import { limits } from './limits';
 
 /** DSC の注釈の外接矩形 [x0, y0, x1, y1] (pt)。%%HiResBoundingBox を優先し、無ければ %%BoundingBox。どちらも無ければ undefined */
 export function epsBoundingBox(head: string): [number, number, number, number] | undefined {
-  const m = /%%HiResBoundingBox:\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)/.exec(head) ?? /%%BoundingBox:\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)/.exec(head);
+  const m = /%%HiResBoundingBox:[\0\t\n\f\r ]*([-\d.]+)[\0\t\n\f\r ]+([-\d.]+)[\0\t\n\f\r ]+([-\d.]+)[\0\t\n\f\r ]+([-\d.]+)/.exec(head) ?? /%%BoundingBox:[\0\t\n\f\r ]*([-\d.]+)[\0\t\n\f\r ]+([-\d.]+)[\0\t\n\f\r ]+([-\d.]+)[\0\t\n\f\r ]+([-\d.]+)/.exec(head);
   if (!m) return undefined;
   // 数として読めない値 (1.2.3 は NaN) と、有限でない値 (何百桁もの数は Infinity) の外接矩形は、無いものとして扱う (EPS として読まない)。
   // そのまま通すと、幅・高さが NaN・Infinity の画像になり、PDF を書く所で文書の全体が誤りになる

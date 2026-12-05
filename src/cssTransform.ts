@@ -51,7 +51,7 @@ function lenPct(v: string): TransformLength | undefined {
 }
 
 /** 引数を分ける (コンマ。古い書き方の空白区切りも読む) */
-const args = (body: string) => (body.includes(',') ? body.split(',') : body.trim().split(/\s+/)).map((a) => a.trim()).filter((a) => a !== '');
+const args = (body: string) => (body.includes(',') ? body.split(',') : body.trim().split(/[\t\n\f\r ]+/)).map((a) => a.trim()).filter((a) => a !== '');
 
 /**
  * transform の計算値 (none か、変換の関数の並び) を読む。none・空は空の並び。読めない関数があれば、その名前を返す。
@@ -61,7 +61,7 @@ export function parseTransformList(value: string): TransformFunction[] | Transfo
   const v = value.trim();
   if (!v || v.toLowerCase() === 'none') return [];
   const out: TransformFunction[] = [];
-  const re = /\s*([a-z0-9]+)\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*/giy;
+  const re = /[\t\n\f\r ]*([a-z0-9]+)\(([^()]*(?:\([^()]*\)[^()]*)*)\)[\t\n\f\r ]*/giy;
   let pos = 0;
   for (let m = re.exec(v); m; m = re.exec(v)) {
     pos = re.lastIndex;
@@ -170,7 +170,7 @@ export function parseTransformList(value: string): TransformFunction[] | Transfo
         return bad;
     }
   }
-  return pos === v.length && out.length ? out : { miss: v.replace(/\s+/g, ' ').slice(0, 40) };
+  return pos === v.length && out.length ? out : { miss: v.replace(/[\t\n\f\r ]+/g, ' ').slice(0, 40) };
 }
 
 /** 軸 (x, y, z) のまわりの回転。z の軸 (0 0 正の数) は 2D の回転にする (Transforms 2 §5・§12)。長さ 0 の軸は回さない (§12.3 の rotate3d: 単位ベクトルにできない) */
@@ -187,7 +187,7 @@ function rotateAxis(x: number, y: number, z: number, deg: number): TransformFunc
 export function parseIndividualTransform(prop: 'translate' | 'rotate' | 'scale', value: string): TransformFunction | undefined | TransformMiss {
   const v = value.trim().toLowerCase();
   if (!v || v === 'none') return undefined;
-  const t = v.split(/\s+/);
+  const t = v.split(/[\t\n\f\r ]+/);
   const bad: TransformMiss = { miss: `${prop}: ${v}` };
   if (prop === 'translate') {
     const l = t.slice(0, 2).map(lenPct);
@@ -220,7 +220,7 @@ export function parseIndividualTransform(prop: 'translate' | 'rotate' | 'scale',
  * 3 つ目の値 (z) は 2D の変換に関わらないので捨てる。読めない値は初期値
  */
 export function parseTransformOrigin(value: string): [TransformLength, TransformLength] | undefined {
-  const t = value.trim().toLowerCase().split(/\s+/).filter(Boolean).slice(0, 2);
+  const t = value.trim().toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean).slice(0, 2);
   if (!t.length) return undefined;
   const kwX = { __proto__: null, left: '0%', center: '50%', right: '100%' } as unknown as Record<string, TransformLength>;
   const kwY = { __proto__: null, top: '0%', center: '50%', bottom: '100%' } as unknown as Record<string, TransformLength>;

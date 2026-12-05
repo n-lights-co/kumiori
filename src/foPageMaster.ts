@@ -494,7 +494,7 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
     // 値の形 (製品の公開の説明 ahf-ext.html の axf:printer-marks): [crop | crop-trim] || [cross | cross-circle | cross-registration] || <uri>+。
     // crop は仕上がりと塗り足しの位置の角のトンボ (日本式の内トンボと外トンボ)、crop-trim は仕上がりの位置だけ。cross はセンタートンボ、
     // cross-circle はそれに円を重ねたもの、cross-registration は西洋式のレジスターマーク (十字に円を重ねた形で描く)
-    const toks = marks.replace(/url\([^)]*(?:\)|$)/g, ' ').split(/\s+/).filter(Boolean);
+    const toks = marks.replace(/url\([^)]*(?:\)|$)/g, ' ').split(/[\t\n\r ]+/).filter(Boolean);
     const crop = toks.includes('crop') || toks.includes('crop-trim');
     const cross = toks.includes('cross') || toks.includes('cross-circle') || toks.includes('cross-registration');
     if (crop || cross) {
@@ -510,7 +510,7 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
   // 紙の端から仕上がりまで (axf:crop-offset と辺ごとの axf:crop-offset-top など。辺ごとの名前が優先)
   let offs: Array<number | undefined> = [undefined, undefined, undefined, undefined];
   if (off) {
-    const v = off.trim().split(/\s+/).map((t) => fo.len(t, fs));
+    const v = off.trim().split(/[\t\n\r ]+/).map((t) => fo.len(t, fs));
     if (v.every((x) => x !== undefined)) {
       const [t, r = t, b = t, l = r] = v as number[];
       offs = [t, r, b, l];
@@ -552,7 +552,7 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
   // 35mm 40mm (塗り足し 5mm) では、角とセンタートンボの仕上がりの線が、塗り足しの端から仕上がりの位置まで伸びる)
   const ll = fo.attr(m, 'axf:printer-marks-line-length')?.trim();
   if (ll && ll !== 'auto') {
-    const parts = ll.split(/\s+/);
+    const parts = ll.split(/[\t\n\r ]+/);
     const v = lenMm(parts[0]);
     if (v !== undefined && v > 0) out.trimMarkLength = v;
     else fo.miss(`axf:printer-marks-line-length="${ll.slice(0, 20)}"`);

@@ -118,7 +118,7 @@ export function parseWarichuBrackets(v: string | undefined, unescape?: (s: strin
   if (s === '' || s === 'auto') return { open: '\uFF08', close: '\uFF09' };
   if (s === 'none') return { open: '', close: '' };
   const str = unescape ? String.raw`("(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*')` : String.raw`("[^"]*"|'[^']*')`;
-  const m = new RegExp(String.raw`^${str}\s+${str}$`).exec(s);
+  const m = new RegExp(String.raw`^${str}[\t\n\f\r ]+${str}$`).exec(s);
   if (!m) return undefined;
   const unq = (t: string) => (unescape ? unescape(t.slice(1, -1)) : t.slice(1, -1));
   return { open: unq(m[1]), close: unq(m[2]) };

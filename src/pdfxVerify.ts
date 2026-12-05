@@ -378,17 +378,17 @@ async function verifyPdfX(bytes: Uint8Array, version: PdfXVersion): Promise<stri
         continue;
       }
       // 字の符号 (<…>・(…)) を除いてから、命令を探す
-      const ops = text.replace(/<[0-9A-Fa-f\s]*>|\((?:\\.|[^\\)])*\)/g, ' ');
-      const usedOps = forbiddenOps.filter((o) => new RegExp(`(^|\\s)${o}(?=\\s|$)`).test(ops));
+      const ops = text.replace(/<[0-9A-Fa-f\0\t\n\f\r ]*>|\((?:\\.|[^\\)])*\)/g, ' ');
+      const usedOps = forbiddenOps.filter((o) => new RegExp(`(^|[\\0\\t\\n\\f\\r ])${o}(?=[\\0\\t\\n\\f\\r ]|$)`).test(ops));
       if (usedOps.some((o) => o === 'rg' || o === 'RG')) add(`RGB の色 (rg・RG) を使っています (${where})`, `uses RGB colors (rg/RG) (${where})`);
       if (usedOps.some((o) => o === 'k' || o === 'K')) add(`CMYK の色 (k・K) を使っています (${where})`, `uses CMYK colors (k/K) (${where})`);
       for (const m of ops.matchAll(/\/(DeviceRGB|RGB|DeviceCMYK|CMYK|CalRGB|CalGray|Lab|ICCBased)(?![\w#.+-])/g)) if (FORBIDDEN_SPACES.has(m[1])) add(`使えない色空間 ${m[1]} を使っています (${where})`, `uses the color space ${m[1]}, which is not allowed (${where})`);
-      if (/(^|\s)PS(?=\s|$)/.test(ops)) add(`PostScript の命令 (PS) を使っています (${where})`, `uses the PostScript operator (PS) (${where})`);
+      if (/(^|[\0\t\n\f\r ])PS(?=[\0\t\n\f\r ]|$)/.test(ops)) add(`PostScript の命令 (PS) を使っています (${where})`, `uses the PostScript operator (PS) (${where})`);
       // 内容の流れの中の画像 (BI … ID) の圧縮の方式 (略記も。ISO 32000-1 §8.9.7)
       for (const head of inlineImageHeads(ops)) {
-        const f = /\/(?:F|Filter)\s*(\[[^\]]*\]|\/[^\s/[\]]+)/.exec(head);
-        const names = f ? [...f[1].matchAll(/\/([^\s/[\]]+)/g)].map((x) => INLINE_FILTERS[x[1]] ?? x[1]) : [];
-        const oneBit = /\/(?:BPC|BitsPerComponent)\s+1(?!\d)/.test(head) || /\/(?:IM|ImageMask)\s+true/.test(head);
+        const f = /\/(?:F|Filter)[\0\t\n\f\r ]*(\[[^\]]*\]|\/[^\0\t\n\f\r /[\]]+)/.exec(head);
+        const names = f ? [...f[1].matchAll(/\/([^\0\t\n\f\r /[\]]+)/g)].map((x) => INLINE_FILTERS[x[1]] ?? x[1]) : [];
+        const oneBit = /\/(?:BPC|BitsPerComponent)[\0\t\n\f\r ]+1(?!\d)/.test(head) || /\/(?:IM|ImageMask)[\0\t\n\f\r ]+true/.test(head);
         checkFilters(names, true, oneBit, where);
       }
     } else scanValue(obj, where);
@@ -402,8 +402,8 @@ async function verifyPdfX(bytes: Uint8Array, version: PdfXVersion): Promise<stri
  */
 export function inlineImageHeads(ops: string): string[] {
   const heads: string[] = [];
-  const bi = /(?:^|\s)BI\s/g;
-  const id = /\sID\s/g;
+  const bi = /(?:^|[\0\t\n\f\r ])BI[\0\t\n\f\r ]/g;
+  const id = /[\0\t\n\f\r ]ID[\0\t\n\f\r ]/g;
   for (let m = bi.exec(ops); m; m = bi.exec(ops)) {
     const from = m.index + m[0].length;
     id.lastIndex = Math.max(from - 1, 0);
@@ -435,14 +435,14 @@ function verifyX4Metadata(pdf: PDFDocument, info: PDFDict | undefined, add: (ja:
     return;
   }
   // 包みの頭に bytes・encoding の属性を書かない (§6.10.3)
-  const packet = /<\?xpacket\s+begin=[^?]*\?>/.exec(xmp)?.[0];
-  if (packet && /\s(bytes|encoding)\s*=/.test(packet)) add('XMP のパケットのヘッダー (xpacket) に bytes・encoding の属性があります', 'the XMP packet header (xpacket) has a bytes or encoding attribute');
+  const packet = /<\?xpacket[\t\n\r ]+begin=[^?]*\?>/.exec(xmp)?.[0];
+  if (packet && /[\t\n\r ](bytes|encoding)[\t\n\r ]*=/.test(packet)) add('XMP のパケットのヘッダー (xpacket) に bytes・encoding の属性があります', 'the XMP packet header (xpacket) has a bytes or encoding attribute');
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   /** 簡単な値の項目 (要素の <p>値</p> か、属性の p="値") */
   const simple = (p: string): string | undefined => {
     const el = new RegExp(`<${esc(p)}>([^<]*)</${esc(p)}>`).exec(xmp);
     if (el) return xmlUnescape(el[1]);
-    const at = new RegExp(`\\s${esc(p)}\\s*=\\s*"([^"]*)"`).exec(xmp) ?? new RegExp(`\\s${esc(p)}\\s*=\\s*'([^']*)'`).exec(xmp);
+    const at = new RegExp(`[\\t\\n\\r ]${esc(p)}[\\t\\n\\r ]*=[\\t\\n\\r ]*"([^"]*)"`).exec(xmp) ?? new RegExp(`[\\t\\n\\r ]${esc(p)}[\\t\\n\\r ]*=[\\t\\n\\r ]*'([^']*)'`).exec(xmp);
     return at ? xmlUnescape(at[1]) : undefined;
   };
   /** 言語の選べる値 (rdf:Alt) の x-default (無ければ最初の値) */
@@ -462,7 +462,7 @@ function verifyX4Metadata(pdf: PDFDocument, info: PDFDict | undefined, add: (ja:
   // 版の印 (§6.11): pdfxid:GTS_PDFXVersion は PDF/X-4 で、pdfxid にほかの項目が無い
   const version = simple('pdfxid:GTS_PDFXVersion');
   if (version !== 'PDF/X-4') add('XMP の pdfxid:GTS_PDFXVersion が PDF/X-4 ではありません', 'pdfxid:GTS_PDFXVersion in XMP is not PDF/X-4');
-  const others = new Set([...xmp.matchAll(/<pdfxid:([\w.-]+)|\spdfxid:([\w.-]+)\s*=/g)].map((m) => m[1] ?? m[2]).filter((n) => n !== 'GTS_PDFXVersion'));
+  const others = new Set([...xmp.matchAll(/<pdfxid:([\w.-]+)|[\t\n\r ]pdfxid:([\w.-]+)[\t\n\r ]*=/g)].map((m) => m[1] ?? m[2]).filter((n) => n !== 'GTS_PDFXVersion'));
   if (others.size) add(`XMP の pdfxid に、GTS_PDFXVersion のほかの項目 (${[...others].join('・')}) があります`, `pdfxid in XMP has properties other than GTS_PDFXVersion (${[...others].join(', ')})`);
   // 要る項目 (§6.10.4)
   for (const p of ['xmp:CreateDate', 'xmp:ModifyDate', 'xmp:MetadataDate', 'xmpMM:DocumentID', 'xmpMM:VersionID', 'xmpMM:RenditionClass'])

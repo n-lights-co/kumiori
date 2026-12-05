@@ -691,7 +691,7 @@ const TEXT_SHADOW_MAX_PT = 10000;
 
 /** CSS の text-underline-position の計算値 (auto | [ from-font | under ] || [ left | right ]。Text Decoration 4 §2.7) → 下線の位置。auto は undefined */
 export function underlinePositionOf(v: string): NonNullable<TextStyle['textDecoration']>['underlinePosition'] {
-  const ws = v.trim().toLowerCase().split(/\s+/);
+  const ws = v.trim().toLowerCase().split(/[\t\n\f\r ]+/);
   const out: NonNullable<NonNullable<TextStyle['textDecoration']>['underlinePosition']> = {};
   if (ws.includes('under')) out.under = true;
   if (ws.includes('from-font')) out.fromFont = true;
@@ -743,7 +743,7 @@ function objectPositionOf(v: string): ObjectPosition | undefined {
   if (ts.length !== 2) return undefined;
   const one = (t: string): { v: number | `${number}%`; end?: boolean; off?: number } | undefined => {
     if (/^-?[\d.]+%$/.test(t)) return { v: t as `${number}%` };
-    const far = /^calc\(\s*100%\s*-\s*(.+?)\s*\)$/i.exec(t);
+    const far = /^calc\([\t\n\f\r ]*100%[\t\n\f\r ]*-[\t\n\f\r ]*(.+?)[\t\n\f\r ]*\)$/i.exec(t);
     const n = cssLen(far ? far[1] : t);
     if (n !== undefined) return { v: n, ...(far ? { end: true } : {}) };
     // 百分率と長さの和の一般の形 (calc(50% + 10px) など。CSS Values 4 §10.11): 百分率の位置に長さを足す
@@ -857,7 +857,7 @@ function setBackgroundPosition(img: BackgroundImage, px: string, py: string) {
   const one = (v: string, far: string): [number | `${number}%` | undefined, boolean, number?] => {
     const t = splitTop(v, ',')[0].trim();
     if (/%$/.test(t)) return [t as `${number}%`, false];
-    const m = new RegExp(`^${far}\\s+(.+)$`).exec(t);
+    const m = new RegExp(`^${far}[\\t\\n\\f\\r ]+(.+)$`).exec(t);
     const d = m ? m[1] : t;
     // 百分率と長さの和 (calc(50% + 10px)。CSS Values 4 §10.11): 百分率の位置に長さを足す。右・下の端からなら、100% から引く
     const pl = /%/.test(d) ? percentPlusLength(d) : undefined;
@@ -893,7 +893,7 @@ function hyphenLimitsOf(c: (name: string) => string): HyphenLimits {
   const o: HyphenLimits = {};
   const ch = (c('hyphenate-character') ?? '').trim();
   if (/^["']/.test(ch)) o.character = unquote(ch);
-  const cs = (c('hyphenate-limit-chars') ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const cs = (c('hyphenate-limit-chars') ?? '').trim().toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
   const num = (t: string | undefined) => (t !== undefined && /^\+?\d+$/.test(t) ? parseInt(t, 10) : undefined);
   const word = num(cs[0]);
   const before = num(cs[1]);
@@ -1013,7 +1013,7 @@ function missingArgument(t: ContentToken): boolean {
 function justifyOf(self: string, items: string, rtl: boolean): 'start' | 'center' | 'end' | undefined {
   let v = (self || 'auto').trim().toLowerCase();
   if (v === 'auto') v = (items || 'normal').trim().toLowerCase();
-  const w = v.split(/\s+/).filter((x) => !/^(safe|unsafe|legacy)$/.test(x));
+  const w = v.split(/[\t\n\f\r ]+/).filter((x) => !/^(safe|unsafe|legacy)$/.test(x));
   const k = w.includes('baseline') ? 'start' : (w[w.length - 1] ?? 'normal');
   if (k === 'normal' || k === 'stretch') return undefined;
   if (k === 'center') return 'center';
@@ -1107,11 +1107,11 @@ export function shadowsOf(boxShadow: string, filter = ''): BoxShadow[] {
         })
         .join(' ');
     // 色: rgb()・hsl()・#…、無ければ英字だけの語 (色の名前)。無ければ黒 (currentColor の近似)
-    const colorText = /(rgba?|hsla?)\([^)]*\)|#[0-9a-f]{3,8}\b/i.exec(v)?.[0] ?? v.split(/\s+/).find((t) => /^[a-z]+$/i.test(t)) ?? 'black';
+    const colorText = /(rgba?|hsla?)\([^)]*\)|#[0-9a-f]{3,8}\b/i.exec(v)?.[0] ?? v.split(/[\t\n\f\r ]+/).find((t) => /^[a-z]+$/i.test(t)) ?? 'black';
     const lens = v
       .replace(colorText, ' ')
       .trim()
-      .split(/\s+/)
+      .split(/[\t\n\f\r ]+/)
       .filter(Boolean)
       .map((t) => cssLen(t) ?? (/^-?0$/.test(t) ? 0 : undefined));
     if (lens.length < 2 || lens.some((x) => x === undefined)) return undefined;
@@ -1163,7 +1163,7 @@ const PAGE_SIZES: Record<string, [number, number]> = {
  *  - auto と、向きだけの値 (portrait・landscape) は、def (既定は A4) の用紙に対して (§7.1: 用紙は UA が選ぶ)
  */
 export function parsePageSize(value: string, def: { width: number; height: number } = { width: 210, height: 297 }): { width: number; height: number } | undefined {
-  const parts = value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const parts = value.trim().toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
   if (!parts.length || parts.length > 2) return undefined;
   const orient = (w: number, h: number, o?: string) => ((o === 'landscape' && w < h) || (o === 'portrait' && w > h) ? { width: h, height: w } : { width: w, height: h });
   if (parts.length === 1 && parts[0] === 'auto') return { width: def.width, height: def.height };
@@ -1251,7 +1251,7 @@ function pageBox(
     } else if (prop === 'marks') {
       // none | [ crop || cross ] (CSS Paged Media 3 §7.2): crop は角のトンボ (仕上がりの角)、cross は十字のトンボ (各辺の中央の見当合わせ)
       // 構文に合わない値 (cropx・crop crop・none crop など) は、宣言ごと読まない (トンボも、トンボのための塗り足しの余白も付けない)
-      const ws = val.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const ws = val.trim().toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
       const valid = (ws.length === 1 && ws[0] === 'none') || (ws.length > 0 && ws.length <= 2 && new Set(ws).size === ws.length && ws.every((w) => w === 'crop' || w === 'cross'));
       if (valid) {
         out.marks = ws.includes('crop') || ws.includes('cross');
@@ -1387,7 +1387,7 @@ const MARKER_POS: Record<string, LRetrieveMarker['position']> = {
  * (要素の float: sidenote は、@page の @sidenote の float の側へ置く: sidenoteSide)
  */
 function floatSide(v: string): string {
-  const t = v.trim().toLowerCase().split(/\s+/);
+  const t = v.trim().toLowerCase().split(/[\t\n\f\r ]+/);
   if (t.includes('footnote')) return 'footnote';
   if (t.includes('sidenote')) return 'end';
   // before・after は書字方向によらず block-start・block-end (段の先頭・末尾)。top・bottom は物理の上下で、縦書きでは行頭・行末 (float())
@@ -1444,7 +1444,7 @@ function parseAspectRatio(v: string): { ratio: number; auto: boolean } | undefin
   const s = v.trim().toLowerCase();
   if (!s || s === 'auto') return undefined;
   const auto = /\bauto\b/.test(s);
-  const m = /([0-9]*\.?[0-9]+)\s*(?:\/\s*([0-9]*\.?[0-9]+))?/.exec(s.replace(/\bauto\b/, ''));
+  const m = /([0-9]*\.?[0-9]+)[\t\n\f\r ]*(?:\/[\t\n\f\r ]*([0-9]*\.?[0-9]+))?/.exec(s.replace(/\bauto\b/, ''));
   if (!m) return undefined;
   const ratio = parseFloat(m[1]) / (m[2] !== undefined ? parseFloat(m[2]) : 1);
   return Number.isFinite(ratio) && ratio > 0 ? { ratio, auto } : undefined;
@@ -1452,7 +1452,7 @@ function parseAspectRatio(v: string): { ratio: number; auto: boolean } | undefin
 
 /** 揃えの値の前の safe・unsafe (はみ出したときの扱い。CSS Box Alignment 3 §4.4) を除く */
 function alignKeyword(v: string): string {
-  return v.trim().replace(/^(safe|unsafe)\s+/, '');
+  return v.trim().replace(/^(safe|unsafe)[\t\n\f\r ]+/, '');
 }
 
 /**
@@ -1534,7 +1534,7 @@ interface PageSwitch {
  */
 function pageBackgroundFixed(decls: Record<string, string>): boolean {
   const a = decls['background-attachment'];
-  if (a !== undefined) return a.trim().toLowerCase().split(/\s*,\s*/)[0] === 'fixed';
+  if (a !== undefined) return a.trim().toLowerCase().split(/[\t\n\f\r ]*,[\t\n\f\r ]*/)[0] === 'fixed';
   // 重ねの区切りは、括弧の外のカンマだけ (色の rgb(…, …) の中のカンマで切らない。CSS Backgrounds 3 §2.10 の <bg-layer> の並び)
   // url() の中は見ない (引用符の中の括弧・カンマも url() の中)
   return splitWords(splitTop((decls.background ?? '').replace(/url\((?:"[^"]*"|'[^']*'|[^)])*(?:\)|$)/gi, ' '), ',')[0] ?? '').some((t) => t.toLowerCase() === 'fixed');
@@ -2037,7 +2037,7 @@ class HtmlImporter {
       let sel = r.selector;
       let pseudo: '::before' | '::after' | '::marker' | undefined;
       // ::marker は、リストの記号の印刷の色 (特色・CMYK) を読むため (CSS Lists 3 §3.1。:marker は 1 つのコロンでは書けない)
-      const pm = /(?:::?(before|after)|::(marker))\s*$/i.exec(sel);
+      const pm = /(?:::?(before|after)|::(marker))[\t\n\f\r ]*$/i.exec(sel);
       if (pm) {
         pseudo = `::${(pm[1] ?? pm[2]).toLowerCase()}` as '::before' | '::after' | '::marker';
         sel = sel.slice(0, pm.index).trim() || '*';
@@ -2203,7 +2203,7 @@ class HtmlImporter {
     if (ts === 'none') [as, tr] = ['no-autospace', 'space-all'];
     else if (ts && ts !== 'normal') {
       // text-spacing の <spacing-trim> の語は text-spacing-trim に、<autospace> の語は text-autospace にする (CSS Text 4 §8.6)
-      const words = ts.split(/\s+/);
+      const words = ts.split(/[\t\n\f\r ]+/);
       const asw = words.filter((w) => !SPACING_TRIM_WORD.test(w));
       if (asw.includes('no-autospace')) as = 'no-autospace';
       else if (asw.length) as = asw.join(' ');
@@ -2226,7 +2226,7 @@ class HtmlImporter {
     // 片方だけを書けば、その種類の字との間だけに空ける。punctuation だけ (と insert・replace だけ) なら、和字との間には空けない
     // punctuation はフランス語の約物の前後の空き (この段階の仕様はフランス語だけに効く。内容の言語が fr の要素だけに付ける。TextStyle.textAutospacePunct)。
     // replace は、空きを入れる所の U+0020 を取り除いて、その空きにする (insert は、空白の字があれば空けない。初期値)
-    const asWords = as && !/^(normal|auto|no-autospace)$/.test(as) ? as.split(/\s+/) : undefined;
+    const asWords = as && !/^(normal|auto|no-autospace)$/.test(as) ? as.split(/[\t\n\f\r ]+/) : undefined;
     const alpha = !asWords || asWords.includes('ideograph-alpha');
     const numeric = !asWords || asWords.includes('ideograph-numeric');
     const fr = /^fr(-|$)/i.test(this.langOf(el) ?? '');
@@ -2240,8 +2240,8 @@ class HtmlImporter {
           ? { squeeze: st.adjacent === 'trim', trimStart: st.start !== 'space', trimStartExceptFirst: st.start === 'first', trimEnd: st.end === 'trim', spaceEnd: st.end === 'space', trimAll: false }
           : {}),
       hang: /allow-end|force-end/.test(this.inh(el, 'hanging-punctuation', true)),
-      hangFirst: /(^|\s)first(\s|$)/.test(this.inh(el, 'hanging-punctuation', true)),
-      hangLast: /(^|\s)last(\s|$)/.test(this.inh(el, 'hanging-punctuation', true)),
+      hangFirst: /(^|[\t\n\f\r ])first([\t\n\f\r ]|$)/.test(this.inh(el, 'hanging-punctuation', true)),
+      hangLast: /(^|[\t\n\f\r ])last([\t\n\f\r ]|$)/.test(this.inh(el, 'hanging-punctuation', true)),
     };
   }
 
@@ -2254,7 +2254,7 @@ class HtmlImporter {
     // 5000 字の本文 (6KB) で 250 万字を組むことになり、メモリを使い切った
     if (/^["']/.test(v)) return firstGrapheme(unquote(v)) || undefined;
     const shapes: Record<string, [string, string]> = { dot: ['•', '◦'], circle: ['●', '○'], 'double-circle': ['◉', '◎'], triangle: ['▲', '△'], sesame: ['﹅', '﹆'] };
-    const shape = Object.keys(shapes).find((k) => new RegExp(`(^|\\s)${k}(\\s|$)`).test(v)) ?? (vertical ? 'sesame' : 'circle');
+    const shape = Object.keys(shapes).find((k) => new RegExp(`(^|[\\t\\n\\f\\r ])${k}([\\t\\n\\f\\r ]|$)`).test(v)) ?? (vertical ? 'sesame' : 'circle');
     return shapes[shape][/open/.test(v) ? 1 : 0];
   }
 
@@ -2262,7 +2262,7 @@ class HtmlImporter {
   private decorateText(raw: string, el: Element): LInlineLevel[] {
     const t = this.transformText(raw, el);
     const vertical = /vertical|tb-rl/.test(this.cs(el)('writing-mode'));
-    const dg = vertical ? /digits(?:\s+(\d))?/.exec(this.inh(el, 'text-combine-upright', true)) : null;
+    const dg = vertical ? /digits(?:[\t\n\f\r ]+(\d))?/.exec(this.inh(el, 'text-combine-upright', true)) : null;
     const maxDigits = dg ? parseInt(dg[1] ?? '2', 10) : 0;
     const mark = this.emphasisMark(el, vertical);
     if (!maxDigits && !mark) return this.smallCaps(t, el);
@@ -2275,8 +2275,8 @@ class HtmlImporter {
     const wmv = cs('writing-mode');
     const pos = mark ? cs('text-emphasis-position') : '';
     const lr = /vertical-lr|sideways-lr/.test(wmv);
-    const under = vertical ? /(^|\s)left(\s|$)/.test(pos) && !lr : /(^|\s)under(\s|$)/.test(pos);
-    const afterLr = lr && !/(^|\s)left(\s|$)/.test(pos);
+    const under = vertical ? /(^|[\t\n\f\r ])left([\t\n\f\r ]|$)/.test(pos) && !lr : /(^|[\t\n\f\r ])under([\t\n\f\r ]|$)/.test(pos);
+    const afterLr = lr && !/(^|[\t\n\f\r ])left([\t\n\f\r ]|$)/.test(pos);
     // 圏点の色 (text-emphasis-color。§3.2): 初期値 currentcolor は字の色 (色を付けない)。見えない要素 (visibility) の圏点には付けない
     const ec = mark ? cs('text-emphasis-color') : '';
     const markColor = ec && ec !== cs('color') && !/^(hidden|collapse)$/.test(cs('visibility')) ? visibleColorOf(ec) : undefined;
@@ -2295,7 +2295,7 @@ class HtmlImporter {
       }
       for (const ch of s) {
         // 圏点は、空白・約物・記号には付けない
-        if (mark && !/[\s\p{P}\p{S}]/u.test(ch)) {
+        if (mark && !/[\s\p{P}\p{S}]/u.test(ch)) { // Unicode の空白: 圏点を付けない空白は Zs の類 (U+3000 も含める。CSS Text Decoration 3 §3.1)
           flush();
           if (afterLr) out.push({ type: 'ruby', baseText: ch, rubyText: mark, rubyPosition: 'under', ...(markColor ? { rubyColor: markColor } : {}) });
           else if (under) out.push({ type: 'ruby', baseText: ch, rubyText: '', rubyTextUnder: mark, ...(markColor ? { rubyColorUnder: markColor } : {}) });
@@ -2728,7 +2728,7 @@ class HtmlImporter {
         // 文字の無名の項目 (容器の直下の文字の並び。Flexbox 1 §4) も、その max-content の幅を寄与として数える (前は要素の子だけを数え、
         // 文字の項目のある容器の行の長さが短すぎた)
         for (const t of Array.from(el.childNodes)) {
-          if ((t.nodeType !== 3 && t.nodeType !== 4) || !/\S/.test(t.textContent ?? '')) continue;
+          if ((t.nodeType !== 3 && t.nodeType !== 4) || !/[^\t\n\f\r ]/.test(t.textContent ?? '')) continue;
           sum += measure(() => this.textWidth((t.textContent ?? '').replace(CSS_WS, ' ').trim(), el));
           n++;
         }
@@ -2962,7 +2962,7 @@ class HtmlImporter {
           // 幅を書いていない項目と、grid・flex (中身の無いものは除く。中身の大きさは 0)・表の項目は、これまでどおり組版エンジンに測らせる
           // (verticalBlockSize は、ふつうのブロックの中身の見積もりで、行の中の inline-block などを数えない)
           const kcs = this.cs(k.el);
-          const empty = !k.el.firstElementChild && !/\S/.test(k.el.textContent ?? '');
+          const empty = !k.el.firstElementChild && !/[^\t\n\f\r ]/.test(k.el.textContent ?? '');
           if (!vert && k.ortho && !k.anon && !k.ps && /^(vertical|sideways)/.test(kcs('writing-mode')) && fixedW && (/^(block|flow-root|list-item)$/.test(this.display(k.el)) || (/^(flex|grid)$/.test(this.display(k.el)) && empty))) {
             // 段の数を書いた段組みは、中身を段に釣り合わせて分けるので、中身の大きさを段の数で割った大きさを目安にする (Multicol 1 §7.1)
             const count = parseInt(kcs('column-count'), 10);
@@ -3905,7 +3905,7 @@ class HtmlImporter {
       this.miss(msg('grid-template-columns・grid-template-rows: subgrid (縦書きの grid の中の、または縦書き・書く向きの違う、subgrid でない軸に 2 つ以上の列・行のあるもの)', 'grid-template-columns, grid-template-rows: subgrid (with two or more tracks in the axis that is not subgridded, in a vertical grid or with a vertical writing mode or a different direction)'));
       return undefined;
     }
-    const names = (v: string) => [...v.replace(/^subgrid/i, '').matchAll(/\[([^\]]*)\]/g)].map((m) => m[1].trim().split(/\s+/).filter(Boolean));
+    const names = (v: string) => [...v.replace(/^subgrid/i, '').matchAll(/\[([^\]]*)\]/g)].map((m) => m[1].trim().split(/[\t\n\f\r ]+/).filter(Boolean));
     return { cols, rows, colNames: cols ? names(kc('grid-template-columns')) : [], rowNames: rows ? names(kc('grid-template-rows')) : [] };
   }
 
@@ -4136,7 +4136,7 @@ class HtmlImporter {
     // 幅の見積もりが広すぎて、折り返す flex の行の分け方が Chromium と違った)
     else if (/^(inline-)?grid$/.test(this.display(el)) && blocks.length === items && items > 1) {
       const cols = (c('grid-template-columns') || 'none').trim();
-      const n = /^[^()]+$/.test(cols) && cols !== 'none' ? cols.split(/\s+/).length : 0;
+      const n = /^[^()]+$/.test(cols) && cols !== 'none' ? cols.split(/[\t\n\f\r ]+/).length : 0;
       if (n > 1) {
         let rows = 0;
         let nr = 0;
@@ -4480,7 +4480,7 @@ class HtmlImporter {
     const c = this.csA(el);
     const p = (n: string) => cssLen(c(n)) ?? 0;
     const collapse = c('border-collapse') === 'collapse';
-    const spacing = collapse ? 0 : (cssLen((c('border-spacing') || '0').trim().split(/\s+/)[0]) ?? 0);
+    const spacing = collapse ? 0 : (cssLen((c('border-spacing') || '0').trim().split(/[\t\n\f\r ]+/)[0]) ?? 0);
     const rows: Element[] = [];
     let caption = 0;
     for (const k of Array.from(el.children)) {
@@ -4937,7 +4937,7 @@ class HtmlImporter {
       const flexOrGridItem = (e: Element) => {
         let p = e.parentElement;
         while (p && p !== this.bodyEl && this.display(p) === 'contents') p = p.parentElement;
-        return !!p && /(^|[\s-])(flex|grid)$/.test(this.display(p));
+        return !!p && /(^|[\t\n\f\r -])(flex|grid)$/.test(this.display(p));
       };
       let cb = el.parentElement;
       while (cb && cb !== this.bodyEl && /^(inline|contents|ruby.*)$/.test(this.display(cb)) && !(this.display(cb) !== 'contents' && flexOrGridItem(cb))) cb = cb.parentElement;
@@ -5356,7 +5356,7 @@ class HtmlImporter {
   private enterCounters(c: (p: string) => string, owner: Element | null, li?: { value?: number; step?: number }) {
     const pairs = (v: string, def: number): Array<[string, number]> =>
       // 名前は CSS の識別子 (CSS Syntax 3 §4.2: ASCII でない字 (U+0080 以上) も名前の字。counter(章) など)
-      !v || v === 'none' ? [] : [...v.matchAll(/([a-z_\u0080-\uffff-][\w\u0080-\uffff-]*)(?:\s+(-?\d+))?/gi)].map((m) => [m[1], m[2] !== undefined ? parseInt(m[2], 10) : def]);
+      !v || v === 'none' ? [] : [...v.matchAll(/([a-z_\u0080-\uffff-][\w\u0080-\uffff-]*)(?:[\t\n\f\r ]+(-?\d+))?/gi)].map((m) => [m[1], m[2] !== undefined ? parseInt(m[2], 10) : def]);
     const top = (n: string) => {
       let st = this.counters.get(n);
       if (!st) this.counters.set(n, (st = []));
@@ -5428,7 +5428,7 @@ class HtmlImporter {
     let physical = false;
     for (const t of toks) {
       if (t.kind !== 'fn' || t.name !== 'counter') continue;
-      const words = (t.args[0] ?? '').trim().split(/\s+/);
+      const words = (t.args[0] ?? '').trim().split(/[\t\n\f\r ]+/);
       if (words.length === 1) continue;
       if (this.opts.ahCounterPagePhysical && words.length === 2 && words[0] === 'page' && words[1] === 'physical') physical = true;
       else {
@@ -5449,7 +5449,7 @@ class HtmlImporter {
         const a = t.args;
         switch (t.name) {
           case 'counter':
-            if (physical && a[0].trim().split(/\s+/)[0] === 'page' && a[0].trim() !== 'page') {
+            if (physical && a[0].trim().split(/[\t\n\f\r ]+/)[0] === 'page' && a[0].trim() !== 'page') {
               // counter(page physical) (アンテナハウスの拡張): 囲むブロックの置かれたページの、物理的なページ番号
               if (!this.blockStack.length) break;
               const b = this.blockStack[this.blockStack.length - 1];
@@ -5484,7 +5484,7 @@ class HtmlImporter {
           }
           case 'attr':
             // attr(名前 型, 既定値) の型 (string・url など) は見ない
-            out.push(el.getAttribute(a[0].split(/\s+/)[0]) ?? unquote(a[1] && !/^[a-z-]+$/i.test(a[1]) ? a[1] : ''));
+            out.push(el.getAttribute(a[0].split(/[\t\n\f\r ]+/)[0]) ?? unquote(a[1] && !/^[a-z-]+$/i.test(a[1]) ? a[1] : ''));
             break;
           case 'target-counter':
           case 'target-counters':
@@ -5594,7 +5594,7 @@ class HtmlImporter {
   /** target-counter の飛び先 (attr(href) / "#id" / url(#id)) → id */
   private targetId(el: Element, arg: string | undefined): string | undefined {
     if (!arg) return undefined;
-    const m = /^attr\(\s*([\w:-]+)(?:\s+[\w%-]+)?\s*(?:,[^)]*)?\)$/.exec(arg);
+    const m = /^attr\([\t\n\f\r ]*([\w:-]+)(?:[\t\n\f\r ]+[\w%-]+)?[\t\n\f\r ]*(?:,[^)]*)?\)$/.exec(arg);
     const v = m ? (el.getAttribute(m[1]) ?? '') : unquote(arg.replace(/^url\((.*)\)$/, '$1'));
     // fragment は最初の # の後ろ全部 (URL Standard §4.4 の fragment state。"#a#b" の fragment は "a#b")。
     // リンクの飛び先 (linkOf) と同じに引く。前は最後の # の後ろで引き、リンクの飛べない項目にもページ番号が出た
@@ -5690,7 +5690,7 @@ class HtmlImporter {
       return t + pseudoText(e, '::after');
     };
     const s = inner(el);
-    return s.replace(/\s+/g, (w) => (/\n/.test(w) ? '' : ' ')).trim();
+    return s.replace(/[\t\n\r ]+/g, (w) => (/\n/.test(w) ? '' : ' ')).trim();
   }
 
   /** string-set → マーカー */
@@ -5775,7 +5775,7 @@ class HtmlImporter {
       el.setAttribute('id', (id = `kumiori-bookmark-${++this.autoId}`));
     }
     const label = pg['bookmark-label'];
-    const title = (label ? this.textValue(el, parseContent(label)) : this.plainText(el)).replace(/\s+/g, ' ').trim();
+    const title = (label ? this.textValue(el, parseContent(label)) : this.plainText(el)).replace(/[\t\n\r ]+/g, ' ').trim();
     if (!title) return;
     this.bookmarks.push({ level, title, ref: id, open: !/closed/.test(pg['bookmark-state'] ?? '') });
   }
@@ -5831,7 +5831,7 @@ class HtmlImporter {
    */
   private rubyDecl(el: Element, prop: 'ruby-position' | 'ruby-align' | 'ruby-merge' | 'ruby-overhang'): string {
     for (let e: Node | null = el; e && e.nodeType === 1; e = e.parentNode) {
-      const v = this.pg(e as Element)[prop]?.trim().toLowerCase().replace(/\s+/g, ' ');
+      const v = this.pg(e as Element)[prop]?.trim().toLowerCase().replace(/[\t\n\f\r ]+/g, ' ');
       if (!v || v === 'inherit' || v === 'unset') continue;
       return RUBY_VALUES[prop].test(v) ? v : '';
     }
@@ -5861,7 +5861,7 @@ class HtmlImporter {
    * swash(名前) → swsh と cswh、ornaments(名前) → ornm、annotation(名前) → nalt。値は別の字形の番号 (「札=値」。featureValues.ts)
    */
   private alternateFeatures(v: string, family: string): string[] {
-    const fams = splitTop(family, ',').map((f) => unquote(f.trim()).trim().replace(/\s+/g, ' ').toLowerCase());
+    const fams = splitTop(family, ',').map((f) => unquote(f.trim()).trim().replace(/[\t\n\f\r ]+/g, ' ').toLowerCase());
     const rules = this.sheet.fontFeatureValues ?? [];
     const lookup = (type: FeatureValueType, name: string): number[] | undefined => {
       for (const fam of fams)
@@ -5915,7 +5915,7 @@ class HtmlImporter {
     const m = /^palette-mix\((.*)\)$/is.exec(fp);
     if (!m || depth > 8) return 'normal';
     const args = splitTop(m[1], ',').map((a) => a.trim());
-    if (args.length !== 3 || !/^in\s/i.test(args[0])) return 'normal';
+    if (args.length !== 3 || !/^in[\t\n\f\r ]/i.test(args[0])) return 'normal';
     const side = (a: string): { s: FontPaletteStyle; p?: number } | undefined => {
       const ws = splitTop(a, ' ').filter(Boolean);
       const pct = ws.filter((w) => /^(\d+(\.\d*)?|\.\d+)%$/.test(w));
@@ -6135,7 +6135,7 @@ class HtmlImporter {
     if (diff('font-style')) {
       s.fontStyle = c('font-style') === 'italic' || c('font-style').startsWith('oblique') ? 'italic' : 'normal';
       // oblique <角度> (Fonts 4 §2.4: 角度が無ければ 14deg)。可変フォントの slnt の軸の値になる
-      const ob = /^oblique(?:\s+(-?[\d.]+)deg)?$/.exec(c('font-style'));
+      const ob = /^oblique(?:[\t\n\f\r ]+(-?[\d.]+)deg)?$/.exec(c('font-style'));
       if (ob) s.fontObliqueAngle = ob[1] !== undefined ? Math.max(-90, Math.min(90, parseFloat(ob[1]))) : 14;
     }
     // 可変フォントの軸の値 (Fonts 4 §8.1・§8.2)
@@ -6319,21 +6319,21 @@ class HtmlImporter {
         'slashed-zero': 'zero',
         ordinal: 'ordn',
       } as unknown as Record<string, string>;
-      const feats = c('font-variant-numeric').split(/\s+/).flatMap((v) => (NUM[v] ? [NUM[v]] : []));
+      const feats = c('font-variant-numeric').split(/[\t\n\f\r ]+/).flatMap((v) => (NUM[v] ? [NUM[v]] : []));
       const pos = c('font-variant-position');
       if (pos === 'super') feats.push('sups');
       else if (pos === 'sub') feats.push('subs');
       const LIG = { __proto__: null, 'discretionary-ligatures': 'dlig', 'historical-ligatures': 'hlig', contextual: 'calt' } as unknown as Record<string, string>;
-      for (const v of c('font-variant-ligatures').split(/\s+/)) if (LIG[v] && !feats.includes(LIG[v])) feats.push(LIG[v]);
+      for (const v of c('font-variant-ligatures').split(/[\t\n\f\r ]+/)) if (LIG[v] && !feats.includes(LIG[v])) feats.push(LIG[v]);
       // font-variant-east-asian (Fonts 4 §6.10): 字形の版 (JIS78・83・90・2004、簡体・繁体)・字の幅 (全角・プロポーショナル)・ルビ用の字形。
       // 値ごとに決まった OpenType の機能を使う。書体にその機能が無ければ、何も変わらない (§7.2: 作り出さない)
       const EA = { __proto__: null, jis78: 'jp78', jis83: 'jp83', jis90: 'jp90', jis04: 'jp04', simplified: 'smpl', traditional: 'trad', 'full-width': 'fwid', 'proportional-width': 'pwid', ruby: 'ruby' } as unknown as Record<string, string>;
-      for (const v of c('font-variant-east-asian').split(/\s+/)) if (EA[v] && !feats.includes(EA[v])) feats.push(EA[v]);
+      for (const v of c('font-variant-east-asian').split(/[\t\n\f\r ]+/)) if (EA[v] && !feats.includes(EA[v])) feats.push(EA[v]);
       // font-variant-alternates (Fonts 4 §6.8): 名前の値は、要素の font-family の書体の @font-feature-values で引く
       if (altv && altv !== 'normal') for (const f of this.alternateFeatures(altv, c('font-family'))) if (!feats.includes(f)) feats.push(f);
       // font-feature-settings (Fonts 4 §7.2: 先の機能の後に当て、同じ機能の値を上書きする)。1 より大きい値は、別の字形の番号 (「札=値」。featureValues.ts)。
       // 0・off は、先に足した同じ機能を止める
-      for (const m of c('font-feature-settings').matchAll(/["']([a-z0-9]{4})["']\s*(on|off|\d+)?/gi)) {
+      for (const m of c('font-feature-settings').matchAll(/["']([a-z0-9]{4})["'][\t\n\f\r ]*(on|off|\d+)?/gi)) {
         const n = m[2] === undefined || m[2] === 'on' ? 1 : m[2] === 'off' ? 0 : parseInt(m[2], 10);
         const at = feats.findIndex((f) => featureTag(f) === m[1]);
         if (at >= 0) feats.splice(at, 1);
@@ -6366,8 +6366,8 @@ class HtmlImporter {
     // font-feature-settings の "liga" 0・off で止める
     if (!parent || diff('font-variant-ligatures') || diff('font-feature-settings')) {
       const vl = c('font-variant-ligatures');
-      const liga = /["']liga["']\s*(on|off|\d+)?/i.exec(c('font-feature-settings'));
-      let on = !/(^|\s)(none|no-common-ligatures)(\s|$)/.test(vl);
+      const liga = /["']liga["'][\t\n\f\r ]*(on|off|\d+)?/i.exec(c('font-feature-settings'));
+      let on = !/(^|[\t\n\f\r ])(none|no-common-ligatures)([\t\n\f\r ]|$)/.test(vl);
       if (liga) on = liga[1] === undefined || liga[1] === 'on' || parseInt(liga[1], 10) > 0;
       s.latinLigatures = on;
       // font-feature-settings で明示して有効にした合字の機能: 字間 (letter-spacing) があっても当てる。
@@ -6375,7 +6375,7 @@ class HtmlImporter {
       // font-feature-settings なので、font-variant-ligatures の明示 (common-ligatures など) は字間で止まり、font-feature-settings の明示は止まらない
       // (Text 3 §7.2 も、font-feature-settings で指定した合字を、この決まりより優先させる)
       const forced: string[] = [];
-      for (const m of c('font-feature-settings').matchAll(/["'](liga|clig|dlig|hlig)["']\s*(on|off|\d+)?/gi)) {
+      for (const m of c('font-feature-settings').matchAll(/["'](liga|clig|dlig|hlig)["'][\t\n\f\r ]*(on|off|\d+)?/gi)) {
         const tag = m[1].toLowerCase();
         const fon = m[2] === undefined || m[2] === 'on' || parseInt(m[2], 10) > 0;
         const at = forced.indexOf(tag);
@@ -6402,7 +6402,7 @@ class HtmlImporter {
     if (!parent || diff('font-synthesis-small-caps')) s.synthesizeSmallCaps = c('font-synthesis-small-caps') !== 'none';
     // font-feature-settings の "kern" 0・off でもカーニングを止める
     if (diff('font-feature-settings')) {
-      const kern = /["']kern["']\s*(on|off|\d+)?/i.exec(c('font-feature-settings'));
+      const kern = /["']kern["'][\t\n\f\r ]*(on|off|\d+)?/i.exec(c('font-feature-settings'));
       if (kern) s.kerning = kern[1] === undefined || kern[1] === 'on' || parseInt(kern[1], 10) > 0;
     }
     if (!pseudo) {
@@ -6473,14 +6473,14 @@ class HtmlImporter {
   private structRole(el: Element): string | undefined {
     const name = el.localName;
     if (el.getAttribute('aria-hidden')?.trim() === 'true') return 'Artifact';
-    const role = el.getAttribute('role')?.trim().toLowerCase().split(/\s+/)[0];
+    const role = el.getAttribute('role')?.trim().toLowerCase().split(/[\t\n\f\r ]+/)[0];
     // 画像として組む object (objectImage) は、img と同じ図。代わりの内容を組む object は、構造を作らない (中身は親の構造に入る)
     const objImage = name === 'object' && !!this.objectImage(el);
     if (role === 'presentation' || role === 'none') return name === 'img' || name === 'svg' || objImage ? 'Artifact' : undefined;
     // 並べるための表 (role="presentation" の table) の部分は、表の構造を作らない (中身は外の構造に入る)
     if (!role && TABLE_PART_ELEMENTS.has(name)) {
       const t = el.closest?.('table');
-      const tr = t?.getAttribute('role')?.trim().toLowerCase().split(/\s+/)[0];
+      const tr = t?.getAttribute('role')?.trim().toLowerCase().split(/[\t\n\f\r ]+/)[0];
       if (tr === 'presentation' || tr === 'none') return undefined;
     }
     // 脚注 (float: footnote。CSS GCPM 3 §2.2) は注 (Note。ISO 32000-1 §14.8.4.4.1)。本文の参照の所に置く (flowFootnote)
@@ -6533,7 +6533,7 @@ class HtmlImporter {
     if (rs > 1) n.rowSpan = Math.min(MAX_ROW_SPAN, rs);
     else if (rs === 0 && tr?.localName === 'tr') n.rowSpan = Math.min(MAX_ROW_SPAN, this.rowsFrom(tr));
     if (role !== 'TH') return;
-    const aria = x.getAttribute('role')?.trim().toLowerCase().split(/\s+/)[0];
+    const aria = x.getAttribute('role')?.trim().toLowerCase().split(/[\t\n\f\r ]+/)[0];
     const sc = x.getAttribute('scope')?.trim().toLowerCase();
     if (aria === 'rowheader' || sc === 'row' || sc === 'rowgroup') n.scope = 'Row';
     else if (aria === 'columnheader' || sc === 'col' || sc === 'colgroup') n.scope = 'Column';
@@ -6579,7 +6579,7 @@ class HtmlImporter {
       if (alt) n.alt = alt;
     } else if (role === 'Figure' && this.projectiveBox(x)) {
       // 透視の入る変換の箱: 画像にした中の文字 (空白をまとめる)。aria-label があれば、それ
-      const alt = x.getAttribute('aria-label')?.trim() || this.boxText(x).replace(/\s+/g, ' ').trim();
+      const alt = x.getAttribute('aria-label')?.trim() || this.boxText(x).replace(/[\t\n\r ]+/g, ' ').trim();
       if (alt) n.alt = alt;
     } else if (role === 'Figure' || role === 'Formula') {
       const svgTitle = x.localName === 'svg' ? Array.from(x.children ?? []).find((c) => c.localName === 'title')?.textContent?.trim() : undefined;
@@ -6597,7 +6597,7 @@ class HtmlImporter {
     const elId = x.getAttribute('id');
     if (elId) d.elementId = elId;
     const hs = x.getAttribute('headers')?.trim();
-    if (hs) d.headers = hs.split(/\s+/);
+    if (hs) d.headers = hs.split(/[\t\n\f\r ]+/);
     return d;
   }
 
@@ -7020,7 +7020,7 @@ class HtmlImporter {
       const kwOf = (p: string): ContentSizeKeyword | undefined => {
         const v = (c(B(p)) || '').trim().toLowerCase();
         if (v === 'min-content' || v === 'max-content' || v === 'fit-content') return v;
-        const fc = /^fit-content\(\s*(-?[\d.]+px)\s*\)$/.exec(v);
+        const fc = /^fit-content\([\t\n\f\r ]*(-?[\d.]+px)[\t\n\f\r ]*\)$/.exec(v);
         const len = fc ? cssLen(fc[1]) : undefined;
         return len !== undefined ? { fit: len } : undefined;
       };
@@ -7703,7 +7703,7 @@ class HtmlImporter {
       const v = this.pagedPseudo.get(el)?.[w]?.content ?? this.cs(el, w)('content');
       return !!v && v !== 'none' && v !== 'normal';
     };
-    const emptyOwn = own !== undefined && /^\s*(''|"")\s*$/.test(own) && !pseudoContent('::before') && !pseudoContent('::after');
+    const emptyOwn = own !== undefined && /^[\t\n\f\r ]*(''|"")[\t\n\f\r ]*$/.test(own) && !pseudoContent('::before') && !pseudoContent('::after');
     const replaced = own !== undefined && own !== 'normal' && own !== 'none' && !emptyOwn && !part;
     if (flexBox && replaced) marks.push({ at: items.length, order: 0 });
     if (replaced) for (const v of this.evalContent(el, parseContent(own))) items.push({ v, block: false });
@@ -8156,7 +8156,7 @@ class HtmlImporter {
   private pageCounterStart(e: Element): number | undefined {
     let v: number | undefined;
     for (const p of ['counter-reset', 'counter-set']) {
-      const m = /(?:^|\s)page(?![-\w\u0080-\uffff])(?:\s+(-?\d+))?/.exec(this.cs(e)(p));
+      const m = /(?:^|[\t\n\f\r ])page(?![-\w\u0080-\uffff])(?:[\t\n\f\r ]+(-?\d+))?/.exec(this.cs(e)(p));
       if (m) v = m[1] !== undefined ? Math.max(1, parseInt(m[1], 10)) : 1;
     }
     return v;
@@ -8226,7 +8226,7 @@ class HtmlImporter {
 
   /** position: running(name): 本文から外し、余白の箱の element(name) で出す。扱ったら true */
   private flowRunning(e: Element, parent: Element, d: string, pg: Record<string, string>, inline: boolean, items: FlowItem[]): boolean {
-    const run = /running\(\s*([-\w\u0080-\uffff]+)\s*\)/.exec(pg.position ?? '');
+    const run = /running\([\t\n\f\r ]*([-\w\u0080-\uffff]+)[\t\n\f\r ]*\)/.exec(pg.position ?? '');
     if (!run) return false;
     this.inRunning = true;
     // アンテナハウス互換: 要素に font-family の指定が無ければ、書体は、この要素を出す余白の箱から受け継ぐ。
@@ -8261,7 +8261,7 @@ class HtmlImporter {
   private runningContextFamily(name: string): string[] | undefined {
     const found = new Set<string>();
     // 名前は識別子の字 (英数字・_・-・非 ASCII) だけなので、正規表現にそのまま入れられる
-    const uses = new RegExp(`element\\(\\s*${name}\\s*[,)]`);
+    const uses = new RegExp(`element\\([\\t\\n\\f\\r ]*${name}[\\t\\n\\f\\r ]*[,)]`);
     for (const pageName of new Set<string | undefined>([undefined, ...this.pageRules.map((r) => r.name)]))
       for (const first of [false, true])
         for (const side of [undefined, 'left', 'right'] as const) {
@@ -8416,7 +8416,7 @@ class HtmlImporter {
     if (!vc(ox)) return { clip: true, bfc: true };
     // clip (片方か両方): overflow-clip-margin の端。辺ごとの値は <visual-box> || <length>。箱は既定 padding-box
     const side = (s: 'top' | 'right' | 'bottom' | 'left') => {
-      const ws = (c(`overflow-clip-margin-${s}`) || '0px').trim().split(/\s+/);
+      const ws = (c(`overflow-clip-margin-${s}`) || '0px').trim().split(/[\t\n\f\r ]+/);
       const box = ws.find((w) => /^(content|padding|border)-box$/.test(w)) ?? 'padding-box';
       const len = Math.max(cssLen(ws.find((w) => !/-box$/.test(w)) ?? '0') ?? 0, 0);
       const pad = cssLen(c(`padding-${s}`)) ?? 0;
@@ -8442,7 +8442,7 @@ class HtmlImporter {
     const ec = this.cs(e);
     const vertical = /^(vertical|sideways)/.test(bc('writing-mode'));
     const rtl = !vertical && bc('direction') === 'rtl';
-    const kw = (v: string) => (v || 'normal').trim().replace(/^(safe|unsafe)\s+/, '').replace(/^(first|last)\s+baseline$/, 'baseline');
+    const kw = (v: string) => (v || 'normal').trim().replace(/^(safe|unsafe)[\t\n\f\r ]+/, '').replace(/^(first|last)[\t\n\f\r ]+baseline$/, 'baseline');
     // 語 → 行の向き (inline) か block の向きの割合。flipStartEnd は flex-start・flex-end を逆にする (reverse・wrap-reverse)
     const frac = (v: string, flip: boolean, inlineAxis: boolean): number | undefined => {
       if (/^(center|space-around|space-evenly)$/.test(v)) return 0.5;
@@ -8466,7 +8466,7 @@ class HtmlImporter {
     } else {
       const js = kw(ec('justify-self'));
       const al = kw(ec('align-self'));
-      fi = frac(js === 'auto' ? kw(bc('justify-items')).replace(/^legacy\s*/, '') : js, false, true);
+      fi = frac(js === 'auto' ? kw(bc('justify-items')).replace(/^legacy[\t\n\f\r ]*/, '') : js, false, true);
       fb = frac(al === 'auto' ? kw(bc('align-items')) : al, false, false);
     }
     // 論理の向き → 物理: 横書きは inline が x (右から左の行では、始まりが右)、縦書きは inline が y、block が x (vertical-rl は右から)
@@ -8535,7 +8535,7 @@ class HtmlImporter {
 
   private outOfFlow(e: Element): boolean {
     const pg = this.pg(e);
-    if (/running\(\s*[-\w\u0080-\uffff]+\s*\)/.test(pg.position ?? '') || pg.float === 'footnote' || this.floatSideOf(e, pg)) return true;
+    if (/running\([\t\n\f\r ]*[-\w\u0080-\uffff]+[\t\n\f\r ]*\)/.test(pg.position ?? '') || pg.float === 'footnote' || this.floatSideOf(e, pg)) return true;
     return /^(absolute|fixed)$/.test(this.cs(e)('position'));
   }
 
@@ -8551,7 +8551,7 @@ class HtmlImporter {
     if (!fl) return false;
     const fv = this.float(e, inline ? (this.flowBlockEl ?? parent) : parent, fl, !!pg.float && /\bsidenote\b/i.test(pg.float));
     if (pg.float && /\bmulticol\b/i.test(pg.float) && (fl === 'top' || fl === 'before')) {
-      this.multicolTop.set(fv, /^\s*([\d.]+)gr\s*$/i.exec(pg.width ?? '')?.[1]);
+      this.multicolTop.set(fv, /^[\t\n\f\r ]*([\d.]+)gr[\t\n\f\r ]*$/i.exec(pg.width ?? '')?.[1]);
       // x の側 (float: multicol top end・right は終わりの側。right は右から左へ書く段落では始まりの側)
       const rtl = this.cs(e)('direction') === 'rtl';
       if (/\bend\b/i.test(pg.float) || (/\bright\b/i.test(pg.float) && !rtl) || (/\bleft\b/i.test(pg.float) && rtl)) this.multicolTopEnd.add(fv);
@@ -8861,7 +8861,7 @@ class HtmlImporter {
           if (bsz === 'cover' || bsz === 'contain') img.size = bsz;
           else {
             // 百分率は箱の大きさに対して (高さが auto なら縦横比を保つ)
-            const [sw, sh] = bsz.split(/\s+/);
+            const [sw, sh] = bsz.split(/[\t\n\f\r ]+/);
             const len = (v: string | undefined, room: number | undefined) => (v && /%$/.test(v) && room ? (room * parseFloat(v)) / 100 : cssLen(v ?? ''));
             const ww = len(sw, w);
             const hh = sh && sh !== 'auto' ? len(sh, h) : undefined;
@@ -9510,12 +9510,12 @@ class HtmlImporter {
     const grad = u ? undefined : firstGradient(source);
     if (!u && !grad) return undefined;
     const four = <T,>(xs: T[]): T[] => [xs[0], xs[1] ?? xs[0], xs[2] ?? xs[0], xs[3] ?? xs[1] ?? xs[0]];
-    const sliceWords = (c('border-image-slice') || '100%').trim().split(/\s+/);
+    const sliceWords = (c('border-image-slice') || '100%').trim().split(/[\t\n\f\r ]+/);
     const slice = four(sliceWords.filter((w) => w !== 'fill').map((w) => (w.endsWith('%') ? (`${parseFloat(w)}%` as `${number}%`) : parseFloat(w))));
     const lenOrMul = (w: string) => (/^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?$/i.test(w) ? { mul: parseFloat(w) } : (cssLen(w) ?? 0));
     const widths = four(splitWords(c('border-image-width') || '1').map((w): BorderImage['widths'][number] => (w === 'auto' ? 'auto' : w.endsWith('%') ? (`${parseFloat(w)}%` as `${number}%`) : lenOrMul(w))));
     const outset = four(splitWords(c('border-image-outset') || '0').map((w) => lenOrMul(w)));
-    const rep = (c('border-image-repeat') || 'stretch').trim().split(/\s+/) as BorderImage['repeat'];
+    const rep = (c('border-image-repeat') || 'stretch').trim().split(/[\t\n\f\r ]+/) as BorderImage['repeat'];
     const src = u ? this.bgSrc(u[1]) : '';
     if (u) this.report.images.push(src);
     return {
@@ -9590,7 +9590,7 @@ class HtmlImporter {
     // CSS の aspect-ratio (CSS Sizing 4 §5.1): auto を含まない比は、置換要素の本来の比に代わる (auto を含む比は、本来の比が無いときだけ使う)
     if (/^(img|object)$/.test(el.localName)) {
       const ar = (c('aspect-ratio') || 'auto').trim().toLowerCase();
-      const m = /^([\d.]+)\s*(?:\/\s*([\d.]+))?$/.exec(ar.replace(/\bauto\b/, '').trim());
+      const m = /^([\d.]+)[\t\n\f\r ]*(?:\/[\t\n\f\r ]*([\d.]+))?$/.exec(ar.replace(/\bauto\b/, '').trim());
       const r = m ? parseFloat(m[1]) / (m[2] !== undefined ? parseFloat(m[2]) : 1) : NaN;
       if (Number.isFinite(r) && r > 0) {
         if (!/\bauto\b/.test(ar)) {
@@ -10245,7 +10245,7 @@ class HtmlImporter {
     const hasText = (x: Element): boolean => {
       for (const n of Array.from(x.childNodes)) {
         if (n.nodeType === 3 || n.nodeType === 4) {
-          if (/\S/.test(n.textContent ?? '')) return true;
+          if (/[^\t\n\f\r ]/.test(n.textContent ?? '')) return true;
         } else if (n.nodeType === 1) {
           const e = n as Element;
           const d = this.cs(e)('display');
@@ -10316,7 +10316,7 @@ class HtmlImporter {
    * (HTML の ol reversed)。容器の中身を読み始めるときに 1 度だけ呼ぶ (kids は容器の子)
    */
   private listStart(container: Element, kids: Node[]) {
-    if (!/^(ol|ul|menu)$/.test(container.localName) || /(^|\s)list-item(\s|$)/.test(this.cs(container)('counter-reset'))) return;
+    if (!/^(ol|ul|menu)$/.test(container.localName) || /(^|[\t\n\f\r ])list-item([\t\n\f\r ]|$)/.test(this.cs(container)('counter-reset'))) return;
     // start は 0 や負の数でもよい (読めなければ 1。HTML の ol start、Lists 3 付録の ol[start] の規則)
     const s0 = parseInt(container.getAttribute('start') ?? '1', 10);
     const start = Number.isNaN(s0) ? 1 : s0;
@@ -11030,7 +11030,7 @@ class HtmlImporter {
     }
     // border-spacing (罫線を分ける表のセルの間隔。計算値は "横 縦" の px)
     if (t.borderCollapse === 'separate') {
-      const bs = (c('border-spacing') ?? '').trim().split(/\s+/).map((v) => (parseFloat(v) || 0) * PT_PER_PX);
+      const bs = (c('border-spacing') ?? '').trim().split(/[\t\n\f\r ]+/).map((v) => (parseFloat(v) || 0) * PT_PER_PX);
       const si = bs[0] ?? 0;
       const sb = bs[1] ?? si;
       if (si > 0 || sb > 0) t.borderSpacing = { i: si, b: sb };
@@ -11319,7 +11319,7 @@ class HtmlImporter {
       } else if ((t.name === 'target-counter' || t.name === 'target-counters' || t.name === 'target-text') && this.bodyEl) {
         // 余白の箱の target-counter()・target-counters()・target-text() (CSS GCPM 3 §4.1・CSS Content 3 §2.6.2): 余白の箱は要素ではないので
         // (Page 3 §5.3: 生成されるボックス)、attr() の飛び先は無く、飛び先は文字列か url() で書いたものだけ。値は本文の生成内容と同じに引く
-        if (/^\s*attr\(/i.test(t.args[0] ?? '')) continue;
+        if (/^[\t\n\f\r ]*attr\(/i.test(t.args[0] ?? '')) continue;
         const items = this.targetContent(this.bodyEl, t.name, t.args);
         for (const x of items) {
           if (typeof x !== 'string') out.push(x);
@@ -11418,7 +11418,7 @@ class HtmlImporter {
         const measure = (s: string) =>
           this.opts.measureText ? this.opts.measureText(s, { fontFamily: family, fontWeight: weight, fontSize: fs, kerning: (decls['font-kerning'] ?? '').trim() !== 'none' }) : [...s].reduce((a, ch) => a + (/[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55), 0) * fs;
         const max = measure(text);
-        const min = maxOf(text.split(/\s+/).map(measure), 0);
+        const min = maxOf(text.split(/[\t\n\r ]+/).map(measure), 0);
         const len = (k: string) => (decls[k] === undefined || decls[k] === 'auto' ? 0 : (lenEm(decls[k], fs, { rootFs }) ?? 0));
         const sideLen = (k: 'margin' | 'padding') => {
           const all = decls[k] ? edges4(decls[k], fs, rootFs) : { left: 0, right: 0, top: 0, bottom: 0 };
@@ -11642,7 +11642,7 @@ class HtmlImporter {
       // 区切りの長さの % の基準は、本文領域の行の向きの長さ (縦書きは高さ)
       const vertArea = /^(vertical|sideways-rl)/.test(this.cs(this.bodyEl!)('writing-mode'));
       const area = (vertArea ? master.height - master.margins.top - master.margins.bottom : master.width - master.margins.left - master.margins.right) * (72 / 25.4);
-      const lenV = (box['border-length'] ?? '').split(/\s+/)[0];
+      const lenV = (box['border-length'] ?? '').split(/[\t\n\f\r ]+/)[0];
       const length = /%$/.test(lenV) ? (area * parseFloat(lenV)) / 100 : lenEm(lenV, fs);
       const sp = (k: string) => lenEm(d[k] ?? '', fs) ?? 0;
       // 領域の行の向きの padding は、脚注本文の始め側・終わり側の空き。区切りの前後は block の始め側の margin・padding
@@ -12280,7 +12280,7 @@ class HtmlImporter {
           return false;
         }
       });
-    this.footnoteRules = rules.filter((r) => /::footnote-(call|marker)\s*$/.test(r.selector.trim()) && pseudoBaseMatches(r.selector));
+    this.footnoteRules = rules.filter((r) => /::footnote-(call|marker)[\t\n\f\r ]*$/.test(r.selector.trim()) && pseudoBaseMatches(r.selector));
     this.collectPaged(doc, rules, rootVars);
     // 禁則の文字・縁取りの指定 (自前で読む名前) を、文書のどこかに書いたか。書いていない文書 (ほとんど) では、要素ごとの読み出しを省く。
     // 規則から当てた指定 (paged) と、style 属性の宣言 (pg が後で読む) の両方を見る

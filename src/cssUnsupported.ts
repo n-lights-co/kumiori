@@ -104,7 +104,7 @@ const VALID_BUT_UNREAD: ReadonlyArray<readonly [RegExp, RegExp]> = [
 
 /** 読めない値の項目の鍵 (「prop: value」。値は空白を 1 つにまとめ、200 字で切る) */
 function invalidValueKey(p: string, v: string): string {
-  const t = v.replace(/\s+/g, ' ');
+  const t = v.replace(/[\t\n\f\r ]+/g, ' ');
   return `${p}: ${t.length > 200 ? `${t.slice(0, 200)}…` : t}`;
 }
 /** 読めない値の宣言の警告の文 (items は「prop: value」か、その並び) */
@@ -118,7 +118,7 @@ export function splitInvalidValueKey(key: string): { property: string; value: st
 }
 
 /** 接頭辞付きの値 (-webkit-box・-moz-available・-webkit-linear-gradient() など)。ブラウザ向けの予備の値なので、読めなくても数えない */
-const PREFIXED_VALUE = /(^|[\s,(\/])-(webkit|moz|ms|o|epub|apple|khtml)-/i;
+const PREFIXED_VALUE = /(^|[\t\n\f\r ,(\/])-(webkit|moz|ms|o|epub|apple|khtml)-/i;
 
 /**
  * 1 つの宣言の値の判定。ok: 読める (か、ほかの所で数える・数えない宣言)。invalid: 読めない値 (値の誤りか、読まない値)。
@@ -229,7 +229,7 @@ function count(rep: UnsupportedCssReport, prop: string, value: string, svg = fal
   }
   const words = UNSUPPORTED_CSS_VALUE_WORDS[p];
   if (words) {
-    const ws = v.toLowerCase().split(/\s+/);
+    const ws = v.toLowerCase().split(/[\t\n\f\r ]+/);
     for (const w of words) if (ws.includes(w)) rep.unsupported[`${p}: ${w}`] = (rep.unsupported[`${p}: ${w}`] ?? 0) + 1;
   }
   for (const fn of UNSUPPORTED_CSS_FUNCTIONS[p] ?? []) if (new RegExp(`(^|[^-\\w])${fn}\\(`, 'i').test(v)) rep.unsupported[`${fn}()`] = (rep.unsupported[`${fn}()`] ?? 0) + 1;

@@ -368,7 +368,7 @@ export const MATH_SPEC: FontSpec = {
 };
 
 /** 文書 (と、external-graphic が指すファイル) に MathML がありそうか */
-export const MATHML_HINT = /<([\w-]+:)?math[\s>]|http:\/\/www\.w3\.org\/1998\/Math\/MathML|\.mml\b/;
+export const MATHML_HINT = /<([\w-]+:)?math[\t\n\r >]|http:\/\/www\.w3\.org\/1998\/Math\/MathML|\.mml\b/;
 
 export const GOTHIC = /ゴシック|gothic|sans|arial|helvetica|verdana|meiryo|メイリオ|yu ?gothic|游ゴシック/i;
 
@@ -379,7 +379,7 @@ export const GOTHIC = /ゴシック|gothic|sans|arial|helvetica|verdana|meiryo|�
 export function missingGlyphChars(fonts: FontManager, doc: LDocument, min = 0): Map<string, number> {
   const TEXT = new Set(['children', 'text', 'baseText', 'rubyText', 'rubyTextUnder', 'label']);
   const chars = new Map<string, number>();
-  const invisible = /[\s\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]/u;
+  const invisible = /[\s\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]/u; // Unicode の空白: 字形が無くても見えない字か (U+3000 などの空白も豆腐に数えない)
   const walk = (v: unknown, key: string) => {
     if (typeof v === 'string') {
       if (TEXT.has(key)) for (const ch of v) if (ch.codePointAt(0)! >= min && !invisible.test(ch)) chars.set(ch, (chars.get(ch) ?? 0) + 1);

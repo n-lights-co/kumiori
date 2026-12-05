@@ -235,7 +235,7 @@ export async function readEpub(bytes: Uint8Array, parse: ParseXml, limits: Parti
   } catch {
     /* 下の文字の探し方へ */
   }
-  opfPath ||= /full-path\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(container)?.slice(1).find(Boolean);
+  opfPath ||= /full-path[\t\n\r ]*=[\t\n\r ]*(?:"([^"]+)"|'([^']+)')/.exec(container)?.slice(1).find(Boolean);
   const opfText = opfPath ? await text(opfPath) : undefined;
   if (!opfPath || !opfText) throw new KumioriInputError('input/not-epub', msg('EPUB の OPF が読めません', 'cannot read the OPF of the EPUB'));
   const opf = parse(opfText, 'application/xml');
@@ -329,7 +329,7 @@ function wrapperAttrs(el: Element, extraStyle: string): string {
   let xmlLang: string | undefined;
   for (const a of Array.from(el.attributes)) {
     if (a.name === 'xmlns' || a.name.startsWith('xmlns:')) continue;
-    if (a.name === 'style') style = a.value.trim() ? `${a.value.trim().replace(/;\s*$/, '')}${extraStyle ? `; ${extraStyle}` : ''}` : extraStyle;
+    if (a.name === 'style') style = a.value.trim() ? `${a.value.trim().replace(/;[\t\n\f\r ]*$/, '')}${extraStyle ? `; ${extraStyle}` : ''}` : extraStyle;
     else if (a.name === 'lang') lang = a.value;
     else if (a.name === 'xml:lang') xmlLang = a.value;
     else out += ` ${a.name}="${escapeAttr(a.value)}"`;

@@ -165,7 +165,7 @@ export function checkMeasureArgs(text: unknown, style: unknown, width?: unknown)
     }
     if (typeof v !== 'string') throw bad(`style.${k} は文字列${LENGTHS.has(k) || k === 'lineHeight' || k === 'fontWeight' ? 'か数' : ''}にしてください`, `style.${k} must be a string${LENGTHS.has(k) || k === 'lineHeight' || k === 'fontWeight' ? ' or a number' : ''}`, `style.${k}`);
     // CSS の宣言の外に出る文字 (; { } < >・\)・コメント・url() は使えない (ほかのプロパティや規則を書き足せないように)
-    if (k === 'lang' ? !/^[A-Za-z0-9-]{1,64}$/.test(v) : /[;{}<>\\]|\/\*|url\s*\(|@import/i.test(v) || v.length > 1000)
+    if (k === 'lang' ? !/^[A-Za-z0-9-]{1,64}$/.test(v) : /[;{}<>\\]|\/\*|url[\t\n\f\r ]*\(|@import/i.test(v) || v.length > 1000)
       throw bad(`style.${k} の値 ${JSON.stringify(v.slice(0, 100))} は使えません`, `style.${k} cannot be ${JSON.stringify(v.slice(0, 100))}`, `style.${k}`);
   }
   // 型で決まった値だけを受ける (writingMode の sideways-rl・大文字などを、黙って横書きとして読まない)

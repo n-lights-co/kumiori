@@ -3530,7 +3530,7 @@ class Flow {
       for (; k < list.length; k++) {
         const c0 = list[k];
         if (typeof c0 === 'string') {
-          if (/\S/.test(c0)) return 'stop';
+          if (/[^\t\n\r ]/.test(c0)) return 'stop';
           continue;
         }
         if (!c0 || typeof c0 !== 'object') return undefined;

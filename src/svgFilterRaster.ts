@@ -933,7 +933,7 @@ function perPixelCost(req: FilterRasterRequest): number {
   for (const sh of req.source) c += sh.fillPaint || sh.strokePaint ? 64 : 8;
   for (const e of req.prims) {
     const a = e.attr;
-    const ord = (a('order') ?? '3').split(/[\s,]+/).map(Number);
+    const ord = (a('order') ?? '3').split(/[\t\n\r ,]+/).map(Number);
     const ox = Math.max(1, Math.trunc(ord[0]) || 3);
     const oy = Math.max(1, Math.trunc(ord[1] ?? ord[0]) || 3);
     const cost: Record<string, number> = {
@@ -1040,7 +1040,7 @@ function rasterFilter0(req: FilterRasterRequest): FilterRasterResult | null {
   const obb = req.primitiveUnits === 'objectBoundingBox' && !!bb;
   const lenX = (v: number) => (obb ? v * bb!.w : v) * kx;
   const lenY = (v: number) => (obb ? v * bb!.h : v) * ky;
-  const nums = (v: string | undefined) => (v ?? '').split(/[\s,]+/).filter(Boolean).map(Number).filter(Number.isFinite);
+  const nums = (v: string | undefined) => (v ?? '').split(/[\t\n\r ,]+/).filter(Boolean).map(Number).filter(Number.isFinite);
   const num = (v: string | undefined, d: number) => {
     const n = parseFloat(v ?? '');
     return Number.isFinite(n) ? n : d;
@@ -1353,7 +1353,7 @@ function rasterFilter0(req: FilterRasterRequest): FilterRasterResult | null {
 
 /** kernelUnitLength などの 1〜2 つの数 (無い・読めない所は 0) */
 function nums2(v: string | undefined): [number, number] {
-  const p = (v ?? '').trim().split(/[\s,]+/).map(Number).filter((x) => Number.isFinite(x));
+  const p = (v ?? '').trim().split(/[\t\n\r ,]+/).map(Number).filter((x) => Number.isFinite(x));
   return [p[0] ?? 0, p[1] ?? p[0] ?? 0];
 }
 

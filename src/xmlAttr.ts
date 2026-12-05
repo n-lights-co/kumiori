@@ -17,7 +17,7 @@ export function decodeXmlAttr(v: string): string {
 
 /** 要素の開きのタグ (字面) の href・xlink:href の値 (文字参照を戻したもの。前後の空白は除く。無ければ '') */
 export function hrefOfTag(tag: string): string {
-  const h = /\s(?:xlink:)?href\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+  const h = /[\t\n\r ](?:xlink:)?href[\t\n\r ]*=[\t\n\r ]*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
   return decodeXmlAttr((h?.[1] ?? h?.[2] ?? '').trim());
 }
 

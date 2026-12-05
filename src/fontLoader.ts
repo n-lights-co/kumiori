@@ -239,5 +239,5 @@ export function normalizeFamily(name: string): string {
     .toLowerCase()
     .replace(/明朝/g, 'mincho')
     .replace(/ゴシック/g, 'gothic')
-    .replace(/\s+/g, '');
+    .replace(/[\t\n\f\r ]+/g, '');
 }

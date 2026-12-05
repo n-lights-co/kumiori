@@ -217,7 +217,7 @@ export function kinsokuOf(get: (name: string) => string | undefined, prefix: str
     const v = get(prefix + n);
     if (v === undefined) continue;
     const t = v.trim();
-    (out ??= {})[k] = (/^(["']).*\1$/s.test(t) ? t.slice(1, -1) : t).replace(/\s+/g, '');
+    (out ??= {})[k] = (/^(["']).*\1$/s.test(t) ? t.slice(1, -1) : t).replace(/[\t\n\f\r ]+/g, '');
   }
   return out;
 }

@@ -172,7 +172,7 @@ export function serializeInlineSvg(root: Element, styleOf?: InlineSvgStyle): str
       if (a.name.includes(':') && !usable(a.name, scope)) continue;
       let value = a.value;
       if (added && a.name === 'style' && !styled) {
-        const own = value.trim().replace(/;\s*$/, '');
+        const own = value.trim().replace(/;[\t\n\f\r ]*$/, '');
         value = own ? `${own}; ${added}` : added;
         styled = true;
       }

@@ -163,7 +163,7 @@ export class PdfTagger {
     // 空白をまとめながら (説明と同じく、続いた空白を 1 つに)、上限の少し先 (前後の空白を除いても上限を超える長さ) まで集める。
     // 空白をまとめる前の長さで止めると、空白の多いリンクで、まとめた後は上限に届かないのに後ろの字が落ち、切ったことも数えなかった
     if (prev.length >= LINK_DESCRIPTION_MAX + 2) return;
-    let add = text.replace(/\s+/g, ' ');
+    let add = text.replace(/[\t\n\r ]+/g, ' ');
     if (add.startsWith(' ') && (prev.endsWith(' ') || !prev)) add = add.slice(1);
     if (add) this.linkText.set(l, (prev + add).slice(0, LINK_DESCRIPTION_MAX + 2));
   }
@@ -207,7 +207,7 @@ export class PdfTagger {
     const raw = this.s.nodes[node]?.alt ?? this.linkText.get(node) ?? '';
     let memo = this.linkDesc.get(node);
     if (!memo || memo.raw !== raw.length) {
-      const own = this.clip(node, raw.replace(/\s+/g, ' ').trim());
+      const own = this.clip(node, raw.replace(/[\t\n\r ]+/g, ' ').trim());
       this.linkDesc.set(node, (memo = { raw: raw.length, desc: own }));
     }
     const desc = memo.desc || this.clip(node, (fallback ?? '').trim());
