@@ -8263,7 +8263,13 @@ class Flow {
       const attrW = P.fitRatio !== undefined && P.fitRatio > 0 && P.height !== undefined ? P.height / P.fitRatio : w0;
       return clampW(w0) < attrW - 0.005;
     };
-    if (W === undefined && P.height === undefined) [w, h] = constrainReplaced(nat.w, nat.h, mn, mx, mnH, mxH);
+    // 本来の大きさも縦横比も無い画像 (大きさも viewBox も無い SVG で、属性の比も無いもの): 既定の大きさ 300×150 は、幅と高さのそれぞれの
+    // 既定で、縦横比ではない (CSS Images 3 §5.2・CSS 2.1 §10.3.2・§10.6.2)。幅と高さに、それぞれの上限・下限を当てる
+    const noRatio = !!this.host.assets?.get(c.src)?.noRatio && !c.attrRatio && !c.ratioForced;
+    if (noRatio) {
+      w = clampW(W ?? nat.w);
+      h = clampH(P.height ?? nat.h);
+    } else if (W === undefined && P.height === undefined) [w, h] = constrainReplaced(nat.w, nat.h, mn, mx, mnH, mxH);
     else if (uaShrunk()) {
       const w0 = W ?? P.height! / ratio;
       [w, h] = constrainReplaced(w0, P.fitRatio !== undefined ? w0 * P.fitRatio : W === undefined ? P.height! : (P.height ?? w0 * ratio), mn, mx, mnH, mxH);
@@ -8326,6 +8332,12 @@ class Flow {
     const hs = own ?? c.heightScale;
     let w = c.width ?? (nat && ws !== undefined ? nat.w * ws : undefined);
     let h = c.height ?? (nat && hs !== undefined ? nat.h * hs : undefined);
+    // 本来の大きさも縦横比も無い画像 (大きさも viewBox も無い SVG で、属性の比も無いもの): 既定の 300×150 は、それぞれの向きの既定で、
+    // 縦横比ではない (CSS Images 3 §5.2・CSS 2.1 §10.3.2・§10.6.2)。片方だけ決まっていれば、もう一方はその向きの既定のまま
+    if (nat && asset?.noRatio && !c.attrRatio && !c.ratioForced && (w === undefined) !== (h === undefined)) {
+      w ??= nat.w;
+      h ??= nat.h;
+    }
     if (w !== undefined && h !== undefined && (ws !== undefined || hs !== undefined) && c.width === undefined && c.height === undefined) {
       // 倍率で指定された寸法は、そのまま使う (縦横比を保つ縮尺の対象にしない)
     } else if (w === undefined && h === undefined) {
@@ -8336,7 +8348,7 @@ class Flow {
     // CSS の aspect-ratio の比 (LImage.ratioForced) は、本来の比より先に使う (CSS Sizing 4 §5.1)
     else if (h === undefined) h = nat && !((asset?.noRatio || c.ratioForced) && c.attrRatio) ? (w * nat.h) / nat.w : c.attrRatio ? w * c.attrRatio : w / 1.5;
     // 本来の比の無い画像の、属性の比で決めた大きさは、そのまま (縦横比を保つ縮尺の対象にしない)
-    else if (c.scaling !== 'non-uniform' && !c.fit && nat && !((asset?.noRatio || c.ratioForced) && c.attrRatio)) {
+    else if (c.scaling !== 'non-uniform' && !c.fit && nat && !asset?.noRatio && !(c.ratioForced && c.attrRatio)) {
       const k = Math.min(w / nat.w, h / nat.h);
       w = nat.w * k;
       h = nat.h * k;

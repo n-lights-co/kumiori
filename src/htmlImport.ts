@@ -85,7 +85,8 @@ import type { StructNode } from './structure';
 import { StructureBuilder, type StructDesc } from './structureBuilder';
 import { parseIndividualTransform, parseTransformList, parseTransformOrigin } from './cssTransform';
 import type { ImportReport, ImportResult } from './xslfoImport';
-import { backgroundPdfSrc, normalizeSrc } from './assets';
+import { backgroundPdfSrc, headerSize, normalizeSrc } from './assets';
+import { fromBase64 } from './base64';
 import { constrainReplaced } from './geometry';
 import { buildGrid, mergeBreaks, setFlexReflow, setGridReflow, type GridBuildItem, type GridBuildSpec, type GridSubgrid } from './gridLayout';
 import { countDroppedLink, judgeExternalLink, type LinkPolicy } from './linkPolicy';
@@ -1019,6 +1020,26 @@ function justifyOf(self: string, items: string, rtl: boolean): 'start' | 'center
   if (k === 'left') return rtl ? 'end' : 'start';
   if (k === 'right') return rtl ? 'start' : 'end';
   return /^(end|flex-end|self-end)$/.test(k) ? 'end' : 'start';
+}
+
+/** data: の URL の画像の本来の大きさ (px。中身の頭から読む。読めなければ undefined)。RFC 2397 §3 */
+function dataUriSize(src: string): { width: number; height: number; noRatio?: true } | undefined {
+  const m = /^data:([^;,]*)(?:;[^;,]*)*?(;base64)?,(.*)$/is.exec(src);
+  if (!m) return undefined;
+  try {
+    const bytes = m[2] ? fromBase64(m[3]) : new TextEncoder().encode(decodeURIComponent(m[3]));
+    return headerSize(bytes, m[1].trim().toLowerCase());
+  } catch {
+    return undefined;
+  }
+}
+
+/** justify-self (auto なら容器の justify-items) が normal か (stretch・位置の値でない。CSS Box Alignment 3 §6.1) */
+function justifyIsNormal(self: string, items: string): boolean {
+  let v = (self || 'auto').trim().toLowerCase();
+  if (v === 'auto') v = (items || 'normal').trim().toLowerCase();
+  const w = v.split(/[\t\n\f\r ]+/).filter((x) => !/^(safe|unsafe|legacy)$/.test(x));
+  return !w.includes('baseline') && (w[w.length - 1] ?? 'normal') === 'normal';
 }
 
 /**
@@ -2807,7 +2828,9 @@ class HtmlImporter {
         // (boxStyle) に付けるので、中身の行内の箱からは外す (外さないと、罫線が二重に描かれ、行内の罫線・余白の分だけ中身が項目の幅を超えて折り返される)
         // 項目の page (名前付きのページ) では、ページを切り替えない (未対応として知らせる)
         this.pageIgnored(k, ['flex・grid の項目', 'flex and grid items']);
-        let node = (this.isBlock(d, k) ? this.block(k, owner) : undefined) ?? ({ type: 'block', ...this.textStyle(k, owner), ...this.boxStyle(k), children: this.flexItemInline(k, owner, true) } as LBlock);
+        // grid の項目の画像 (img・svg・object。display が inline でもブロック化する) は、ブロックの画像と同じ箱にする (blockBox: 箱の幅は画像の幅。
+        // CSS 2.1 §10.3.4 → §10.3.2)。justify-self: normal の置換要素は伸ばさない (CSS Grid 1 §10.3。itemCell)
+        let node = (this.isBlock(d, k) ? this.block(k, owner) : isGrid && /^(img|svg|object)$/.test(k.localName) ? this.blockBox(k, owner) : undefined) ?? ({ type: 'block', ...this.textStyle(k, owner), ...this.boxStyle(k), children: this.flexItemInline(k, owner, true) } as LBlock);
         // 行も列も見出しも無い表の項目: 箱 (背景・枠) だけのブロックにする。空の表の幅と高さは、決まった大きさがあればそれ、無ければ 0
         // (CSS Tables 3 §3.2。列が無いので横の border-spacing も無い: §3.8.2)。flex・grid の項目は、伸ばす (stretch) と大きさが決まる
         // (CSS Grid 1 §10.3・§10.4・Flexbox 1 §9.4 の 11)。Chromium と同じ。前は箱を作らず、伸ばした項目の背景が描かれなかった
@@ -3471,8 +3494,12 @@ class HtmlImporter {
      */
     const itemCell = (item: FlexGridItem, sized: boolean): LTableCell => {
       const n = item.node;
-      if (!sized) delete (n as LBlock)[L('width') as 'width' | 'height'];
       const ic = ics(item);
+      // 画像の項目 (読み込みで画像の幅を箱の幅にしたもの。blockBox) で justify-self が normal: 置換要素では start と同じ (CSS Grid 1 §10.3)。
+      // 箱の幅を消さずに、領域の始めに置く (前は消して領域の幅に広げ、背景・罫線を画像より広く描いた)。百分率の幅は、組むときにセルの幅で解く
+      const imageWidth =
+        !sized && !item.anon && !item.ps && REPLACED_ITEM.test(item.el.localName) && n.type === 'block' && !L('width').startsWith('h') && (n as LBlock).width !== undefined && !(n as LBlock).percent?.width && justifyIsNormal(ic('justify-self'), c('justify-items'));
+      if (!sized && !imageWidth) delete (n as LBlock)[L('width') as 'width' | 'height'];
       const as = ic('align-self');
       const mt = ic('margin-top') === 'auto';
       const mb = ic('margin-bottom') === 'auto';
@@ -9191,10 +9218,26 @@ class HtmlImporter {
         const used = bs.boxSizing === 'border-box' ? img.width + side('left') + side('right') : img.width;
         if (Math.abs(used - bs.width) > 0.01) bs.width = used;
       }
-      if (img?.type === 'image' && bs.width === undefined && img.width !== undefined) {
+      // 幅の指定も上限・下限も無い画像 (読み込みのときに幅を決めない画像) も、箱の幅は画像の幅: 本来の幅か、高さの指定と本来の縦横比から出した幅
+      // (CSS 2.1 §10.3.2)。前は箱を親の幅いっぱいにし、背景・罫線・余白を画像より広く描いていた (grid・flex の項目の画像も同じ)。
+      // 本来の縦横比の無い画像 (大きさも viewBox も無い SVG) は、既定の幅 (300px。CSS 2.1 §10.3.2・CSS Images 3 §5.2)
+      let natWidth: number | undefined;
+      if (img?.type === 'image' && bs.width === undefined && img.width === undefined && !img.percentSize && !this.src.rect && !this.inh(el, 'image-resolution', true)) {
+        // data: の URL の画像は、読み込みのときにはまだ取り込んでいない (組む前に取り込む) ので、中身の頭から大きさを読む (headerSize)
+        const nat = this.imageNatural(el, img.src) ?? dataUriSize(img.src);
+        if (nat && nat.width > 0 && nat.height > 0) {
+          const ratio = (nat.noRatio || img.ratioForced) && img.attrRatio ? img.attrRatio : nat.noRatio ? undefined : nat.height / nat.width;
+          natWidth = img.height !== undefined && ratio ? img.height / ratio : nat.width * PT_PER_PX;
+        } else if (el.localName === 'svg' && !el.hasAttribute('viewBox') && !el.hasAttribute('viewbox')) {
+          // 文書に直に書いた svg で、幅も viewBox も無いもの (本来の大きさも縦横比も無い): 幅は既定の 300px (CSS 2.1 §10.3.2)
+          natWidth = 300 * PT_PER_PX;
+        }
+      }
+      const imgWidth = img?.type === 'image' ? (img.width ?? natWidth) : undefined;
+      if (img?.type === 'image' && bs.width === undefined && imgWidth !== undefined) {
         const side = (s: 'left' | 'right') => ((bs.border as Partial<Record<string, BorderSide>> | undefined)?.[s]?.width ?? 0) + (typeof bs.padding === 'number' ? bs.padding : ((bs.padding as Partial<Record<string, number>> | undefined)?.[s] ?? 0));
         const extra = side('left') + side('right');
-        bs.width = bs.boxSizing === 'border-box' ? img.width + extra : img.width;
+        bs.width = bs.boxSizing === 'border-box' ? imgWidth + extra : imgWidth;
         const m0 = typeof bs.margin === 'object' ? bs.margin : {};
         const r = this.src.rect?.(el);
         const pr = el.parentElement ? this.src.rect?.(el.parentElement) : undefined;
@@ -9226,6 +9269,8 @@ class HtmlImporter {
             const ratio = (nat.noRatio || img!.ratioForced) && img!.attrRatio ? img!.attrRatio : nat.height / nat.width;
             W = { pct: 0, len: ps.height !== undefined ? ps.height / ratio : nat.width * PT_PER_PX };
           }
+          // 文書に直に書いた svg (読み込みのときに本来の大きさが分からない): width の属性の幅か、無ければ既定の 300px (CSS 2.1 §10.3.2)
+          else if (el.localName === 'svg') W = { pct: 0, len: img!.width ?? 300 * PT_PER_PX };
         }
         if (W) {
           const side = (s: 'left' | 'right') => ((bs.border as Partial<Record<string, BorderSide>> | undefined)?.[s]?.width ?? 0) + (typeof bs.padding === 'number' ? bs.padding : ((bs.padding as Partial<Record<string, number>> | undefined)?.[s] ?? 0));
@@ -9233,6 +9278,10 @@ class HtmlImporter {
           const add = bs.boxSizing === 'border-box' ? side('left') + side('right') : 0;
           const shift = (v: PercentLength): PercentLength => ({ pct: v.pct, len: v.len + add });
           bs.percent = { ...bs.percent, width: shift(W), ...(ps.maxWidth ? { maxWidth: shift(ps.maxWidth) } : {}), ...(ps.minWidth ? { minWidth: shift(ps.minWidth) } : {}) };
+          // 箱の幅は、組むときに解く百分率の幅と上限・下限で決める (上で画像の幅にした長さの幅は外す。残すと、max-width で縮めた画像より箱が広くなった)。
+          // flex の項目は除く (項目の百分率は、項目のセルの幅を決めるときに容器の幅で解き、箱の percent は外す: flexGrid)
+          // (文書に直に書いた svg だけ: 画像の幅が、上限・下限を当てる前の width の属性の幅のため。img の幅は、読み込みのときに上限・下限を当てた見積もり)
+          if (el.localName === 'svg' && !(el.parentElement && /flex$/.test(this.display(el.parentElement)))) delete bs.width;
           const { width: _w, maxWidth: _mx, minWidth: _mn, ...rest } = ps;
           // 既定のスタイルの max-width で縮める、高さの属性だけの画像 (uaFit): 箱の幅は、高さと縦横比から出した幅を上限で抑えたもの。
           // 画像は、箱がその幅より狭ければ、縦横比を保って縮める (percentImage の uaShrunk。属性の幅は、高さ / fitRatio)。
@@ -9592,7 +9641,10 @@ class HtmlImporter {
         // 既定のスタイルの max-width で縮める属性の大きさ (uaFit) は、既定の max-width が、属性の大きさ (無い向きは縦横比から) の幅を実際に
         // 縮めるときだけ、§10.4 の表で、縦横比を保って縮める。縮めないとき (上限より狭い・0 の属性を下限で広げる) は、下のふつうの決め方
         const w0 = img.width !== undefined ? img.width / PT_PER_PX : img.height !== undefined ? img.height / PT_PER_PX / ratio : nat.width;
-        if (uaFit && (img.width !== undefined || img.height !== undefined) && clampW(w0) < w0 - 0.005)
+        // 本来の大きさも縦横比も無い画像 (大きさも viewBox も無い SVG で、属性の比も無いもの): 既定の 300×150 は、それぞれの向きの既定で、
+        // 縦横比ではない (CSS Images 3 §5.2)。幅と高さに、それぞれの上限・下限を当てる
+        if ((nat as { noRatio?: true }).noRatio && !img.attrRatio && !img.ratioForced) [w, h] = [clampW(img.width !== undefined ? img.width / PT_PER_PX : nat.width), clampH(img.height !== undefined ? img.height / PT_PER_PX : nat.height)];
+        else if (uaFit && (img.width !== undefined || img.height !== undefined) && clampW(w0) < w0 - 0.005)
           [w, h] = constrainReplaced(w0, img.height !== undefined ? img.height / PT_PER_PX : w0 * ratio, minW, maxW, minH, maxH);
         else if (img.width !== undefined && img.height !== undefined) [w, h] = [clampW(img.width / PT_PER_PX), clampH(img.height / PT_PER_PX)];
         else if (img.width !== undefined) {
@@ -9617,7 +9669,11 @@ class HtmlImporter {
     // 前は、viewBox の大きさを px の大きさとして組んでいた。viewBox も無いものは、これまでどおり既定の 300 × 150 (CSS 2.1 §10.3.2・§10.6.2)
     const svgAutoW =
       el.localName === 'svg' && isInlineSvg(el) && !el.hasAttribute('width') && (el.hasAttribute('viewBox') || el.hasAttribute('viewbox')) && !!this.src.percentOf && !this.src.percentOf(el, 'width') && this.src.isAuto?.(el, 'width') !== false;
-    if (!this.src.rect && this.src.percentOf && (el.localName === 'img' || el.localName === 'object' || (el.localName === 'svg' && (!!this.src.percentOf(el, 'width') || svgAutoW))) && !this.inh(el, 'image-resolution', true) && !this.inInlineFlexBox(el)) {
+    // 文書に直に書いた svg の上限・下限 (max-width・min-width) も、組版エンジンに当てさせる (前は当てず、max-width の svg を既定の 300px の幅で描いていた)
+    // (flex の項目の svg は除く: flex の項目の大きさの見積もり (flexGrid の minOf・capPct) は、画像の項目を img だけで見るので、svg の項目は
+    // これまでどおり width の属性の大きさで組む)
+    const svgLimited = el.localName === 'svg' && isInlineSvg(el) && limited && !(el.parentElement && /flex$/.test(this.display(el.parentElement)));
+    if (!this.src.rect && this.src.percentOf && (el.localName === 'img' || el.localName === 'object' || (el.localName === 'svg' && (!!this.src.percentOf(el, 'width') || svgAutoW || svgLimited))) && !this.inh(el, 'image-resolution', true) && !this.inInlineFlexBox(el)) {
       const pl = (p: string): PercentLength | undefined => {
         const v = this.src.percentOf!(el, p);
         if (v) return { pct: v.f, len: v.px * PT_PER_PX };
@@ -9632,7 +9688,7 @@ class HtmlImporter {
         const mx = pl('max-width');
         const mn = pl('min-width');
         if (w) ps.width = w;
-        else if (img.width !== undefined && this.src.isAuto?.(el, 'width') === undefined && el.getAttribute('width')) ps.width = { pct: 0, len: parseFloat(el.getAttribute('width')!) * PT_PER_PX };
+        else if (img.width !== undefined && (this.src.isAuto?.(el, 'width') === undefined || el.localName === 'svg') && el.getAttribute('width')) ps.width = { pct: 0, len: parseFloat(el.getAttribute('width')!) * PT_PER_PX };
         if (mx) ps.maxWidth = mx;
         if (mn) ps.minWidth = mn;
         const mnh = /px$/.test(c('min-height')) ? cssLen(c('min-height')) : undefined;
@@ -9641,7 +9697,8 @@ class HtmlImporter {
         if (mxh !== undefined) ps.maxHeight = mxh;
         const hAttr = el.getAttribute('height');
         const hAuto = this.src.isAuto?.(el, 'height');
-        const h = hAuto === false ? cssLen(c('height')) : hAuto === undefined && hAttr && /^\d+(\.\d+)?$/.test(hAttr) ? parseFloat(hAttr) * PT_PER_PX : undefined;
+        // 文書に直に書いた svg の height の属性は、CSS の height の auto のとき、その高さ (SVG 2 §8.2・§8.3 の svg の width・height。表示のための指定と同じ)
+        const h = hAuto === false ? cssLen(c('height')) : (hAuto === undefined || el.localName === 'svg') && hAttr && /^\d+(\.\d+)?$/.test(hAttr) ? parseFloat(hAttr) * PT_PER_PX : undefined;
         if (h !== undefined) ps.height = h;
         if (uaFit && mx && ps.maxWidth) {
           ps.uaFit = true;
