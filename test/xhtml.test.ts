@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { parseHTML } from 'linkedom';
 import { isXhtmlFile, xhtmlToHtml } from '../src/xhtml';
 import { inlineSvgDataUri, isInlineSvg, serializeInlineSvg } from '../src/htmlSvg';
+import { DEFAULT_FONTS, typeset } from '../src/index';
+import { ensureFonts, loadCachedFont } from './helpers';
 
 describe('XHTML: XML の構文で読み、HTML に書き直す', () => {
   it('接頭辞の付いた SVG・MathML の要素は、名前空間に従って接頭辞の無い名前になる', () => {
@@ -21,6 +23,15 @@ describe('XHTML: XML の構文で読み、HTML に書き直す', () => {
   it('pre・textarea の中身の先頭の改行を落とさない (改行を重ねて書く。HTML の構文では、開始タグの直後の改行は読み捨てられる)', () => {
     const h = xhtmlToHtml('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body><pre>\na\n</pre><pre>b</pre><pre><![CDATA[\nc]]></pre><textarea>\nd</textarea><p>\ne</p></body></html>');
     expect(h).toContain('<pre>\n\na\n</pre><pre>b</pre><pre>\n\nc</pre><textarea>\n\nd</textarea><p>\ne</p>');
+  });
+  it('文字列の先頭の BOM (U+FEFF) は、文書の文字ではないので外して読む (XML 1.0 §4.3.3・付録 F。前は「ルートの要素の外の字」で構文のエラーになった)', () => {
+    for (const head of ['<?xml version="1.0" encoding="UTF-8"?>', '']) {
+      const h = xhtmlToHtml(`\ufeff${head}<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body><p>本文</p></body></html>`);
+      expect(h).toContain('<p>本文</p>');
+      expect(h).not.toContain('\ufeff');
+    }
+    // 先頭でない U+FEFF (字の幅の無いノーブレークスペースとして書いたもの) は、文書の字のまま
+    expect(xhtmlToHtml('<html xmlns="http://www.w3.org/1999/xhtml"><body><p>a\ufeffb</p></body></html>')).toContain('<p>a\ufeffb</p>');
   });
   it('DOCTYPE の内部実体を展開する (XML 1.0 §4.2.1・§4.4.2。前は entity not found のエラーで文書を組めなかった)。展開の大きすぎるものは上限のエラー', () => {
     const h = xhtmlToHtml('<?xml version="1.0"?><!DOCTYPE html [<!ENTITY co "Kumiori Co."><!ENTITY cls "note">]><html xmlns="http://www.w3.org/1999/xhtml"><body><p class="&cls;">A&nbsp;&copy;B &co;</p></body></html>');
@@ -52,4 +63,16 @@ describe('HTML の中の <svg>', () => {
     expect(uri.startsWith('data:image/svg+xml;base64,')).toBe(true);
     expect(new TextDecoder().decode(Uint8Array.from(atob(uri.slice(26)), (c) => c.charCodeAt(0)))).toBe(s);
   });
+});
+
+describe('ライブラリに文字列で渡す XHTML の BOM', () => {
+  it('先頭に BOM の付いた XHTML の文字列も組める (kind: xhtml と、名前 .xhtml の両方)', async () => {
+    await ensureFonts([...DEFAULT_FONTS.base]);
+    const x = '\ufeff<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body><p>本文</p></body></html>';
+    for (const o of [{ kind: 'xhtml' as const }, { name: 'a.xhtml' }]) {
+      const r = await typeset(x, { loadFont: loadCachedFont, ...o });
+      expect(r.areaTree.sheets).toHaveLength(1);
+      expect(r.diagnostics.filter((d) => d.code.startsWith('input/'))).toEqual([]);
+    }
+  }, 300_000);
 });
