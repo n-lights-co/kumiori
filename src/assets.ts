@@ -1,3 +1,4 @@
+import { trimCss, trimXmlStart } from './whitespace';
 import { limits } from './limits';
 import { exifOrientation } from './exifOrientation';
 import { epsPreview, imageInfo, isPdf, pixelDensity } from './imageInfo';
@@ -99,10 +100,10 @@ export function backgroundPdfSrc(src: string): string {
 }
 
 export function normalizeSrc(src: string): string {
-  let s = src.trim();
+  let s = trimCss(src);
   // url(…) の中身 (/^url\(\s*(['"]?)(.*?)\1\s*\)$/i と同じ結果を、空白の長い並びでも長さに比例した手間で。urlFunctionBody)
   s = urlFunctionBody(s, 'match', false) ?? s;
-  s = s.replace(/^['"]|['"]$/g, '').trim();
+  s = trimCss(s.replace(/^['"]|['"]$/g, ''));
   if (/^data:/i.test(s)) return s;
   s = s.replace(/^\.\//, '').replace(/\\/g, '/');
   try {
@@ -115,7 +116,7 @@ export function normalizeSrc(src: string): string {
 
 /** 参照の fragment (# の後ろ。RFC 3986 §3.5)。data: の URL と、# の無い参照は undefined */
 export function fragmentOf(src: string): string | undefined {
-  const s = src.trim();
+  const s = trimCss(src);
   const k = s.indexOf('#');
   return k < 0 || /^data:/i.test(s) ? undefined : s.slice(k + 1);
 }
@@ -957,7 +958,7 @@ function sniffMime(b: Uint8Array, hint: string): string {
   if (s(0, 'GIF8')) return 'image/gif';
   if (s(0, 'BM')) return 'image/bmp';
   if (s(0, 'RIFF') && s(8, 'WEBP')) return 'image/webp';
-  const head = new TextDecoder().decode(b.subarray(0, 512)).trimStart();
+  const head = trimXmlStart(new TextDecoder().decode(b.subarray(0, 512)));
   if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg')) || /<svg[\t\n\r >]/.test(head)) return 'image/svg+xml';
   return hint.startsWith('image/') ? hint : '';
 }

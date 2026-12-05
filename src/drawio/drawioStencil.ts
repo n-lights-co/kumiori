@@ -36,6 +36,7 @@ import { msg } from './messages';
 import { esc, f, kids, MAX_DEPTH, num, parseXml, type XEl } from './drawioXml';
 import { XML_COMMENT } from './sniff';
 import { rejoin, thisCall } from '../callContext';
+import { trimXml, trimXmlStart } from '../whitespace';
 
 /**
  * fetchStencils: true のときに取る、draw.io の配布物の図形ライブラリ (draw.io の公開のリポジトリの、版を決めたファイル。
@@ -219,7 +220,7 @@ function decodeCompressed(b64: string, limit = LIMITS.inflated, nodes = LIMITS.n
   const d = inflateBytes(bytes, limit, stats);
   if (!d) return undefined;
   // 古い形: encodeURIComponent した XML か、XML の文字 (draw.io の Graph.decompress)
-  const head = new TextDecoder('latin1').decode(d.subarray(0, 8)).trimStart();
+  const head = trimXmlStart(new TextDecoder('latin1').decode(d.subarray(0, 8)));
   if (head.startsWith('<') || head.startsWith('%3C')) {
     let text = new TextDecoder().decode(d);
     if (text.startsWith('%3C')) {
@@ -285,7 +286,7 @@ export class StencilRegistry {
    * 名前 (name) が .svg のファイルは、draw.io の配布物の画像として足す (SAP のアイコンの中の画像など。ファイルの名前で引く)
    */
   add(text: string, name?: string): number {
-    const t = text.replace(/^\ufeff/, '').trimStart();
+    const t = trimXmlStart(text.replace(/^\ufeff/, ''));
     if (name !== undefined && /\.svg$/i.test(name)) return this.addImage(name, new TextEncoder().encode(t)) ? 1 : 0;
     if (t.startsWith('<')) {
       const root = parseXml(t, LIMITS.nodes);
@@ -394,7 +395,7 @@ const nameKey = (path: string) => 'name:' + (path.split('/').pop() ?? '').toLowe
 export function imageMime(b: Uint8Array): DrawioImage['mime'] | undefined {
   if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
   if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
-  const head = new TextDecoder().decode(b.subarray(0, 4096)).replace(/^\ufeff/, '').trimStart();
+  const head = trimXmlStart(new TextDecoder().decode(b.subarray(0, 4096)).replace(/^\ufeff/, ''));
   return isSvgText(head) ? 'image/svg+xml' : undefined;
 }
 
@@ -736,7 +737,7 @@ export function stencilSvg(shape: XEl, box: StencilBox, paint: StencilPaint, ctx
         // 基線: 1 行の高さ 1.2em の枠の、上から 0.95em (drawio.ts の文字と同じ見積もり)
         const top = valign === 'middle' ? ty - 0.6 * size : valign === 'bottom' ? ty - 1.2 * size : ty;
         const rot = (g('vertical') === '1' ? -90 : 0) - num(g('rotation'), 0);
-        const attrs = [`x="${f(tx)}"`, `y="${f(top + 0.95 * size)}"`, `text-anchor="${anchor}"`, `font-size="${f(size)}"`, `font-family="${esc(st.fontFamily.split(',')[0].trim())}"`, `fill="${esc(st.fontColor)}"`];
+        const attrs = [`x="${f(tx)}"`, `y="${f(top + 0.95 * size)}"`, `text-anchor="${anchor}"`, `font-size="${f(size)}"`, `font-family="${esc(trimXml(st.fontFamily.split(',')[0]))}"`, `fill="${esc(st.fontColor)}"`];
         if (st.fontStyle & 1) attrs.push('font-weight="bold"');
         if (st.fontStyle & 2) attrs.push('font-style="italic"');
         if (st.alpha < 1) attrs.push(`opacity="${f(st.alpha)}"`);

@@ -29,6 +29,7 @@ import { decodeWebp } from './webp';
 import { gradientSvg, isCssGradient } from './cssGradient';
 import { paintShapesToPixels } from './svgFilterRaster';
 import { splitTop } from './cssText';
+import { trimCss } from './whitespace';
 
 const PT_PER_PX = 0.75;
 
@@ -52,9 +53,9 @@ const UNIT_PT: Record<string, number> = { px: 0.75, pt: 1, pc: 12, in: 72, cm: 7
 
 /** <length-percentage> (計算値の絶対の長さ・割合・calc(割合 ± 長さ)) */
 function lenPct(t: string, nonNegative = false): ShapeLength | undefined {
-  const s = t.trim().toLowerCase();
+  const s = trimCss(t).toLowerCase();
   const one = (u: string): ShapeLength | undefined => {
-    const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/.exec(u.trim());
+    const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/.exec(trimCss(u));
     if (!m) return undefined;
     const n = parseFloat(m[1]);
     if (m[2] === '%') return { pt: 0, pct: n / 100 };
@@ -66,7 +67,7 @@ function lenPct(t: string, nonNegative = false): ShapeLength | undefined {
   const c = /^calc\((.*)\)$/.exec(s);
   if (c) {
     // calc(a ± b) (割合と長さの和だけ)
-    const parts = c[1].trim().split(/[\t\n\f\r ]+([+-])[\t\n\f\r ]+/);
+    const parts = trimCss(c[1]).split(/[\t\n\f\r ]+([+-])[\t\n\f\r ]+/);
     let acc: ShapeLength | undefined = one(parts[0]);
     for (let i = 1; acc && i + 1 < parts.length; i += 2) {
       const b = one(parts[i + 1]);
@@ -87,7 +88,7 @@ const neg = (v: number) => (v === 0 ? 0 : -v);
 
 /** 空白で区切った語 (関数の括弧の中は区切らない) */
 function words(s: string): string[] {
-  return splitTop(s.trim(), ' ').map((w) => w.trim()).filter(Boolean);
+  return splitTop(trimCss(s), ' ').map((w) => trimCss(w)).filter(Boolean);
 }
 
 /** <position> (CSS Values 4 §9.1) を、参照の箱の左上からの長さにする */
@@ -170,7 +171,7 @@ function shapeRadius(w: string): ShapeRadius | undefined {
 
 /** <basic-shape> の関数 (名前と、括弧の中) */
 function basicShape(name: string, body: string): BasicShape | undefined {
-  const b = body.trim();
+  const b = trimCss(body);
   switch (name) {
     case 'inset':
     case 'rect':
@@ -234,7 +235,7 @@ function basicShape(name: string, body: string): BasicShape | undefined {
       return rx && ry ? { kind: 'ellipse', rx, ry, at: pos } : undefined;
     }
     case 'polygon': {
-      const parts = splitTop(b, ',').map((p) => p.trim());
+      const parts = splitTop(b, ',').map((p) => trimCss(p));
       // 先頭の塗りの規則 (nonzero・evenodd) と round <length> は、外側の範囲に関わらないので、読んで捨てる
       if (parts.length && /^(nonzero|evenodd)?([\t\n\f\r ]*round[\t\n\f\r ]+[^\t\n\f\r ]+)?$/.test(parts[0]) && /^(nonzero|evenodd|round)/.test(parts[0])) parts.shift();
       if (!parts.length) return undefined;
@@ -250,7 +251,7 @@ function basicShape(name: string, body: string): BasicShape | undefined {
       return { kind: 'polygon', points };
     }
     case 'path': {
-      const parts = splitTop(b, ',').map((p) => p.trim());
+      const parts = splitTop(b, ',').map((p) => trimCss(p));
       if (parts.length === 2 && /^(nonzero|evenodd)$/.test(parts[0])) parts.shift();
       const m = parts.length === 1 ? /^(["'])([\s\S]*)\1$/.exec(parts[0]) : null;
       if (!m || !parsePathData(m[2])) return undefined;
@@ -267,7 +268,7 @@ const BOXES = new Set(['margin-box', 'border-box', 'padding-box', 'content-box']
  * url() の画像の鍵は src で作る (htmlImport の背景の画像と同じ鍵)
  */
 export function parseShapeOutside(v: string, src: (url: string) => string = (u) => u): Omit<ShapeOutside, 'margin' | 'threshold'> | null | undefined {
-  const s = v.trim();
+  const s = trimCss(v);
   if (/^none$/i.test(s)) return null;
   const u = /^url\([\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^)\t\n\f\r ]*))[\t\n\f\r ]*\)$/i.exec(s);
   if (u) return { image: { src: src(u[1] ?? u[2] ?? u[3] ?? '') } };

@@ -18,6 +18,10 @@ import { inflateBytes } from './psFilters';
 import { firstSvgTag, glyphElementRanges, glyphOnlyText, hideGlyphElements, replacePaletteVars } from './linearText';
 import { clipRuns, flattenGroups, parseSvg, shapeSegs, type SvgGradient, type SvgShape, type XmlNode } from './svg';
 import type { ColorFill, ColorOp, ColorRef, ColorStop, SvgGlyphReader } from './colorGlyph';
+import { trimCss } from './whitespace';
+
+/** 値が無い (undefined・null) ときは undefined、あれば CSS の空白を前後から除く (無いこともある属性・プロパティの値に使う) */
+const trimCssOpt = (s: string | null | undefined): string | undefined => (s == null ? undefined : trimCss(s));
 
 /** currentColor (前景色) の目印にする色。根の要素の color に入れておき、図形の色がこれなら前景色とする */
 const FOREGROUND = '#fe01fd';
@@ -164,7 +168,7 @@ export function svgGlyphReader(parseXml: (xml: string) => XmlNode): SvgGlyphRead
     // CPAL のパレットの色: var(--colorN, 代わりの色) を、パレットの N 番の色 (無ければ代わりの色) に置き換える
     text = replacePaletteVars(text, (n, fallback) => {
       const c = palette[Number(n)];
-      return c ? `#${hex2(c[0])}${hex2(c[1])}${hex2(c[2])}` : (fallback?.trim() ?? 'black');
+      return c ? `#${hex2(c[0])}${hex2(c[1])}${hex2(c[2])}` : (trimCssOpt(fallback) ?? 'black');
     });
     const tag = firstSvgTag(text);
     if (tag === undefined) return undefined;

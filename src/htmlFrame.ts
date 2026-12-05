@@ -23,6 +23,7 @@ import { faceFileWeights } from './fontMapping';
 import { documentMode, prepareHtml, type HtmlDefaults } from './htmlPrepare';
 import type { Diagnostic } from './diagnostics';
 import { rejoin, thisCall } from './callContext';
+import { trimCss } from './whitespace';
 
 export { KUMIORI_BOOK_CSS, PRINT_UA_CSS, CSS21_DEFAULT_CSS, type HtmlDefaults } from './htmlPrepare';
 
@@ -75,7 +76,7 @@ const isScriptUrl = (v: string) => /^(?:javascript|vbscript):/i.test(v.replace(/
 export function stripActiveContent(doc: Document): void {
   for (const el of Array.from(doc.querySelectorAll('*'))) {
     const tag = el.localName.toLowerCase();
-    if (tag === 'meta' && (el.getAttribute('http-equiv') ?? '').trim().toLowerCase() === 'refresh') {
+    if (tag === 'meta' && trimCss(el.getAttribute('http-equiv') ?? '').toLowerCase() === 'refresh') {
       el.remove();
       continue;
     }

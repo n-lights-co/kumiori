@@ -10,6 +10,7 @@ import type { FootnoteOptions, LBlock, LFootnote, LInline, LInlineLevel } from '
 import { newNode, type LNode } from './lnode';
 import { copySourceRef } from './sourceRef';
 import { circledNumber, formatPageNumber, kanjiNumber } from './pageNumber';
+import { trimXml } from './whitespace';
 
 export interface FootEntry {
   /** 脚注本体 (isize = 本文領域の inline サイズ、bsize = height) */
@@ -56,7 +57,7 @@ function omit<T extends object>(o: T, keys: readonly string[]): Partial<T> {
  * (XSL-FO の fo:footnote-body の fo:block) なら、ほどいた中身と、そのブロックの書式。ブロックを含む本体は行内に並べられない (undefined)
  */
 function inlineContent(fn: LFootnote): { style: Partial<LBlock>; content: LInlineLevel[] } | undefined {
-  const kids = fn.children.filter((c) => !(typeof c === 'string' && !c.trim()));
+  const kids = fn.children.filter((c) => !(typeof c === 'string' && !trimXml(c)));
   const isBlock = (c: unknown) => typeof c === 'object' && c !== null && BLOCK_TYPES.has((c as { type: string }).type);
   if (!kids.some(isBlock)) return { style: {}, content: fn.children as LInlineLevel[] };
   if (kids.length !== 1 || (kids[0] as { type: string }).type !== 'block') return undefined;

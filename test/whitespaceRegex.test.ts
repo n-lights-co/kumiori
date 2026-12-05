@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CSS_SPACE_CHARS, DOCUMENT_SPACE_CHARS, PDF_SPACE_CHARS, XML_SPACE_CHARS } from '../src/whitespace';
+import { CSS_SPACE_CHARS, DOCUMENT_SPACE_CHARS, PDF_SPACE_CHARS, XML_SPACE_CHARS, trimCss, trimCssEnd, trimCssStart, trimPdf, trimXml, trimXmlEnd, trimXmlStart } from '../src/whitespace';
 
 const root = path.resolve(import.meta.dirname, '..');
 const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : /\.ts$/.test(e.name) ? [path.join(dir, e.name)] : []));
@@ -37,6 +37,33 @@ describe('空白の定義 (src/whitespace.ts)', () => {
           const code = codeOf(line).replace(/\[\\{1,2}s\\{1,2}S\]/g, '');
           // \s (正規表現のリテラル・String.raw) と \\s (RegExp に渡す文字列) のどちらも、\ の後ろの s・S で見つかる
           if (/\\[sS]/.test(code) && !/Unicode の空白/.test(line)) bad.push(`${path.relative(root, f)}:${i + 1}: ${line.trim().slice(0, 120)}`);
+        });
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('前後の空白を除く関数は、それぞれの空白の字だけを除く (Unicode の空白は残す)', () => {
+    const u = '\u3000\u00a0';
+    expect(trimCss(` \t\n\f\r${u}a${u}\r\f\n\t `)).toBe(`${u}a${u}`);
+    expect(trimCssStart(' \fa ')).toBe('a ');
+    expect(trimCssEnd(' a\f ')).toBe(' a');
+    expect(trimXml(` \t\n\r${u}a${u}\r\n\t `)).toBe(`${u}a${u}`);
+    // XML の空白に FF は入らない
+    expect(trimXml('\fa\f')).toBe('\fa\f');
+    expect(trimXmlStart(' a ')).toBe('a ');
+    expect(trimXmlEnd(' a ')).toBe(' a');
+    expect(trimPdf('\0\f a \0')).toBe('a');
+    expect(trimCss('')).toBe('');
+    expect(trimCss(' \t ')).toBe('');
+  });
+
+  it('src で String の trim()・trimStart()・trimEnd() を使わない (Unicode の空白も除くので。Unicode の空白を除く所は、理由をコメントに書いて残す)', () => {
+    const bad: string[] = [];
+    for (const f of walk(path.join(root, 'src'))) {
+      fs.readFileSync(f, 'utf8')
+        .split('\n')
+        .forEach((line, i) => {
+          if (/\.trim(Start|End|Left|Right)?\(\)/.test(codeOf(line)) && !/Unicode の空白/.test(line)) bad.push(`${path.relative(root, f)}:${i + 1}: ${line.trim().slice(0, 120)}`);
         });
     }
     expect(bad).toEqual([]);

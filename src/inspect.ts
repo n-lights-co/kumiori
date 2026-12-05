@@ -155,7 +155,7 @@ function sheetLines(body: Area, sheet: number, ox: number, oy: number): Line[] {
       if (!c) lineCounts.set(blk, (c = { n: blk.children.filter((ch) => ch.type === 'line').length, k: 0 }));
       const vertical = a.writingMode !== 'horizontal-tb';
       const glyphs = lineGlyphs(a, x, y, vertical);
-      const text = glyphs.map((g) => g.text).join('').trim();
+      const text = glyphs.map((g) => g.text).join('').trim(); // Unicode の空白: 字形の無い空白 (U+3000 も含める) だけの行は読まず、行頭・行末の空白も除く
       if (text) {
         const ref = glyphs.find((g) => g.ref !== undefined)?.ref;
         out.push({ sheet, rect: { x, y, width: a.width, height: a.height }, glyphs, text, vertical, block: blk, index: c.k, count: c.n, refs: ref !== undefined && ref !== it.refs[0] ? [ref, ...it.refs] : it.refs });
@@ -212,7 +212,7 @@ function lineGlyphs(line: LineArea, lx: number, ly: number, vertical: boolean): 
 function endsHyphen(l: Line): boolean {
   for (let k = l.glyphs.length - 1; k >= 0; k--) {
     const g = l.glyphs[k];
-    if (!g.text.trim()) continue;
+    if (!g.text.trim()) continue; // Unicode の空白: 字形の無い空白 (U+3000 も含める) の字は飛ばす
     return g.hyphen;
   }
   return false;
@@ -232,10 +232,10 @@ function shortLast(l: Line): boolean {
 
 /** 行頭・行末の約物 (無ければ undefined)。行末のハイフネーションの字は、約物に数えない (consecutive-hyphens が見る) */
 function edgeChar(l: Line, edge: 'start' | 'end'): string | undefined {
-  const gs = l.glyphs.filter((g) => g.text.trim());
+  const gs = l.glyphs.filter((g) => g.text.trim()); // Unicode の空白: 字形の無い空白 (U+3000 も含める) の字は約物に数えない
   const g = edge === 'start' ? gs[0] : gs[gs.length - 1];
   if (!g || g.hyphen) return undefined;
-  const chars = [...g.text.trim()];
+  const chars = [...g.text.trim()]; // Unicode の空白: 字形の無い空白 (U+3000 も含める) を除いて端の字を見る
   const ch = edge === 'start' ? chars[0] : chars[chars.length - 1];
   return ch && PUNCT.test(ch) ? 'p' : undefined;
 }
@@ -276,8 +276,8 @@ function wordSpaces(l: Line): Array<{ from: number; to: number; ratio: number; n
     const g = gs[k];
     if (g.text !== ' ' && g.text !== ' ') continue;
     // 行頭の空白・行末の空白は語間でない
-    if (k === 0 || !gs.slice(k + 1).some((h) => h.text.trim())) continue;
-    const next = gs.slice(k + 1).find((h) => h.text.trim());
+    if (k === 0 || !gs.slice(k + 1).some((h) => h.text.trim())) continue; // Unicode の空白: 後ろが字形の無い空白 (U+3000 も含める) だけなら行末の空白
+    const next = gs.slice(k + 1).find((h) => h.text.trim()); // Unicode の空白: 次の字形のある字 (U+3000 などの空白は飛ばす)
     if (!next) continue;
     // 空白の自然な送り (両端揃えで広げた分は、次の字の位置との差に出る)
     const natural = g.advance > 0 ? g.advance : g.fontSize / 4;

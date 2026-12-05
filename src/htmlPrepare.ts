@@ -15,6 +15,7 @@ import { rebaseFontFaceUrls, rebaseUrls, resolveRef } from './resources';
 import { ALL_AH } from './cssCascade';
 import { diag, type Diagnostic } from './diagnostics';
 import { rejoin, thisCall } from './callContext';
+import { trimCss } from './whitespace';
 
 /**
  * 本の組版向けの既定のスタイル (作成者スタイルシート で上書きできる)。
@@ -357,7 +358,7 @@ export async function prepareHtml(
   }
   /** 参照 href (base: それを書いた CSS の場所) に当たる CSS の鍵: URL の全体が同じもの、無ければファイル名が同じもの */
   const cssKey = (href: string, base?: string) => {
-    const full = resolveRef(href.trim(), base);
+    const full = resolveRef(trimCss(href), base);
     if (cssFiles.has(full)) return full;
     const name = basename(href);
     return cssFiles.has(name) ? name : (cssByName.get(name) ?? name);
@@ -377,7 +378,7 @@ export async function prepareHtml(
   const forPrint = (css: string) =>
     css.replace(/@media[\t\n\f\r ]+([^{;]+)/gi, (_m, list: string) => {
       const qs = list.split(',').map((q) => {
-        const s = q.trim();
+        const s = trimCss(q);
         const m = /^(?:(only|not)[\t\n\f\r ]+)?(print|screen)\b([\s\S]*)$/i.exec(s);
         if (!m) return s;
         const not = m[1]?.toLowerCase() === 'not';
@@ -388,7 +389,7 @@ export async function prepareHtml(
     });
   // media 属性 (<link>・<style>): print・all はそのまま、ほかの条件 ((orientation: landscape) など) は @media で包んで、印刷の条件として評価する
   const withMedia = (m: string | null, css: string) => {
-    const q = (m ?? '').trim();
+    const q = trimCss(m ?? '');
     return forPrint(!q || /^(all|print)$/i.test(q) ? css : `@media ${q} {\n${css}\n}`);
   };
   // @import は、一緒に選んだ CSS ファイルの中身に置き換える (入れ子もたどる。読み込まれた CSS は、参照された CSS として扱う)。
@@ -413,7 +414,7 @@ export async function prepareHtml(
           if (cssFiles.has(name)) linked.add(name);
           const sup = /supports\(((?:[^()]|\([^()]*\))*)\)/i.exec(cond);
           if (sup && !matchSupports(sup[1], ah)) return '';
-          const media = cond.replace(/layer(\([^)]*\))?/i, '').replace(/supports\((?:[^()]|\([^()]*\))*\)/i, '').trim();
+          const media = trimCss(cond.replace(/layer(\([^)]*\))?/i, '').replace(/supports\((?:[^()]|\([^()]*\))*\)/i, ''));
           if (media && !matchMedia(media, mediaPage)) return '';
           const t = cssFiles.get(name);
           if (t === undefined) return '';

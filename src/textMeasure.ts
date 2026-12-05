@@ -11,6 +11,7 @@
 import { childrenOf, type AreaNode } from './areaTree';
 import { KumioriOptionError } from './errors';
 import { msg } from './messages';
+import { trimCss } from './whitespace';
 
 /**
  * 測る文字列のスタイル (CSS のプロパティの一部。名前は CSS のプロパティを camelCase にしたもの)。値は CSS の値の文字列で、
@@ -196,7 +197,7 @@ export function measureDocument(text: string, style: TextStyle, width?: number):
     // 行を分けない (measureText): 空白をまとめる指定は nowrap に、改行を残して行も分ける指定は、改行を残して行を分けない pre にする
     // white-space のキーワードは、大文字・小文字を区別しない (CSS Values 4 §6.1)。
     // pre-line は、空白をまとめて改行を残し、行の長さで折り返さない指定 (text-wrap-mode: nowrap。CSS Text 4 §3・§5.1) にする
-    if (k === 'whiteSpace') value = value.trim().toLowerCase();
+    if (k === 'whiteSpace') value = trimCss(value).toLowerCase();
     if (k === 'whiteSpace' && width === undefined && WHITE_SPACES.has(value)) {
       value = /^(pre-wrap|break-spaces|pre)$/.test(value) ? 'pre' : value === 'pre-line' ? 'pre-line; text-wrap-mode: nowrap' : 'nowrap';
     }

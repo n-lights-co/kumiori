@@ -7,6 +7,7 @@
 // 見本の PDF (CSS-Print 第 4 版。原文は body:lang(ja) { -ah-text-justify-trim: punctuation }) では、行中の句点「．」の後ろも、
 // 読点と同じ割合で詰めている。
 import type { TextJustifyTrim } from './types';
+import { trimCss } from './whitespace';
 
 /** auto (初期値): 既定の詰め方 (JLREQ §3.8.3。行中の句点類の後ろは詰めない)。祖先の指定を打ち消すときに使う */
 export const AUTO_JUSTIFY_TRIM: TextJustifyTrim = { punctuation: true, fullStop: false, middleDot: true, interWord: false };
@@ -16,7 +17,7 @@ export const AUTO_JUSTIFY_TRIM: TextJustifyTrim = { punctuation: true, fullStop:
  * 値として正しくない (語が空・知らない語) ときは invalid
  */
 export function parseTextJustifyTrim(v: string): { trim?: TextJustifyTrim; unsupported: string[]; invalid?: boolean } {
-  const toks = v.trim().toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
+  const toks = trimCss(v).toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
   const known = ['none', 'auto', 'punctuation', 'punctuation-except-fullstop', 'punctuation-except-middledot', 'kana', 'ideograph', 'inter-word'];
   if (toks.length === 0 || toks.some((t) => !known.includes(t))) return { unsupported: [], invalid: true };
   if (toks.length === 1 && toks[0] === 'auto') return { trim: AUTO_JUSTIFY_TRIM, unsupported: [] };

@@ -1,5 +1,7 @@
 /** exifOrientation — 画像の EXIF の向きと、画像を置く向き (CSS の image-orientation。CSS Images 3 §5.1) */
 
+import { trimCss } from './whitespace';
+
 /**
  * 画像の EXIF の向き (TIFF 6.0 Section 8 の Orientation。札 274 = 0x0112。1〜8)。JPEG は APP1 の「Exif\0\0」の後の
  * TIFF の構造 (CIPA DC-008 (Exif) の APP1)、PNG は eXIf の塊 (PNG 第 3 版) の TIFF の構造の、最初の IFD を読む。
@@ -195,7 +197,7 @@ export function orientationMatrix(o: ImageOrientation, sw: number, sh: number): 
  * 0〜360 度に収める。読めなければ null
  */
 export function parseImageOrientation(v: string): ImageOrientation | undefined | null {
-  const w = v.trim().toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
+  const w = trimCss(v).toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
   if (w.length === 1 && w[0] === 'from-image') return undefined;
   if (w.length === 1 && w[0] === 'none') return NO_ORIENTATION;
   if (!w.length || w.length > 2) return null;

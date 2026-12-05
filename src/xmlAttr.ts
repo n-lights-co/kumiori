@@ -1,3 +1,5 @@
+
+import { trimXml } from './whitespace';
 /**
  * xmlAttr — SVG (XML) の属性の値の読み方を 1 つにそろえる。
  * 属性の値の文字参照 (&#38;・&#x26;) と、決まった実体参照 (&amp; &lt; &gt; &quot; &apos;) は、読んだときに戻す (XML 1.0 §3.3.3・§4.1・§4.6)。
@@ -18,7 +20,7 @@ export function decodeXmlAttr(v: string): string {
 /** 要素の開きのタグ (字面) の href・xlink:href の値 (文字参照を戻したもの。前後の空白は除く。無ければ '') */
 export function hrefOfTag(tag: string): string {
   const h = /[\t\n\r ](?:xlink:)?href[\t\n\r ]*=[\t\n\r ]*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
-  return decodeXmlAttr((h?.[1] ?? h?.[2] ?? '').trim());
+  return decodeXmlAttr(trimXml(h?.[1] ?? h?.[2] ?? ''));
 }
 
 /** decodeXmlAttributes に渡した文書 (この文書の要素の getAttribute は、持っている値をそのまま返す) */

@@ -18,6 +18,7 @@
 
 import { esc, f, type XEl } from './drawioXml';
 import { stencilSvg, type StencilContext } from './drawioStencil';
+import { trimXml } from '../whitespace';
 
 export interface Pt {
   x: number;
@@ -452,7 +453,7 @@ export class ShapeCanvas {
     const ax = align === 'left' ? x : align === 'right' ? x + w : x + w / 2;
     const anchor = align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle';
     lines.forEach((l, k) => {
-      const a = [`x="${f(ax)}"`, `y="${f(top + k * 1.2 * size + 0.95 * size)}"`, `transform="matrix(${this.st.m.map(f).join(' ')})"`, `text-anchor="${anchor}"`, `font-size="${f(size)}"`, `font-family="${esc(this.st.fontFamily.split(',')[0].trim())}"`, `fill="${esc(this.st.fontColor)}"`];
+      const a = [`x="${f(ax)}"`, `y="${f(top + k * 1.2 * size + 0.95 * size)}"`, `transform="matrix(${this.st.m.map(f).join(' ')})"`, `text-anchor="${anchor}"`, `font-size="${f(size)}"`, `font-family="${esc(trimXml(this.st.fontFamily.split(',')[0]))}"`, `fill="${esc(this.st.fontColor)}"`];
       if (this.st.fontStyle & 1) a.push('font-weight="bold"');
       if (this.st.fontStyle & 2) a.push('font-style="italic"');
       if (this.st.alpha < 1) a.push(`opacity="${f(this.st.alpha)}"`);

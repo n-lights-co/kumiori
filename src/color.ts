@@ -4,6 +4,8 @@
  * 特色の CMYK は、濃度を掛けた値 (Separation の濃度の変換を線形にしたものと同じ) で、spot に元の値を持つ。
  * 名前の後ろに ,#rrggbb があれば、作成者が書いた代わりの RGB (spot(濃度,c,m,y,k,名前,#rrggbb)。名前の # は %23 になるので紛れない)
  */
+import { trimCss } from './whitespace';
+
 export type ParsedColor =
   | { mode: 'rgb'; r: number; g: number; b: number; /** 不透明度 (0〜1。#rrggbbaa・#rgba・rgba() の透明度。省略は不透明) */ a?: number; /** ICC プロファイルの色 (r・g・b は代わりの sRGB) */ icc?: IccColor }
   | { mode: 'cmyk'; c: number; m: number; y: number; k: number; spot?: SpotColor; gray?: boolean };
@@ -88,10 +90,10 @@ export const NAMED_COLORS: Record<string, string> = {
   yellowgreen: '#9acd32',
 };
 
-export const isColorName = (s: string) => Object.hasOwn(NAMED_COLORS, s.trim().toLowerCase());
+export const isColorName = (s: string) => Object.hasOwn(NAMED_COLORS, trimCss(s).toLowerCase());
 
 export function parseColor(input: string): ParsedColor {
-  const s = (Object.hasOwn(NAMED_COLORS, input.trim().toLowerCase()) ? NAMED_COLORS[input.trim().toLowerCase()] : input).trim();
+  const s = trimCss(Object.hasOwn(NAMED_COLORS, trimCss(input).toLowerCase()) ? NAMED_COLORS[trimCss(input).toLowerCase()] : input);
   // 透明度つきの #rgba・#rrggbbaa (半透明の字・罫線・背景の色。CSS Color 4 §5.2) は、不透明度を a に持つ (前は読めずに黒になった)
   let m = /^#([0-9a-f]{3})([0-9a-f])?$/i.exec(s);
   if (m) {
@@ -127,7 +129,7 @@ export function parseColor(input: string): ParsedColor {
     const p = m[1].split(',');
     const [t, c, mm, y, k] = p.slice(0, 5).map(Number);
     // 名前の後ろの #rrggbb は代わりの RGB
-    const alt = p.length > 6 && /^#[0-9a-f]{6}$/i.test(p[p.length - 1].trim()) ? parseInt(p.pop()!.trim().slice(1), 16) : undefined;
+    const alt = p.length > 6 && /^#[0-9a-f]{6}$/i.test(trimCss(p[p.length - 1])) ? parseInt(trimCss(p.pop()!).slice(1), 16) : undefined;
     let name = p.slice(5).join(',');
     try {
       name = decodeURIComponent(name);

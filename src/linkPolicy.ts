@@ -8,6 +8,7 @@
  * ほかのスキーム (javascript:・data:・file:・vbscript: など、すべて)、ファイルを開く動作 (Launch。§12.6.4.5。PDF でない相対のファイル)、
  * 絶対パスのファイル、スキームの無い //host/… の参照は、動作を書かない (字はそのまま組む)。LinkPolicy で、許すスキームと Launch を選べる
  */
+import { trimCss } from './whitespace';
 import { msg } from './messages';
 
 /** 外へのリンク先のうち、PDF に動作を書いてよいもの */
@@ -110,7 +111,7 @@ export function judgeExternalLink(raw: string, policy: LinkPolicy = {}): LinkJud
   const launch = policy.launch === true;
   const scheme = urlScheme(url);
   if (scheme !== undefined) {
-    const allow = (policy.schemes ?? DEFAULT_LINK_SCHEMES).map((s) => String(s).trim().replace(/:$/, '').toLowerCase());
+    const allow = (policy.schemes ?? DEFAULT_LINK_SCHEMES).map((s) => trimCss(String(s)).replace(/:$/, '').toLowerCase());
     const allowed = allow.includes('*') || allow.includes(scheme);
     return { kind: 'uri', url, allowed, ...(allowed ? {} : { reason: `${scheme}:` }) };
   }

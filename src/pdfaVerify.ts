@@ -28,6 +28,7 @@
  *    Params の ModDate を持つ
  * 合わないものを、利用者に見せる文の並びにして返す (空なら合う)。
  */
+import { trimPdf } from './whitespace';
 import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, PDFBool, decodePDFRawStream, type PDFObject } from 'pdf-lib';
 import { msg } from './messages';
 import { contentStreams } from './pdfContentStreams';
@@ -69,7 +70,7 @@ export async function verifyPdfA(bytes: Uint8Array, part: 2 | 3): Promise<string
   else {
     const p = decodePDFRawStream(profile).decode();
     const sig = (o: number) => (p.length >= o + 4 ? String.fromCharCode(...p.subarray(o, o + 4)) : '');
-    space = sig(16).trim();
+    space = trimPdf(sig(16));
     if (p.length < 128 || p[8] > 4 || !['mntr', 'prtr'].includes(sig(12)) || !['RGB', 'CMYK', 'GRAY'].includes(space) || sig(36) !== 'acsp')
       add('出力インテントの ICC プロファイルが要件に合いません (ICC のバージョン 4 まで、機器の種類 prtr か mntr、色空間 RGB・CMYK・GRAY)', 'the ICC profile of the output intent does not meet the requirements (ICC version 4 or lower, device class prtr or mntr, color space RGB, CMYK or GRAY)');
     const n = profile.dict.get(PDFName.of('N'));

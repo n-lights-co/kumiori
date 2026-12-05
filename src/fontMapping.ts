@@ -12,6 +12,7 @@ import { rejoin, thisCall } from './callContext';
 import { openTypeLanguages } from './languageTag';
 import { splitVariation } from './fontVariation';
 import { copySourceRef } from './sourceRef';
+import { trimCss } from './whitespace';
 
 /**
  * 組版用フォント (和文): Google Fonts の gstatic (TTF) を ArrayBuffer として取得。ローカル /fonts を後備に。
@@ -308,7 +309,7 @@ export function usedItalicWeights(doc: LDocument): Set<400 | 700> {
   const walk = (v: unknown, key: string, italic: boolean, weight: number) => {
     if (out.size === 2) return;
     if (typeof v === 'string') {
-      if (italic && TEXT.has(key) && v.trim()) out.add(weight >= 600 ? 700 : 400);
+      if (italic && TEXT.has(key) && v.trim()) out.add(weight >= 600 ? 700 : 400); // Unicode の空白: 字形の無い空白 (U+3000・U+00A0 も含める) だけの字は斜体の書体を読み込む理由にしない
     } else if (Array.isArray(v)) for (const x of v) walk(x, key, italic, weight);
     else if (v && typeof v === 'object') {
       const o = v as { fontStyle?: string; fontWeight?: number };
@@ -634,7 +635,7 @@ export function createFontMapping(
   const canvas = opts.canvas ?? true;
   // フォント名の置き換え: 名前は大文字・小文字・空白の違いを問わずに当て (normalizeFamily)、置き換えた名前で、ふつうの名前と同じに書体を選ぶ
   // (総称のファミリー (serif など)・既定のフォントの名前・渡したフォントの名前のどれでもよい)。置き換えは 1 段だけ (置き換えた先の名前をまた置き換えない)
-  const aliasMap = new Map(Object.entries(opts.aliases ?? {}).filter(([k, v]) => k.trim() && v.trim()).map(([k, v]) => [normalizeFamily(k), v.trim()] as const));
+  const aliasMap = new Map(Object.entries(opts.aliases ?? {}).filter(([k, v]) => trimCss(k) && trimCss(v)).map(([k, v]) => [normalizeFamily(k), trimCss(v)] as const));
   const rewrite = (names: string[]) => (aliasMap.size ? names.map((n) => aliasMap.get(normalizeFamily(n)) ?? n) : names);
   const userFamilyFor = (n: string) => table.familyFor(n, DOCUMENT_SOURCES);
   /** 明朝系・ゴシック系の欧文の書体 (setupDefaultFonts の Tinos・Arimo。CLI の --generic-font で変えられる) */
@@ -660,7 +661,7 @@ export function createFontMapping(
         if (idx === 0) return base;
         // 手前に等幅の指定 (monospace など) があれば、欧文は等幅の Cousine (Courier New と字幅互換)。
         // アンテナハウスも「monospace,MS Mincho」の欧文を Courier New で組む (ext-document-info の見本)
-        const before = names.slice(0, idx).map((n) => n.trim().replace(/-/g, ' '));
+        const before = names.slice(0, idx).map((n) => trimCss(n).replace(/-/g, ' '));
         const mono = before.some((n) => MONO.test(n));
         const latin = mono ? monoLatin() : before.some((n) => GOTHIC.test(n)) ? sansLatin() : serifLatin();
         if (latin === 'Cousine') monoUsed = true;
@@ -672,7 +673,7 @@ export function createFontMapping(
     const first = names[0] ?? '';
     // 等幅: 並びの中で最初に見分けられる名前 (等幅・ゴシック・明朝) が等幅なら (source-code-pro, monospace など)、
     // 欧文は Cousine (読み込まれていなければ和文の書体のまま)、和文は monoCjk (XSL-FO は明朝、HTML はゴシック)
-    const known = names.map((n) => n.trim().replace(/-/g, ' ')).find((n) => MONO.test(n) || GOTHIC.test(n) || /^(serif|明朝|mincho|times( new roman)?)$|明朝|mincho/i.test(n));
+    const known = names.map((n) => trimCss(n).replace(/-/g, ' ')).find((n) => MONO.test(n) || GOTHIC.test(n) || /^(serif|明朝|mincho|times( new roman)?)$|明朝|mincho/i.test(n));
     if (known && MONO.test(known)) {
       // 欧文は等幅の総称の書体 (monoLatin)。Courier・Courier New の名指しは、等幅の総称を差し替えても、字幅を合わせた Cousine
       const courier = /^courier( new)?$/i.test(known) && monoLatin() !== 'Cousine';
@@ -914,7 +915,7 @@ export function createFontMapping(
     return undefined;
   };
   /** 総称・既定の和文の書体の名前か (その位置に、いまの写し先の和文 + 欧文の組を置く名前) */
-  const isGenericOrDefaultCjk = (n: string) => POSITIONED_GENERIC.test(n.trim()) || [SERIF, SANS].some((f) => normalizeFamily(f) === normalizeFamily(n));
+  const isGenericOrDefaultCjk = (n: string) => POSITIONED_GENERIC.test(trimCss(n)) || [SERIF, SANS].some((f) => normalizeFamily(f) === normalizeFamily(n));
 
   /**
    * font-family の並びを、順のある書体の列にする (CSS Fonts 4 §5.2: 並びの名前を前から順に見て、字ごとに、その字を持つ最初の書体を使う)。
@@ -966,7 +967,7 @@ export function createFontMapping(
       // 明朝系なら Noto Serif JP。後に見分けられる名前が無ければ、ファミリ名がゴシック系なら Noto Sans JP、それ以外は Noto Serif JP
       const next = names
         .slice(idx + 1)
-        .map((n) => n.trim().replace(/-/g, ' '))
+        .map((n) => trimCss(n).replace(/-/g, ' '))
         .find((n) => MONO.test(n) || GOTHIC.test(n) || /^(serif|times( new roman)?)$|明朝|mincho/i.test(n));
       // 並びの後ろに、読み込んだ書体 (@font-face・--font の書体。MS 明朝など) があれば、和文の字はその書体で組む
       const laterFace = names.slice(idx + 1).map((n) => faceOf(n)).find((f) => f && f !== face);

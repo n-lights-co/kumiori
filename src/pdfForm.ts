@@ -304,7 +304,7 @@ function layoutMultiline(text: string, alignment: Alignment, fontSize: number | 
       piece ??= { line: input, encoded: font.encodeText(input), width: font.widthOfTextAtSize(input, size), remainder: undefined };
       y -= lineHeight;
       out.push({ text: piece.line, encoded: piece.encoded, width: piece.width, height, x: alignedX(alignment, bounds, piece.width), y });
-      rest = piece.remainder?.trim();
+      rest = piece.remainder?.trim(); // Unicode の空白: 折り返した所の空白 (U+3000 も。lastIndexOfWhitespace と同じ組) を次の行の頭から除く
     }
   }
   return { lines: out, fontSize: size, lineHeight };

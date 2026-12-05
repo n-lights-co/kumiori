@@ -6,6 +6,7 @@
  *    (fo:xxx・プロパティ名) はどちらの言語でも同じ
  * 文言は呼び出し側に msg('日本語', 'English') の対で書く (辞書のキーを増やすより、その場で読める方を選んだ)
  */
+import { trimCss } from './whitespace';
 import { currentCall, runInCall } from './callContext';
 
 export type MessageLang = 'ja' | 'en';
@@ -75,7 +76,7 @@ export async function withMessageLang<T>(lang: MessageLang | undefined, fn: () =
  */
 export function detectMessageLang(env: Record<string, string | undefined>): MessageLang {
   const pick = (v: string | undefined): MessageLang | undefined => {
-    const s = (v ?? '').trim().toLowerCase();
+    const s = trimCss(v ?? '').toLowerCase();
     if (!s) return undefined;
     if (s.startsWith('en')) return 'en';
     if (s.startsWith('ja')) return 'ja';

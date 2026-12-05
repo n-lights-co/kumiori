@@ -20,6 +20,7 @@
 
 import rough from 'roughjs';
 import { f } from './drawioXml';
+import { trimXml } from '../whitespace';
 
 /** rough.js の生成器 (描く先の無い、形を作るだけのもの) */
 let generator: ReturnType<typeof rough.generator> | undefined;
@@ -185,7 +186,7 @@ function elementPath(name: string, a: Attrs): string | undefined {
       return `M${f(n('x1'))} ${f(n('y1'))}L${f(n('x2'))} ${f(n('y2'))}`;
     case 'polygon':
     case 'polyline': {
-      const p = (a.get('points') ?? '').trim().split(/[\t\n\r ,]+/).map(Number);
+      const p = trimXml(a.get('points') ?? '').split(/[\t\n\r ,]+/).map(Number);
       if (p.length < 4 || p.some((v) => !Number.isFinite(v))) return undefined;
       let d = `M${f(p[0])} ${f(p[1])}`;
       for (let i = 2; i + 1 < p.length; i += 2) d += `L${f(p[i])} ${f(p[i + 1])}`;
@@ -197,7 +198,7 @@ function elementPath(name: string, a: Attrs): string | undefined {
 }
 
 /** 白 (#fff・#ffffff・white・rgb(255,255,255)) か (fillStyle=auto で、白の塗りは斜線にしない) */
-const isWhite = (c: string) => /^(?:#fff(?:f{3})?|white|rgba?\([\t\n\r ]*255[\t\n\r ]*,[\t\n\r ]*255[\t\n\r ]*,[\t\n\r ]*255[\t\n\r ]*(?:,[\t\n\r ]*1[\t\n\r ]*)?\))$/i.test(c.trim());
+const isWhite = (c: string) => /^(?:#fff(?:f{3})?|white|rgba?\([\t\n\r ]*255[\t\n\r ]*,[\t\n\r ]*255[\t\n\r ]*,[\t\n\r ]*255[\t\n\r ]*(?:,[\t\n\r ]*1[\t\n\r ]*)?\))$/i.test(trimXml(c));
 
 /** RoughCanvas.getStyle と limitFill: rough.js の設定 */
 function roughOptions(cell: SketchCell, seed: number, sw: number, stroke: string | undefined, fill: string | undefined, size = cell.size): Record<string, unknown> {

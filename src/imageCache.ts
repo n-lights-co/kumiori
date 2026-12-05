@@ -185,7 +185,7 @@ export class ImageCache {
         // 引いている間に clear を呼ばれた画像は、どれも引いていなければ捨てる
         if (e.pins === 0 && e.cleared && this.entries.get(e.key) === e) this.drop(e);
       }
-      this.trim();
+      this.trim(); // Unicode の空白とは関わらない (文字列の trim でなく、キャッシュを上限まで減らすメソッド)
     };
     try {
       for (const e of held) if (e.pending) rejoin(thisCall(), await e.pending);
@@ -200,7 +200,7 @@ export class ImageCache {
   release(owner: ImageCacheOwner): void {
     const r = this.refs.get(owner);
     if (r) for (const e of this.entries.values()) e.owners.delete(r);
-    this.trim();
+    this.trim(); // Unicode の空白とは関わらない (文字列の trim でなく、キャッシュを上限まで減らすメソッド)
   }
 
   /** 上限まで捨てる: 使う結果の無い画像を古いものから、まだ超えていれば、残りを古いものから (引いている画像は捨てない) */

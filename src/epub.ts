@@ -11,6 +11,10 @@ import { disabledAlternateStylesheet, linkRelTokens } from './htmlPrepare';
 import { EPUB_MAX_ENTRIES, EPUB_MAX_ENTRY_BYTES, EPUB_MAX_TOTAL_BYTES } from './imageLimits';
 import { msg } from './messages';
 import { KumioriInputError, KumioriLimitError } from './errors';
+import { trimCss, trimXml } from './whitespace';
+
+/** trimXml の、値の無いとき (null・undefined) は undefined を返すもの (x?.trim() の置き換え) */
+const trimXmlOpt = (s: string | null | undefined): string | undefined => (s === null || s === undefined ? undefined : trimXml(s));
 
 export interface ZipEntry {
   name: string;
@@ -244,8 +248,8 @@ export async function readEpub(bytes: Uint8Array, parse: ParseXml, limits: Parti
   for (const it of Array.from(opf.getElementsByTagName('item'))) {
     items.set(it.getAttribute('id') ?? '', { href: resolvePath(base, it.getAttribute('href') ?? ''), type: it.getAttribute('media-type') ?? '' });
   }
-  const title = opf.getElementsByTagName('dc:title')[0]?.textContent?.trim() ?? opf.getElementsByTagName('title')[0]?.textContent?.trim();
-  const lang = opf.getElementsByTagName('dc:language')[0]?.textContent?.trim();
+  const title = trimXmlOpt(opf.getElementsByTagName('dc:title')[0]?.textContent) ?? trimXmlOpt(opf.getElementsByTagName('title')[0]?.textContent);
+  const lang = trimXmlOpt(opf.getElementsByTagName('dc:language')[0]?.textContent);
   const css: string[] = [];
   const seenCss = new Set<string>();
   const sections: string[] = [];
@@ -329,7 +333,7 @@ function wrapperAttrs(el: Element, extraStyle: string): string {
   let xmlLang: string | undefined;
   for (const a of Array.from(el.attributes)) {
     if (a.name === 'xmlns' || a.name.startsWith('xmlns:')) continue;
-    if (a.name === 'style') style = a.value.trim() ? `${a.value.trim().replace(/;[\t\n\f\r ]*$/, '')}${extraStyle ? `; ${extraStyle}` : ''}` : extraStyle;
+    if (a.name === 'style') style = trimCss(a.value) ? `${trimCss(a.value).replace(/;[\t\n\f\r ]*$/, '')}${extraStyle ? `; ${extraStyle}` : ''}` : extraStyle;
     else if (a.name === 'lang') lang = a.value;
     else if (a.name === 'xml:lang') xmlLang = a.value;
     else out += ` ${a.name}="${escapeAttr(a.value)}"`;

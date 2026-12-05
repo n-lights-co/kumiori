@@ -1,6 +1,7 @@
 
 import { rejoin, thisCall } from './callContext';
 import { parseLanguageTag, primaryLanguage, type LanguageTagParts } from './languageTag';
+import { trimCss } from './whitespace';
 
 /**
  * hyphenation — 欧文の分綴の位置 (hyphen パッケージ、ISC。TeX の分綴パターン)。
@@ -248,7 +249,7 @@ export function hyphenationExceptionTable(...sources: Array<Record<string, reado
       if (!key || !Array.isArray(words)) continue;
       for (const raw of words) {
         if (typeof raw !== 'string') continue;
-        const w = raw.trim();
+        const w = trimCss(raw);
         if (!w || /^-|-$|--/.test(w)) continue;
         const pos: number[] = [];
         let n = 0;
@@ -270,7 +271,7 @@ export function hyphenationExceptionTable(...sources: Array<Record<string, reado
 
 /** 例外の表の言語の鍵: 小文字にし、_ を - にし、初めの部分を 2 字の符号に直す (XSL-FO の language は 3 字の符号でもよい。eng → en) */
 function exceptionTag(tag: string): string {
-  const [first, ...rest] = tag.trim().toLowerCase().replace(/_/g, '-').split('-');
+  const [first, ...rest] = trimCss(tag).toLowerCase().replace(/_/g, '-').split('-');
   return [primaryLanguage(first), ...rest].filter(Boolean).join('-');
 }
 

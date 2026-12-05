@@ -767,7 +767,7 @@ export class RasterImages {
       // 縮めたものを覚えるために上限を超えて残した元の大きさ (store の keep2) は、別の画像を戻す前に手放す
       // (元の大きさの画像が、覚えの中と戻す途中とで 2 枚そろわないように)
       if (this.total > this.cacheLimit) {
-        this.trim();
+        this.trim(); // Unicode の空白とは関わらない (文字列の trim でなく、キャッシュを上限まで減らすメソッド)
         // 手放して項目が消えたら、作り直す
         if (e && this.entries.get(key) !== e) e = undefined;
       }
@@ -2211,7 +2211,7 @@ export async function renderSheetToPixels(sheet: SheetArea, fonts: FontManager, 
     paintSheet(sheet, painter, { guides: opts.guides });
   } finally {
     // 描き終えたら、覚えを上限まで手放す (1 枚の上限より大きな画像は、ページの間だけ持つ)
-    raster.trim();
+    raster.trim(); // Unicode の空白とは関わらない (文字列の trim でなく、キャッシュを上限まで減らすメソッド)
   }
   return { width, height, rgba: toRgba8(page) };
 }
@@ -2386,7 +2386,7 @@ export function rasterizeProjected(a: Area, h: number[], fonts: FontManager, o: 
   try {
     paintArea({ ...plain, x: 0, y: 0 } as Area, -b.x0, -b.y0, painter);
   } finally {
-    raster.trim();
+    raster.trim(); // Unicode の空白とは関わらない (文字列の trim でなく、キャッシュを上限まで減らすメソッド)
   }
   // 2) 射影: 先の画素の中心 (u, v) を、逆の射影で元の点に戻して引く
   const inv = invert3(h);

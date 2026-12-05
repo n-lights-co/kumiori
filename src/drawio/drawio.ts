@@ -91,6 +91,10 @@ import { ShapeCanvas, SvgBudgetExceeded } from './drawioCanvas';
 import { edgeMarker, lineJumps, MAX_LINE_JUMPS, paintArrow, paintArrowConnector, paintLineJumps, paintSankeyLink } from './drawioEdges';
 import { paintTaperedArrow, taperedArrowGrow } from './drawioTapered';
 import { JS_EDGES, JS_SHAPES, type ShapeEnv, type ShapePainter } from './drawioShapes';
+import { trimCss, trimCssEnd, trimXml } from '../whitespace';
+
+/** 値が無い (undefined・null) ときは undefined、あれば XML の空白を前後から除く (無いこともある属性・プロパティの値に使う) */
+const trimXmlOpt = (s: string | null | undefined): string | undefined => (s == null ? undefined : trimXml(s));
 
 
 export interface DrawioResult {
@@ -289,7 +293,7 @@ function graphModel(root: XEl, fragment: string | undefined, warn: (m: string) =
   if (!page) return undefined;
   const direct = kids(page, 'mxGraphModel')[0];
   if (direct) return direct;
-  const data = page.text.trim();
+  const data = trimXml(page.text);
   if (!data) return undefined;
   let bin: string;
   try {
@@ -406,15 +410,15 @@ const NAMED: Record<string, Style> = {
 function parseStyle(s: string, base: Style): Style {
   const out: Style = { ...base };
   for (const tok of s.split(';')) {
-    const t = tok.trim();
+    const t = trimXml(tok);
     if (!t) continue;
     const eq = t.indexOf('=');
     if (eq < 0) {
       Object.assign(out, NAMED[t] ?? {});
       continue;
     }
-    const k = t.slice(0, eq).trim();
-    const v = t.slice(eq + 1).trim();
+    const k = trimXml(t.slice(0, eq));
+    const v = trimXml(t.slice(eq + 1));
     if (k === '__proto__' || k === 'constructor') continue;
     if (v === 'none') delete out[k];
     else out[k] = v;
@@ -432,12 +436,12 @@ const flag = (s: Style, k: string, d = false) => (s[k] === undefined ? d : s[k] 
  * inherit は親のセルの同じキーの値 (draw.io の表の行・セルが使う)。SVG に書けない値は捨てる
  */
 function color(cell: Cell | undefined, key: string, def: string, depth = 0): string | undefined {
-  let v = cell?.style[key]?.trim();
+  let v = trimXmlOpt(cell?.style[key]);
   if (!v || v === 'none') return undefined;
   if (v === 'inherit') return depth < 64 ? color(cell?.parent, key, def, depth + 1) : undefined;
   if (v === 'default') return def;
   const ld = /^light-dark\([\t\n\r ]*([^,]+),/i.exec(v);
-  if (ld) v = ld[1].trim();
+  if (ld) v = trimXml(ld[1]);
   if (v === 'default') return def;
   return /^#[0-9a-f]{3,8}$/i.test(v) || /^(?:rgb|rgba|hsl|hsla)\([\d\t\n\r .,%]+\)$/i.test(v) || /^[a-z]+$/i.test(v) ? v : undefined;
 }
@@ -478,14 +482,14 @@ function applyCss(css: string, st: RunStyle) {
   for (const decl of css.split(';')) {
     const i = decl.indexOf(':');
     if (i < 0) continue;
-    const k = decl.slice(0, i).trim().toLowerCase();
-    const v = decl.slice(i + 1).trim();
+    const k = trimCss(decl.slice(0, i)).toLowerCase();
+    const v = trimCss(decl.slice(i + 1));
     if (k === 'color') st.color = cssColor(v) ?? st.color;
     else if (k === 'text-align' && /^(left|center|right|start|end|justify)$/i.test(v)) st.align = v.toLowerCase() === 'start' || v.toLowerCase() === 'justify' ? 'left' : v.toLowerCase() === 'end' ? 'right' : v.toLowerCase();
     else if (k === 'font-weight') st.bold = v === 'bold' || v === 'bolder' || parseInt(v, 10) >= 600;
     else if (k === 'font-style') st.italic = v === 'italic' || v === 'oblique';
     else if (k === 'font-size') st.size = cssSize(v, st.size) ?? st.size;
-    else if (k === 'font-family') st.family = v.replace(/["']/g, '').split(',')[0].trim() || st.family;
+    else if (k === 'font-family') st.family = trimCss(v.replace(/["']/g, '').split(',')[0]) || st.family;
     else if (k === 'text-decoration' || k === 'text-decoration-line') {
       if (/underline/.test(v)) st.underline = true;
       if (/line-through/.test(v)) st.strike = true;
@@ -494,7 +498,7 @@ function applyCss(css: string, st: RunStyle) {
   }
 }
 const cssColor = (v: string) => {
-  const t = v.trim();
+  const t = trimCss(v);
   return /^#[0-9a-f]{3,8}$/i.test(t) || /^(?:rgb|rgba|hsl|hsla)\([\d\t\n\r .,%]+\)$/i.test(t) || /^[a-z]+$/i.test(t) ? t : undefined;
 };
 const attrOf = (attrs: string, k: string) => decodeEntities(new RegExp(`\\b${k}[\\t\\n\\r ]*=[\\t\\n\\r ]*(?:"([^"]*)"|'([^']*)'|([^\\t\\n\\r >]+))`, 'i').exec(attrs)?.slice(1).find((x) => x !== undefined) ?? '');
@@ -551,7 +555,7 @@ function labelLines(value: string, html: boolean, base: RunStyle): Line[] {
   const lines: Line[] = [[]];
   const cur = () => lines[lines.length - 1];
   const breakLine = (force: boolean) => {
-    if (force || cur().some((r) => r.text.trim())) lines.push([]);
+    if (force || cur().some((r) => trimXml(r.text))) lines.push([]);
   };
   const push = (text: string, st: RunStyle) => {
     if (text) cur().push({ ...st, text });
@@ -597,7 +601,7 @@ function labelLines(value: string, html: boolean, base: RunStyle): Line[] {
       continue;
     }
     if (BLOCK.has(tag)) breakLine(false);
-    if (tag === 'img' || tag === 'hr' || tag === 'wbr' || m[3].trimEnd().endsWith('/')) continue;
+    if (tag === 'img' || tag === 'hr' || tag === 'wbr' || trimCssEnd(m[3]).endsWith('/')) continue;
     const ns: RunStyle = { ...st };
     if (tag === 'b' || tag === 'strong') ns.bold = true;
     else if (tag === 'i' || tag === 'em') ns.italic = true;
@@ -611,7 +615,7 @@ function labelLines(value: string, html: boolean, base: RunStyle): Line[] {
       const c = cssColor(attrOf(m[3], 'color'));
       if (c) ns.color = c;
       const face = attrOf(m[3], 'face');
-      if (face) ns.family = face.split(',')[0].trim();
+      if (face) ns.family = trimCss(face.split(',')[0]);
       const sz = parseInt(attrOf(m[3], 'size'), 10);
       if (sz >= 1 && sz <= 7) ns.size = FONT_SIZES[sz - 1];
     }
@@ -1277,7 +1281,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
    * SVG は中身を入れ子の svg にして入れる (Node でも図形で描けるように)。imageAspect=0 なら枠に引き伸ばす
    */
   const imageSvg = (c: Cell, b: Box): string | undefined => {
-    const src = c.style.image?.trim();
+    const src = trimXmlOpt(c.style.image);
     if (!src) return undefined;
     const aspect = c.style.imageAspect !== '0';
     // data: でない画像 (http(s) の URL・draw.io の配布物の画像の道 img/…) は、描く側が取って渡したものを使う
@@ -1317,7 +1321,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
       strike: (fs & 8) !== 0,
       color: color(c, 'fontColor', '#000000'),
       size: Math.max(1, num(c.style.fontSize, 12)),
-      family: (c.style.fontFamily ?? 'Helvetica').split(',')[0].trim(),
+      family: trimXml((c.style.fontFamily ?? 'Helvetica').split(',')[0]),
     };
   };
   /** ラベルの字の数の、図の全体の残り (LIMITS.labelTotal) */
@@ -1342,7 +1346,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     }
     // 図の全体のラベルの字の数の上限 (LIMITS.labelTotal)。超えたら、そのラベルからあとは描かない
     if (v.length > labelLeft) {
-      if (v.trim()) warn(msg(`ラベルの文字が多すぎる (1 つの図で ${LIMITS.labelTotal} 字まで。それを超えるラベルは描画しない)`, `too many label characters (up to ${LIMITS.labelTotal} per diagram; labels beyond that are not drawn)`));
+      if (trimXml(v)) warn(msg(`ラベルの文字が多すぎる (1 つの図で ${LIMITS.labelTotal} 字まで。それを超えるラベルは描画しない)`, `too many label characters (up to ${LIMITS.labelTotal} per diagram; labels beyond that are not drawn)`));
       v = '';
     }
     labelLeft -= v.length;
@@ -1360,7 +1364,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     const s = c.style;
     if (flag(s, 'noLabel')) return;
     const value = labelText(c);
-    if (!value.trim()) return;
+    if (!trimXml(value)) return;
     const html = flag(s, 'html');
     let lines = labelLines(value, html, baseRun(c));
     if (!lines.some((l) => l.length)) return;
@@ -2522,7 +2526,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
       direction: s.direction ?? 'east',
       value: flag(s, 'html') ? labelLines(labelText(c), true, baseRun(c)).map((l) => l.map((r) => r.text).join('')).join('\n') : labelText(c),
       fontSize: num(s.fontSize, 12),
-      fontFamily: (s.fontFamily ?? 'Helvetica').split(',')[0].trim(),
+      fontFamily: trimXml((s.fontFamily ?? 'Helvetica').split(',')[0]),
       fontColor: color(c, 'fontColor', '#000000') ?? '#000000',
     };
   };

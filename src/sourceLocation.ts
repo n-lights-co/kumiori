@@ -9,6 +9,7 @@
  *  - 組版の節 (LNode): 読み込みが、要素から作った節に、その要素の場所を結び付ける (tagNodeSource)。組版の診断は、節から場所を引き
  *    (withSource)、sourceRef (入力の節の通し番号) を足す。写した節 (柱など) は、copySourceRef で元の節の場所も引き継ぐ
  */
+import { trimCss } from './whitespace';
 import type { Diagnostic, DiagnosticSource } from './diagnostics';
 import { nodeSource, sourceRef } from './sourceRef';
 
@@ -59,7 +60,8 @@ function lineColumn(entry: { text?: string; lines?: number[] }, offset: number):
 export function elementHint(el: ElementLike): string {
   const name = el.nodeName && el.nodeName.includes(':') ? el.nodeName : (el.localName ?? el.nodeName ?? '');
   const id = el.getAttribute?.('id');
-  const cls = el.getAttribute?.('class')?.trim().split(/[\t\n\f\r ]+/)[0];
+  const clsAttr = el.getAttribute?.('class');
+  const cls = clsAttr == null ? undefined : trimCss(clsAttr).split(/[\t\n\f\r ]+/)[0];
   return `${name}${id ? `#${id.slice(0, 60)}` : ''}${!id && cls ? `.${cls.slice(0, 60)}` : ''}`;
 }
 

@@ -11,6 +11,7 @@
  *   色の変わり目の指定 (transition hint) は読み飛ばす (前後の色を線形に補間する)
  */
 import { parseColor, splitTop, UNIT_PT } from './cssText';
+import { trimCss } from './whitespace';
 
 /** グラデーションの関数か */
 export function isCssGradient(v: string): boolean {
@@ -31,7 +32,7 @@ export function firstGradient(v: string): string | undefined {
 
 /** 長さ (pt) か百分率 (基準の長さ ref に対して)。em・rem は fontSize (pt) を基準にする */
 function lenPct(v: string, ref: number, fontSize: number): number | undefined {
-  const m = /^(-?[\d.]+)(%|px|pt|mm|cm|in|pc|q|em|rem)?$/i.exec(v.trim());
+  const m = /^(-?[\d.]+)(%|px|pt|mm|cm|in|pc|q|em|rem)?$/i.exec(trimCss(v));
   if (!m) return undefined;
   const n = parseFloat(m[1]);
   const u = (m[2] ?? '').toLowerCase();
@@ -42,7 +43,7 @@ function lenPct(v: string, ref: number, fontSize: number): number | undefined {
 }
 
 function angleDeg(v: string): number | undefined {
-  const m = /^(-?[\d.]+)(deg|rad|grad|turn)$/i.exec(v.trim());
+  const m = /^(-?[\d.]+)(deg|rad|grad|turn)$/i.exec(trimCss(v));
   if (!m) return undefined;
   const n = parseFloat(m[1]);
   const u = m[2].toLowerCase();
@@ -200,7 +201,7 @@ export function gradientSvg(text: string, W: number, H: number, fontSize = 12): 
   const repeating = !!m[1];
   const args = splitTop(m[3], ',');
   if (!args.length) return undefined;
-  const head = args[0].trim().toLowerCase();
+  const head = trimCss(args[0]).toLowerCase();
   let body: string;
   if (m[2].toLowerCase() === 'linear') {
     // 向き: 角度 (0deg は上、時計回り) か to <辺・角>。初期値は to bottom (180deg)
@@ -214,7 +215,7 @@ export function gradientSvg(text: string, W: number, H: number, fontSize = 12): 
       dy = -Math.cos(r);
       stopItems = args.slice(1);
     } else if (head.startsWith('to ')) {
-      const ws = head.slice(3).trim().split(/[\t\n\f\r ]+/);
+      const ws = trimCss(head.slice(3)).split(/[\t\n\f\r ]+/);
       // to の後ろは、横と縦の辺のキーワードを 1 つずつまで (それ以外は読めない)
       const hz = ws.filter((w) => w === 'left' || w === 'right').length;
       const vt = ws.filter((w) => w === 'top' || w === 'bottom').length;

@@ -16,6 +16,7 @@ import path from 'node:path';
 import type { DrawioFile, DrawioStencilFetcher } from './options';
 import { msgIn, type Lang } from './messages';
 import { writeFileAtomic } from '../atomicWrite';
+import { trimXml } from '../whitespace';
 
 /** ディレクトリの中のファイル (下のディレクトリも。名前の順) */
 function listFiles(dir: string): string[] {
@@ -31,7 +32,7 @@ function listFiles(dir: string): string[] {
 /** 図形ライブラリのファイル (コマンドの --drawio-stencils の , で区切った並び。無いものは誤り) */
 export function stencilFiles(list: string, lang?: Lang): DrawioFile[] {
   const files: DrawioFile[] = [];
-  for (const p of list.split(',').map((s) => s.trim()).filter(Boolean)) {
+  for (const p of list.split(',').map((s) => trimXml(s)).filter(Boolean)) {
     const abs = path.resolve(p);
     if (!fs.existsSync(abs)) throw new Error(msgIn(lang, `draw.io の図形ライブラリのファイルが見つかりません: ${p}`, `draw.io shape library file not found: ${p}`));
     const found = fs.statSync(abs).isDirectory() ? listFiles(abs).filter((f) => /\.(xml|js|svg|png|jpe?g)$/i.test(f)) : [abs];

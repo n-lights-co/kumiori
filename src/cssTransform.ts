@@ -12,6 +12,7 @@
  */
 import { cssLen } from './cssText';
 import type { TransformFunction, TransformLength } from './types';
+import { trimCss } from './whitespace';
 
 const PT_PER_PX = 0.75;
 
@@ -22,7 +23,7 @@ export interface TransformMiss {
 
 /** 角度 → 度 (CSS Values 4 §7.1: deg・grad・rad・turn)。単位の無い 0 は 0deg (Transforms 1 §9) */
 function angle(v: string): number | undefined {
-  const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(deg|grad|rad|turn)?$/i.exec(v.trim());
+  const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(deg|grad|rad|turn)?$/i.exec(trimCss(v));
   if (!m) return undefined;
   const n = parseFloat(m[1]);
   switch ((m[2] ?? '').toLowerCase()) {
@@ -40,25 +41,25 @@ function angle(v: string): number | undefined {
 }
 
 const NUM = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
-const num = (v: string): number | undefined => (NUM.test(v.trim()) ? parseFloat(v) : undefined);
+const num = (v: string): number | undefined => (NUM.test(trimCss(v)) ? parseFloat(v) : undefined);
 /** 数か百分率 (scale。Transforms 2 §12: 百分率は数と同じ意味。100% = 1) */
-const numPct = (v: string): number | undefined => (/%$/.test(v.trim()) ? (num(v.trim().slice(0, -1)) ?? NaN) / 100 : num(v));
+const numPct = (v: string): number | undefined => (/%$/.test(trimCss(v)) ? (num(trimCss(v).slice(0, -1)) ?? NaN) / 100 : num(v));
 /** 長さ (pt) か百分率 */
 function lenPct(v: string): TransformLength | undefined {
-  const t = v.trim();
+  const t = trimCss(v);
   if (/%$/.test(t)) return num(t.slice(0, -1)) !== undefined ? (`${parseFloat(t)}%` as TransformLength) : undefined;
   return /^[+-]?[\d.]/.test(t) ? cssLen(t.replace(/^\+/, '')) : undefined;
 }
 
 /** 引数を分ける (コンマ。古い書き方の空白区切りも読む) */
-const args = (body: string) => (body.includes(',') ? body.split(',') : body.trim().split(/[\t\n\f\r ]+/)).map((a) => a.trim()).filter((a) => a !== '');
+const args = (body: string) => (body.includes(',') ? body.split(',') : trimCss(body).split(/[\t\n\f\r ]+/)).map((a) => trimCss(a)).filter((a) => a !== '');
 
 /**
  * transform の計算値 (none か、変換の関数の並び) を読む。none・空は空の並び。読めない関数があれば、その名前を返す。
  * getComputedStyle の値 (matrix(a, b, c, d, e, f)。e・f は px) も同じ道で読む
  */
 export function parseTransformList(value: string): TransformFunction[] | TransformMiss {
-  const v = value.trim();
+  const v = trimCss(value);
   if (!v || v.toLowerCase() === 'none') return [];
   const out: TransformFunction[] = [];
   const re = /[\t\n\f\r ]*([a-z0-9]+)\(([^()]*(?:\([^()]*\)[^()]*)*)\)[\t\n\f\r ]*/giy;
@@ -146,7 +147,7 @@ export function parseTransformList(value: string): TransformFunction[] | Transfo
       }
       // perspective(none | <length [0,∞]>) (Transforms 2 §12.1)。none と 0 は透視の無い変換 (単位行列)
       case 'perspective': {
-        const t = a.length === 1 ? a[0].trim().toLowerCase() : undefined;
+        const t = a.length === 1 ? trimCss(a[0]).toLowerCase() : undefined;
         const d = t === 'none' ? undefined : t !== undefined && !/%$/.test(t) ? cssLen(t) : NaN;
         if (t === undefined || (d !== undefined && !(d >= 0))) return bad;
         out.push(d ? { fn: 'perspective', d } : { fn: 'perspective' });
@@ -185,7 +186,7 @@ function rotateAxis(x: number, y: number, z: number, deg: number): TransformFunc
  * 3D になる値 (translate の 3 つ目・rotate の z でない軸・scale の 3 つ目) は 3D の関数にする
  */
 export function parseIndividualTransform(prop: 'translate' | 'rotate' | 'scale', value: string): TransformFunction | undefined | TransformMiss {
-  const v = value.trim().toLowerCase();
+  const v = trimCss(value).toLowerCase();
   if (!v || v === 'none') return undefined;
   const t = v.split(/[\t\n\f\r ]+/);
   const bad: TransformMiss = { miss: `${prop}: ${v}` };
@@ -220,7 +221,7 @@ export function parseIndividualTransform(prop: 'translate' | 'rotate' | 'scale',
  * 3 つ目の値 (z) は 2D の変換に関わらないので捨てる。読めない値は初期値
  */
 export function parseTransformOrigin(value: string): [TransformLength, TransformLength] | undefined {
-  const t = value.trim().toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean).slice(0, 2);
+  const t = trimCss(value).toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean).slice(0, 2);
   if (!t.length) return undefined;
   const kwX = { __proto__: null, left: '0%', center: '50%', right: '100%' } as unknown as Record<string, TransformLength>;
   const kwY = { __proto__: null, top: '0%', center: '50%', bottom: '100%' } as unknown as Record<string, TransformLength>;

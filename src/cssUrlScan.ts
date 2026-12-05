@@ -11,6 +11,8 @@
  * 引用符と ) を探した結果を覚えておく (開始の位置は前へしか進まないので、前に探した位置より手前から探すときは、前の結果がそのまま答え)
  */
 
+import { trimCss } from './whitespace';
+
 type UrlMatch = RegExpExecArray;
 
 const isSpace = (c: number) => c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0c || c === 0x0d || c === 0x0b || c === 0xa0 || c === 0xfeff || (c >= 0x2000 && c <= 0x200a) || c === 0x1680 || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000;
@@ -45,7 +47,7 @@ function matchAt(v: string, i: number, find: (ch: string, from: number) => numbe
   } else {
     const close = find(')', j);
     if (close < 0) return null;
-    body = v.slice(j, close).trim();
+    body = trimCss(v.slice(j, close));
     if (/["'(]/.test(body)) return null;
     end = close + 1;
   }

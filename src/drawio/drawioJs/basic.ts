@@ -29,13 +29,14 @@ import type { ShapeCanvas } from '../drawioCanvas';
 import type { ShapeEnv, ShapePainter } from '../drawioShapes';
 import { SHAPES_A } from '../drawioShapesA';
 import { SHAPES_B } from '../drawioShapesB';
+import { trimXml } from '../../whitespace';
 
 // ───────────── スタイルの値の読み方 ─────────────
 
 const NO_VALUE = '\u0000';
 
 /** mxUtils.isNumeric (16 進の 0x… は数としない) */
-const isNumeric = (s: string) => s.trim() !== '' && Number.isFinite(Number(s)) && !Number.isNaN(parseFloat(s)) && !s.toLowerCase().includes('0x');
+const isNumeric = (s: string) => trimXml(s) !== '' && Number.isFinite(Number(s)) && !Number.isNaN(parseFloat(s)) && !s.toLowerCase().includes('0x');
 
 /**
  * スタイルの生の値 (mxStylesheet.getCellStyle: 数に読める文字は数にする。none は無いものとする)。無ければ undefined。

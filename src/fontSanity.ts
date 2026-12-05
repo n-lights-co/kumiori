@@ -10,6 +10,7 @@
  *  4. patchLookupBudget: GSUB・GPOS の、文脈の Lookup から呼ぶ Lookup の回数と入れ子に上限を置く
  * 上限は、正当な書体が届かない値 (表の大きさに比例する値) にする。根拠は、それぞれの所に書く
  */
+import { trimCss } from './whitespace';
 import { msg } from './messages';
 import { FontFileError } from './fontLoader';
 import { limits, noteLimitReached } from './limits';
@@ -152,12 +153,12 @@ export function checkFontFile(buffer: ArrayBuffer): CheckedFont {
   for (const r of recs) if (!byTag.has(r.tag)) byTag.set(r.tag, r);
   for (const tag of ESSENTIAL) {
     const r = byTag.get(tag);
-    if (!r) throw bad(`${tag.trim()} の表が無い`, `no ${tag.trim()} table`);
-    if (!inFile(r)) throw bad(`${tag.trim()} の表がファイルの外を指している`, `the ${tag.trim()} table lies outside the file`);
+    if (!r) throw bad(`${trimCss(tag)} の表が無い`, `no ${trimCss(tag)} table`);
+    if (!inFile(r)) throw bad(`${trimCss(tag)} の表がファイルの外を指している`, `the ${trimCss(tag)} table lies outside the file`);
   }
   for (const tag of OUTLINES) {
     const r = byTag.get(tag);
-    if (r && !inFile(r)) throw bad(`${tag.trim()} の表がファイルの外を指している`, `the ${tag.trim()} table lies outside the file`);
+    if (r && !inFile(r)) throw bad(`${trimCss(tag)} の表がファイルの外を指している`, `the ${trimCss(tag)} table lies outside the file`);
   }
   const outside = recs.filter((r) => !inFile(r)).map((r) => r.tag);
   if (outside.length) {
@@ -433,7 +434,7 @@ export function probeFont(fk: unknown): { over: string[] } {
   for (const tag of [...ESSENTIAL, ...(tables.glyf && tables.loca ? ['loca'] : []), ...(cff ? [cff] : [])]) {
     const r = totalBudget(stream, capOf(tag), () => font[tag]);
     if (r.limited) throw totalExceeded();
-    if (r.error || r.over || r.value === undefined || r.value === null) throw fail(msg(`${tag.trim()} の表`, `the ${tag.trim()} table`));
+    if (r.error || r.over || r.value === undefined || r.value === null) throw fail(msg(`${trimCss(tag)} の表`, `the ${trimCss(tag)} table`));
   }
   // ほかの表: 開くときの読みを、予算つきで
   for (const tag of Object.keys(tables)) {

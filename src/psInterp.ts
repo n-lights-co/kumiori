@@ -6,6 +6,7 @@
  * ファイルの書き込みと名前付きファイルの読み込みも持たない (外から受け取ったプログラムが、手元のファイルに触れないように)。
  * 図形の演算子は psGraphics.ts が足す。
  */
+import { trimPdf } from './whitespace';
 import { limits } from './limits';
 import { FilterError, UnsupportedFilter, filterSource, type ByteSource } from './psFilters';
 import { PS_FILTER_MAX_BYTES } from './imageLimits';
@@ -1884,7 +1885,7 @@ function installCoreOperators(I: Interp) {
     if (o.t === 'real') return I.push(int(Math.trunc(o.v)));
     if (o.t === 'string') {
       I.work(o.n);
-      const n = parseNumber(strText(o).trim());
+      const n = parseNumber(trimPdf(strText(o)));
       if (!n || (n.t !== 'int' && n.t !== 'real')) throw new PSError('syntaxerror');
       return I.push(int(Math.trunc(n.v)));
     }
@@ -1895,7 +1896,7 @@ function installCoreOperators(I: Interp) {
     if (o.t === 'int' || o.t === 'real') return I.push(real(o.v));
     if (o.t === 'string') {
       I.work(o.n);
-      const n = parseNumber(strText(o).trim());
+      const n = parseNumber(trimPdf(strText(o)));
       if (!n || (n.t !== 'int' && n.t !== 'real')) throw new PSError('syntaxerror');
       return I.push(real(n.v));
     }

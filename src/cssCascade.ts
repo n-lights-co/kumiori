@@ -25,6 +25,7 @@ import type { StyleSource } from './htmlImport';
 import { addSelectorDeps, diffDomShapes, domShape, type DomShape, type SelectorDeps } from './cascadeReuse';
 import { blockLevelDisplay, bodyPageSwitchHolder, ownPageName, pageSwitchBox, pageSwitchHolder } from './pageFlow';
 import { maxOf, minOf, pushAll } from './arrayLoop';
+import { trimCss, trimCssEnd, trimCssStart } from './whitespace';
 
 /** 計算値を持つ疑似要素 */
 type PseudoName = 'before' | 'after' | 'first-letter' | 'first-line' | 'marker';
@@ -261,7 +262,7 @@ const QUIRKY_LENGTH_PROPS = new Set(
  * 長さ: 関数の外の、単位の無い数を px とする (0 以外)
  */
 function quirkyValue(prop: string, value: string): string {
-  const v = value.trim();
+  const v = trimCss(value);
   if (QUIRKY_COLOR_PROPS.has(prop)) {
     if (/^[A-Za-z][0-9A-Fa-f]{2}$|^[A-Za-z][0-9A-Fa-f]{5}$/.test(v) && /^[0-9A-Fa-f]+$/.test(v)) return '#' + v;
     const m = /^(\d+)([A-Za-z][A-Za-z0-9]*)?$/.exec(v);
@@ -752,7 +753,7 @@ const DISPLAY_SHORT: Record<string, string> = {
   'inline ruby': 'ruby', 'inline math': 'math',
 };
 function shortDisplay(v: string): string {
-  const t = v.trim().toLowerCase().split(/[\t\n\f\r ]+/);
+  const t = trimCss(v).toLowerCase().split(/[\t\n\f\r ]+/);
   if (t.length < 2) return v;
   // list-item を含むもの (Display 3 §2.4): block flow list-item → list-item、inline flow list-item → inline list-item
   if (t.includes('list-item')) {
@@ -911,7 +912,7 @@ export function lengthPx(v: string, ctx: LenCtx): number | undefined {
   return r;
 }
 function lengthPxUncached(v: string, ctx: LenCtx): number | undefined {
-  const s = v.trim().toLowerCase();
+  const s = trimCss(v).toLowerCase();
   if (s === '0') return 0;
   // 数の書き方: 先頭の + と、指数の + も読む (Values 4 §5.3)
   const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/.exec(s);
@@ -1051,7 +1052,7 @@ export function absoluteLengths(raw: string, ctx: LenCtx, nonNegative = false, n
     });
   let out = '';
   let i = 0;
-  const s = raw.trim();
+  const s = trimCss(raw);
   // 入れ子の深い数学の関数は、関数ごとに中へ入らず、単位の付いた数だけを 1 度に px にする (深さごとに式を読み直すと、深さ × 長さの手間になり、
   // 再帰でスタックがあふれて文書全体が組めない)。式の意味 (長さを絶対の長さにした式) は同じ
   if (nest >= cssNestLimit(MAX_MATH_NEST)) return absoluteLengthsOutsideUrl(s, dims);
@@ -1091,7 +1092,7 @@ function absoluteLengthsOutsideUrl(s: string, f: (s: string) => string): string 
  * ctx は、計算値でない値 (ページの文脈の宣言など) の em・rem などの基準
  */
 export function percentPlusLength(v: string, ctx: LenCtx = { fs: 16, rootFs: 16, vw: 0, vh: 0 }): { pct: number; px: number } | undefined {
-  const s = v.trim().toLowerCase();
+  const s = trimCss(v).toLowerCase();
   if (/%/.test(s) && /(?<![\w-])(min|max|clamp)\(/.test(s)) return undefined;
   const px = lengthPx(s, { ...ctx, pct: 0 });
   const at100 = lengthPx(s, { ...ctx, pct: 100 });
@@ -1186,7 +1187,7 @@ const SVG_ANIMATION = /^(animate|animatemotion|animatetransform|animatecolor|set
  *  - stroke-miterlimit: 数。負の値は不正 (§13.5.5)
  */
 function svgStyleValue(prop: string, raw: string, ctx: LenCtx, current?: string): string | undefined {
-  const s = raw.trim();
+  const s = trimCss(raw);
   const l = s.toLowerCase();
   const color = (t: string) => {
     const c = parseColorWith(t, current);
@@ -1248,7 +1249,7 @@ const svgStyleText = (prop: string, v: string) =>
  * [ <length-percentage> ] && hanging? && each-line?)。構文に合わなければ undefined
  */
 export function splitTextIndent(v: string): { len: string; kws: string[] } | undefined {
-  const ts = tokens(v.trim());
+  const ts = tokens(trimCss(v));
   const kws = ts.filter((t) => /^(hanging|each-line)$/i.test(t)).map((t) => t.toLowerCase());
   const rest = ts.filter((t) => !/^(hanging|each-line)$/i.test(t));
   if (rest.length !== 1 || new Set(kws).size !== kws.length) return undefined;
@@ -1350,7 +1351,7 @@ export function supportsCssDeclaration(prop: string, value: string, ah: AhFlags 
   const p = prop.toLowerCase();
   const v = stripImportant(value);
   const unsupported = (lp: string, lv: string, longhandOfShorthand: boolean) => {
-    const t = lv.trim().toLowerCase();
+    const t = trimCss(lv).toLowerCase();
     if (UNSUPPORTED_CSS_PROPERTIES.has(lp)) return !longhandOfShorthand || !(t === (PROPS[lp]?.[1] ?? '').toLowerCase() || /^(inherit|initial|unset|revert|revert-layer)$/.test(t));
     // 3D の変換 (transform の 3D の関数など) は読まない
     if (is3dTransformValue(lp, t)) return true;
@@ -1372,7 +1373,7 @@ export function supportsCssDeclaration(prop: string, value: string, ah: AhFlags 
   if (p === 'content' && ah.ahCounterFlags) {
     const bare = v.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '"s"');
     for (const m of bare.matchAll(/\bcounter\(([^(),]*)/gi)) {
-      const words = m[1].trim().toLowerCase().split(/[\t\n\f\r ]+/);
+      const words = trimCss(m[1]).toLowerCase().split(/[\t\n\f\r ]+/);
       if (words.length > 1 && !(words.length === 2 && words[0] === 'page' && words[1] === 'physical')) return false;
     }
   }
@@ -1523,7 +1524,7 @@ const fontVariantShorthand: Expander = (_prop, v, global) => {
   // 一括指定 (Fonts 4 §6.11): 値の語を、それぞれの個別の指定に振り分ける。none は合字だけ none、ほかは normal
   const parts = ['font-variant-ligatures', 'font-variant-caps', 'font-variant-numeric', 'font-variant-east-asian', 'font-variant-position', 'font-variant-alternates'];
   if (global) return [['font-variant', v], ...each(parts, v)];
-  const t = v.trim().toLowerCase();
+  const t = trimCss(v).toLowerCase();
   const out: Record<string, string[]> = Object.fromEntries(parts.map((p) => [p, []]));
   if (t !== 'normal' && t !== 'none')
     for (const w of tokens(t)) {
@@ -1536,7 +1537,7 @@ const fontVariantShorthand: Expander = (_prop, v, global) => {
       else return []; // 知らない値: 宣言を捨てる
     }
   return [
-    ['font-variant', v.trim()],
+    ['font-variant', trimCss(v)],
     ...parts.map((p): [string, string] => [p, t === 'none' && p === 'font-variant-ligatures' ? 'none' : out[p].join(' ') || 'normal']),
   ];
 };
@@ -1547,7 +1548,7 @@ const fontShorthand: Expander = (_prop, v, global) => {
   if (global) return each(props, v);
   // 「/」の前後の空白を除いて ' / ' にする (v.replace(/\s*\/\s*/g, ' / ') と同じ結果。その正規表現は、空白の長い並びで 2 乗の時間がかかった)
   const slashParts = v.split('/');
-  const ts = tokens(slashParts.map((x, i) => (i > 0 ? (i < slashParts.length - 1 ? x.trim() : x.trimStart()) : slashParts.length > 1 ? x.trimEnd() : x)).join(' / '));
+  const ts = tokens(slashParts.map((x, i) => (i > 0 ? (i < slashParts.length - 1 ? trimCss(x) : trimCssStart(x)) : slashParts.length > 1 ? trimCssEnd(x) : x)).join(' / '));
   const out: Record<string, string> = { 'font-style': 'normal', 'font-variant': 'normal', 'font-variant-caps': 'normal', 'font-weight': 'normal', 'font-stretch': 'normal', 'line-height': 'normal', ...Object.fromEntries(FONT_RESET_ONLY) };
   let k = 0;
   for (; k < ts.length; k++) {
@@ -1660,7 +1661,7 @@ function gridLineHalves(v: string, max: number): Array<string | undefined> {
 
 /** 省いた <grid-line> の値 (§8.4): 対になる値が <custom-ident> だけなら、その名前。ほかは auto */
 function gridLineDefault(a: string): string {
-  return parseGridLine(a)?.kind === 'ident' ? a.trim() : 'auto';
+  return parseGridLine(a)?.kind === 'ident' ? trimCss(a) : 'auto';
 }
 
 /**
@@ -1671,7 +1672,7 @@ function gridLineDefault(a: string): string {
  *    (無ければ auto) が行の大きさ、前後の線の名前が行の線の名前 (隣り合う名前はつなぐ)。列は「/」の後ろ (無ければ none)
  */
 function gridTemplateShorthand(v: string): { rows: string; columns: string; areas: string } | undefined {
-  if (/^none$/i.test(v.trim())) return { rows: 'none', columns: 'none', areas: 'none' };
+  if (/^none$/i.test(trimCss(v))) return { rows: 'none', columns: 'none', areas: 'none' };
   const parts = splitTop(v, '/', { keepEmpty: true });
   if (parts.length > 2 || parts.some((x) => !x)) return undefined;
   const left = splitTop(parts[0], ' ', { brackets: true });
@@ -1695,7 +1696,7 @@ function gridTemplateShorthand(v: string): { rows: string; columns: string; area
       // 行の後ろの名前と、次の行 (文字列) の前の名前は、つないで 1 つの線の名前にする。行と行の間に書ける名前の並びは、その 2 つまで
       if (state === 'before' || (state === 'start' && names.length)) return undefined;
       if (state === 'string') rows.push('auto');
-      pushAll(names, t.slice(1, -1).trim().split(/[\t\n\f\r ]+/).filter(Boolean));
+      pushAll(names, trimCss(t.slice(1, -1)).split(/[\t\n\f\r ]+/).filter(Boolean));
       const was = state as 'start' | 'string' | 'size' | 'after' | 'before';
       state = was === 'string' || was === 'size' ? 'after' : was === 'after' ? 'before' : was;
       continue;
@@ -1852,10 +1853,10 @@ shorthand(['border-image'], (_p, v, global) => {
  * 受け付けるが、混ぜた書き方は受け付けない (コンマ区切りは必須、コンマ無しは任意で、両者を混ぜた書き方は認めない)。rect() でない・値が 4 つでないなら undefined
  */
 function clipRectParts(lv: string): string[] | undefined {
-  const m = /^rect\(([\s\S]*)\)$/.exec(lv.trim());
+  const m = /^rect\(([\s\S]*)\)$/.exec(trimCss(lv));
   if (!m) return undefined;
-  const inner = m[1].trim();
-  const parts = inner.includes(',') ? splitTop(inner, ',', { keepEmpty: true }).map((t) => t.trim()) : tokens(inner);
+  const inner = trimCss(m[1]);
+  const parts = inner.includes(',') ? splitTop(inner, ',', { keepEmpty: true }).map((t) => trimCss(t)) : tokens(inner);
   if (parts.length !== 4 || parts.some((t) => !t || tokens(t).length !== 1)) return undefined;
   return parts;
 }
@@ -1946,14 +1947,14 @@ shorthand(['-ah-text-line-width'], (_p, v) => [['text-decoration-thickness', v]]
 // 90deg (90) は sideways。ほかの値は無効 (宣言ごと捨てる)
 shorthand(['glyph-orientation-vertical'], (_p, v, global) => {
   if (global) return [['text-orientation', v]];
-  const k = v.trim().toLowerCase();
+  const k = trimCss(v).toLowerCase();
   const to = k === 'auto' ? 'mixed' : /^0(deg)?$/.test(k) ? 'upright' : /^90(deg)?$/.test(k) ? 'sideways' : undefined;
   return to ? [['text-orientation', to]] : [];
 });
 shorthand(['border-radius'], (_p, v, global) => {
   if (global) return each(['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'], v);
   // 水平の半径 / 垂直の半径 (/ が無ければ同じ)
-  const [hv, vv] = v.split('/').map((x) => x.trim());
+  const [hv, vv] = v.split('/').map((x) => trimCss(x));
   const fh = fourSides(hv);
   const fv = vv ? fourSides(vv) : fh;
   return (['top-left', 'top-right', 'bottom-right', 'bottom-left'] as const).map((c, k) => [`border-${c}-radius`, fh[k] === fv[k] ? fh[k] : `${fh[k]} ${fv[k]}`]);
@@ -2099,14 +2100,14 @@ shorthand(['text-align'], (_p, v, global) => {
 // 計算値は text-align の名前で持つ (上の text-align の一括指定と同じ置き場)ので、text-align-last は変えない
 shorthand(['text-align-all'], (_p, v, global) => {
   if (global) return [['text-align', v]];
-  return /^(start|end|left|right|center|justify|match-parent)$/i.test(v.trim()) ? [['text-align', v.trim().toLowerCase()]] : [];
+  return /^(start|end|left|right|center|justify|match-parent)$/i.test(trimCss(v)) ? [['text-align', trimCss(v).toLowerCase()]] : [];
 });
 // font-width (Fonts 4 §2.3)。font-stretch は、その古い名前 (legacy name alias)。計算値は font-stretch に持つ
 shorthand(['font-width'], (_p, v) => [['font-stretch', v]]);
 
 /** 一括指定を個別の性質に分ける (分けないものはそのまま)。ah はアンテナハウスの拡張の読み方 (線種) */
 export function expand(prop: string, value: string, ah: AhFlags = NO_AH): Longhands {
-  const v = value.trim();
+  const v = trimCss(value);
   const f = SHORTHANDS.get(prop);
   return f ? f(prop, v, GLOBAL_KEYWORD.test(v), ah) : [[prop, v]];
 }
@@ -2614,11 +2615,11 @@ function insideMathFunction(v: string, at: number): boolean {
  * 読まない (合わないものとして fallback に回す。<url> は §7.7 で attr() に使えない)
  */
 function attrBySyntax(raw: string, syntax: string): string | undefined {
-  const v = raw.trim();
-  const syn = syntax.trim().replace(/^(["'])(.*)\1$/, '$2');
+  const v = trimCss(raw);
+  const syn = trimCss(syntax).replace(/^(["'])(.*)\1$/, '$2');
   if (syn === '*') return v;
   const dim = (units: string) => new RegExp(`^${ATTR_NUM}(?:${units})$`, 'i').test(v);
-  for (const comp of syn.split('|').map((c) => c.trim())) {
+  for (const comp of syn.split('|').map((c) => trimCss(c))) {
     const m = /^<([a-z-]+)>$/i.exec(comp);
     if (!m) {
       // 識別子: 属性の値がその識別子のとき
@@ -2695,7 +2696,7 @@ export function resolveAttrFunctions(value: string, attrOf: (name: string) => st
         invalid();
         return '';
       }
-      return resolveAttrFunctions(fb.trim(), attrOf, invalid, asNumber, depth + 1);
+      return resolveAttrFunctions(trimCss(fb), attrOf, invalid, asNumber, depth + 1);
     };
     let out: string;
     if (!hm) {
@@ -2703,21 +2704,21 @@ export function resolveAttrFunctions(value: string, attrOf: (name: string) => st
       out = '';
     } else {
       const raw = attrOf(hm[1]);
-      const type = hm[2].trim();
+      const type = trimCss(hm[2]);
       const lower = type.toLowerCase();
       // string は、CSS Values 3 の 2013 年の勧告候補の <type-or-unit> の名前 (型の無いときと同じ)。color・integer・length・angle・time も
       // その名前で、いまの type(<color>) などと同じに読む
       const old = /^(color|integer|length|angle|time)$/.exec(lower);
       if (!type || lower === 'raw-string' || lower === 'string') {
         if (raw == null) out = fb !== undefined ? fallback() : '""';
-        else if (asNumber && !type && ATTR_NUM_RE.test(raw.trim()) && insideMathFunction(v, start)) out = raw.trim();
+        else if (asNumber && !type && ATTR_NUM_RE.test(trimCss(raw)) && insideMathFunction(v, start)) out = trimCss(raw);
         else out = `"${raw.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\a ')}"`;
       } else if (raw == null) out = fallback();
-      else if (lower === 'number') out = ATTR_NUM_RE.test(raw.trim()) ? raw.trim() : fallback();
+      else if (lower === 'number') out = ATTR_NUM_RE.test(trimCss(raw)) ? trimCss(raw) : fallback();
       else if (old) out = attrBySyntax(raw, `<${old[1]}>`) ?? fallback();
       else if (/^type\(/i.test(type) && type.endsWith(')')) out = attrBySyntax(raw, type.slice(type.indexOf('(') + 1, -1)) ?? fallback();
       else if (type.startsWith('<') || type === '*') out = attrBySyntax(raw, type) ?? fallback();
-      else if (ATTR_UNIT_RE.test(type)) out = ATTR_NUM_RE.test(raw.trim()) ? `${raw.trim()}${lower}` : fallback();
+      else if (ATTR_UNIT_RE.test(type)) out = ATTR_NUM_RE.test(trimCss(raw)) ? `${trimCss(raw)}${lower}` : fallback();
       else out = fallback();
     }
     v = v.slice(0, start) + out + v.slice(close + 1);
@@ -2956,8 +2957,8 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     if (pageScheme !== undefined) return pageScheme;
     pageScheme = 'normal';
     for (const m of Array.from((doc.getElementsByTagName?.('meta') ?? []) as ArrayLike<Element>)) {
-      if ((m.getAttribute('name') ?? '').trim().toLowerCase() !== 'color-scheme') continue;
-      const c = (m.getAttribute('content') ?? '').trim().toLowerCase();
+      if (trimCss(m.getAttribute('name') ?? '').toLowerCase() !== 'color-scheme') continue;
+      const c = trimCss(m.getAttribute('content') ?? '').toLowerCase();
       if (validColorScheme(c)) {
         pageScheme = c;
         break;
@@ -3179,7 +3180,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
       if (state.get(name) === 'done') return vars.get(name) ?? INVALID;
       if (state.get(name) === 'busy') return INVALID; // 循環
       state.set(name, 'busy');
-      const raw = own.get(name)!.trim();
+      const raw = trimCss(own.get(name)!);
       const kw = raw.toLowerCase();
       let val: string | typeof INVALID;
       if (kw === 'initial' || kw === 'revert' || kw === 'revert-layer') val = INVALID;
@@ -3275,7 +3276,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
       const resolvedVar = resolveVar(d.value);
       const resolved = hasAttr && ATTR_FN_RE.test(resolvedVar) ? resolveAttrFunctions(resolvedVar, (n) => el.getAttribute(n), () => (invalidVar = true), !!ah.ahAttrNumber) : resolvedVar;
       const parts = expand(d.prop, resolved, ah);
-      const bad = invalidVar || !resolved.trim() || !parts.length || (parts.length > 1 ? parts.some(([p, v]) => !valid(p, v, ANY_CTX, ah)) : parts.some(([p, v]) => !valid(p, v, fsCtx(), ah)));
+      const bad = invalidVar || !trimCss(resolved) || !parts.length || (parts.length > 1 ? parts.some(([p, v]) => !valid(p, v, ANY_CTX, ah)) : parts.some(([p, v]) => !valid(p, v, fsCtx(), ah)));
       // var() を含む宣言は、置き換えた結果が読めなくても捨てない: 計算値の時点で無効な宣言として unset にする (Variables 1 §3.1)
       if (bad && hasVar) {
         let won = false;
@@ -3295,7 +3296,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
         if (cascaded.has(p) || (reverted.has(p) && !isUa(d.rank)) || !valid(p, v, fsCtx(), ah)) continue;
         // revert: 作成者の出どころなら、既定のスタイル (UA) の宣言まで戻る。既定のスタイルの中の revert は unset (Cascade 5 §7.3)。
         // revert-layer は層を区別しないので revert と同じに扱う
-        if (/^revert(-layer)?$/i.test(v.trim())) {
+        if (/^revert(-layer)?$/i.test(trimCss(v))) {
           if (isUa(d.rank)) {
             cascaded.set(p, 'unset');
             rank.set(p, rank.size);
@@ -3311,7 +3312,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     // KUMIORI_BOOK_CSS) は、行内の箱の高さを本文の支柱に収めるためのもの。作成者が display でブロック (block・list-item・flex・grid・table など) にした
     // 要素は、自分の行を組むので、親の line-height を受け継ぐ (規則の無いときと同じ。作成者の line-height はそのまま勝つ)
     if (lineHeightUa && /^(code|kbd|samp|tt)$/.test((el.localName ?? el.nodeName).toLowerCase())) {
-      const d = (cascaded.get('display') ?? '').trim().toLowerCase();
+      const d = trimCss(cascaded.get('display') ?? '').toLowerCase();
       if (d && !/^(inline\b|ruby|contents|none)/.test(d) && !/^(inline|revert|revert-layer|unset|initial|inherit)$/.test(d)) cascaded.set('line-height', 'inherit');
     }
     return { cascaded, rank, ...(svgFrom ? { svgFrom } : {}), ...(sizeFrom ? { sizeFrom } : {}) };
@@ -3434,7 +3435,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     // light-dark() (CSS Color 5 §7) は、要素の色の組の側の色にする。宣言が無ければ親の color-scheme を継ぐ
     if ([...cascaded.values()].some((v) => /light-dark\(/i.test(v))) {
       const csv = cascaded.get('color-scheme');
-      const scheme = csv === undefined || /^(inherit|unset|revert|revert-layer)$/i.test(csv.trim()) ? (parent?.v.get('color-scheme') ?? 'normal') : /^initial$/i.test(csv.trim()) ? 'normal' : csv;
+      const scheme = csv === undefined || /^(inherit|unset|revert|revert-layer)$/i.test(trimCss(csv)) ? (parent?.v.get('color-scheme') ?? 'normal') : /^initial$/i.test(trimCss(csv)) ? 'normal' : csv;
       const dark = usedColorScheme(scheme, pageColorScheme()) === 'dark';
       for (const [p, v] of cascaded) if (/light-dark\(/i.test(v)) cascaded.set(p, resolveLightDark(v, dark));
     }
@@ -3482,7 +3483,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     const family = fmtFamily(valueOf('font-family'));
     out.v.set('font-family', family);
     // Chrome の既定 (monospaceSize13): 等幅 (monospace だけの指定) で、字の大きさが既定の大きさから来ていれば 13/16 にする
-    const mono = (f?: string) => (f ?? '').trim().toLowerCase() === 'monospace';
+    const mono = (f?: string) => trimCss(f ?? '').toLowerCase() === 'monospace';
     if (opts.monospaceSize13 && fsKw && mono(family) !== mono(parent?.v.get('font-family') ?? 'serif')) fs = mono(family) ? (fs * 13) / 16 : (fs * 16) / 13;
     out.fs = fs;
     out.fsKeyword = fsKw;
@@ -3498,7 +3499,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     const pc = parseColorWith(colorRaw, pv('color'));
     let colorVal = pc === 'current' || pc === undefined ? (pv('color') ?? 'rgb(0, 0, 0)') : fmtColor(pc);
     // 互換モード: color の初期値は quirk-inherit。初期値になった table は、文書の body の色を使う (Quirks Mode §3.12)
-    if (quirks && !pseudo && (el.localName ?? el.nodeName).toLowerCase() === 'table' && /^(initial|revert|revert-layer)$/i.test((cascaded.get('color') ?? '').trim())) {
+    if (quirks && !pseudo && (el.localName ?? el.nodeName).toLowerCase() === 'table' && /^(initial|revert|revert-layer)$/i.test(trimCss(cascaded.get('color') ?? ''))) {
       const body = Array.from(rootEl?.children ?? []).find((k) => (k.localName ?? k.nodeName).toLowerCase() === 'body');
       const bc = body ? cache.get(body)?.v.get('color') : undefined;
       if (bc) colorVal = bc;
@@ -3509,7 +3510,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     // 返す値は色 (この要素の字の色) にし、currentcolor であることは別に覚えて子へ渡す
     {
       const ecRaw = cascaded.get('text-emphasis-color');
-      const lv = ecRaw?.trim().toLowerCase();
+      const lv = ecRaw === undefined ? undefined : trimCss(ecRaw).toLowerCase();
       let current: boolean;
       let ec = colorVal;
       if (lv === undefined || /^(inherit|unset|revert|revert-layer)$/.test(lv)) {
@@ -3530,7 +3531,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
       out.lhNumber = parent?.lhNumber;
       out.v.set('line-height', parent?.lhNumber !== undefined ? fmtPx(parent.lhNumber * fs) : (pv('line-height') ?? 'normal'));
     } else if (/^(normal|initial)$/i.test(lhRaw)) out.v.set('line-height', 'normal');
-    else if (CSS_NUMBER.test(lhRaw.trim())) {
+    else if (CSS_NUMBER.test(trimCss(lhRaw))) {
       // 数の書き方は、読めるかの検査 (validUncached) と同じ (+1.5・1e1・.5 も数)
       out.lhNumber = parseFloat(lhRaw);
       out.v.set('line-height', fmtPx(out.lhNumber * fs));
@@ -3556,7 +3557,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     // 効いた祖先は、その幅のまま)。名前の無い (@page <名前> の無い) ページは、名前の無いページ (viewport の幅)
     const ppw = parent?.pw ?? vw;
     const isBody = !pseudo && el === bodyEl;
-    const flowBox = !pseudo && !isRoot && !isBody && !!parent?.pf && pageSwitchBox(blockLevelDisplay(shortDisplay(valueOf('display').trim().toLowerCase())), posv, valueOf('float').trim().toLowerCase());
+    const flowBox = !pseudo && !isRoot && !isBody && !!parent?.pf && pageSwitchBox(blockLevelDisplay(shortDisplay(trimCss(valueOf('display')).toLowerCase())), posv, trimCss(valueOf('float')).toLowerCase());
     const pgName = isRoot || isBody || flowBox ? ownPageName(cascaded.get('page')) : undefined;
     out.pw = pgName !== undefined ? (opts.pageWidths?.get(pgName) ?? vw) : ppw;
     const cbwAt = isRoot ? sameWidth : isBody || flowBox ? (parent?.cwAt ?? fixedWidth(parent?.cw ?? vw)) : undefined;
@@ -3594,8 +3595,8 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
             break;
           }
           // 表の列の幅の %: 基準は表の幅 (レイアウトで決まる) なので、% のまま返す (htmlImport が比例の列幅にする)
-          if (p === 'width' && /%[\t\n\f\r ]*$/.test(raw) && /^table-column/.test(valueOf('display').trim())) {
-            val = raw.trim();
+          if (p === 'width' && /%[\t\n\f\r ]*$/.test(raw) && /^table-column/.test(trimCss(valueOf('display')))) {
+            val = trimCss(raw);
             break;
           }
           // 百分率の基準: margin・padding は包含ブロックの inline size (縦書きの包含ブロックでは高さ。ページの領域の高さで見積もる。
@@ -3612,7 +3613,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
           // row-gap・column-gap の %: 基準は自分の内容の箱 (包含ブロックではない) で、計算値は % のまま (CSS Box Alignment 3 §8.1)。
           // htmlImport が、flex・grid の容器の幅・高さから求める
           if ((p === 'text-indent' || p === 'row-gap' || p === 'column-gap' || p === 'hyphenate-limit-zone') && /%/.test(raw)) {
-            val = raw.trim();
+            val = trimCss(raw);
             break;
           }
           // 字間・語間の百分率は、字の大きさに対する割合 (CSS Text 4 §8.1・§8.2。https://www.w3.org/TR/2026/WD-css-text-4-20260814/ 、
@@ -3620,7 +3621,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
           // CSS Text 3 は長さだけ)。百分率のまま受け継ぎ、htmlImport が、その要素の字の大きさで長さにする。
           // 前は包含ブロックの幅に対する割合にしていた (10% で 45pt)
           if ((p === 'letter-spacing' || p === 'word-spacing') && /%/.test(raw)) {
-            val = /%$/.test(raw.trim()) ? raw.trim() : absoluteLengths(raw, ctx());
+            val = /%$/.test(trimCss(raw)) ? trimCss(raw) : absoluteLengths(raw, ctx());
             break;
           }
           // 飾りの線の太さ・下線のずらし (Text Decoration 4 §2.4・§2.8): 百分率は 1em に対する割合。% のまま返し (受け継ぐ先の字の大きさで変わる)、
@@ -3670,12 +3671,12 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
         }
         case 'int-auto':
           // 整数の書き方は、読めるかの検査と同じ (先頭の + も読む)
-          val = CSS_INTEGER.test(raw.trim()) ? String(parseInt(raw, 10)) : 'auto';
+          val = CSS_INTEGER.test(trimCss(raw)) ? String(parseInt(raw, 10)) : 'auto';
           break;
         default:
           // tab-size の計算値 (CSS Text 3 §4.2): 指定した数か、絶対の長さ (em などは px に直す)
           if (p === 'tab-size') {
-            const t = raw.trim();
+            const t = trimCss(raw);
             const px = CSS_NUMBER.test(t) ? undefined : lengthPx(t, ctx());
             val = CSS_NUMBER.test(t) ? String(parseFloat(t)) : px !== undefined && px >= 0 ? fmtPx(px) : '8';
             break;
@@ -3688,7 +3689,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
           }
           // border-spacing の計算値は 2 つの絶対長さ (CSS 2.1 §17.6.1)。pt・em なども px に直す (htmlImport は px として読む)
           if (p === 'border-spacing') {
-            const xs = raw.trim().split(/[\t\n\f\r ]+/).map((v) => lengthPx(v, ctx()));
+            const xs = trimCss(raw).split(/[\t\n\f\r ]+/).map((v) => lengthPx(v, ctx()));
             if (xs.length >= 1 && xs.length <= 2 && xs.every((x) => x !== undefined && x >= 0)) {
               val = xs.map((x) => fmtPx(x!)).join(' ');
               break;
@@ -3722,7 +3723,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     if (abs) out.v.set('float', 'none');
     // 絶対配置の箱の height の百分率: 基準は包含ブロック (位置の基準の祖先) の padding の箱の高さで、その高さが中身で決まるときも決まる
     // (CSS 2.1 §10.5)。組版で決めるので、百分率そのものも渡す (上で親の高さから見積もった値は、中の箱の百分率の基準に使う)
-    if (abs && /^\+?[\d.]+%$/.test(valueOf('height').trim())) out.v.set('-kumiori-height-percent', valueOf('height').trim());
+    if (abs && /^\+?[\d.]+%$/.test(trimCss(valueOf('height')))) out.v.set('-kumiori-height-percent', trimCss(valueOf('height')));
     estimateBoxSizes(out, cbw, parent, isRoot, floated, abs, rootFs, cbwAt);
     // 子が切り替えを置ける箱の並びか: body (flex・grid でなければ) と、切り替えを置く箱のうちのふつうのブロック (読み込みの pageFlowEls と同じ)
     if (isBody) out.pf = bodyPageSwitchHolder(out.v.get('display')!);
@@ -3856,7 +3857,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     for (const p of SVG_STYLE_PROP_NAMES) {
       const [inh, initial] = SVG_STYLE_PROPS[p];
       const raw = c.specified.get(p);
-      const lv = raw?.trim().toLowerCase();
+      const lv = raw === undefined ? undefined : trimCss(raw).toLowerCase();
       const inherited = () => parent?.v.get(p) ?? initial;
       let val: string | undefined;
       if (lv === undefined) val = inh ? inherited() : initial;
@@ -3914,7 +3915,7 @@ export function cascadeStyles(doc: Document, authorCss: string | ParsedCss, opts
     hasPseudo: (el, pseudo) => hasRules(el, pseudo.slice(2)),
     isAuto: (el, prop) => {
       const v = get(el).specified.get(prop);
-      return v === undefined || /^(auto|initial|unset|inherit)$/i.test(v.trim());
+      return v === undefined || /^(auto|initial|unset|inherit)$/i.test(trimCss(v));
     },
     isPercent: (el, prop) => /%/.test(get(el).specified.get(prop) ?? ''),
     percentOf: (el, prop) => get(el).pct?.[prop],
@@ -3931,7 +3932,7 @@ const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-serif
 function fmtFamily(v: string): string {
   return splitTop(v, ',')
     .map((n) => {
-      const name = n.trim().replace(/^["']|["']$/g, '').replace(/[\t\n\f\r ]+/g, ' ');
+      const name = trimCss(n).replace(/^["']|["']$/g, '').replace(/[\t\n\f\r ]+/g, ' ');
       return GENERIC.test(name) || /^[-_a-zA-Z][-\w]*$/.test(name) ? name : `"${name}"`;
     })
     .join(', ');
@@ -4015,7 +4016,7 @@ const KEYWORDS: Record<string, Set<string>> = Object.fromEntries(
  * 沈める行の数を省くと drop (大きさを切り捨てた整数)、raise は 1
  */
 export function parseInitialLetter(v: string): { size: number; sink: number } | undefined {
-  const w = v.trim().toLowerCase().split(/[\t\n\f\r ]+/);
+  const w = trimCss(v).toLowerCase().split(/[\t\n\f\r ]+/);
   if (w.length < 1 || w.length > 2) return undefined;
   const num = (x: string) => (/^\+?(\d+(?:\.\d*)?|\.\d+)(e[+-]?\d+)?$/.test(x) ? parseFloat(x) : undefined);
   const kw = w.find((x) => x === 'drop' || x === 'raise');
@@ -4110,7 +4111,7 @@ const HAS_MATH_FUNCTION = /\b(calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
  * none は null、読めない値は undefined。比の種類を省けば ex-height
  */
 export function parseFontSizeAdjust(v: string): FontSizeAdjust | null | undefined {
-  const ws = v.trim().toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
+  const ws = trimCss(v).toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
   if (ws.length === 1 && ws[0] === 'none') return null;
   if (!ws.length || ws.length > 2) return undefined;
   const metric = ws.length === 2 ? ws[0] : 'ex-height';
@@ -4164,7 +4165,7 @@ function validTextShadow(t: string, ctx: LenCtx): boolean {
 }
 
 function validColorScheme(v: string): boolean {
-  const ws = v.trim().toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
+  const ws = trimCss(v).toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
   if (ws.length === 1 && ws[0] === 'normal') return true;
   const only = ws.filter((w) => w === 'only').length;
   const names = ws.filter((w) => w !== 'only');
@@ -4181,7 +4182,7 @@ function validColorScheme(v: string): boolean {
  * element は要素の color-scheme の計算値、page はページの色の組 (<meta name="color-scheme">。要素が normal のとき使う)
  */
 export function usedColorScheme(element: string, page: string): 'light' | 'dark' {
-  const v = (element.trim().toLowerCase() === 'normal' ? page : element).trim().toLowerCase();
+  const v = trimCss(trimCss(element).toLowerCase() === 'normal' ? page : element).toLowerCase();
   const ws = v.split(/[\t\n\f\r ]+/);
   if (ws.includes('light')) return 'light';
   return ws.includes('dark') ? 'dark' : 'light';
@@ -4196,7 +4197,7 @@ const CSS_NUMBER_OR_PCT = /^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?%?$/;
 /** <angle> (CSS Values 4 §7.1。0 は単位を省いてよい)。数学の関数も受け付ける */
 const isCssAngle = (t: string) => /^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?(deg|grad|rad|turn)$/.test(t) || /^[+-]?0+(\.0*)?$/.test(t) || HAS_MATH_FUNCTION.test(t);
 /** <image> (CSS Images 3 §2.1・Images 4 §2.2): url()・グラデーション・image-set() など。小文字にした値 */
-const isCssImage = (t: string) => /^(url|image-set|-webkit-image-set|image|cross-fade|element|(repeating-)?(linear|radial|conic)-gradient|-webkit-(repeating-)?(linear|radial)-gradient)\([^]*\)$/.test(t.trim());
+const isCssImage = (t: string) => /^(url|image-set|-webkit-image-set|image|cross-fade|element|(repeating-)?(linear|radial|conic)-gradient|-webkit-(repeating-)?(linear|radial)-gradient)\([^]*\)$/.test(trimCss(t));
 /**
  * <position> (CSS Values 4 §9.1。小文字にした語の並び)。four: 端の語と距離の組の 3〜4 語の書き方 (object-position などの <position>) も読む。
  * 1 語 (語か <length-percentage>)、2 語 (横と縦。どちらも語なら順は問わない)、3〜4 語 (端の語の後ろに距離。center には距離を付けない)
@@ -4250,7 +4251,7 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
   const lenPct = (t: string, nonNegative: boolean) => {
     if (HAS_MATH_FUNCTION.test(t)) return true;
     const px = lengthPx(t, { ...ctx, pct: 100 });
-    return px !== undefined && !(nonNegative && /^-/.test(t.trim()) && px !== 0);
+    return px !== undefined && !(nonNegative && /^-/.test(trimCss(t)) && px !== 0);
   };
   switch (prop) {
     case 'color-scheme':
@@ -4333,7 +4334,7 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
       // none | <track-list> | <auto-track-list> (CSS Grid 1 §7.2)。無効な並び (minmax(1fr, 2fr)・負の大きさ・入れ子の repeat() など) の宣言は捨てる
       // (前の宣言が残る。CSS 2.1 §4.2)。語の読み方は、列の幅を決める gridTrackPlan と同じ (gridTrackListInvalid)
       // subgrid <line-name-list>? (CSS Grid 2 §9.1): 親の grid の線を使う。線の名前の並びは、名前だけの [ ] の並び
-      if (/^subgrid([\t\n\f\r ]*\[[^\[\]]*\])*$/i.test(lv.trim())) return true;
+      if (/^subgrid([\t\n\f\r ]*\[[^\[\]]*\])*$/i.test(trimCss(lv))) return true;
       return lv === 'none' || !gridTrackListInvalid(lv, (t) => HAS_MATH_FUNCTION.test(t) || lengthPx(t, { ...ctx, pct: 100 }) !== undefined);
     case 'grid-auto-columns':
     case 'grid-auto-rows': {
@@ -4388,7 +4389,7 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
       return lv === 'normal' || /^("(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*')$/.test(lv);
     case 'text-shadow':
       // none | [ <color>? && <length>{2,3} ]# (Text Decoration 3 §4。ぼかしの幅は負にできない)
-      return lv === 'none' || splitTop(lv, ',', { keepEmpty: true }).every((t) => validTextShadow(t.trim(), ctx));
+      return lv === 'none' || splitTop(lv, ',', { keepEmpty: true }).every((t) => validTextShadow(trimCss(t), ctx));
     case 'text-underline-position':
       // auto | [ from-font | under ] || [ left | right ] (Text Decoration 4 §2.7)
       return lv === 'auto' || oneOfEachGroup(ws, [/^(from-font|under)$/, /^(left|right)$/]);
@@ -4453,10 +4454,10 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
       return HAS_MATH_FUNCTION.test(lv) || (CSS_NUMBER.test(lv) && parseFloat(lv) >= 0);
     case 'aspect-ratio': {
       // auto || <ratio> (Sizing 4 §5.1)。<ratio> = <number [0,∞]> [ / <number [0,∞]> ]? (Values 4 §5.7)
-      const rest = lv.replace(/(^|[\t\n\f\r ])auto([\t\n\f\r ]|$)/, ' ').trim();
+      const rest = trimCss(lv.replace(/(^|[\t\n\f\r ])auto([\t\n\f\r ]|$)/, ' '));
       if (!rest) return lv === 'auto';
       if (/(^|[\t\n\f\r ])auto([\t\n\f\r ]|$)/.test(rest)) return false;
-      const nums = rest.split('/').map((x) => x.trim());
+      const nums = rest.split('/').map((x) => trimCss(x));
       return nums.length <= 2 && nums.every((n) => HAS_MATH_FUNCTION.test(n) || (CSS_NUMBER.test(n) && parseFloat(n) >= 0));
     }
     case 'align-content':
@@ -4528,7 +4529,7 @@ function validByGrammar(prop: string, lv: string, ws: string[], ctx: LenCtx): bo
     case 'font-family':
       // [ <family-name> | <generic-family> ]# (Fonts 4 §2.1)。<family-name> = <string> | <custom-ident>+: 引用符の無い名前は、識別子の並び
       return splitTop(lv, ',', { keepEmpty: true }).every((f) => {
-        const t = f.trim();
+        const t = trimCss(f);
         return /^("(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*')$/.test(t) || (t !== '' && t.split(/[\t\n\f\r ]+/).every((w) => new RegExp(`^(--|-?(${NAME_START}|\\\\.))(${NAME_CHAR}|\\\\.)*$`).test(w)));
       });
     case 'counter-reset':
@@ -4563,17 +4564,17 @@ function valid(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boolean {
   return hit;
 }
 function validUncached(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boolean {
-  if (/^(inherit|initial|unset|revert|revert-layer)$/i.test(v.trim())) return true;
+  if (/^(inherit|initial|unset|revert|revert-layer)$/i.test(trimCss(v))) return true;
   // 論理的な罫線の線種 (border-inline-start-style など。表には無い) は、対応する物理的な性質の値として調べる (Logical 1 §4.4: 値は同じ。
   // 以前は、語の検査を通らずに、どの値も受け付けていた)
   if (/^border-(block|inline)-(start|end)-style$/.test(prop)) return validUncached('border-top-style', v, ctx, ah);
   // always (Fragmentation 4 §3.1: いちばん近い断片化の文脈で改ページ・改段) は、ページでは page と同じ
-  if (/^break-(before|after)$/.test(prop)) return /^(auto|avoid|avoid-page|avoid-column|page|column|left|right|recto|verso|always)$/i.test(v.trim());
-  if (prop === 'break-inside') return /^(auto|avoid|avoid-page|avoid-column)$/i.test(v.trim());
+  if (/^break-(before|after)$/.test(prop)) return /^(auto|avoid|avoid-page|avoid-column|page|column|left|right|recto|verso|always)$/i.test(trimCss(v));
+  if (prop === 'break-inside') return /^(auto|avoid|avoid-page|avoid-column)$/i.test(trimCss(v));
   // initial-letter (CSS Inline 3 §7.3): normal | <数 1 以上> <整数 1 以上> | <数 1 以上> && [ drop | raise ]?
-  if (prop === 'initial-letter') return v.trim().toLowerCase() === 'normal' || parseInitialLetter(v) !== undefined;
+  if (prop === 'initial-letter') return trimCss(v).toLowerCase() === 'normal' || parseInitialLetter(v) !== undefined;
   // initial-letter-align (§7.4): [ border-box? [ alphabetic | ideographic | hanging | leading ]? ]!
-  if (prop === 'initial-letter-align') return /^(border-box([\t\n\f\r ]+(alphabetic|ideographic|hanging|leading))?|alphabetic|ideographic|hanging|leading)$/i.test(v.trim());
+  if (prop === 'initial-letter-align') return /^(border-box([\t\n\f\r ]+(alphabetic|ideographic|hanging|leading))?|alphabetic|ideographic|hanging|leading)$/i.test(trimCss(v));
   if (prop === 'content') {
     // ブラウザが知らない関数 (leader()・target-counter() など) を含む content は読めない (自前の読み取り htmlPaged で扱う)
     // (文字列の中の「\」と改行 (CSS Syntax 3 §4.3.5 の読み捨てる改行) も、文字列の一部)
@@ -4591,7 +4592,7 @@ function validUncached(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boole
     const ahPage = /^page([\t\n\f\r ]+(physical|reverse)|[\t\n\f\r ]+physical[\t\n\f\r ]+reverse|[\t\n\f\r ]+reverse[\t\n\f\r ]+physical)$/i;
     const counterName = ah.ahCounterFlags ? { test: (x: string) => ident.test(x) || ahPage.test(x) } : ident;
     for (const m of bare.matchAll(/\b(counters?)\(([^()]*)\)/gi)) {
-      const args = m[2].split(',').map((x) => x.trim());
+      const args = m[2].split(',').map((x) => trimCss(x));
       const ok =
         m[1].toLowerCase() === 'counter'
           ? args.length <= 2 && counterName.test(args[0]) && (args.length < 2 || ident.test(args[1]))
@@ -4604,16 +4605,16 @@ function validUncached(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boole
     for (let k = 0; k < 8 && /\(/.test(rest); k++) rest = rest.replace(/[a-z-]+\([^()]*\)/gi, ' "s" ');
     return tokens(rest.replace(/\//g, ' ')).every((w) => w === '"s"' || /^(normal|none|open-quote|close-quote|no-open-quote|no-close-quote|contents)$/i.test(w));
   }
-  if (ah.ahBorderStyles && /^(border-(top|right|bottom|left)|column-rule)-style$/.test(prop) && AH_BORDER_STYLES.test(v.trim().toLowerCase())) return true;
+  if (ah.ahBorderStyles && /^(border-(top|right|bottom|left)|column-rule)-style$/.test(prop) && AH_BORDER_STYLES.test(trimCss(v).toLowerCase())) return true;
   const kw = KEYWORDS[prop];
   // 1 語だけを取る性質 (float: left right などは読めない)
   if (kw && SINGLE_KEYWORD.has(prop) && tokens(v.toLowerCase()).length !== 1) return false;
   if (kw) return tokens(v.toLowerCase()).every((t) => kw.has(t));
   // 値の文法を調べる性質
-  const byGrammar = validByGrammar(prop, v.trim().toLowerCase(), tokens(v.trim().toLowerCase()), ctx);
+  const byGrammar = validByGrammar(prop, trimCss(v).toLowerCase(), tokens(trimCss(v).toLowerCase()), ctx);
   if (byGrammar !== undefined) return byGrammar;
   // 数・整数の性質 (Cascade 5 §5: 読めない宣言は捨てる)
-  const s0 = v.trim().toLowerCase();
+  const s0 = trimCss(v).toLowerCase();
   const num = CSS_NUMBER;
   const int = CSS_INTEGER;
   switch (prop) {
@@ -4629,10 +4630,10 @@ function validUncached(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boole
       return num.test(s0) || /^[+-]?(\d+(?:\.\d*)?|\.\d+)%$/.test(s0);
     case 'background-origin':
       // <visual-box># (Backgrounds 3 §2.8: border-box | padding-box | content-box)
-      return splitTop(s0, ',').every((t) => /^(border-box|padding-box|content-box)$/.test(t.trim()));
+      return splitTop(s0, ',').every((t) => /^(border-box|padding-box|content-box)$/.test(trimCss(t)));
     case 'background-clip':
       // <bg-clip># (Backgrounds 3 §2.7 の <visual-box> と、Backgrounds 4 §2.1 の text)
-      return splitTop(s0, ',').every((t) => /^(border-box|padding-box|content-box|text)$/.test(t.trim()));
+      return splitTop(s0, ',').every((t) => /^(border-box|padding-box|content-box|text)$/.test(trimCss(t)));
     case 'font-variant-emoji':
       // normal | text | emoji | unicode (Fonts 4 §6.12)
       return /^(normal|text|emoji|unicode)$/.test(s0);
@@ -4661,7 +4662,7 @@ function validUncached(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boole
       return /^(stretch|repeat|round|space)([\t\n\f\r ]+(stretch|repeat|round|space))?$/.test(s0);
     case 'background-attachment':
       // <attachment># (Backgrounds 3 §2.5: scroll | fixed | local)
-      return splitTop(s0, ',').every((t) => /^(scroll|fixed|local)$/.test(t.trim()));
+      return splitTop(s0, ',').every((t) => /^(scroll|fixed|local)$/.test(trimCss(t)));
     case 'transform':
       // none | <transform-function>+ (Transforms 1 §4。関数の名前は 2D と 3D (Transforms 2 §12)。引数の中身は読み込みのときに調べる)
       return s0 === 'none' || /^([\t\n\f\r ]*(matrix|matrix3d|translate|translatex|translatey|translatez|translate3d|scale|scalex|scaley|scalez|scale3d|rotate|rotatex|rotatey|rotatez|rotate3d|skew|skewx|skewy|perspective)\([^()]*(\([^()]*\)[^()]*)*\))+[\t\n\f\r ]*$/.test(s0);
@@ -4710,7 +4711,7 @@ function validUncached(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boole
       return int.test(s0) && parseInt(s0, 10) >= 1;
     case 'hyphenate-character':
       // auto | <string> (Text 4 §6.3.2)
-      return s0 === 'auto' || /^("(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*')$/.test(v.trim());
+      return s0 === 'auto' || /^("(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*')$/.test(trimCss(v));
     case 'hyphenate-limit-chars': {
       // [ auto | <integer [0,∞]> ]{1,3} (Text 4 §6.3.4)
       const ws = tokens(s0);
@@ -4730,7 +4731,7 @@ function validUncached(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boole
       // <bg-size># = [ <length-percentage [0,∞]> | auto ]{1,2} | cover | contain (Backgrounds 3 §2.9: 負の値は無効)。
       // 前は値を調べず、負の大きさで画像が消えていた (無効な宣言は捨て、前の値 (初期値 auto) のまま、画像本来の大きさで描く)
       return splitTop(s0, ',', { keepEmpty: true }).every((layer) => {
-        const ws = tokens(layer.trim());
+        const ws = tokens(trimCss(layer));
         if (ws.length === 1 && /^(cover|contain)$/.test(ws[0])) return true;
         return ws.length >= 1 && ws.length <= 2 && ws.every((w) => w === 'auto' || (!negativeLiteral(w) && lengthPx(w, { ...ctx, pct: 100 }) !== undefined));
       });
@@ -4741,13 +4742,13 @@ function validUncached(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boole
   const kind = def[2];
   if (kind === 'color') return parseColor(v) !== undefined;
   // 負の長さは無効 (Fonts 4 §2.4)
-  if (prop === 'font-size') return /^(xx-small|x-small|small|medium|large|x-large|xx-large|xxx-large|smaller|larger)$/i.test(v.trim()) || (!negativeLiteral(v) && lengthPx(v, { ...ctx, pct: 16 }) !== undefined);
+  if (prop === 'font-size') return /^(xx-small|x-small|small|medium|large|x-large|xx-large|xxx-large|smaller|larger)$/i.test(trimCss(v)) || (!negativeLiteral(v) && lengthPx(v, { ...ctx, pct: 16 }) !== undefined);
   if (prop === 'text-indent') {
     const sp = splitTextIndent(v.toLowerCase());
     return !!sp && lengthPx(sp.len, { ...ctx, pct: 100 }) !== undefined;
   }
   if (kind === 'len' || kind === 'len-auto' || kind === 'len-none' || kind === 'len-normal' || kind === 'border-width') {
-    const s = v.trim().toLowerCase();
+    const s = trimCss(v).toLowerCase();
     if (/^(auto|none|normal|thin|medium|thick|fit-content|min-content|max-content)$/.test(s)) return true;
     // fit-content(<長さ・百分率>) (CSS Sizing 4 §3.2): 大きさの性質だけ。負の値は読めない
     const fc = SIZING_PROPS.has(prop) ? /^fit-content\([\t\n\f\r ]*([^()]+?)[\t\n\f\r ]*\)$/.exec(s) : null;
@@ -4761,7 +4762,7 @@ function validUncached(prop: string, v: string, ctx: LenCtx, ah: AhFlags): boole
 
 /** 語で決まる性質の計算値 */
 function computeKeyword(p: string, raw: string, parent: Computed | undefined, ctx: LenCtx): string {
-  const lv = raw.trim().toLowerCase();
+  const lv = trimCss(raw).toLowerCase();
   switch (p) {
     case 'font-weight': {
       const pw = parseInt(parent?.v.get('font-weight') ?? '400', 10);
@@ -4811,10 +4812,10 @@ function computeKeyword(p: string, raw: string, parent: Computed | undefined, ct
     case 'overflow-clip-margin-bottom':
     case 'overflow-clip-margin-left':
       // 計算値は、箱の語と絶対の長さ (Overflow 4 §3.2)
-      return absoluteLengths(raw.trim(), ctx);
+      return absoluteLengths(trimCss(raw), ctx);
     case 'shape-outside':
       // 計算値は、指定のまま、長さだけを絶対の長さ (px) にする (Shapes 1 §6.1)
-      return lv === 'none' ? 'none' : absoluteLengths(raw.trim(), ctx);
+      return lv === 'none' ? 'none' : absoluteLengths(trimCss(raw), ctx);
     case 'object-position': {
       // <position> (CSS Images 3 §4.6。計算値は background-position と同じ): 横と縦の組にし、長さは px に。右・下の端からの距離は
       // calc(100% - 距離) (Chrome の計算値と同じ形)
@@ -4829,10 +4830,10 @@ function computeKeyword(p: string, raw: string, parent: Computed | undefined, ct
     case 'transform': {
       // 計算値は、指定のまま、長さだけを絶対の長さにする (Transforms 1 §4)。translate 系の関数の引数の長さを px に (百分率はそのまま)
       if (lv === 'none') return 'none';
-      return raw.trim().replace(/\b(translate[xy]?)\(([^()]*(?:\([^()]*\)[^()]*)*)\)/gi, (_m, fn: string, body: string) => {
+      return trimCss(raw).replace(/\b(translate[xy]?)\(([^()]*(?:\([^()]*\)[^()]*)*)\)/gi, (_m, fn: string, body: string) => {
         const as = splitTop(body, ',').map((a) => {
           const px = /%[\t\n\f\r ]*$/.test(a) ? undefined : lengthPx(a, { ...ctx, pct: undefined });
-          return px !== undefined ? `${+px.toFixed(4)}px` : a.trim();
+          return px !== undefined ? `${+px.toFixed(4)}px` : trimCss(a);
         });
         return `${fn.toLowerCase()}(${as.join(', ')})`;
       });
@@ -4878,7 +4879,7 @@ function computeKeyword(p: string, raw: string, parent: Computed | undefined, ct
       // 読む側 (parseContent・unquote) は CSS のエスケープとして読むので、JSON の書き方 ("\n") にしない (「\A」が字「n」になる)
       if (/^(normal|none)$/.test(lv)) return lv;
       // (「\」と改行 (文字列を次の行へ続ける書き方) も、エスケープとして読む: [\s\S])
-      return raw.trim().replace(/"((?:[^"\\]|\\[\s\S])*)"|'((?:[^'\\]|\\[\s\S])*)'/g, (_m, a?: string, b?: string) => serializeCssString(unescapeCss(a ?? b ?? '')));
+      return trimCss(raw).replace(/"((?:[^"\\]|\\[\s\S])*)"|'((?:[^'\\]|\\[\s\S])*)'/g, (_m, a?: string, b?: string) => serializeCssString(unescapeCss(a ?? b ?? '')));
     }
     case 'background-size': {
       // 層ごとの値 (コンマ区切り。Backgrounds 3 §2.1) は、層ごとに計算値にする
@@ -4957,7 +4958,7 @@ function computeKeyword(p: string, raw: string, parent: Computed | undefined, ct
     case 'direction':
       return lv;
     default:
-      return raw.trim();
+      return trimCss(raw);
   }
 }
 
@@ -4976,7 +4977,7 @@ const dimension = (v: string | null, nonZero = false): string | undefined => {
 };
 /** 旧来の色の値 (色の名前・#16 進)。先頭の # を省いた 6 桁の 16 進は # を付ける */
 const legacyColor = (v: string | null): string | undefined => {
-  const t = (v ?? '').trim();
+  const t = trimCss(v ?? '');
   if (!t || /^transparent$/i.test(t)) return undefined;
   return /^[0-9a-f]{6}$/i.test(t) ? `#${t}` : t;
 };
@@ -5018,7 +5019,7 @@ function svgPresentation(el: Element): Array<[string, string]> {
   const anim = SVG_ANIMATION.test((el.localName ?? el.nodeName).toLowerCase());
   for (const p of SVG_PRESENTATION_ATTRS) {
     const v = el.getAttribute(p);
-    if (v !== null && v.trim() && !(anim && p === 'fill')) out.push([p, v]);
+    if (v !== null && trimCss(v) && !(anim && p === 'fill')) out.push([p, v]);
   }
   return out;
 }
@@ -5026,7 +5027,10 @@ function presentational(el: Element, quirks = false): Array<[string, string]> {
   const n = (el.localName ?? el.nodeName).toLowerCase();
   const out: Array<[string, string]> = [];
   const at = (a: string) => el.getAttribute(a);
-  const ci = (a: string) => at(a)?.trim().toLowerCase();
+  const ci = (a: string) => {
+    const v = at(a);
+    return v === null ? undefined : trimCss(v).toLowerCase();
+  };
   const setDim = (prop: string, a: string, nonZero = false) => {
     const v = dimension(at(a), nonZero);
     if (v) out.push([prop, v]);
@@ -5089,7 +5093,7 @@ function presentational(el: Element, quirks = false): Array<[string, string]> {
     if (bg) out.push(['background-color', bg]);
     const im = at('background');
     // CSS の文字列に入れる (CSS Syntax 3 §4.3.5: \ と " はエスケープする)。タブ・改行は URL の解析で取り除かれる文字 (URL Standard §4.4) なので、先に取り除く
-    if (im && im.trim()) out.push(['background-image', `url("${im.trim().replace(/[\t\n\r]/g, '').replace(/[\\"]/g, '\\$&')}")`]);
+    if (im && trimCss(im)) out.push(['background-image', `url("${trimCss(im).replace(/[\t\n\r]/g, '').replace(/[\\"]/g, '\\$&')}")`]);
   }
   if (n === 'table') {
     const cs = nonNegInt(at('cellspacing'));
@@ -5114,7 +5118,8 @@ function presentational(el: Element, quirks = false): Array<[string, string]> {
     if (t) {
       const b = t.getAttribute('border');
       if (b !== null && (nonNegInt(b) ?? 1) !== 0) out.push(['border-width', '1px'], ['border-style', 'inset']);
-      const rules = t.getAttribute('rules')?.trim().toLowerCase();
+      const rulesAttr = t.getAttribute('rules');
+      const rules = rulesAttr === null ? undefined : trimCss(rulesAttr).toLowerCase();
       if (rules === 'none' || rules === 'groups' || rules === 'rows') out.push(['border-width', '1px'], ['border-style', 'none']);
       // cols: 行の向きの両側だけ実線 (左右どちらも同じなので物理の名前で書く)
       else if (rules === 'cols') out.push(['border-width', '1px'], ['border-style', 'none solid']);
@@ -5133,7 +5138,8 @@ function presentational(el: Element, quirks = false): Array<[string, string]> {
   }
   // rules=groups・rows の、行グループ・列グループ・行の罫線
   const ptab = el.parentElement?.localName === 'table' ? el.parentElement : el.parentElement?.parentElement?.localName === 'table' && n === 'tr' && /^(thead|tbody|tfoot)$/.test(el.parentElement.localName) ? el.parentElement.parentElement : undefined;
-  const prules = ptab?.getAttribute('rules')?.trim().toLowerCase();
+  const prulesAttr = ptab?.getAttribute('rules');
+  const prules = prulesAttr == null ? undefined : trimCss(prulesAttr).toLowerCase();
   if (prules === 'groups' && el.parentElement === ptab) {
     if (/^(thead|tbody|tfoot)$/.test(n)) out.push(['border-top-width', '1px'], ['border-top-style', 'solid'], ['border-bottom-width', '1px'], ['border-bottom-style', 'solid']);
     else if (n === 'colgroup') out.push(['border-left-width', '1px'], ['border-left-style', 'solid'], ['border-right-width', '1px'], ['border-right-style', 'solid']);
@@ -5209,7 +5215,8 @@ function presentational(el: Element, quirks = false): Array<[string, string]> {
     if (col) out.push(['color', col]);
   }
   // リストの type (ol と li の数の種類は大文字小文字を区別する)
-  const type = at('type')?.trim();
+  const typeAttr = at('type');
+  const type = typeAttr === null ? undefined : trimCss(typeAttr);
   if (type !== undefined && (n === 'ol' || n === 'li')) {
     const OL = { __proto__: null, '1': 'decimal', a: 'lower-alpha', A: 'upper-alpha', i: 'lower-roman', I: 'upper-roman' } as unknown as Record<string, string>;
     if (OL[type]) out.push(['list-style-type', OL[type]]);

@@ -38,6 +38,7 @@
  *    直して比べる。§6.10.2)。出力意図に DestOutputProfile があり、DestOutputProfileRef が無く、プロファイルは出力機器のもの (機器の種類 prtr。§6.4.2.1)
  * 合わないものを、利用者に見せる文の並びにして返す (空なら合う)。
  */
+import { trimPdf } from './whitespace';
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFParser, PDFRawStream, PDFRef, PDFString, decodePDFRawStream, type PDFObject } from 'pdf-lib';
 import { msg } from './messages';
 import { contentStreams } from './pdfContentStreams';
@@ -54,7 +55,7 @@ const BLEND_MODES = new Set(['Normal', 'Compatible', 'Multiply', 'Screen', 'Over
 /** 内容の流れの中の画像 (BI … ID) の圧縮の方式の略記 (ISO 32000-1 §8.9.7 の Table 94) */
 const INLINE_FILTERS: Record<string, string> = { AHx: 'ASCIIHexDecode', A85: 'ASCII85Decode', LZW: 'LZWDecode', Fl: 'FlateDecode', RL: 'RunLengthDecode', CCF: 'CCITTFaxDecode', DCT: 'DCTDecode' };
 /** 出力意図の RegistryName のうち、ICC の登録簿を指すもの (末尾の / と、http・https の違いは同じとみなす) */
-const isIccRegistry = (s: string) => /^https?:\/\/www\.color\.org\/?$/i.test(s.trim());
+const isIccRegistry = (s: string) => /^https?:\/\/www\.color\.org\/?$/i.test(trimPdf(s));
 
 /** 検査の版 */
 type PdfXVersion = 'X-1a:2001' | 'X-1a:2003' | 'X-3:2003' | 'X-4';
@@ -175,7 +176,7 @@ async function verifyPdfX(bytes: Uint8Array, version: PdfXVersion): Promise<stri
     if (profileObj && (!profile || iccDeviceClass(profile) !== 'prtr')) add('出力インテントの ICC プロファイルが出力機器のもの (機器の種類 prtr) ではありません', 'the ICC profile of the output intent is not an output device profile (device class prtr)');
   }
   /** 出力意図の色空間 (X-4 の機器の色空間の決まり。§6.4.3.2)。読めなければ CMYK とみなす */
-  const intentSpace = profile && profile.length >= 20 ? String.fromCharCode(...profile.subarray(16, 20)).trim() : 'CMYK';
+  const intentSpace = profile && profile.length >= 20 ? trimPdf(String.fromCharCode(...profile.subarray(16, 20))) : 'CMYK';
   const FORBIDDEN_SPACES = x1a ? FORBIDDEN_SPACES_X1A : version === 'X-3:2003' ? FORBIDDEN_SPACES_X3 : new Set(intentSpace === 'RGB' ? ['DeviceCMYK', 'CMYK'] : intentSpace === 'GRAY' ? ['DeviceRGB', 'RGB', 'DeviceCMYK', 'CMYK'] : ['DeviceRGB', 'RGB']);
   /** 内容の流れで使えない色の命令 */
   const forbiddenOps = x4 && intentSpace === 'RGB' ? ['k', 'K'] : x4 && intentSpace === 'GRAY' ? ['k', 'K', 'rg', 'RG'] : ['rg', 'RG'];

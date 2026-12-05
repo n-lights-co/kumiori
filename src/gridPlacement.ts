@@ -4,6 +4,7 @@
  */
 import { pushAll } from './arrayLoop';
 import { GRID_REPEAT, splitTop } from './cssText';
+import { trimCss } from './whitespace';
 
 /**
  * grid-row-start・grid-column-start・grid-row-end・grid-column-end の値 (CSS Grid 1 §8.3 の <grid-line>)。
@@ -19,7 +20,7 @@ const INTEGER = /^[+-]?\d+$/;
 
 /** <grid-line> を読む。読めなければ undefined (宣言ごと無効。§8.3: 0 の整数・負の span も無効) */
 export function parseGridLine(v: string): GridLine | undefined {
-  const ws = (v ?? '').trim().split(/[\t\n\f\r ]+/).filter(Boolean);
+  const ws = trimCss(v ?? '').split(/[\t\n\f\r ]+/).filter(Boolean);
   if (ws.length === 1 && /^auto$/i.test(ws[0])) return { kind: 'auto' };
   if (ws.length === 1 && isIdent(ws[0])) return { kind: 'ident', name: ws[0] };
   if (!ws.length || ws.length > 3) return undefined;
@@ -53,7 +54,7 @@ export interface GridAreas {
  * セルの語は、識別子の字の並び (名前)、1 つ以上の「.」(名前の無いセル)、ほかの字 (誤り) に分ける (§7.3)
  */
 export function parseGridAreas(v: string): GridAreas | undefined | null {
-  const src = (v ?? '').trim();
+  const src = trimCss(v ?? '');
   if (!src || /^none$/i.test(src)) return undefined;
   const strs = splitTop(src, ' ');
   const rows: string[][] = [];
@@ -102,10 +103,10 @@ export function expandTrackList(v: string, times: number, max: number): { sizes:
   const sizes: string[] = [];
   const names: string[][] = [[]];
   let auto: [number, number] | undefined;
-  const src = (v ?? '').trim();
+  const src = trimCss(v ?? '');
   if (!src || /^none$/i.test(src)) return { sizes, names };
   const addNames = (t: string) => {
-    const inner = t.slice(1, -1).trim();
+    const inner = trimCss(t.slice(1, -1));
     if (inner) pushAll(names[names.length - 1], inner.split(/[\t\n\f\r ]+/));
   };
   const addTrack = (t: string) => {
@@ -485,7 +486,7 @@ export function placeGridItems(inp: GridPlacementInput): GridPlacement {
  * 大きさを決めた明示の列 (sized 本) の後ろは、並びを前から繰り返す (領域だけが決めた明示の列も、こちら)
  */
 export function implicitTrackSizes(auto: string, before: number, sized: string[], total: number): string[] {
-  const pat = splitTop((auto ?? '').trim() || 'auto', ' ', { brackets: true }).filter((t) => t && !t.startsWith('['));
+  const pat = splitTop(trimCss(auto ?? '') || 'auto', ' ', { brackets: true }).filter((t) => t && !t.startsWith('['));
   if (!pat.length) pat.push('auto');
   const m = pat.length;
   const out: string[] = [];

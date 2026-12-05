@@ -15,6 +15,7 @@ import { ALL_AH, isDroppedCssDeclaration, isKnownCssProperty, type AhFlags } fro
 import { stripImportant } from './cssText';
 import { compatOnlyValue, isPagedDecl, validPagedValue, type ParsedCss } from './htmlPaged';
 import { msg } from './messages';
+import { trimCss } from './whitespace';
 
 /** 対応していないプロパティ (対応仕様説明書 HTML と CSS 編 16 章) */
 export const UNSUPPORTED_CSS_PROPERTIES: ReadonlySet<string> = new Set([
@@ -177,7 +178,7 @@ export function splitStyleAttribute(text: string): Array<[string, string]> {
   const flush = (end: number) => {
     const decl = text.slice(start, end);
     const colon = decl.indexOf(':');
-    if (colon > 0) out.push([decl.slice(0, colon).trim().toLowerCase(), decl.slice(colon + 1).trim()]);
+    if (colon > 0) out.push([trimCss(decl.slice(0, colon)).toLowerCase(), trimCss(decl.slice(colon + 1))]);
     start = end + 1;
   };
   for (let i = 0; i < text.length; i++) {
@@ -247,7 +248,7 @@ function count(rep: UnsupportedCssReport, prop: string, value: string, svg = fal
   // XSL-FO の axf: の未対応の属性と同じく、知らないプロパティとして数える (下の isKnownCssProperty・isPagedDecl に無い名前)
   if (p.startsWith('-') && !p.startsWith('-ah-')) return;
   if (isKnownCssProperty(p, v) || isPagedDecl(p, v)) return;
-  if (SUPPORTED_ONLY_VALUES[p]?.includes(v.trim().toLowerCase())) return;
+  if (SUPPORTED_ONLY_VALUES[p]?.includes(trimCss(v).toLowerCase())) return;
   rep.unknown[p] = (rep.unknown[p] ?? 0) + 1;
 }
 
