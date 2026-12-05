@@ -189,6 +189,18 @@ export function readRegularFileSync(p: string, max: number = limits().fileBytes)
     if (!f.isFile()) return undefined;
     // 大きさが 0 と書かれたファイル (/proc の下など) は、上限まで少しずつ読む
     const want = Math.min(max + 1, f.size > 0 ? f.size : max + 1);
+    // 大きさの分かるファイルは、1 つのバッファーに直に読む (少しずつ読んでからつなぐと、読む間に 2 倍のメモリを使う。
+    // TTC のフォント 4 つ (計 93MB) で、読む間の山が 93MB 減る)。読める量が少なければ (読む間に縮んだとき)、読めた分だけ
+    if (f.size > 0) {
+      const buf = new Uint8Array(want);
+      let total = 0;
+      while (total < want) {
+        const n = fs.readSync(fd, buf, total, want - total, null);
+        if (n <= 0) break;
+        total += n;
+      }
+      return total === want ? buf : buf.slice(0, total);
+    }
     const chunks: Uint8Array[] = [];
     let total = 0;
     for (;;) {

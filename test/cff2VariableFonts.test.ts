@@ -169,12 +169,12 @@ describe('実体化: 静的な CFF の OpenType にする', () => {
     // FD 1 (差分の組 1): StdVW は 80 + 20·太い + 5·途中 (太さ 900 では途中は 0)
     expect(privs[1].get(11)).toEqual([100]);
     expect(cffPrivates(cffTable(new Uint8Array(instance({ wght: 650 })))!)[1].get(11)).toEqual([95]);
-    // 使う字だけの部分書体 (PDF に埋める形) にしても、字の番号は変わらない
+    // 使う字だけの部分書体 (PDF に埋める形) は、字の番号を詰め、CID は変えない (charset で引く)
     const sub = subsetCff(cff, new Set([1]));
     const cs = cffCharStrings(sub);
-    expect(cs).toHaveLength(6);
+    expect(cs).toHaveLength(2);
     expect(cs[1]).toEqual(cffCharStrings(cff)[1]);
-    expect([...cs[2]]).toEqual([14]);
+    expect([...cffGidToCid(sub)!]).toEqual([0, 1]);
   });
   it('unitsPerEm が 1000 でない書体は、CFF に FontMatrix を書く', () => {
     const buf = instance({ wght: 900 }, buildCff2Font({ unitsPerEm: 2000 }));
@@ -382,14 +382,15 @@ describe('組版 (HTML + CSS・XSL-FO): CFF2 の可変フォントの軸', () =>
     const mine = names.map((n) => n.replace(/^\/[A-Z]{6}\+/, '')).sort();
     expect(mine).toEqual(['K2Test-Regular', 'K2Test_700wght', 'Tinos-Regular']);
     expect(toUnicode).toBe(3);
-    // 埋めた書体は CFF (版 1)。字形は、使った字だけ (ほかは空)
+    // 埋めた書体は CFF (版 1)。字形は、使った字だけ (字の番号を詰め、CID は charset で引く)
     expect(programs).toHaveLength(2);
     for (const p of programs) {
       expect(p[0]).toBe(1);
       const cs = cffCharStrings(p);
-      expect(cs).toHaveLength(6);
-      expect(cs[1].length).toBeGreaterThan(1);
-      expect([...cs[3]]).toEqual([14]);
+      const cids = [...cffGidToCid(p)!];
+      expect(cs.length).toBeLessThan(6);
+      expect(cs[cids.indexOf(1)].length).toBeGreaterThan(1);
+      expect(cids).not.toContain(3);
     }
     expect(r.warnings).toEqual([]);
   });
