@@ -1,8 +1,4 @@
 {
   "$comment": "意図した変化の一覧。組版の結果を変えるコミットは、変わる文書とページを changes に書き足す (書き方は docs/development.md の「意図した変化の一覧」)。npm run ci:local の compare のジョブは、この一覧を空にした、いちばん新しいコミットと組み比べ、一覧に無い変化があれば落とす。一覧を空にするのは、組版の結果を変えないコミットで行う。",
-  "changes": [
-    {"commit": "CSS-43: line-break: normal・loose で、日本語・中国語の小書きの仮名・長音記号の前で改行する (既定の auto と strict は変えない。対応仕様説明書 (HTML・CSS 編、日英) の line-break の節の文を直したページと、英語版はその後ろの流れ。ほかの 269 文書はバイトも同じ)", "docs": [{"doc": "conformance/kumiori-html-css.html", "pages": [75]}, {"doc": "conformance/kumiori-html-css.en.html", "pages": ["77-79"]}]},
-    {"commit": "CSS-44: text-spacing-trim の space-end・space-all で、行末の約物のアキを追込みでも詰めない (対応仕様説明書 (HTML・CSS 編、日英) の 6.11 節に追込みと -ah-text-justify-trim: none の段落を足したページと、その後ろの流れ。英語版の 3 ページは目次の 6.12 節のページ番号。ほかの 269 文書はバイトも同じ)", "docs": [{"doc": "conformance/kumiori-html-css.html", "pages": ["79-83"]}, {"doc": "conformance/kumiori-html-css.en.html", "pages": [3, "81-85"]}]},
-    {"commit": "D-248: CSS の拡張 -kumiori-line-adjust: push-in | push-out を足す (対応仕様説明書 (HTML・CSS 編、日英) の 6.11 節の追込みの段落を、この指定を主に書き直したページと、その後ろの流れ。英語版は 158 → 159 ページになり、目次のページ番号も変わる。ほかの 269 文書はバイトも同じ)", "docs": [{"doc": "conformance/kumiori-html-css.html", "pages": ["79-81"]}, {"doc": "conformance/kumiori-html-css.en.html"}]}
-]
+  "changes": []
 }
