@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>表の中の画像・SVG の中の SVG の画像・日本語の行末と改行</title>
+<style>
+@page { size: A5; margin: 15mm }
+body { font-family: "Noto Serif CJK JP"; font-size: 10pt; line-height: 1.7 }
+h1, h2, th { font-family: "Noto Sans CJK JP" }
+h1 { font-size: 14pt; margin: 0 0 4mm }
+h2 { font-size: 11pt; margin: 5mm 0 2mm }
+table { border-collapse: collapse; width: 100% }
+th, td { border: 0.5pt solid #555; padding: 2mm; vertical-align: top }
+td img { max-width: 100% }
+/* 1 行に 10 字が入る幅で、11 字目の小書きの仮名の前で改行するかを見る段落 (line-break の確かめ) */
+.lb { width: 10.1em; margin: 2mm 0; font-family: "Noto Sans CJK JP"; text-align: start; text-indent: 0 }
+.lb-normal { line-break: normal }
+.lb-strict { line-break: strict }
+</style>
+</head>
+<body>
+<h1>表の中の画像と、SVG の中の SVG の画像</h1>
+<p>この文書は、組版の結果を確かめるために作った文書です。表のセルの中の大きな画像 (PNG と SVG) が <code>max-width: 100%</code> でセルの幅に縮み、表が版面の外に出ないこと、SVG の中の <code>image</code> が指す SVG の画像が描かれること、日本語の文の行末の約物と <code>line-break: normal</code> の改行、フォントのコレクション (TTC) で組むことを確かめます。</p>
+
+<h2>表のセルの中の大きな画像</h2>
+<table>
+<tr><th>形式</th><th>画像 (本来の幅はセルより広い)</th></tr>
+<tr><td>PNG</td><td><img src="wide.png" alt="横に長い PNG の画像 (2400×400 ピクセル)"></td></tr>
+<tr><td>SVG</td><td><img src="wide.svg" alt="横に長い SVG の画像 (1600×300)"></td></tr>
+</table>
+
+<h2>SVG の中の SVG の画像</h2>
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80" viewBox="0 0 200 80" role="img" aria-label="外の SVG の中に、SVG の画像 (緑の四角) と文字を置いた図">
+<rect width="200" height="80" fill="#f4f4f4" stroke="#999"/>
+<image x="10" y="10" width="80" height="60" href="inner.svg"/>
+<text x="100" y="45" font-size="12">　全角空白の後の字</text>
+</svg>
+
+<h2>日本語の文の行末の約物と全角空白</h2>
+<p>「行末の約物」は、行に収まらないときに半角にして行に入れます。読点、句点。括弧（かっこ）の前後も見ます。</p>
+<p>全角空白の段落:　ここに全角空白が 1 つ、　ここにも 1 つあり、詰めずに残します。</p>
+
+<h2>line-break: normal と strict</h2>
+<p class="lb lb-normal">あいうえおかきくけこっさしすせそ</p>
+<p class="lb lb-strict">あいうえおかきくけこっさしすせそ</p>
+</body>
+</html>

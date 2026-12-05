@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="300" viewBox="0 0 1600 300">
+  <!-- 表のセルより広い SVG の画像 (幅 1600px)。max-width: 100% でセルの幅に縮む -->
+  <rect width="1600" height="300" fill="#e8eef6"/>
+  <rect x="40" y="40" width="400" height="220" fill="#2a5d9f"/>
+  <circle cx="800" cy="150" r="110" fill="#d9822b"/>
+  <path d="M1160 260 L1360 40 L1560 260 Z" fill="#3c8d5a"/>
+</svg>

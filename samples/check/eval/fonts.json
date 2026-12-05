@@ -1,0 +1,10 @@
+{
+ "description": "この置き場の文書を組むときに渡すフォント (コマンドの --font)。どれも SIL Open Font License 1.1 で、リポジトリには入れない。確かめの道具 (scripts/compare-base.mjs・scripts/doc-sources.mjs) と test/evalLikeDocument.test.ts が、フォントの置き場 (.cache/fonts) に無ければ url から取得する。docs は、文書ごとに渡すフォントのファイルの名前",
+ "fonts": {
+  "NotoSansCJK-Regular.ttc": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTC/NotoSansCJK-Regular.ttc",
+  "NotoSerifCJK-Regular.ttc": "https://raw.githubusercontent.com/notofonts/noto-cjk/Serif2.003/Serif/OTC/NotoSerifCJK-Regular.ttc"
+ },
+ "docs": {
+  "mixed-ja.html": ["NotoSansCJK-Regular.ttc", "NotoSerifCJK-Regular.ttc"]
+ }
+}
