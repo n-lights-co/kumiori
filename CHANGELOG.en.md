@@ -4,7 +4,7 @@
 
 Version numbers follow [Semantic Versioning](https://semver.org/). During 0.x, incompatible changes may also be released in a minor version (such as 0.2.0).
 
-## 0.9.2 (2026-12-05)
+## 0.9.2 (2026-12-06)
 
 A fix release for 0.9.1. It fixes the box size of `display: block` images and of images that are grid items, the default size of an SVG with no size and no `viewBox`, the compression of closing punctuation at the end of a line with `-kumiori-line-adjust: push-out` (pushing out), line breaking with `line-break: anywhere` and `word-break: break-all`, the handling of whitespace in syntax and document text (full-width spaces are no longer stripped), and a leading BOM in XHTML passed as a string. It also makes CFF (OTF, TTC) font subsets smaller (the PDF of a document using four Noto CJK TTCs went from about 1.46 MB to about 0.35 MB) and reduces the memory used when typesetting with TTC fonts. Entries that can change the typeset result say so.
 
