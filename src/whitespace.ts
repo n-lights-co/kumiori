@@ -7,7 +7,9 @@
  * そのため、src では \s・\S を使わず (test/whitespaceRegex.test.ts が確かめる)、次のどれかの文字の組を、正規表現に直接書く。
  *
  *  - XML の空白 (XML 1.0 §2.3 の S): U+0020・U+0009・U+000D・U+000A。正規表現では [\t\n\r ]。
- *    XML の構文 (XSL-FO・SVG・MathML・draw.io・EPUB の XML) と、XML の属性の値の区切り (SVG の数の並びなど。SVG 2 §4.6 も同じ組)。
+ *    XML の構文 (XSL-FO・SVG・MathML・draw.io・EPUB の XML) と、XML の属性の値の区切り。
+ *    ただし SVG 2 の属性の値の文法 (§9.3.9 の path の wsp・viewBox・points などの数の並び・preserveAspectRatio) の空白は FF (U+000C) を含むので、
+ *    CSS の空白の組 [\t\n\f\r ] で読む (SVG 1.1 の文法は FF を含まない。XML 1.0 の文書には FF を書けないが、HTML の中の svg には書ける)。
  *  - CSS の空白 (CSS Syntax 3 §4.2・§3.3。前処理の前の CR・FF を含める) と HTML の ASCII の空白 (HTML §2.3.3・Infra §4.6):
  *    U+0020・U+0009・U+000A・U+000C・U+000D。正規表現では [\t\n\f\r ]。CSS の値・HTML の属性の値の区切り・HTML の構文。
  *  - 文書の文字の空白 (CSS Text 3 §4.1 の document white space): U+0020・U+0009 と区切りの改行 (U+000A・U+000D)。

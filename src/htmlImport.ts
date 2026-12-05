@@ -1030,9 +1030,18 @@ function justifyOf(self: string, items: string, rtl: boolean): 'start' | 'center
 function dataUriSize(src: string): { width: number; height: number; noRatio?: true } | undefined {
   const m = /^data:([^;,]*)(?:;[^;,]*)*?(;base64)?,(.*)$/is.exec(src);
   if (!m) return undefined;
+  const mime = trimCss(m[1]).toLowerCase();
   try {
-    const bytes = m[2] ? fromBase64(m[3]) : new TextEncoder().encode(decodeURIComponent(m[3]));
-    return headerSize(bytes, trimCss(m[1]).toLowerCase());
+    if (!m[2]) return headerSize(new TextEncoder().encode(decodeURIComponent(m[3])), mime);
+    // base64 は、先頭の必要な分だけをデコードする (前は、幅の指定の無いブロックの画像ごとに、中身を全部デコードしてから頭の大きさを読んだので、
+    // 大きい画像でメモリと時間を余計に使った)。先頭の 4,096 字 (3,072 バイト) から、大きさが読めるまで 4 倍ずつ伸ばす
+    // (JPEG の SOF の印は、EXIF などの後ろにあることがあるので、読めなければ全体まで)。base64 の 4 字ずつの区切りに合わせる
+    const b64 = /[\t\n\f\r ]/.test(m[3]) ? m[3].replace(/[\t\n\f\r ]+/g, '') : m[3];
+    for (let n = 4096; ; n *= 4) {
+      const whole = n >= b64.length;
+      const r = headerSize(fromBase64(whole ? b64 : b64.slice(0, n)), mime);
+      if (r || whole) return r;
+    }
   } catch {
     return undefined;
   }

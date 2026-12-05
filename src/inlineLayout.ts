@@ -1859,8 +1859,11 @@ function squeezeParts(a: Atom, tail: boolean, head: boolean, last: boolean): num
   // -ah-text-justify-trim の指定より強い (push-out の所は、-ah-text-justify-trim によらず詰めない)
   // ただし、text-spacing-trim の allow-end (行末の終わり括弧類を、ほかに収まらないときだけ半角にする。CSS Text 4 §8.6。初期値 normal に含まれる) は、
   // 追込みの段階ではなく標準の text-spacing-trim の指定なので、push-out でも効かせる (行末の約物も詰めないときは、space-end・space-all を一緒に書く)
+  // -ah-text-justify-trim の約物のアキを詰めない指定 (none など) を一緒に書いたときは、行末の約物も詰めない
+  // (push-out は push-in より詰めない。push-in と -ah-text-justify-trim: none の組では、行末の約物を詰めない)
   if (a.st.lineAdjust === 'push-out') {
-    if (tail && !a.st.punctuationSpaceEnd && closingAt(a, a.last)) out[1] = Math.max(punctAki(a) - endTrimOf(a), 0);
+    const jt = a.st.textJustifyTrim;
+    if (tail && !a.st.punctuationSpaceEnd && !(jt && !jt.punctuation) && closingAt(a, a.last)) out[1] = Math.max(punctAki(a) - endTrimOf(a), 0);
     return out;
   }
   out[0] = wordSpaceSqueeze(a, last);

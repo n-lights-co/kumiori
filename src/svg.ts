@@ -1437,7 +1437,7 @@ function cssDeclsOf(n: XmlNode, ix: CssIndex): Record<string, string> {
   const id = n.getAttribute?.('id') ?? undefined;
   const classAttr = n.getAttribute?.('class') ?? '';
   const key = `${tag}\0${id !== undefined && ix.byId.has(id) ? id : ''}\0${classAttr}`;
-  const cls = new Set(classAttr.split(/[\t\n\r ]+/).filter(Boolean));
+  const cls = new Set(classAttr.split(/[\t\n\f\r ]+/).filter(Boolean));
   let win = ix.cache.get(key);
   if (!win) {
     win = simpleDecls(ix, tag, id, cls);
@@ -1937,7 +1937,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
     const doc = parse(text);
     const root = Array.from(doc.childNodes).find((c) => c.nodeType === 1);
     if (!root || nm(root) !== 'svg') return null;
-    const vb = (root.getAttribute?.('viewBox') ?? '').split(/[\t\n\r ,]+/).filter(Boolean).map(Number);
+    const vb = (root.getAttribute?.('viewBox') ?? '').split(/[\t\n\f\r ,]+/).filter(Boolean).map(Number);
     let viewBox: [number, number, number, number];
     if (vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0) viewBox = vb as [number, number, number, number];
     else {
@@ -2298,7 +2298,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
           return [{ op: 'M', x: g('x1'), y: g('y1') }, { op: 'L', x: g('x2'), y: g('y2') }];
         case 'polyline':
         case 'polygon': {
-          const v = (n.getAttribute?.('points') ?? '').split(/[\t\n\r ,]+/).filter(Boolean).map(Number);
+          const v = (n.getAttribute?.('points') ?? '').split(/[\t\n\f\r ,]+/).filter(Boolean).map(Number);
           if (v.length % 2 || v.some((x) => !Number.isFinite(x))) throw new Unsupported('points');
           const segs: Seg[] = [];
           for (let i = 0; i + 1 < v.length; i += 2) segs.push({ op: i === 0 ? 'M' : 'L', x: v[i], y: v[i + 1] });
@@ -2421,7 +2421,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       const pt = tf(a('patternTransform'));
       if (!pt) throw new Unsupported('patternTransform');
       // 中身の座標 → タイルの座標
-      const pvb = (a('viewBox') ?? '').split(/[\t\n\r ,]+/).filter(Boolean).map(Number);
+      const pvb = (a('viewBox') ?? '').split(/[\t\n\f\r ,]+/).filter(Boolean).map(Number);
       let content: M = ID;
       if (pvb.length === 4 && pvb.every(Number.isFinite) && pvb[2] > 0 && pvb[3] > 0) content = [w / pvb[2], 0, 0, h / pvb[3], (-pvb[0] * w) / pvb[2], (-pvb[1] * h) / pvb[3]];
       else if (a('patternContentUnits') === 'objectBoundingBox') content = [b.w, 0, 0, b.h, 0, 0];
@@ -3040,9 +3040,9 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
      */
     /** el の viewBox を、(0, 0) から w × h の枠に preserveAspectRatio で合わせる変換と、中身の座標系の枠の大きさ */
     const viewBoxOf = (el: XmlNode, w: number, h: number): { m: M; size: { w: number; h: number } } => {
-      const vb = (el.getAttribute?.('viewBox') ?? '').split(/[\t\n\r ,]+/).filter(Boolean).map(Number);
+      const vb = (el.getAttribute?.('viewBox') ?? '').split(/[\t\n\f\r ,]+/).filter(Boolean).map(Number);
       if (!(vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 0 && vb[3] > 0)) return { m: ID, size: { w, h } };
-      const par = trimXml(el.getAttribute?.('preserveAspectRatio') ?? '').split(/[\t\n\r ]+/);
+      const par = trimCss(el.getAttribute?.('preserveAspectRatio') ?? '').split(/[\t\n\f\r ]+/);
       const align = par[0] || 'xMidYMid';
       let sx = w / vb[2];
       let sy = h / vb[3];
@@ -3709,7 +3709,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
         if (!(iw > 0 && ih > 0)) return;
         // preserveAspectRatio (SVG 1.1 §7.8。既定は xMidYMid meet): 画像の縦横比を保って枠に収め、揃えの位置に置く。
         // slice は、枠を覆う大きさにして、はみ出しを枠で切る
-        const par = trimXml(n.getAttribute?.('preserveAspectRatio') ?? 'xMidYMid meet').split(/[\t\n\r ]+/);
+        const par = trimCss(n.getAttribute?.('preserveAspectRatio') ?? 'xMidYMid meet').split(/[\t\n\f\r ]+/);
         let icl = cl;
         if (par[0] !== 'none') {
           if (!nat) throw new Unsupported('image');
@@ -3869,7 +3869,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       const { x: ix, y: iy, w: iw, h: ih } = imageFrame(n, { w: doc.size?.w, h: doc.size?.h, ratio: Number.isFinite(vbr) && vbr > 0 ? vbr : undefined });
       if (!(iw > 0 && ih > 0)) return;
       const [vx, vy, vw, vh] = doc.viewBox;
-      const par = trimXml(n.getAttribute?.('preserveAspectRatio') ?? 'xMidYMid meet').split(/[\t\n\r ]+/);
+      const par = trimCss(n.getAttribute?.('preserveAspectRatio') ?? 'xMidYMid meet').split(/[\t\n\f\r ]+/);
       let t: M;
       if (par[0] === 'none') t = [iw / vw, 0, 0, ih / vh, ix - (vx * iw) / vw, iy - (vy * ih) / vh];
       else {
@@ -4659,7 +4659,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
       if (!outline) throw new Unsupported('text');
       // 長さの並び (em・ex はその要素の字の大きさに対して。Visio の dy="1.2em" など)。読めない値は NaN (指定の無いもの)
       const list = (v: string | null | undefined, fs: number): number[] =>
-        (v && trimXml(v) ? trimXml(v).split(/[\t\n\r ,]+/) : []).map((t) => {
+        (v && trimCss(v) ? trimCss(v).split(/[\t\n\f\r ,]+/) : []).map((t) => {
           const m = /^(-?[\d.]+(?:e-?\d+)?)(em|ex)$/i.exec(t);
           if (m) return parseFloat(m[1]) * fs * (m[2].toLowerCase() === 'ex' ? 0.5 : 1);
           return /[a-z%]$/i.test(t) ? ulen(t, 0) : parseFloat(t);
@@ -4994,7 +4994,7 @@ export function parseSvg(text: string, parse: (xml: string) => XmlNode, opts: Pa
 
     walk(root, ROOT_STYLE, ID, 1, true);
     chargeClipRuns(shapes);
-    const par = trimXml(root.getAttribute?.('preserveAspectRatio') ?? '').split(/[\t\n\r ]+/).filter(Boolean);
+    const par = trimCss(root.getAttribute?.('preserveAspectRatio') ?? '').split(/[\t\n\f\r ]+/).filter(Boolean);
     const aspect = { align: par[0] ?? 'xMidYMid', slice: par[1] === 'slice' };
     const rov = trimCss(props(root).overflow ?? '');
     const noClip = !!opts.rootOverflowVisible && (rov === 'visible' || rov === 'auto');
@@ -5071,7 +5071,7 @@ function allElements(root: XmlNode): XmlNode[] {
 
 /** systemLanguage の値 sl が、利用者の言語 (小文字にしたもの) に合うか (parseSvg の conditionsHold の説明) */
 function systemLanguageHolds(sl: string, userLangs: readonly string[]): boolean {
-  const tags = sl.split(/[\t\n\r ,]+/).filter(Boolean).map((t) => t.toLowerCase());
+  const tags = sl.split(/[\t\n\f\r ,]+/).filter(Boolean).map((t) => t.toLowerCase());
   return tags.some((t) => userLangs.some((u) => u === t || u.startsWith(`${t}-`)));
 }
 
