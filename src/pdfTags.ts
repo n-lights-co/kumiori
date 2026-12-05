@@ -11,6 +11,7 @@
  * 構造の木の順は、入力の順 (structure.ts)。構造の節の中身の項目 (MCID・注釈) は、描いた順に、子の構造の節の間に入れる
  * (子の構造の節は、その中で最初に描いた項目の位置に置く。目印 (StructNode.anchor) のある節は、目印の節の最初の項目の後ろ)。
  */
+import { trimCss, trimXml } from './whitespace';
 import { PDFDict, PDFHexString, PDFName, PDFNumber, PDFOperator, type PDFRef, PDFString } from './pdfObjects';
 import { type PDFDocument } from './pdfDocument';
 import type { PaintTag } from './paint';
@@ -163,7 +164,7 @@ export class PdfTagger {
     // 空白をまとめながら (説明と同じく、続いた空白を 1 つに)、上限の少し先 (前後の空白を除いても上限を超える長さ) まで集める。
     // 空白をまとめる前の長さで止めると、空白の多いリンクで、まとめた後は上限に届かないのに後ろの字が落ち、切ったことも数えなかった
     if (prev.length >= LINK_DESCRIPTION_MAX + 2) return;
-    let add = text.replace(/\s+/g, ' ');
+    let add = text.replace(/[\t\n\r ]+/g, ' ');
     if (add.startsWith(' ') && (prev.endsWith(' ') || !prev)) add = add.slice(1);
     if (add) this.linkText.set(l, (prev + add).slice(0, LINK_DESCRIPTION_MAX + 2));
   }
@@ -207,10 +208,10 @@ export class PdfTagger {
     const raw = this.s.nodes[node]?.alt ?? this.linkText.get(node) ?? '';
     let memo = this.linkDesc.get(node);
     if (!memo || memo.raw !== raw.length) {
-      const own = this.clip(node, raw.replace(/\s+/g, ' ').trim());
+      const own = this.clip(node, trimXml(raw.replace(/[\t\n\r ]+/g, ' ')));
       this.linkDesc.set(node, (memo = { raw: raw.length, desc: own }));
     }
-    const desc = memo.desc || this.clip(node, (fallback ?? '').trim());
+    const desc = memo.desc || this.clip(node, trimCss(fallback ?? ''));
     if (desc) dict.Contents = PDFHexString.fromText(desc);
     this.items[node].push({ seq, page, annot: ref });
   }

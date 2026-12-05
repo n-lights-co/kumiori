@@ -4,6 +4,8 @@
  * リストの目印の文字 (前置き + 表記 + 後置き) を作る。定義の無い名前は decimal と同じに扱う (§5)
  */
 
+import { trimCss } from './whitespace';
+
 /** @counter-style 規則の記述子 (書かれたものだけ。文字の値は CSS の文字列・識別子をほどいたもの) */
 export interface CounterStyleRule {
   /** system。'fixed' は first (最初の値) を持つ。extends は extends に名前 */
@@ -65,7 +67,7 @@ export function splitSymbols(v: string): string[] {
   };
   while (i < v.length) {
     const c = v[i];
-    if (/\s/.test(c) || c === ",") {
+    if (/[\t\n\f\r ]/.test(c) || c === ",") {
       i++;
       continue;
     }
@@ -83,7 +85,7 @@ export function splitSymbols(v: string): string[] {
       continue;
     }
     let s = "";
-    while (i < v.length && !/[\s"',]/.test(v[i]))
+    while (i < v.length && !/[\t\n\f\r "',]/.test(v[i]))
       s += v[i] === "\\" ? esc() : v[i++];
     out.push(s);
   }
@@ -100,8 +102,8 @@ export function parseCounterStyleRule(
   // (prefix に 10 万字 × li 1000 個 (110KB) で 1 億字の目印を作り、70 秒を超えた)。上限は表記 1 つの長さなので、実在の書式は届かない
   const tooLong = (list: string[]) => list.some((x) => x.length > MAX_COUNTER_LENGTH && cpLength(x) > MAX_COUNTER_LENGTH);
   for (const [k0, v0] of decls) {
-    const k = k0.trim().toLowerCase();
-    const v = v0.trim();
+    const k = trimCss(k0).toLowerCase();
+    const v = trimCss(v0);
     if (/^(symbols|additive-symbols|negative|prefix|suffix|pad)$/.test(k) && v.length > MAX_COUNTER_LENGTH && tooLong(splitSymbols(v))) continue;
     switch (k) {
       case "system": {
@@ -109,10 +111,10 @@ export function parseCounterStyleRule(
         if (m) r.system = m[1].toLowerCase() as CounterStyleRule["system"];
         else if (/^fixed\b/i.test(v)) {
           r.system = "fixed";
-          const n = parseInt(v.slice(5).trim(), 10);
+          const n = parseInt(trimCss(v.slice(5)), 10);
           if (Number.isFinite(n)) r.first = n;
-        } else if (/^extends\s+/i.test(v))
-          r.extends = splitSymbols(v.slice(7).trim())[0];
+        } else if (/^extends[\t\n\f\r ]+/i.test(v))
+          r.extends = splitSymbols(trimCss(v.slice(7)))[0];
         break;
       }
       case "symbols": {
@@ -124,8 +126,8 @@ export function parseCounterStyleRule(
         const list: Array<[number, string]> = [];
         for (const part of v.split(",")) {
           const m =
-            /^\s*(\d+)\s+([\s\S]+?)\s*$/.exec(part) ??
-            /^\s*([\s\S]+?)\s+(\d+)\s*$/.exec(part);
+            /^[\t\n\f\r ]*(\d+)[\t\n\f\r ]+([\s\S]+?)[\t\n\f\r ]*$/.exec(part) ??
+            /^[\t\n\f\r ]*([\s\S]+?)[\t\n\f\r ]+(\d+)[\t\n\f\r ]*$/.exec(part);
           if (!m) continue;
           const numFirst = /^\d+$/.test(m[1]);
           const w = parseInt(numFirst ? m[1] : m[2], 10);
@@ -151,7 +153,7 @@ export function parseCounterStyleRule(
         else {
           const ranges: Array<[number, number]> = [];
           for (const part of v.split(",")) {
-            const t = part.trim().split(/\s+/);
+            const t = trimCss(part).split(/[\t\n\f\r ]+/);
             if (t.length !== 2) continue;
             const num = (x: string, inf: number) =>
               /^infinite$/i.test(x) ? inf : parseInt(x, 10);
@@ -166,8 +168,8 @@ export function parseCounterStyleRule(
       }
       case "pad": {
         const m =
-          /^\s*(\d+)\s+([\s\S]+)$/.exec(v) ??
-          /^\s*([\s\S]+?)\s+(\d+)\s*$/.exec(v);
+          /^[\t\n\f\r ]*(\d+)[\t\n\f\r ]+([\s\S]+)$/.exec(v) ??
+          /^[\t\n\f\r ]*([\s\S]+?)[\t\n\f\r ]+(\d+)[\t\n\f\r ]*$/.exec(v);
         if (!m) break;
         const numFirst = /^\d+$/.test(m[1]);
         const sym = splitSymbols(numFirst ? m[2] : m[1])[0];

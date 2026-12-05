@@ -20,6 +20,7 @@
  *   時限 (pdfImageLoadMs) は、Promise の競争と、読み手の中の締め切りの両方で見る (流れを解く間はイベントループが止まるので、締め切りでも止める。
  *   時限が切れたら、読み手も止める)
  */
+import { trimCss } from './whitespace';
 import { maxOf } from './arrayLoop';
 import { PDFArray, PDFDict, PDFName, PDFNumber, type PDFContext, type PDFDocument, type PDFObject } from 'pdf-lib';
 import { rejoin, thisCall } from './callContext';
@@ -76,8 +77,8 @@ export function parsePdfFragment(fragment: string | undefined, compat: boolean):
     const eq = part.indexOf('=');
     // = の無い fragment は、名前の付いた行き先の短い書き方 (RFC 8118 §3.2)。行き先からページを選ぶことはしない (design/pdf-as-image.md の 7 節の 7)
     if (eq < 0) continue;
-    const key = decode(part.slice(0, eq)).trim().toLowerCase();
-    const value = decode(part.slice(eq + 1)).trim();
+    const key = trimCss(decode(part.slice(0, eq))).toLowerCase();
+    const value = trimCss(decode(part.slice(eq + 1)));
     if (key === 'page') {
       if (/^\d+$/.test(value) && Number(value) >= 1) {
         out.page = Number(value);

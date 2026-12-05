@@ -24,6 +24,7 @@
 
 import type { ShapeCanvas, Pt } from './drawioCanvas';
 import type { ShapeEnv, ShapePainter } from './drawioShapes';
+import { trimXml } from '../whitespace';
 
 // ───────────── 基底のクラスの描き方 ─────────────
 
@@ -951,7 +952,7 @@ const mermaidBlockArrow: ShapePainter = (c, w, h, e) => {
   c.setLineJoin('round');
   const dirs = new Set<string>();
   for (const d0 of e.str('dirs', 'right').split(/[,| ]+/)) {
-    const d = d0.trim().toLowerCase();
+    const d = trimXml(d0).toLowerCase();
     if (d === 'x') dirs.add('right').add('left');
     else if (d === 'y') dirs.add('up').add('down');
     else if (d) dirs.add(d);

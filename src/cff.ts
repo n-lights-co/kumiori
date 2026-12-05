@@ -3,10 +3,11 @@
  *
  *  - cffTable: OpenType (sfnt) の 'CFF ' の表を取り出す
  *  - cffGidToCid: CID 方式 (Top DICT に ROS がある) の書体の、字の番号 (GID) から CID への対応 (charset)
- *  - subsetCff: 使わない字の字形 (CharStrings) を空にした CFF を作る。字の番号・CID・FDSelect は変えない
+ *  - subsetCff: 使う字の字形だけを残した CFF を作る。CID 方式の書体は字の番号 (GID) を詰め、CID は変えない。
+ *    名前で引く書体は、使わない字の字形を空にし、字の番号を変えない
  *
  * PDF の CIDFontType0 は、CID 方式の CFF では CID から charset で GID を引く (ISO 32000-2 §9.7.4.2)。
- * 字の番号を変えないので、部分書体でも、元の書体と同じ CID・GID で字を選べる。
+ * CID を変えないので、部分書体でも、元の書体と同じ CID で字を選べる。名前で引く書体は CID = GID なので、字の番号を変えない。
  */
 import { CFF_STANDARD_STRINGS, STANDARD_ENCODING } from './psEncodings';
 import { msg } from './messages';
@@ -29,12 +30,36 @@ export function cffTable(otf: Uint8Array): Uint8Array | undefined {
   return undefined;
 }
 
-export interface Index {
-  /** INDEX の始まりと終わり (CFF の中の位置) */
-  start: number;
-  end: number;
-  /** 各項目の [始まり, 終わり] */
-  items: Array<[number, number]>;
+/**
+ * INDEX (CFF §5) を読んだもの。項目 k は、CFF の中の offsets[k] から offsets[k + 1] まで。
+ * 位置は 1 つの型付き配列に持つ (字の多い書体の CharStrings でも、項目ごとの配列を作らない)
+ */
+export class Index {
+  constructor(
+    /** INDEX の始まりと終わり (CFF の中の位置) */
+    readonly start: number,
+    readonly end: number,
+    /** 各項目の始まりの位置と、最後の項目の終わり (項目の数 + 1。項目が無ければ空) */
+    readonly offsets: Float64Array,
+  ) {}
+  /** 項目の数 */
+  get count(): number {
+    return this.offsets.length ? this.offsets.length - 1 : 0;
+  }
+  /** 項目 k の [始まり, 終わり] (範囲の外は undefined) */
+  item(k: number): [number, number] | undefined {
+    return k >= 0 && k < this.count ? [this.offsets[k], this.offsets[k + 1]] : undefined;
+  }
+  /** 各項目の [始まり, 終わり] の並び (読むたびに作る。項目の少ない INDEX と試験のため) */
+  get items(): Array<[number, number]> {
+    return Array.from({ length: this.count }, (_, k) => [this.offsets[k], this.offsets[k + 1]] as [number, number]);
+  }
+}
+
+/** INDEX (CFF §5) の項目の数だけを読む (中身の位置は読まない) */
+export function indexCount(b: Uint8Array, at: number): number {
+  if (at + 2 > b.length) throw new Error(msg('CFF: INDEX が途中で切れています', 'CFF: INDEX is truncated'));
+  return (b[at] << 8) | b[at + 1];
 }
 
 /**
@@ -44,23 +69,22 @@ export interface Index {
 export function readIndex(b: Uint8Array, at: number, lenient = false): Index {
   if (!lenient && at + 2 > b.length) throw new Error(msg('CFF: INDEX が途中で切れています', 'CFF: INDEX is truncated'));
   const count = ((b[at] ?? 0) << 8) | (b[at + 1] ?? 0);
-  if (count === 0) return { start: at, end: at + 2, items: [] };
+  if (count === 0) return new Index(at, at + 2, new Float64Array(0));
   const offSize = b[at + 2] ?? 0;
   if (!lenient && !(offSize >= 1 && offSize <= 4)) throw new Error(msg('CFF: INDEX の offSize が読めません', 'CFF: cannot read the offSize of INDEX'));
   const offAt = at + 3;
   // 位置の表が入りきらない (読むと undefined → NaN になり、下の end の検査を通ってしまう) 壊れた INDEX
   if (!lenient && offAt + (count + 1) * offSize > b.length) throw new Error(msg('CFF: INDEX が途中で切れています', 'CFF: INDEX is truncated'));
   const dataBase = offAt + (count + 1) * offSize - 1;
-  const off = (k: number) => {
+  const offsets = new Float64Array(count + 1);
+  for (let k = 0, p = offAt; k <= count; k++) {
     let x = 0;
-    for (let q = 0; q < offSize; q++) x = x * 256 + (b[offAt + k * offSize + q] ?? 0);
-    return x;
-  };
-  const items: Array<[number, number]> = [];
-  for (let k = 0; k < count; k++) items.push([dataBase + off(k), dataBase + off(k + 1)]);
-  const end = dataBase + off(count);
+    for (let q = 0; q < offSize; q++) x = x * 256 + (b[p++] ?? 0);
+    offsets[k] = dataBase + x;
+  }
+  const end = offsets[count];
   if (!lenient && (!Number.isFinite(end) || end > b.length)) throw new Error(msg('CFF: INDEX が途中で切れています', 'CFF: INDEX is truncated'));
-  return { start: at, end, items };
+  return new Index(at, end, offsets);
 }
 
 /** INDEX を書く (項目の並びから) */
@@ -198,6 +222,43 @@ function fdSelectLength(b: Uint8Array, at: number, nGlyphs: number): number {
   throw new Error(msg(`CFF: FDSelect の形 ${fmt} が読めません`, `CFF: cannot read FDSelect format ${fmt}`));
 }
 
+/**
+ * charset (CFF §13) を書く。cids は GID 0 からの CID (GID 0 の .notdef は書かない)。
+ * 形 0 (GID ごとに 2 バイト) と形 2 (続く CID の範囲ごとに、最初の CID と続く数で 4 バイト) の短い方 (同じなら形 0)
+ */
+function writeCharset(cids: number[]): Uint8Array {
+  const ranges: Array<[number, number]> = [];
+  for (let g = 1; g < cids.length; g++) {
+    const last = ranges[ranges.length - 1];
+    if (last && cids[g] === last[0] + last[1] + 1 && last[1] < 0xffff) last[1]++;
+    else ranges.push([cids[g], 0]);
+  }
+  if (4 * ranges.length < 2 * (cids.length - 1)) {
+    const out = new Uint8Array(1 + 4 * ranges.length);
+    out[0] = 2;
+    ranges.forEach(([first, nLeft], k) => out.set([first >> 8, first & 0xff, nLeft >> 8, nLeft & 0xff], 1 + 4 * k));
+    return out;
+  }
+  const out = new Uint8Array(1 + 2 * (cids.length - 1));
+  for (let g = 1; g < cids.length; g++) out.set([cids[g] >> 8, cids[g] & 0xff], 2 * g - 1);
+  return out;
+}
+
+/**
+ * FDSelect (CFF §19) を書く。fdOf は GID ごとの FD の番号。
+ * 形 3 (FD の同じ GID の範囲ごとに、最初の GID (2 バイト) と FD (1 バイト)、終わりに字の数) と形 0 (GID ごとに 1 バイト) の短い方 (同じなら形 3)
+ */
+function writeFdSelect(fdOf: number[]): Uint8Array {
+  const starts: number[] = [];
+  for (let g = 0; g < fdOf.length; g++) if (g === 0 || fdOf[g] !== fdOf[g - 1]) starts.push(g);
+  if (5 + 3 * starts.length > 1 + fdOf.length) return Uint8Array.of(0, ...fdOf);
+  const out = new Uint8Array(5 + 3 * starts.length);
+  out.set([3, starts.length >> 8, starts.length & 0xff]);
+  starts.forEach((g, k) => out.set([g >> 8, g & 0xff, fdOf[g]], 3 + 3 * k));
+  out.set([fdOf.length >> 8, fdOf.length & 0xff], 3 + 3 * starts.length);
+  return out;
+}
+
 /** Encoding の長さ (バイト。名前の書体の独自の Encoding) */
 function encodingLength(b: Uint8Array, at: number): number {
   const fmt = b[at] & 0x7f;
@@ -217,32 +278,39 @@ interface Parsed {
   cidKeyed: boolean;
 }
 
-function parse(b: Uint8Array): Parsed {
+/** 頭・Name INDEX・Top DICT・String INDEX・Global Subrs INDEX と、CharStrings INDEX の位置 (CFF §6〜§9・§16) */
+function parseHead(b: Uint8Array): Omit<Parsed, 'charStrings'> & { charStringsAt: number } {
   if (b.length < 4 || b[0] !== 1) throw new Error(msg('CFF: バージョン 1 の CFF ではありません', 'CFF: not a version 1 CFF'));
   const hdrSize = b[2];
   const name = readIndex(b, hdrSize);
   const topIdx = readIndex(b, name.end);
-  if (name.items.length !== 1 || topIdx.items.length !== 1) throw new Error(msg('CFF: フォントが 1 つではありません', 'CFF: the font set does not hold exactly one font'));
-  const top = readDict(b, topIdx.items[0][0], topIdx.items[0][1]);
+  if (name.count !== 1 || topIdx.count !== 1) throw new Error(msg('CFF: フォントが 1 つではありません', 'CFF: the font set does not hold exactly one font'));
+  const top = readDict(b, topIdx.offsets[0], topIdx.offsets[1]);
   const strings = readIndex(b, topIdx.end);
   const gsubrs = readIndex(b, strings.end);
   const cs = get(top, 17);
   if (!cs) throw new Error(msg('CFF: CharStrings がありません', 'CFF: no CharStrings'));
-  const charStrings = readIndex(b, cs[0]);
-  return { hdrSize, name, top, strings, gsubrs, charStrings, cidKeyed: !!get(top, 1230) };
+  return { hdrSize, name, top, strings, gsubrs, charStringsAt: cs[0], cidKeyed: !!get(top, 1230) };
+}
+
+function parse(b: Uint8Array): Parsed {
+  const h = parseHead(b);
+  return { ...h, charStrings: readIndex(b, h.charStringsAt) };
 }
 
 /** 字形 (CharStrings INDEX の各項目) の並び (試験・点検用) */
 export function cffCharStrings(cff: Uint8Array): Uint8Array[] {
-  return parse(cff).charStrings.items.map(([a, z]) => cff.slice(a, z));
+  const cs = parse(cff).charStrings;
+  return Array.from({ length: cs.count }, (_, k) => cff.slice(cs.offsets[k], cs.offsets[k + 1]));
 }
 
 /** CID 方式の CFF の、GID から CID への対応。CID 方式でなければ undefined (CID = GID。ISO 32000-2 §9.7.4.2) */
 export function cffGidToCid(cff: Uint8Array): Uint32Array | undefined {
-  const p = parse(cff);
+  // 字の数 (CharStrings INDEX の項目の数) だけが要るので、項目の位置は読まない
+  const p = parseHead(cff);
   if (!p.cidKeyed) return undefined;
   const cs = get(p.top, 15)?.[0] ?? 0;
-  const n = p.charStrings.items.length;
+  const n = indexCount(cff, p.charStringsAt);
   // CID 方式の書体の charset は、定義済みの charset (0〜2) ではなく、書体の中の表
   if (cs <= 2) return Uint32Array.from({ length: n }, (_, g) => g);
   return readCharset(cff, cs, n).ids;
@@ -338,7 +406,7 @@ const SUBR_TRACE_BYTES = 64 * 1024 * 1024;
 function usedSubrs(cff: Uint8Array, glyphs: Uint8Array[], gsubrs: Index, locals: Array<Index | undefined>, fdOf: (gid: number) => number): { global: Set<number>; local: Array<Set<number>> } | undefined {
   const global = new Set<number>();
   const local = locals.map(() => new Set<number>());
-  const gBias = subrBias(gsubrs.items.length);
+  const gBias = subrBias(gsubrs.count);
   let budget = SUBR_TRACE_BYTES;
   class Untraceable extends Error {}
   for (let g = 0; g < glyphs.length; g++) {
@@ -347,7 +415,7 @@ function usedSubrs(cff: Uint8Array, glyphs: Uint8Array[], gsubrs: Index, locals:
     if (cs.length === 1 && cs[0] === 14) continue;
     const fd = locals.length > 1 ? fdOf(g) : 0;
     const lsub = locals[fd];
-    const lBias = lsub ? subrBias(lsub.items.length) : 0;
+    const lBias = lsub ? subrBias(lsub.count) : 0;
     const st: number[] = [];
     let stems = 0;
     let ended = false;
@@ -392,10 +460,9 @@ function usedSubrs(cff: Uint8Array, glyphs: Uint8Array[], gsubrs: Index, locals:
             const sub = b0 === 10 ? lsub : gsubrs;
             if (idx === undefined || !sub || !Number.isInteger(idx)) throw new Untraceable();
             const k = idx + (b0 === 10 ? lBias : gBias);
-            const item = sub.items[k];
-            if (!item) throw new Untraceable();
+            if (!(k >= 0 && k < sub.count)) throw new Untraceable();
             (b0 === 10 ? local[fd] : global).add(k);
-            run(cff, item[0], item[1], depth + 1);
+            run(cff, sub.offsets[k], sub.offsets[k + 1], depth + 1);
             break;
           }
           case 11: // return
@@ -425,28 +492,35 @@ function usedSubrs(cff: Uint8Array, glyphs: Uint8Array[], gsubrs: Index, locals:
   return { global, local };
 }
 
+/** return (11) だけの字形の部品 (使わない部品に、どれも同じものを置く) */
+const RETURN_ONLY = new Uint8Array([11]);
+/** endchar (14) だけの字形 (使わない字形に、どれも同じものを置く) */
+const ENDCHAR_ONLY = new Uint8Array([14]);
+
 /** 字形の部品の INDEX を、使う部品 (used) のほかを return (11) だけにして書き直す (数と番号はそのまま) */
 function pruneSubrs(cff: Uint8Array, ix: Index, used: Set<number>): Uint8Array {
-  const RET = new Uint8Array([11]);
-  return writeIndex(ix.items.map(([a, z], k) => (used.has(k) ? cff.subarray(a, z) : RET)));
+  return writeIndex(Array.from({ length: ix.count }, (_, k) => (used.has(k) ? cff.subarray(ix.offsets[k], ix.offsets[k + 1]) : RETURN_ONLY)));
 }
 
 /** 非 CID の書体の、字の名前 → GID (charset の SID から。ISOAdobe (0) は GID = SID) */
 function glyphNames(p: Parsed, cff: Uint8Array): Map<string, number> {
   const out = new Map<string, number>();
-  const n = p.charStrings.items.length;
+  const n = p.charStrings.count;
   const cs = get(p.top, 15)?.[0] ?? 0;
   if (cs === 1 || cs === 2) return out; // Expert の charset は持たない
   const sids = cs === 0 ? Uint32Array.from({ length: n }, (_, g) => g) : readCharset(cff, cs, n).ids;
-  const name = (sid: number) => (sid < CFF_STANDARD_STRINGS.length ? CFF_STANDARD_STRINGS[sid] : new TextDecoder('latin1').decode(cff.subarray(...(p.strings.items[sid - CFF_STANDARD_STRINGS.length] ?? [0, 0]))));
+  const name = (sid: number) => (sid < CFF_STANDARD_STRINGS.length ? CFF_STANDARD_STRINGS[sid] : new TextDecoder('latin1').decode(cff.subarray(...(p.strings.item(sid - CFF_STANDARD_STRINGS.length) ?? [0, 0]))));
   for (let g = 0; g < n; g++) if (!out.has(name(sids[g]))) out.set(name(sids[g]), g);
   return out;
 }
 
 /**
- * 使う字 (GID の集合) のほかの字形を空 (endchar だけ) にした CFF を作る。GID 0 (.notdef) は残す。
- * 字の番号・charset・FDSelect・Encoding はそのまま写すので、字の番号と CID は元の書体と同じ。字形の部品 (Subrs) は、残す字形から呼ばれるものだけを
- * 残し、ほかは return だけにする (部品の数と番号は同じ。usedSubrs)。
+ * 使う字 (元の書体の GID の集合) の字形だけを残した CFF を作る。GID 0 (.notdef) は残す。
+ *  - CID 方式の書体: CharStrings を .notdef と残す字形だけにし (元の GID の順)、charset (新しい GID → 元の CID) と FDSelect を書き直し、
+ *    残す字形の使わない FD (FDArray の項目と、その Private DICT・局所の Subrs) を除く。CID は元の書体と同じ。
+ *  - 名前で引く書体 (と、charset・FDSelect を書き直せない CID 方式の書体): 使わない字の字形を空 (endchar だけ) にし、字の番号・charset・
+ *    FDSelect・Encoding はそのまま写す。字の番号と CID は元の書体と同じ。
+ * 字形の部品 (Subrs) は、残す字形から呼ばれるものだけを残し、ほかは return だけにする (部品の数と番号は同じ。usedSubrs)。
  * endchar の 4 引数 (seac: 標準の符号で部品の字を合成する) で参照される字も残す (非 CID の書体。部品を subr から渡す字は除く)。
  * rewrite を渡すと、残す字形 (0 のほか) の CharString を、その返す値に置き換える (undefined なら元のまま。可変フォントの実体の、輪郭の重なりの除去)
  */
@@ -454,17 +528,17 @@ export function subsetCff(cff: Uint8Array, keep: Set<number>, rewrite?: (gid: nu
   const p = parse(cff);
   if ((get(p.top, 1206)?.[0] ?? 2) !== 2) throw new Error(msg('CFF: Type 2 の字形ではありません', 'CFF: not Type 2 charstrings'));
   if (get(p.top, 1220)) throw new Error(msg('CFF: SyntheticBase のフォントは扱いません', 'CFF: SyntheticBase fonts are not supported'));
-  const n = p.charStrings.items.length;
+  const n = p.charStrings.count;
   const raw = (a: number, z: number) => cff.subarray(a, z);
+  const csOff = p.charStrings.offsets;
   const keepAll = new Set(keep);
   if (!p.cidKeyed) {
     const names = glyphNames(p, cff);
     const queue = [...keep];
     while (queue.length) {
       const g = queue.pop()!;
-      const item = p.charStrings.items[g];
-      if (!item) continue;
-      for (const code of seacComponents(raw(item[0], item[1]))) {
+      if (!(g >= 0 && g < n)) continue;
+      for (const code of seacComponents(raw(csOff[g], csOff[g + 1]))) {
         const gid = names.get(STANDARD_ENCODING[code] ?? '');
         if (gid !== undefined && !keepAll.has(gid)) {
           keepAll.add(gid);
@@ -473,15 +547,13 @@ export function subsetCff(cff: Uint8Array, keep: Set<number>, rewrite?: (gid: nu
       }
     }
   }
-  const glyphs = p.charStrings.items.map(([a, z], g) => (g === 0 ? raw(a, z) : keepAll.has(g) ? ((rewrite && rewrite(g, raw(a, z))) ?? raw(a, z)) : new Uint8Array([14])));
-
   // 写すだけの表 (元の位置と長さ)
   const charsetAt = get(p.top, 15)?.[0] ?? 0;
-  const charset = charsetAt > 2 ? raw(charsetAt, charsetAt + readCharset(cff, charsetAt, n).len) : undefined;
+  let charset = charsetAt > 2 ? raw(charsetAt, charsetAt + readCharset(cff, charsetAt, n).len) : undefined;
   const encAt = get(p.top, 16)?.[0] ?? 0;
   const encoding = encAt > 1 ? raw(encAt, encAt + encodingLength(cff, encAt)) : undefined;
   const fdSelAt = get(p.top, 1237)?.[0];
-  const fdSelect = fdSelAt !== undefined ? raw(fdSelAt, fdSelAt + fdSelectLength(cff, fdSelAt, n)) : undefined;
+  let fdSelect = fdSelAt !== undefined ? raw(fdSelAt, fdSelAt + fdSelectLength(cff, fdSelAt, n)) : undefined;
 
   // Private DICT と、その局所の Subrs (Private DICT の始まりからの位置)
   type Priv = { dict: DictEntry[]; subrs?: Uint8Array; subrIndex?: Index };
@@ -496,19 +568,58 @@ export function subsetCff(cff: Uint8Array, keep: Set<number>, rewrite?: (gid: nu
     return { dict, subrs: raw(ix.start, ix.end), subrIndex: ix };
   };
   const fdArrayAt = get(p.top, 1236)?.[0];
-  const fds = fdArrayAt !== undefined ? readIndex(cff, fdArrayAt).items.map(([a, z]) => readDict(cff, a, z)) : undefined;
-  const fdPrivs = fds?.map(readPrivate);
+  let fds = fdArrayAt !== undefined ? readIndex(cff, fdArrayAt).items.map(([a, z]) => readDict(cff, a, z)) : undefined;
+  let fdPrivs = fds?.map(readPrivate);
   const topPriv = fds ? undefined : readPrivate(p.top);
   let gsubrs = raw(p.gsubrs.start, p.gsubrs.end);
+  const fdOfOrig = fds && fdSelect ? fdSelectReader(fdSelect, n) : () => 0;
+
+  // CID 方式の書体は、字の番号 (GID) を詰める: CharStrings には .notdef と残す字形だけを、元の GID の順に置き、
+  // charset (CFF §13) に新しい GID → 元の CID を書き、FDSelect (§19) も新しい GID で書き直す。PDF の CIDFontType0 は、
+  // CID 方式の CFF の字形を CID から charset で引く (ISO 32000-1 §9.7.4.2。CIDToGIDMap は CIDFontType2 だけ) ので、
+  // 本文の符号・W・ToUnicode (CID で書く) は変えなくてよい。名前で引く書体 (CID は GID と同じ) は、GID を変えない。
+  // charset が書体の中の表でない・FDArray か FDSelect が無い・FDSelect が FDArray の外を指す書体は、詰めない
+  let gids: number[] | undefined;
+  if (p.cidKeyed && charsetAt > 2 && fds && fdSelect) {
+    const kept = [0, ...[...keepAll].filter((g) => Number.isInteger(g) && g > 0 && g < n).sort((x, y) => x - y)];
+    if (kept.every((g) => fdOfOrig(g) < fds!.length)) gids = kept;
+  }
+  const glyphOf = (g: number) => {
+    const cs = raw(csOff[g], csOff[g + 1]);
+    return g === 0 ? cs : ((rewrite && rewrite(g, cs)) ?? cs);
+  };
+  const glyphs = gids ? gids.map(glyphOf) : Array.from({ length: n }, (_, g) => (g !== 0 && !keepAll.has(g) ? ENDCHAR_ONLY : glyphOf(g)));
 
   // 字形の部品 (Subrs) は、残す字形から呼ばれるものだけを残し、ほかは return だけにする (番号を変えないので、字形の命令の
   // callsubr・callgsubr の番号とバイアスはそのまま。Type 2 §4.7 のバイアスは部品の数で決まる)。呼ばれる部品が追えない字形
   // (部品の番号を算術の命令で作るなど) があれば、前のとおり全部写す
-  const fdOfGlyph = fds && fdSelect ? fdSelectReader(fdSelect, n) : () => 0;
+  const fdOfGlyph = gids ? (k: number) => fdOfOrig(gids![k]) : fdOfOrig;
   const used = usedSubrs(cff, glyphs, p.gsubrs, fds ? fdPrivs!.map((pv) => pv?.subrIndex) : [topPriv?.subrIndex], fdOfGlyph);
   if (used) {
     gsubrs = pruneSubrs(cff, p.gsubrs, used.global);
-    for (const [k, pv] of (fds ? fdPrivs! : [topPriv]).entries()) if (pv?.subrIndex) pv.subrs = pruneSubrs(cff, pv.subrIndex, used.local[k]);
+    for (const [k, pv] of (fds ? fdPrivs! : [topPriv]).entries()) {
+      if (!pv?.subrIndex) continue;
+      // 残す字形から 1 つも呼ばれない局所の Subrs (残す字形の無い FD と、字形はあるが局所の部品を呼ばない FD) は、INDEX ごと書かず、
+      // Private DICT の Subrs (演算子 19) も外す (Subrs は無くてよい: Adobe TN 5176 §15・Type 2 §4.7。呼ばれないので描画は同じ)。
+      // 前は、項目を全部 return だけにした INDEX を写し、項目の数ぶんの位置の表が残った (CID の書体は FD が多く、1 つの書体で 75KB ほど)
+      if (!used.local[k]?.size) {
+        pv.dict = pv.dict.filter((e) => e.op !== 19);
+        delete pv.subrs;
+        delete pv.subrIndex;
+      } else pv.subrs = pruneSubrs(cff, pv.subrIndex, used.local[k]);
+    }
+  }
+
+  if (gids) {
+    // 残す字形の使う FD だけを、元の順に残し (FDArray と、その Private DICT・局所の Subrs)、FDSelect の FD の番号を付け直す
+    const fdOld = gids.map(fdOfOrig);
+    const keptFds = [...new Set(fdOld)].sort((x, y) => x - y);
+    const fdNew = new Map(keptFds.map((f, k) => [f, k]));
+    fds = keptFds.map((f) => fds![f]);
+    fdPrivs = keptFds.map((f) => fdPrivs![f]);
+    const ids = readCharset(cff, charsetAt, n).ids;
+    charset = writeCharset(gids.map((g) => ids[g]));
+    fdSelect = writeFdSelect(fdOld.map((f) => fdNew.get(f)!));
   }
 
   const privBytes = (pv: Priv) => writeDict(pv.dict, pv.subrs ? new Map([[19, [0]]]) : new Map());

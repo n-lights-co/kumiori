@@ -120,13 +120,22 @@ describe('text-spacing-trim の行末と追込み (CSS Text 4 §8.5・§7 の te
     expect(await lines('text-spacing-trim: space-all')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
     expect(await lines('text-spacing-trim: space-end')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
   });
-  it('-kumiori-line-adjust: push-out (追出し) は、行末の約物を詰めずに送る。継承する。push-in と書かないのは今までどおり', async () => {
-    expect(await lines('-kumiori-line-adjust: push-out')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
-    expect(await lines('', '-kumiori-line-adjust: push-out')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+  it('-kumiori-line-adjust: push-out (追出し) でも、text-spacing-trim の allow-end (初期値 normal に含まれる) で行末の終わり括弧類・句読点を半角にして入れる。space-end なら詰めずに送る。継承する', async () => {
+    // allow-end は追込みの段階ではなく、標準の text-spacing-trim の指定 (CSS Text 4 §8.6)
+    expect(await lines('-kumiori-line-adjust: push-out')).toEqual(['あいうえおかきくけこ、', 'さしすせそ']);
+    expect(await lines('', '-kumiori-line-adjust: push-out')).toEqual(['あいうえおかきくけこ、', 'さしすせそ']);
+    // 行末の約物も詰めないときは、text-spacing-trim: space-end を一緒に書く
+    expect(await lines('-kumiori-line-adjust: push-out; text-spacing-trim: space-end')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+    expect(await lines('text-spacing-trim: space-end', '-kumiori-line-adjust: push-out')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
     expect(await lines('-kumiori-line-adjust: push-in', '-kumiori-line-adjust: push-out')).toEqual(['あいうえおかきくけこ、', 'さしすせそ']);
     expect(await lines('-kumiori-line-adjust: push-in')).toEqual(['あいうえおかきくけこ、', 'さしすせそ']);
     // 読めない値は無視する (親の値のまま)
-    expect(await lines('-kumiori-line-adjust: zzz', '-kumiori-line-adjust: push-out')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+    expect(await lines('-kumiori-line-adjust: zzz; text-spacing-trim: space-end', '-kumiori-line-adjust: push-out')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+  });
+  it('-kumiori-line-adjust: push-out と -ah-text-justify-trim: none の組は、行末の約物も詰めずに送る (push-in と none の組と同じ。push-out は push-in より詰めない)', async () => {
+    expect(await lines('-ah-text-justify-trim: none')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+    // 前は、push-out の所で -ah-text-justify-trim を見ずに行末の約物を半角にし、push-in と none の組より詰めた
+    expect(await lines('-kumiori-line-adjust: push-out; -ah-text-justify-trim: none')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
   });
   it('-kumiori-line-adjust: push-out は、和欧間のアキも詰めない (追出し: どの段階も詰めない。JLREQ §3.8.2)', async () => {
     // 約物の無い、和字と欧字の混じった段落: 追込みで詰めるのは和欧間のアキ (段階 5。八分アキまで) だけ。
@@ -157,7 +166,7 @@ describe('text-spacing-trim の行末と追込み (CSS Text 4 §8.5・§7 の te
     expect(more).toBeGreaterThan(0);
   });
   it('-kumiori-line-adjust と -ah-text-justify-trim: push-out の所は、-ah-text-justify-trim によらず詰めない。push-in の所は -ah-text-justify-trim のとおり', async () => {
-    expect(await lines('-kumiori-line-adjust: push-out; -ah-text-justify-trim: punctuation')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
+    expect(await lines('-kumiori-line-adjust: push-out; -ah-text-justify-trim: punctuation; text-spacing-trim: space-end')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
     expect(await lines('-kumiori-line-adjust: push-in; -ah-text-justify-trim: none')).toEqual(['あいうえおかきくけ', 'こ、さしすせそ']);
   });
   it('-ah-punctuation-trim: none (アンテナハウスの拡張) は、追込みで行末を詰める。-ah-text-justify-trim: none は追込みを止める', async () => {

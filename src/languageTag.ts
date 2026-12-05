@@ -5,6 +5,8 @@
  * 2 字の符号のある言語の 3 字の符号 (書誌用 B と用語用 T の両方) を 2 字に直す (RFC 5646 §2.2.1: 2 字の符号のある言語は 2 字で書く)。
  */
 
+import { trimCss } from './whitespace';
+
 /** ISO 639-2 の 3 字の符号 → ISO 639-1 の 2 字の符号 (よく使う言語と、分綴の規則を持つ言語) */
 const ISO639_2_TO_1: Record<string, string> = {
   jpn: 'ja', eng: 'en', zho: 'zh', chi: 'zh', kor: 'ko', fra: 'fr', fre: 'fr', deu: 'de', ger: 'de', spa: 'es', ita: 'it', por: 'pt', rus: 'ru', nld: 'nl', dut: 'nl',
@@ -49,7 +51,7 @@ let iso3166Map: Map<string, string> | undefined;
  * 国の符号 (ISO 3166-1 の 2 字・3 字・3 桁の数字) を、言語のタグの地域 (2 字。大文字) に直す。知らない 3 字・数字の符号と、形の合わないものは undefined
  */
 export function countryToRegion(code: string): string | undefined {
-  const c = code.trim().toUpperCase();
+  const c = trimCss(code).toUpperCase();
   if (/^[A-Z]{2}$/.test(c)) return c;
   if (!/^([A-Z]{3}|\d{3})$/.test(c)) return undefined;
   if (!iso3166Map) {
@@ -83,7 +85,7 @@ const LEGACY_TAGS: Record<string, string> = { 'no-bok': 'nb', 'no-nyn': 'nn' };
  * 空のタグは undefined
  */
 export function parseLanguageTag(tag: string): LanguageTagParts | undefined {
-  let l = tag.trim().toLowerCase().replace(/_/g, '-');
+  let l = trimCss(tag).toLowerCase().replace(/_/g, '-');
   for (const [k, v] of Object.entries(LEGACY_TAGS)) if (l === k || l.startsWith(`${k}-`)) l = v + l.slice(k.length);
   const parts = l.split('-');
   if (!parts[0] || parts[0].length === 1) return undefined;

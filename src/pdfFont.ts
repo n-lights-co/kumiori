@@ -14,7 +14,7 @@
  *
  * 埋め込み方は 3 つ (前と同じ分け方):
  *  - TrueType の部分フォント: fontkit の createSubset (TTFSubset) で字形を集め、部分フォントの番号を符号にする
- *  - CFF の OpenType (先頭が OTTO): CFF の表だけを入れる。部分フォントにするときは、使った字のほかの字形を空にした CFF (cff.ts の subsetCff)。
+ *  - CFF の OpenType (先頭が OTTO): CFF の表だけを入れる。部分フォントにするときは、使った字の字形だけを残した CFF (cff.ts の subsetCff。CID 方式の CFF は字形の番号を詰め、CID は変えない)。
  *    CID 方式の CFF (Top DICT に ROS がある) では、符号・W・ToUnicode を GID でなく CID で書く (CIDFontType0 は CID から charset で GID を引く。§9.7.4.2)
  *  - 部分フォントにしないもの: フォントのファイルをそのまま入れ、W と ToUnicode は、フォントの全部の字 (cmap の字) の字形で書く
  *
@@ -95,7 +95,7 @@ const docFonts = new WeakMap<PDFDocument, PdfFont[]>();
 export interface PdfFontOptions {
   /** TrueType の部分フォントにする (fontkit の createSubset) */
   subset?: boolean;
-  /** CFF の部分フォントにする (使った字のほかの字形を空にした CFF。CFF の OpenType のとき) */
+  /** CFF の部分フォントにする (使った字の字形だけを残した CFF。CFF の OpenType のとき) */
   cffSubset?: boolean;
   /** BaseFont の名前 (無ければ PostScript 名に「-」と 4 桁の数を付ける。pdf-lib と同じ) */
   name?: string;
@@ -299,7 +299,8 @@ export class PdfFont {
   private async fontFile(ctx: PDFContext): Promise<PDFRef> {
     if (this.subset) return ctx.register(ctx.flateStream(rejoin(thisCall(), await serializeSubset(this.subset)), { Subtype: this.isCff ? 'CIDFontType0C' : undefined }));
     if (this.isCff) {
-      // CFF の表だけを入れる (CIDFontType0C)。部分フォントなら、使った字のほかの字形を空にする
+      // CFF の表だけを入れる (CIDFontType0C)。部分フォントなら、使った字の字形だけを残す (CID 方式の CFF は字形の番号を詰める。
+      // 符号・W・ToUnicode は、元のフォントの charset で引いた CID で書くので、詰めても変わらない。ISO 32000-1 §9.7.4.2)
       const t = cffTable(this.bytes);
       if (t) {
         let bare = t;

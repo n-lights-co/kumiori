@@ -48,7 +48,9 @@ export function xhtmlToHtml(text: string): string {
   let doc: XNode;
   try {
     // xmldom は DOCTYPE の内部実体 (XML 1.0 §4.2.1・§4.4.2) を展開しないので、読む前に FO と同じく展開する (上限を超えたら KumioriLimitError)
-    const expanded = expandInternalEntities(text);
+    // 先頭の BOM (U+FEFF) は、文書の文字ではなく符号化の印 (XML 1.0 §4.3.3・付録 F)。文字列で渡された XHTML に残っていると、
+    // xmldom はルートの要素の外の字として構文のエラーにするので、読む前に外す (バイト列から読むとき (documentText.ts) は、符号化を解くときに外れている)
+    const expanded = expandInternalEntities(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
     doc = new DOMParser({ onError: (level: string, msg: string) => void (level !== 'warning' && errors.push(msg)) }).parseFromString(expanded, 'application/xhtml+xml') as unknown as XNode;
   } catch (e) {
     if (e instanceof KumioriLimitError) throw e;
@@ -62,8 +64,8 @@ export function xhtmlToHtml(text: string): string {
   for (const n of Array.from(doc.childNodes)) {
     if (n.nodeType === 7 && n.target === 'xml-stylesheet') {
       const d = n.data ?? '';
-      const href = /href\s*=\s*["']([^"']*)["']/.exec(d)?.[1];
-      const type = /type\s*=\s*["']([^"']*)["']/.exec(d)?.[1];
+      const href = /href[\t\n\r ]*=[\t\n\r ]*["']([^"']*)["']/.exec(d)?.[1];
+      const type = /type[\t\n\r ]*=[\t\n\r ]*["']([^"']*)["']/.exec(d)?.[1];
       if (href && (!type || type === 'text/css')) sheets.push(`<link rel="stylesheet" href="${escAttr(href)}">`);
     }
   }

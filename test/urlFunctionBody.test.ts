@@ -9,9 +9,10 @@ import { urlFunctionBody } from '../src/resources';
 import { normalizeSrc } from '../src/assets';
 import { importXslFo } from '../src/xslfoImport';
 
-const MATCH = /^url\(\s*(['"]?)(.*?)\1\s*\)$/i;
-const ANY = /^url\(\s*['"]?([\s\S]*?)['"]?\s*\)$/i;
-const ANY_DOT = /^url\(\s*['"]?(.*?)['"]?\s*\)$/i;
+// 前の正規表現の \s を、CSS の空白 (CSS Syntax 3 §4.2) にしたもの (全角の空白 U+3000 などは、url( ) の中身の字として残す)
+const MATCH = /^url\([\t\n\f\r ]*(['"]?)(.*?)\1[\t\n\f\r ]*\)$/i;
+const ANY = /^url\([\t\n\f\r ]*['"]?([\s\S]*?)['"]?[\t\n\f\r ]*\)$/i;
+const ANY_DOT = /^url\([\t\n\f\r ]*['"]?(.*?)['"]?[\t\n\f\r ]*\)$/i;
 
 /** 短い乱数の値 (正規表現でも手間のかからない長さ) */
 function samples(n: number): string[] {

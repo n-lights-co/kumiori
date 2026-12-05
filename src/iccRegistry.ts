@@ -3,6 +3,8 @@
  * 出力の規格の印 (pdfStandard.ts) と、書き出した PDF の検査 (pdfxVerify.ts) の両方で使う。
  */
 
+import { trimPdf } from './whitespace';
+
 /** ICC プロファイルの機器の種類 (頭の 12〜15 バイト目。ICC.1:2010 §7.2.5。prtr は出力機器、mntr は表示機器) */
 export function iccDeviceClass(profile: Uint8Array): string {
   return profile.length >= 16 ? String.fromCharCode(...profile.subarray(12, 16)) : '';
@@ -103,7 +105,7 @@ export function iccDescription(profile: Uint8Array): string | undefined {
       for (let i = 0; i < n; i += 2) units.push((profile[ofs + o + i]! << 8) | profile[ofs + o + i + 1]!);
       text = latin1(units);
     } else return undefined;
-    return text.trim() || undefined;
+    return trimPdf(text) || undefined;
   }
   return undefined;
 }

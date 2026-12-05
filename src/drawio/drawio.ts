@@ -91,6 +91,10 @@ import { ShapeCanvas, SvgBudgetExceeded } from './drawioCanvas';
 import { edgeMarker, lineJumps, MAX_LINE_JUMPS, paintArrow, paintArrowConnector, paintLineJumps, paintSankeyLink } from './drawioEdges';
 import { paintTaperedArrow, taperedArrowGrow } from './drawioTapered';
 import { JS_EDGES, JS_SHAPES, type ShapeEnv, type ShapePainter } from './drawioShapes';
+import { trimCss, trimCssEnd, trimXml } from '../whitespace';
+
+/** 値が無い (undefined・null) ときは undefined、あれば XML の空白を前後から除く (無いこともある属性・プロパティの値に使う) */
+const trimXmlOpt = (s: string | null | undefined): string | undefined => (s == null ? undefined : trimXml(s));
 
 
 export interface DrawioResult {
@@ -289,11 +293,11 @@ function graphModel(root: XEl, fragment: string | undefined, warn: (m: string) =
   if (!page) return undefined;
   const direct = kids(page, 'mxGraphModel')[0];
   if (direct) return direct;
-  const data = page.text.trim();
+  const data = trimXml(page.text);
   if (!data) return undefined;
   let bin: string;
   try {
-    bin = atob(data.replace(/\s+/g, ''));
+    bin = atob(data.replace(/[\t\n\r ]+/g, ''));
   } catch {
     return undefined;
   }
@@ -406,15 +410,15 @@ const NAMED: Record<string, Style> = {
 function parseStyle(s: string, base: Style): Style {
   const out: Style = { ...base };
   for (const tok of s.split(';')) {
-    const t = tok.trim();
+    const t = trimXml(tok);
     if (!t) continue;
     const eq = t.indexOf('=');
     if (eq < 0) {
       Object.assign(out, NAMED[t] ?? {});
       continue;
     }
-    const k = t.slice(0, eq).trim();
-    const v = t.slice(eq + 1).trim();
+    const k = trimXml(t.slice(0, eq));
+    const v = trimXml(t.slice(eq + 1));
     if (k === '__proto__' || k === 'constructor') continue;
     if (v === 'none') delete out[k];
     else out[k] = v;
@@ -432,14 +436,14 @@ const flag = (s: Style, k: string, d = false) => (s[k] === undefined ? d : s[k] 
  * inherit は親のセルの同じキーの値 (draw.io の表の行・セルが使う)。SVG に書けない値は捨てる
  */
 function color(cell: Cell | undefined, key: string, def: string, depth = 0): string | undefined {
-  let v = cell?.style[key]?.trim();
+  let v = trimXmlOpt(cell?.style[key]);
   if (!v || v === 'none') return undefined;
   if (v === 'inherit') return depth < 64 ? color(cell?.parent, key, def, depth + 1) : undefined;
   if (v === 'default') return def;
-  const ld = /^light-dark\(\s*([^,]+),/i.exec(v);
-  if (ld) v = ld[1].trim();
+  const ld = /^light-dark\([\t\n\r ]*([^,]+),/i.exec(v);
+  if (ld) v = trimXml(ld[1]);
   if (v === 'default') return def;
-  return /^#[0-9a-f]{3,8}$/i.test(v) || /^(?:rgb|rgba|hsl|hsla)\([\d\s.,%]+\)$/i.test(v) || /^[a-z]+$/i.test(v) ? v : undefined;
+  return /^#[0-9a-f]{3,8}$/i.test(v) || /^(?:rgb|rgba|hsl|hsla)\([\d\t\n\r .,%]+\)$/i.test(v) || /^[a-z]+$/i.test(v) ? v : undefined;
 }
 
 
@@ -468,7 +472,7 @@ const BLOCK = new Set(['div', 'p', 'li', 'ul', 'ol', 'tr', 'table', 'h1', 'h2', 
 
 /** CSS の長さ (font-size) を px に。em・% は親の大きさに対して */
 function cssSize(v: string, parent: number): number | undefined {
-  const m = /^\s*([\d.]+)\s*(px|pt|em|rem|%)?\s*$/i.exec(v);
+  const m = /^[\t\n\r ]*([\d.]+)[\t\n\r ]*(px|pt|em|rem|%)?[\t\n\r ]*$/i.exec(v);
   if (!m) return undefined;
   const n = parseFloat(m[1]);
   const u = (m[2] ?? 'px').toLowerCase();
@@ -478,14 +482,14 @@ function applyCss(css: string, st: RunStyle) {
   for (const decl of css.split(';')) {
     const i = decl.indexOf(':');
     if (i < 0) continue;
-    const k = decl.slice(0, i).trim().toLowerCase();
-    const v = decl.slice(i + 1).trim();
+    const k = trimCss(decl.slice(0, i)).toLowerCase();
+    const v = trimCss(decl.slice(i + 1));
     if (k === 'color') st.color = cssColor(v) ?? st.color;
     else if (k === 'text-align' && /^(left|center|right|start|end|justify)$/i.test(v)) st.align = v.toLowerCase() === 'start' || v.toLowerCase() === 'justify' ? 'left' : v.toLowerCase() === 'end' ? 'right' : v.toLowerCase();
     else if (k === 'font-weight') st.bold = v === 'bold' || v === 'bolder' || parseInt(v, 10) >= 600;
     else if (k === 'font-style') st.italic = v === 'italic' || v === 'oblique';
     else if (k === 'font-size') st.size = cssSize(v, st.size) ?? st.size;
-    else if (k === 'font-family') st.family = v.replace(/["']/g, '').split(',')[0].trim() || st.family;
+    else if (k === 'font-family') st.family = trimCss(v.replace(/["']/g, '').split(',')[0]) || st.family;
     else if (k === 'text-decoration' || k === 'text-decoration-line') {
       if (/underline/.test(v)) st.underline = true;
       if (/line-through/.test(v)) st.strike = true;
@@ -494,10 +498,10 @@ function applyCss(css: string, st: RunStyle) {
   }
 }
 const cssColor = (v: string) => {
-  const t = v.trim();
-  return /^#[0-9a-f]{3,8}$/i.test(t) || /^(?:rgb|rgba|hsl|hsla)\([\d\s.,%]+\)$/i.test(t) || /^[a-z]+$/i.test(t) ? t : undefined;
+  const t = trimCss(v);
+  return /^#[0-9a-f]{3,8}$/i.test(t) || /^(?:rgb|rgba|hsl|hsla)\([\d\t\n\r .,%]+\)$/i.test(t) || /^[a-z]+$/i.test(t) ? t : undefined;
 };
-const attrOf = (attrs: string, k: string) => decodeEntities(new RegExp(`\\b${k}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(attrs)?.slice(1).find((x) => x !== undefined) ?? '');
+const attrOf = (attrs: string, k: string) => decodeEntities(new RegExp(`\\b${k}[\\t\\n\\r ]*=[\\t\\n\\r ]*(?:"([^"]*)"|'([^']*)'|([^\\t\\n\\r >]+))`, 'i').exec(attrs)?.slice(1).find((x) => x !== undefined) ?? '');
 
 /**
  * HTML のラベルの字句 (注釈・開きと閉じのタグ・文字・閉じない '<')。正規表現
@@ -551,7 +555,7 @@ function labelLines(value: string, html: boolean, base: RunStyle): Line[] {
   const lines: Line[] = [[]];
   const cur = () => lines[lines.length - 1];
   const breakLine = (force: boolean) => {
-    if (force || cur().some((r) => r.text.trim())) lines.push([]);
+    if (force || cur().some((r) => trimXml(r.text))) lines.push([]);
   };
   const push = (text: string, st: RunStyle) => {
     if (text) cur().push({ ...st, text });
@@ -597,7 +601,7 @@ function labelLines(value: string, html: boolean, base: RunStyle): Line[] {
       continue;
     }
     if (BLOCK.has(tag)) breakLine(false);
-    if (tag === 'img' || tag === 'hr' || tag === 'wbr' || m[3].trimEnd().endsWith('/')) continue;
+    if (tag === 'img' || tag === 'hr' || tag === 'wbr' || trimCssEnd(m[3]).endsWith('/')) continue;
     const ns: RunStyle = { ...st };
     if (tag === 'b' || tag === 'strong') ns.bold = true;
     else if (tag === 'i' || tag === 'em') ns.italic = true;
@@ -611,7 +615,7 @@ function labelLines(value: string, html: boolean, base: RunStyle): Line[] {
       const c = cssColor(attrOf(m[3], 'color'));
       if (c) ns.color = c;
       const face = attrOf(m[3], 'face');
-      if (face) ns.family = face.split(',')[0].trim();
+      if (face) ns.family = trimCss(face.split(',')[0]);
       const sz = parseInt(attrOf(m[3], 'size'), 10);
       if (sz >= 1 && sz <= 7) ns.size = FONT_SIZES[sz - 1];
     }
@@ -711,11 +715,11 @@ function svgInBox(svg: string, b: { x: number; y: number; w: number; h: number }
   const end = svg.lastIndexOf('</svg>');
   if (!open[0].endsWith('/>') && end < open.index) return undefined;
   // 根の xmlns:xlink などの名前空間の宣言は残す (xlink:href を使う画像がある)
-  const ns = [...open[0].matchAll(/\sxmlns:[\w-]+\s*=\s*(?:"[^"]*"|'[^']*')/g)].map((m) => m[0]).join('');
+  const ns = [...open[0].matchAll(/[\t\n\r ]xmlns:[\w-]+[\t\n\r ]*=[\t\n\r ]*(?:"[^"]*"|'[^']*')/g)].map((m) => m[0]).join('');
   const inner = open[0].endsWith('/>') ? '<svg/>' : `<svg${ns}>` + svg.slice(open.index + open[0].length, end + 6);
   // 入れ子の svg の大きさは、外の svg の枠で決める (SVG 1.1 §7.9)。元の viewBox が無ければ、width・height から作る
-  const vb = /\bviewBox\s*=\s*["']([^"']+)["']/i.exec(open[0])?.[1];
-  const wh = (k: string) => parseFloat(new RegExp(`\\b${k}\\s*=\\s*["']\\s*([\\d.]+)`, 'i').exec(open[0])?.[1] ?? '');
+  const vb = /\bviewBox[\t\n\r ]*=[\t\n\r ]*["']([^"']+)["']/i.exec(open[0])?.[1];
+  const wh = (k: string) => parseFloat(new RegExp(`\\b${k}[\\t\\n\\r ]*=[\\t\\n\\r ]*["'][\\t\\n\\r ]*([\\d.]+)`, 'i').exec(open[0])?.[1] ?? '');
   const view = vb ?? (wh('width') > 0 && wh('height') > 0 ? `0 0 ${wh('width')} ${wh('height')}` : undefined);
   const par = aspect ? 'xMidYMid meet' : 'none';
   return `<svg x="${f(b.x)}" y="${f(b.y)}" width="${f(b.w)}" height="${f(b.h)}"${view ? ` viewBox="${esc(view)}"` : ''} preserveAspectRatio="${par}" overflow="hidden">${inner}</svg>`;
@@ -735,14 +739,14 @@ let nestedSvgs = 0;
  * 1 つの図に置く SVG どうしで id がぶつかると (draw.io の SAP のアイコンは、どれも A・B… の名前のグラデーションを持つ)、後の画像が前の画像の定義を指す
  */
 function scopeIds(svg: string): string {
-  const ids = new Set([...svg.matchAll(/\sid\s*=\s*["']([^"']+)["']/g)].map((m) => m[1]));
+  const ids = new Set([...svg.matchAll(/[\t\n\r ]id[\t\n\r ]*=[\t\n\r ]*["']([^"']+)["']/g)].map((m) => m[1]));
   if (!ids.size) return svg;
   const pre = `dio-i${nestedSvgs++}-`;
   const ref = (id: string) => (ids.has(id) ? pre + id : id);
   return svg
-    .replace(/(\sid\s*=\s*["'])([^"']+)(["'])/g, (_, a, id, z) => a + ref(id) + z)
-    .replace(/url\(\s*(["']?)#([^"')\s]+)\1\s*\)/g, (_, q, id) => `url(${q}#${ref(id)}${q})`)
-    .replace(/(\s(?:xlink:)?href\s*=\s*["'])#([^"']+)(["'])/g, (_, a, id, z) => a + '#' + ref(id) + z);
+    .replace(/([\t\n\r ]id[\t\n\r ]*=[\t\n\r ]*["'])([^"']+)(["'])/g, (_, a, id, z) => a + ref(id) + z)
+    .replace(/url\([\t\n\r ]*(["']?)#([^"')\t\n\r ]+)\1[\t\n\r ]*\)/g, (_, q, id) => `url(${q}#${ref(id)}${q})`)
+    .replace(/([\t\n\r ](?:xlink:)?href[\t\n\r ]*=[\t\n\r ]*["'])#([^"']+)(["'])/g, (_, a, id, z) => a + '#' + ref(id) + z);
 }
 
 
@@ -998,7 +1002,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
       if (so < 100) a.push(`stroke-opacity="${f(Math.max(0, so) / 100)}"`);
       if (flag(s, 'dashed')) {
         const k = flag(s, 'fixDash') ? 1 : sw;
-        const pat = (s.dashPattern ?? '3 3').split(/\s+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0);
+        const pat = (s.dashPattern ?? '3 3').split(/[\t\n\r ]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0);
         if (pat.length && pat.some((n) => n > 0)) a.push(`stroke-dasharray="${pat.map((n) => f(n * k)).join(' ')}"`);
       }
     } else a.push('stroke="none"');
@@ -1277,7 +1281,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
    * SVG は中身を入れ子の svg にして入れる (Node でも図形で描けるように)。imageAspect=0 なら枠に引き伸ばす
    */
   const imageSvg = (c: Cell, b: Box): string | undefined => {
-    const src = c.style.image?.trim();
+    const src = trimXmlOpt(c.style.image);
     if (!src) return undefined;
     const aspect = c.style.imageAspect !== '0';
     // data: でない画像 (http(s) の URL・draw.io の配布物の画像の道 img/…) は、描く側が取って渡したものを使う
@@ -1292,7 +1296,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
       let svg: string;
       try {
         // draw.io は SVG の画像も base64 で書く (;base64 は書かない)。base64 と読めなければ %xx の文字として読む
-        svg = new TextDecoder().decode(Uint8Array.from(atob(m[3].replace(/\s+/g, '')), (ch) => ch.charCodeAt(0)));
+        svg = new TextDecoder().decode(Uint8Array.from(atob(m[3].replace(/[\t\n\r ]+/g, '')), (ch) => ch.charCodeAt(0)));
       } catch {
         try {
           svg = decodeURIComponent(m[3]);
@@ -1302,7 +1306,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
       }
       return svgInBox(svg, b, aspect);
     }
-    const data = m[3].replace(/\s+/g, '');
+    const data = m[3].replace(/[\t\n\r ]+/g, '');
     return `<image x="${f(b.x)}" y="${f(b.y)}" width="${f(b.w)}" height="${f(b.h)}" preserveAspectRatio="${aspect ? 'xMidYMid meet' : 'none'}" href="data:image/${kind === 'jpg' ? 'jpeg' : kind};base64,${esc(data)}"/>`;
   };
 
@@ -1317,7 +1321,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
       strike: (fs & 8) !== 0,
       color: color(c, 'fontColor', '#000000'),
       size: Math.max(1, num(c.style.fontSize, 12)),
-      family: (c.style.fontFamily ?? 'Helvetica').split(',')[0].trim(),
+      family: trimXml((c.style.fontFamily ?? 'Helvetica').split(',')[0]),
     };
   };
   /** ラベルの字の数の、図の全体の残り (LIMITS.labelTotal) */
@@ -1332,7 +1336,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     // 置き換えた結果も長さの上限 (LIMITS.label) までにする (前は、%a% を 2 万個と、1 万字の a で、2 億字のラベルを作った)
     if (c.vars && flag(c.style, 'placeholders')) {
       let n = 0;
-      v = v.replace(/%([^%\s]+)%/g, (m, k: string) => {
+      v = v.replace(/%([^%\t\n\r ]+)%/g, (m, k: string) => {
         if (n > LIMITS.label) return '';
         const r = c.vars!.get(k) ?? m;
         n += r.length;
@@ -1342,7 +1346,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     }
     // 図の全体のラベルの字の数の上限 (LIMITS.labelTotal)。超えたら、そのラベルからあとは描かない
     if (v.length > labelLeft) {
-      if (v.trim()) warn(msg(`ラベルの文字が多すぎる (1 つの図で ${LIMITS.labelTotal} 字まで。それを超えるラベルは描画しない)`, `too many label characters (up to ${LIMITS.labelTotal} per diagram; labels beyond that are not drawn)`));
+      if (trimXml(v)) warn(msg(`ラベルの文字が多すぎる (1 つの図で ${LIMITS.labelTotal} 字まで。それを超えるラベルは描画しない)`, `too many label characters (up to ${LIMITS.labelTotal} per diagram; labels beyond that are not drawn)`));
       v = '';
     }
     labelLeft -= v.length;
@@ -1360,7 +1364,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     const s = c.style;
     if (flag(s, 'noLabel')) return;
     const value = labelText(c);
-    if (!value.trim()) return;
+    if (!trimXml(value)) return;
     const html = flag(s, 'html');
     let lines = labelLines(value, html, baseRun(c));
     if (!lines.some((l) => l.length)) return;
@@ -2355,7 +2359,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
     const so = num(s.strokeOpacity, 100);
     if (stroke && !THICK_EDGES.has(shape) && !Object.hasOwn(JS_EDGES, shape)) {
       const dashOf = (w: number) => {
-        const dash = flag(s, 'dashed') ? (s.dashPattern ?? '3 3').split(/\s+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0) : [];
+        const dash = flag(s, 'dashed') ? (s.dashPattern ?? '3 3').split(/[\t\n\r ]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0) : [];
         const k = flag(s, 'fixDash') ? 1 : w;
         return dash.length && dash.some((n) => n > 0) ? ` stroke-dasharray="${dash.map((n) => f(n * k)).join(' ')}"` : '';
       };
@@ -2522,7 +2526,7 @@ function render(bytes: Uint8Array, opts: DrawioOptions): DrawioResult | undefine
       direction: s.direction ?? 'east',
       value: flag(s, 'html') ? labelLines(labelText(c), true, baseRun(c)).map((l) => l.map((r) => r.text).join('')).join('\n') : labelText(c),
       fontSize: num(s.fontSize, 12),
-      fontFamily: (s.fontFamily ?? 'Helvetica').split(',')[0].trim(),
+      fontFamily: trimXml((s.fontFamily ?? 'Helvetica').split(',')[0]),
       fontColor: color(c, 'fontColor', '#000000') ?? '#000000',
     };
   };

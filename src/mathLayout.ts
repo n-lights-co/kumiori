@@ -14,6 +14,7 @@ import type { FkFont, FkGlyph, MathConstantName, MathFont } from './mathFont';
 import { isFenceOperator, isSeparatorOperator, operatorProps, stretchesInline, type OpForm } from './mathOperators';
 import { mathVariantChar } from './mathVariants';
 import { contentToPresentation } from './mathContent';
+import { trimXml } from './whitespace';
 
 /** 伸ばす字の、繰り返す部品の数の上限 */
 const MAX_EXTENDER_REPEATS = 1000;
@@ -141,7 +142,7 @@ export function layoutMathML(root: MNode, o: MathLayoutOptions): MathResult {
 
 export function attr(n: MNode, name: string): string | undefined {
   const v = n.getAttribute?.(name);
-  return v === null || v === undefined ? undefined : v.trim();
+  return v === null || v === undefined ? undefined : trimXml(v);
 }
 
 export function nameOf(n: MNode): string {
@@ -245,12 +246,12 @@ class MathLayouter {
   /** 長さの値 (pt)。pct は % と単位の無い数の基準 (無ければ読めない) */
   length(v: string | undefined, ctx: Ctx, pct?: number): number | undefined {
     if (v === undefined || v === '') return undefined;
-    const s = v.trim().toLowerCase();
+    const s = trimXml(v).toLowerCase();
     const neg = s.startsWith('negative');
     const named = NAMED_SPACE[neg ? s.slice(8) : s];
     if (named !== undefined) return (neg ? -named : named) * this.em(ctx);
     if (s === 'infinity') return Infinity;
-    const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*([a-z%]*)$/.exec(s);
+    const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))[\t\n\r ]*([a-z%]*)$/.exec(s);
     if (!m) return undefined;
     const n = parseFloat(m[1]);
     switch (m[2]) {
@@ -420,7 +421,7 @@ class MathLayouter {
     const open = n.getAttribute?.('open') ?? '(';
     const close = n.getAttribute?.('close') ?? ')';
     const sepAttr = n.getAttribute?.('separators') ?? ',';
-    const seps = [...sepAttr.replace(/\s+/g, '')];
+    const seps = [...sepAttr.replace(/[\t\n\r ]+/g, '')];
     const kids = elements(n);
     const inner: MNode[] = [];
     kids.forEach((c, k) => {
@@ -482,7 +483,7 @@ class MathLayouter {
   /** mo の性質 (属性と演算子辞書) */
   /** mo の字。ハイフンマイナス (-) はマイナス記号 (−) で組む */
   private opText(mo: MNode): string {
-    const t = (mo.textContent ?? '').trim();
+    const t = trimXml(mo.textContent ?? '');
     return t === '-' ? '\u2212' : t;
   }
 
@@ -775,7 +776,7 @@ class MathLayouter {
         // Content MathML (意味の記法): 見た目の記法 (Presentation MathML) に置き換えて組む
         return this.layout(contentToPresentation(n), ctx, c);
       case 'mi': {
-        const t = (n.textContent ?? '').trim();
+        const t = trimXml(n.textContent ?? '');
         // 1 字の mi は斜体 (text-transform: math-auto)
         const one = [...t].length === 1;
         const variant = ctx.weightOnly && ctx.variant === 'bold' && one ? 'bold-italic' : (ctx.variant ?? (one ? 'italic' : undefined));
@@ -783,11 +784,11 @@ class MathLayouter {
       }
       case 'mn':
       case 'mtext':
-        return this.textBox(nm === 'mtext' ? (n.textContent ?? '').replace(/\s+/g, ' ').trim() : (n.textContent ?? '').trim(), ctx, ctx.variant);
+        return this.textBox(nm === 'mtext' ? trimXml((n.textContent ?? '').replace(/[\t\n\r ]+/g, ' ')) : trimXml(n.textContent ?? ''), ctx, ctx.variant);
       case 'ms': {
         const lq = attr(n, 'lquote') ?? '"';
         const rq = attr(n, 'rquote') ?? '"';
-        return this.textBox(lq + (n.textContent ?? '').replace(/\s+/g, ' ').trim() + rq, ctx, ctx.variant);
+        return this.textBox(lq + trimXml((n.textContent ?? '').replace(/[\t\n\r ]+/g, ' ')) + rq, ctx, ctx.variant);
       }
       case 'mspace': {
         // 大きさは有限の値だけ (infinity は空白の大きさにならない)
@@ -1121,7 +1122,7 @@ class MathLayouter {
     const kids = this.flow(e);
     if (nm === 'mrow' || nm === 'mstyle') return kids.length === 1 && this.charBase(kids[0]);
     if (nm === 'msub' || nm === 'msup' || nm === 'msubsup') return this.charBase(kids[0]);
-    if (nm === 'mi' || nm === 'mn' || nm === 'mo' || nm === 'mtext') return [...(e.textContent ?? '').trim()].length === 1;
+    if (nm === 'mi' || nm === 'mn' || nm === 'mo' || nm === 'mtext') return [...trimXml(e.textContent ?? '')].length === 1;
     return false;
   }
 
@@ -1336,7 +1337,7 @@ class MathLayouter {
    */
   private combiningArrow(el: MNode): number | undefined {
     if (nameOf(el) !== 'mo') return undefined;
-    const cp = MathLayouter.COMBINING_ARROW[(el.textContent ?? '').trim()];
+    const cp = MathLayouter.COMBINING_ARROW[trimXml(el.textContent ?? '')];
     return cp && this.f.fk.hasGlyphForCodePoint(cp) ? cp : undefined;
   }
 
@@ -1373,8 +1374,8 @@ class MathLayouter {
     const b = this.row(this.flow(n), ctx, c, false, n);
     const dim = (v: string | undefined, cur: number): number => {
       if (!v) return cur;
-      const s = v.trim();
-      const m = /^([+-]?)\s*(\d+(?:\.\d*)?|\.\d+)\s*(%|width|height|depth|[a-z]*)\s*(width|height|depth)?$/i.exec(s);
+      const s = trimXml(v);
+      const m = /^([+-]?)[\t\n\r ]*(\d+(?:\.\d*)?|\.\d+)[\t\n\r ]*(%|width|height|depth|[a-z]*)[\t\n\r ]*(width|height|depth)?$/i.exec(s);
       if (!m) return cur;
       const sign = m[1];
       const num = parseFloat(m[2]);
@@ -1401,7 +1402,7 @@ class MathLayouter {
 
   private menclose(n: MNode, ctx: Ctx): Box {
     const b = this.row(this.flow(n), ctx, undefined, false, n);
-    const notation = (attr(n, 'notation') ?? 'longdiv').split(/\s+/).filter(Boolean);
+    const notation = (attr(n, 'notation') ?? 'longdiv').split(/[\t\n\r ]+/).filter(Boolean);
     if (notation.includes('radical')) return this.radical(b, undefined, ctx);
     return this.framed(b, notation, ctx.size * 0.2, ctx.color, ctx);
   }
@@ -1460,7 +1461,7 @@ class MathLayouter {
   // ── mtable (MathML 3 の属性。セルの内側のアキは MathML Core の付録 A の値) ──
 
   private list(v: string | undefined): string[] {
-    return v ? v.split(/\s+/).filter(Boolean) : [];
+    return v ? v.split(/[\t\n\r ]+/).filter(Boolean) : [];
   }
 
   private pick(list: string[], k: number, dflt: string): string {
@@ -1587,7 +1588,7 @@ class MathLayouter {
     // (前の文の基線が表の最下行の基線にそろう)
     const p = n.parentNode;
     const rootTable = this.antenna && !!p && nameOf(p) === 'math' && elements(p).length === 1;
-    const al = (attr(n, 'align') ?? (rootTable ? 'baseline -1' : 'axis')).split(/\s+/);
+    const al = (attr(n, 'align') ?? (rootTable ? 'baseline -1' : 'axis')).split(/[\t\n\r ]+/);
     const axis = this.k('axisHeight', ctx);
     const rn = al[1] ? parseInt(al[1], 10) : 0;
     const ri = rn ? (rn > 0 ? rn - 1 : grid.length + rn) : -1;
@@ -1700,7 +1701,7 @@ class MathLayouter {
     // msrow・mrow・msgroup の入れ子は、layout と同じ深さの上限 (MAX_MATH_NEST) まで読む (それより深い所は空)
     const cellsOf = (e: MNode, c: Ctx, depth = 0): Box[] => {
       const nm = nameOf(e);
-      if (nm === 'mn') return [...(e.textContent ?? '').trim()].map((ch) => this.textBox(ch, c));
+      if (nm === 'mn') return [...trimXml(e.textContent ?? '')].map((ch) => this.textBox(ch, c));
       if (nm === 'msrow' || nm === 'mrow') return depth >= nestLimit(MAX_MATH_NEST) ? [] : this.flow(e).flatMap((k) => cellsOf(k, c, depth + 1));
       if (nm === 'none') return [this.empty()];
       return [this.layout(e, c)];
@@ -1781,7 +1782,7 @@ class MathLayouter {
             const x1 = x0 + cw;
             const y0 = y - ctx.size * 0.05;
             const y1 = y + ctx.size * 0.7;
-            for (const nt of note.split(/\s+/)) {
+            for (const nt of note.split(/[\t\n\r ]+/)) {
               if (nt === 'updiagonalstrike') items.push({ t: 'k', pts: [[x0, y0, x1, y1]], sw: t, c: ctx.color });
               else if (nt === 'downdiagonalstrike') items.push({ t: 'k', pts: [[x0, y1, x1, y0]], sw: t, c: ctx.color });
               else if (nt === 'horizontalstrike') items.push(this.rule(x0, (y0 + y1) / 2 - t / 2, cw, t, ctx.color));
@@ -1958,7 +1959,7 @@ class MathLayouter {
  * SVG の文字 (text) にできる字: 空白・制御の字・既定で無視する字 (SVG の text の空白の扱いと、outlineText が飛ばす字)・サロゲートの片割れ・
  * XML に書けない字 (XML 1.0 §2.2 の Char の外) でないもの
  */
-const SVG_TEXT_CHAR = /^(?![\s\p{Cc}\p{Cs}\p{Default_Ignorable_Code_Point}\uFFFE\uFFFF])[\s\S]$/u;
+const SVG_TEXT_CHAR = /^(?![\s\p{Cc}\p{Cs}\p{Default_Ignorable_Code_Point}\uFFFE\uFFFF])[\s\S]$/u; // Unicode の空白: 空白の字 (U+3000 も) は SVG の文字にしない (SVG の text の空白の扱いに任せない)
 
 /** XML の文字データ・属性の値に書く (& < > " ') */
 function escapeXml(s: string): string {

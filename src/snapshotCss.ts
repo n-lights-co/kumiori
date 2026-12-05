@@ -7,6 +7,7 @@
  *  - ruleDiff: 規則の文字の並びの差 (足された規則と、消された規則の数)
  * どれも CSS Syntax 3 §4 の字句の分け方 (注釈・文字列・括弧) に沿って、入力の長さに比例した手間で読む。
  */
+import { trimCss, trimCssStart } from './whitespace';
 
 /** 注釈・文字列・括弧を読み飛ばしながら、css の i から、stop のどれかの字 (括弧と文字列の外) の位置を探す。無ければ css.length */
 function scanTo(css: string, i: number, stop: string): number {
@@ -114,7 +115,7 @@ export function rewriteCssUrls(css: string, resolve: (url: string) => string | u
       const end = stringEnd(css, i);
       const body = css.slice(i + 1, css[end - 1] === c && end - 1 > i ? end - 1 : end);
       if (!body.includes('\\')) {
-        const before = css.slice(Math.max(0, i - 64), i).replace(/\s+$/, '');
+        const before = css.slice(Math.max(0, i - 64), i).replace(/[\t\n\f\r ]+$/, '');
         const top = fns[fns.length - 1];
         if (/@import$/i.test(before)) put(i, end, body);
         else if (top && /^(-webkit-)?image-set$/i.test(top) && /[(,]$/.test(before)) put(i, end, body);
@@ -198,13 +199,13 @@ export function mapStyleRuleSelectors(css: string, map: (selector: string) => st
     }
     const end = blockEnd(css, stop);
     const prelude = css.slice(i, stop);
-    const head = prelude.replace(/^(\s|\/\*[\s\S]*?\*\/)+/, '');
+    const head = prelude.replace(/^([\t\n\f\r ]|\/\*[\s\S]*?\*\/)+/, '');
     if (head.startsWith('@')) {
       if (GROUP_RULE.test(head)) out += prelude + '{' + mapStyleRuleSelectors(css.slice(stop + 1, end - 1), map) + (css[end - 1] === '}' ? '}' : '');
       else out += css.slice(i, end);
     } else {
-      const lead = prelude.length - prelude.trimStart().length;
-      const sel = prelude.trim();
+      const lead = prelude.length - trimCssStart(prelude).length;
+      const sel = trimCss(prelude);
       const mapped = sel ? map(sel) : undefined;
       out += mapped === undefined ? prelude : prelude.slice(0, lead) + mapped + ' ';
       out += css.slice(stop, end);
@@ -221,7 +222,7 @@ export function mapStyleRuleSelectors(css: string, map: (selector: string) => st
 function isImport(css: string, from: number, stop: number): boolean {
   let j = from;
   while (j < stop) {
-    if (/\s/.test(css[j])) j++;
+    if (/[\t\n\f\r ]/.test(css[j])) j++;
     else if (css[j] === '/' && css[j + 1] === '*') {
       const e = css.indexOf('*/', j + 2);
       if (e < 0 || e + 2 > stop) return false;
@@ -261,7 +262,7 @@ export function splitSelectorList(sel: string): string[] {
   let i = 0;
   while (i <= sel.length) {
     const e = scanTo(sel, i, ',');
-    out.push(sel.slice(i, e).trim());
+    out.push(trimCss(sel.slice(i, e)));
     i = e + 1;
   }
   return out.filter((s) => s);
@@ -380,7 +381,7 @@ export function scopeSelectorList(sel: string, scope: ShadowScope): string | und
         let arg = '';
         if (rest.startsWith('(')) {
           const p = parenArg(rest, 0);
-          arg = p.arg.trim();
+          arg = trimCss(p.arg);
           rest = rest.slice(p.end);
         }
         if (host[1]) {
@@ -393,7 +394,7 @@ export function scopeSelectorList(sel: string, scope: ShadowScope): string | und
       const slotted = /::slotted\(/i.exec(compound);
       if (slotted) {
         const p = parenArg(compound, slotted.index + slotted[0].length - 1);
-        done.push(withAttr(p.arg.trim(), scope.slotted) + compound.slice(p.end));
+        done.push(withAttr(trimCss(p.arg), scope.slotted) + compound.slice(p.end));
         continue;
       }
       const at = pseudoElementAt(compound);

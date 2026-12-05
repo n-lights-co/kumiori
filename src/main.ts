@@ -1,3 +1,4 @@
+import { trimCss } from './whitespace';
 import { FontManager } from './fontManager';
 import { Measurer } from './measurer';
 import { LayoutEngine } from './layoutEngine';
@@ -202,11 +203,11 @@ async function drawioChanged() {
  * 名前の拡張子 (.js・.xml) と、中身の頭で見分ける (FO・MathML の .xml と取り違えない)
  */
 function isStencilFile(name: string, text: string): boolean {
-  if (/\.js$/i.test(name)) return /\bf\['[^']+\.xml'\]\s*=/.test(text.slice(0, 1 << 16));
+  if (/\.js$/i.test(name)) return /\bf\['[^']+\.xml'\][\t\n\f\r ]*=/.test(text.slice(0, 1 << 16));
   return /\.xml$/i.test(name) && STENCIL_XML_HEAD.test(text.slice(0, 4096));
 }
 /** 図形ライブラリの XML の頭: XML 宣言・注釈 (XML_COMMENT。手間が長さに比例する形)・空白の後ろに <shapes か <stencils */
-const STENCIL_XML_HEAD = new RegExp(String.raw`^\ufeff?\s*(?:<\?xml[^>]*\?>\s*)?(?:${XML_COMMENT}\s*)*<(?:shapes|stencils)[\s>]`);
+const STENCIL_XML_HEAD = new RegExp(String.raw`^\ufeff?[\t\n\r ]*(?:<\?xml[^>]*\?>[\t\n\r ]*)?(?:${XML_COMMENT}[\t\n\r ]*)*<(?:shapes|stencils)[\t\n\r >]`);
 /** PNG (署名の 8 バイト) か JPEG (SOI の FF D8 と、次の印の FF) か */
 function isPngOrJpeg(b: Uint8Array): boolean {
   const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -517,7 +518,7 @@ function noteReport(report: ImportReport, isFo: boolean, unknownCss?: Record<str
  * 自由入力は CSS の size の書き方 (A5 landscape・148mm 210mm。語の区切りはカンマでもよい)。読めない値なら undefined
  */
 function defaultPageOf(): { width: number; height: number; margin: number } | undefined {
-  const v = pageSizeEl.value === 'custom' ? pageSizeCustom.value.split(/[\s,]+/).filter(Boolean).join(' ') : pageSizeEl.value;
+  const v = pageSizeEl.value === 'custom' ? pageSizeCustom.value.split(/[\t\n\f\r ,]+/).filter(Boolean).join(' ') : pageSizeEl.value;
   const size = parsePageSize(v);
   return size ? { ...size, margin: 20 } : undefined;
 }
@@ -850,7 +851,7 @@ async function openClaimed(files: File[], seq: number, stale: () => boolean, cla
   }
   // FO は .fo を優先し、無ければ fo:root を含む .xml / .xsl (MathML の .xml と区別する)
   let fo = files.find((f) => /\.fo$/i.test(f.name));
-  if (!fo) for (const f of files) if (!fo && /\.(xml|xsl)$/i.test(f.name) && /<([\w-]+:)?root[\s>]/.test(await f.text())) fo = f;
+  if (!fo) for (const f of files) if (!fo && /\.(xml|xsl)$/i.test(f.name) && /<([\w-]+:)?root[\t\n\r >]/.test(await f.text())) fo = f;
   // 中身で XSL-FO と分かった .xml・.xsl も文書 (選んだ順で、自分より後の文書がまだ無ければ、最新の文書にする)
   if (fo && !/\.fo$/i.test(fo.name)) claimDocument();
   // FO 以外のファイルは画像 (と MathML) として登録する (ファイル名で FO 中の相対パスと突き合わせる)
@@ -1005,7 +1006,7 @@ stencilFile.addEventListener('change', async () => {
     }
     const text = await file.text();
     // .svg は draw.io の配布物の画像 (SAP のアイコンの中の画像。img/lib/sap/<名前>.svg を名前で引く)
-    if (isStencilFile(file.name, text) || (/\.svg$/i.test(file.name) && /<svg[\s>]/i.test(text.slice(0, 4096)))) ok.push({ name: file.name, data: text });
+    if (isStencilFile(file.name, text) || (/\.svg$/i.test(file.name) && /<svg[\t\n\r >]/i.test(text.slice(0, 4096)))) ok.push({ name: file.name, data: text });
     else setStatus(`${file.name}: draw.io の図形ライブラリとして読めません`);
   }
   if (!addStencils(ok)) return;
@@ -1085,7 +1086,7 @@ const pageSizeChanged = () => {
   const ok = !!defaultPageOf();
   pageSizeCustom.setAttribute('aria-invalid', String(custom && !ok));
   if (!ok) {
-    if (pageSizeCustom.value.trim()) setStatus(msg(`既定の用紙 "${pageSizeCustom.value}" は読めません (A5 landscape・148mm 210mm のように、用紙の名前か幅と高さ)`, `cannot read the default page size "${pageSizeCustom.value}" (a paper name or a width and a height, like "A5 landscape" or "148mm 210mm")`));
+    if (trimCss(pageSizeCustom.value)) setStatus(msg(`既定の用紙 "${pageSizeCustom.value}" は読めません (A5 landscape・148mm 210mm のように、用紙の名前か幅と高さ)`, `cannot read the default page size "${pageSizeCustom.value}" (a paper name or a width and a height, like "A5 landscape" or "148mm 210mm")`));
     return;
   }
   if (lastSource === 'html') reloadCurrent();

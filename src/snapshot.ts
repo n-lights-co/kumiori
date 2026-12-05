@@ -16,6 +16,7 @@ import { cleanUrl } from './linkPolicy';
 import { DEFAULT_LIMITS, LIMIT_DEFS } from './limits';
 import { MESSAGE_LANGS, messageLang, msg, type MessageLang } from './messages';
 import { mapStyleRuleSelectors, quoteCss, renameTypeSelector, rewriteCssUrls, ruleDiff, scopeSelectorList, splitSelectorList, stripImports } from './snapshotCss';
+import { trimCss, trimXml } from './whitespace';
 
 /**
  * snapshotDocument のオプション。どれも省略できる。知らない名前・型の違う値は KumioriOptionError (TypeError) で拒否する
@@ -264,7 +265,7 @@ async function settled(win: Window, doc: Document): Promise<void> {
 /** 要素の短い記述 (警告の文と args に使う: canvas#chart・my-card.big) */
 export function describeElement(e: Element): string {
   const id = e.getAttribute('id');
-  const cls = (e.getAttribute('class') ?? '').trim().split(/\s+/)[0];
+  const cls = trimCss(e.getAttribute('class') ?? '').split(/[\t\n\f\r ]+/)[0];
   return `${e.localName}${id ? `#${id}` : cls ? `.${cls}` : ''}`;
 }
 
@@ -398,14 +399,14 @@ class Snapshot {
     // noscript は、画面では JS が動いていたので中身が出ていない (Kumiori は scripting の無い文書として読み、中身を組んでしまう)
     if (name === 'script' || (html && name === 'noscript')) return null;
     if (html && name === 'base') return null;
-    if (html && name === 'meta' && /^\s*refresh\s*$/i.test(o.getAttribute('http-equiv') ?? '')) return null;
+    if (html && name === 'meta' && /^[\t\n\f\r ]*refresh[\t\n\f\r ]*$/i.test(o.getAttribute('http-equiv') ?? '')) return null;
     if (html && name === 'source' && o.parentElement?.localName === 'picture') return null;
     // URL の属性を javascript: に動かす SVG のアニメーション (set・animate など) は写さない
     if (ns === SVG_NS && animatesToScript(o)) return null;
     // 無効にしたスタイルシート (HTML §4.2.6 の disabled・CSSOM §6.1 の disabled の旗) は、画面にも当たっていない
     if ((name === 'style' || (html && name === 'link')) && (o as HTMLStyleElement | HTMLLinkElement).sheet?.disabled) return null;
     // 影の木の中のスタイルシートは、囲った規則にして文書に置く (addShadowStyles) ので、要素は写さない
-    if (scope !== undefined && (name === 'style' || (html && name === 'link' && /(^|\s)stylesheet(\s|$)/i.test(o.getAttribute('rel') ?? '')))) return null;
+    if (scope !== undefined && (name === 'style' || (html && name === 'link' && /(^|[\t\n\f\r ])stylesheet([\t\n\f\r ]|$)/i.test(o.getAttribute('rel') ?? '')))) return null;
     if (html && name === 'slot' && scope !== undefined) return this.copySlot(o as HTMLSlotElement, scope);
     if (html && name === 'template') {
       // 中身 (template.content。HTML §4.12.3) も、ほかの所と同じ取り除きを通して写す (組むときは中を組まないが、写しには鍵などを残さない)
@@ -807,7 +808,7 @@ class Snapshot {
     const img = this.inert.createElement('img');
     for (const a of c.attributes) img.setAttribute(a.name, a.value);
     img.setAttribute('data-kumiori-canvas', '');
-    const alt = (o.textContent ?? '').trim();
+    const alt = trimCss(o.textContent ?? '');
     if (alt && !img.hasAttribute('alt')) img.setAttribute('alt', alt);
     const name = `${SNAPSHOT_DIR}/canvas-${++this.counter}.png`;
     img.setAttribute('src', name);
@@ -875,7 +876,7 @@ class Snapshot {
         // 大きさは、読む前に確かめる (上限を超える中身を全部読んでから捨てない)。blob: の応答には Content-Length の頭が付く
         // (Fetch §4.2 の scheme fetch の blob:) ので、本体を Blob にする前にそれで見る (res.blob() が中身を読むブラウザでも、読む前に止める)
         const length = res.headers.get('content-length');
-        const declared = length !== null && /^\d+$/.test(length.trim()) ? Number(length.trim()) : undefined;
+        const declared = length !== null && /^\d+$/.test(trimXml(length)) ? Number(trimXml(length)) : undefined;
         if (declared !== undefined && !this.fits(declared, () => this.warn(blobTooLarge(url, declared, this.limits.fileBytes)))) {
           void res.body?.cancel().catch(() => {});
           this.renames.set(name, url);
@@ -1076,7 +1077,7 @@ function canvasPng(cv: HTMLCanvasElement): Promise<Uint8Array> {
 
 /** MIME の型から拡張子 */
 function extOf(type: string): string {
-  const t = type.toLowerCase().split(';')[0].trim();
+  const t = trimXml(type.toLowerCase().split(';')[0]);
   const map: Record<string, string> = {
     'image/png': '.png',
     'image/jpeg': '.jpg',
@@ -1096,7 +1097,7 @@ function extOf(type: string): string {
 
 /** 書体の名前を比べる形にする (引用符を外す。lower なら小文字にも) */
 function familyKey(f: string, lower = true): string {
-  const t = f.trim().replace(/^(["'])(.*)\1$/, '$2');
+  const t = trimCss(f).replace(/^(["'])(.*)\1$/, '$2');
   return lower ? t.toLowerCase() : t;
 }
 
@@ -1192,7 +1193,7 @@ const SVG_ANIMATIONS = new Set(['set', 'animate', 'animatemotion', 'animatetrans
  */
 export function animatesToScript(e: Pick<Element, 'localName' | 'getAttribute'>): boolean {
   if (!SVG_ANIMATIONS.has(e.localName.toLowerCase())) return false;
-  const target = (e.getAttribute('attributeName') ?? '').trim().replace(/^xlink:/i, '').toLowerCase();
+  const target = trimCss(e.getAttribute('attributeName') ?? '').replace(/^xlink:/i, '').toLowerCase();
   if (target !== 'href') return false;
   const values = [e.getAttribute('to'), e.getAttribute('from'), e.getAttribute('by'), ...(e.getAttribute('values') ?? '').split(';')];
   return values.some((v) => v !== null && /^(javascript|vbscript):/i.test(cleanUrl(v)));
@@ -1225,7 +1226,7 @@ function sanitizeHtml(doc: Document, html: string): string {
   const walk = (root: ParentNode) => {
     for (const e of [...root.querySelectorAll('*')]) {
       const name = e.localName;
-      if (name === 'script' || name === 'noscript' || name === 'base' || (name === 'meta' && /^\s*refresh\s*$/i.test(e.getAttribute('http-equiv') ?? '')) || (e.namespaceURI === SVG_NS && animatesToScript(e))) {
+      if (name === 'script' || name === 'noscript' || name === 'base' || (name === 'meta' && /^[\t\n\f\r ]*refresh[\t\n\f\r ]*$/i.test(e.getAttribute('http-equiv') ?? '')) || (e.namespaceURI === SVG_NS && animatesToScript(e))) {
         e.remove();
         found = true;
         continue;

@@ -375,7 +375,10 @@ function canBreakAtoms(a: Atom, b: Atom): boolean {
     const ka = a.st.kinsoku;
     const headNo = !!kb?.noStart?.includes(b.first) || (!kb?.allowStart?.includes(b.first) && isLineHeadProhibited(b.first, b.st.looseLineStart));
     const endNo = !!ka?.noEnd?.includes(a.last) || (!ka?.allowEnd?.includes(a.last) && isLineEndProhibited(a.last));
-    return wb === 'break-all' && !headNo && !endNo;
+    // line-break で決めた改行の機会 (lineBreak.ts。loose・anywhere の、小書きの仮名・句読点などの前の機会) は、break-all でも残す
+    // (break-all は改行の機会を足すだけで、line-break の決まりを強めない: CSS Text 3 §5.2・§5.3)。前は、break-all の字の間を
+    // 行頭禁則の字の一覧だけで決め、line-break: loose・anywhere でも小書きの仮名・句読点の前で改行しなかった
+    return wb === 'break-all' && ((!headNo && !endNo) || !!b.lbBefore);
   }
   return b.lbBefore ?? false;
 }
@@ -1359,6 +1362,10 @@ function breakOneAt(atoms: Atom[], start: number, L: number, indent: number, han
     cand.st.hanging &&
     hangingDefault &&
     k > start &&
+    // 句読点の前で改行できるとき (line-break: anywhere。CSS Text 3 §5.2: 禁則を掛けない) は、ぶら下げずに次の行へ送る。
+    // ぶら下げは、行頭に置けない句読点を行に入れる組み方 (JLREQ §3.8.1 の 2 の a・CSS Text 3 §8.2.1 の allow-end: ほかに収まらないときだけ)。
+    // 前は、anywhere でも行末の 、。 をぶら下げ、句読点の前で改行しなかった
+    !canBreakAtoms(atoms[k - 1], cand) &&
     // 前の字の後ろの letter-spacing まで行に収まるときだけ (字間を空けた行では、約物が版面の外へ大きくはみ出すので、ぶら下げずに追い出す)
     x <= avail + FIT_EPS &&
     (k + 1 >= n || atoms[k + 1].kind === 'break' || canBreakAtoms(cand, atoms[k + 1]))
@@ -1837,7 +1844,7 @@ function punctAki(a: Atom): number {
  * tail は行末の atom、head は行頭の atom (行頭の始め括弧類の前のアキは「行中」ではないので詰めない。捨てるかどうかは startTrimOf)。
  * 行末で捨てたアキ (endTrimOf・和欧間・letter-spacing) は、もう詰められないので数えない。
  * アンテナハウス互換 (noSpaceSqueeze) では、0 (語間) と 5 (和欧間) は詰めない。
- * -kumiori-line-adjust: push-out (lineAdjust) では、どの段階も詰めない (追出し)。
+ * -kumiori-line-adjust: push-out (lineAdjust) では、1 (行末の終わり括弧類。text-spacing-trim の allow-end) のほかは詰めない (追出し)。
  * text-spacing-trim の space-end・space-all (punctuationSpaceEnd) では、1・2 (行末) は詰めない (行末の約物は全角のまま。CSS Text 4 §8.5・§7 の no-compress の項)。
  * XSL-FO の仕様モード (wordSqueezeJustifiedOnly) では、両端揃えで組まない行の 0 (語間) は詰めない (markWordSqueeze。last = 最後の行か)
  */
@@ -1850,7 +1857,15 @@ function squeezeParts(a: Atom, tail: boolean, head: boolean, last: boolean): num
   // JLREQ §3.8.2 は、行の調整を、詰める追込み処理と、行末の字を次の行へ送って行の中を空ける追出し処理に分け、§3.8.3 の詰める順
   // (欧文間隔・約物のアキ・和欧間のアキ) は、どれも追込み処理のもの。追出し処理では、どれも詰めない。
   // -ah-text-justify-trim の指定より強い (push-out の所は、-ah-text-justify-trim によらず詰めない)
-  if (a.st.lineAdjust === 'push-out') return out;
+  // ただし、text-spacing-trim の allow-end (行末の終わり括弧類を、ほかに収まらないときだけ半角にする。CSS Text 4 §8.6。初期値 normal に含まれる) は、
+  // 追込みの段階ではなく標準の text-spacing-trim の指定なので、push-out でも効かせる (行末の約物も詰めないときは、space-end・space-all を一緒に書く)
+  // -ah-text-justify-trim の約物のアキを詰めない指定 (none など) を一緒に書いたときは、行末の約物も詰めない
+  // (push-out は push-in より詰めない。push-in と -ah-text-justify-trim: none の組では、行末の約物を詰めない)
+  if (a.st.lineAdjust === 'push-out') {
+    const jt = a.st.textJustifyTrim;
+    if (tail && !a.st.punctuationSpaceEnd && !(jt && !jt.punctuation) && closingAt(a, a.last)) out[1] = Math.max(punctAki(a) - endTrimOf(a), 0);
+    return out;
+  }
   out[0] = wordSpaceSqueeze(a, last);
   // letter-spacing.minimum (XSL 1.1 §7.17.2): 両端揃えの行では、字間を .optimum − .minimum まで詰めてよい (語間と同じ段階)。
   // 行末の字の後ろの字間は捨てるので数えない

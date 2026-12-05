@@ -24,6 +24,7 @@ import { decodeJpegCounted } from './jpeg';
 import { parseColor } from './color';
 import { defaultSubregion, subregionAttrs, subregionRefs } from './svgFilterSubregion';
 import type { FilterRasterRequest, FilterRasterResult, SvgClip, SvgGradient, SvgShape, SvgBlend } from './svg';
+import { trimXml, trimCss } from './whitespace';
 
 /** 図形の形 (svg.ts の shapeSegs と同じ。輪郭を後で作る字 (SvgShape.text の outline) は、ここで作る。svg.ts を読み込まないために、ここにも置く) */
 function shapeSegs(sh: SvgShape): Seg[] {
@@ -933,7 +934,7 @@ function perPixelCost(req: FilterRasterRequest): number {
   for (const sh of req.source) c += sh.fillPaint || sh.strokePaint ? 64 : 8;
   for (const e of req.prims) {
     const a = e.attr;
-    const ord = (a('order') ?? '3').split(/[\s,]+/).map(Number);
+    const ord = (a('order') ?? '3').split(/[\t\n\f\r ,]+/).map(Number);
     const ox = Math.max(1, Math.trunc(ord[0]) || 3);
     const oy = Math.max(1, Math.trunc(ord[1] ?? ord[0]) || 3);
     const cost: Record<string, number> = {
@@ -967,11 +968,11 @@ const STANDARD_INPUTS = /^(SourceGraphic|SourceAlpha|BackgroundImage|BackgroundA
  */
 function resultLifetimes(prims: FilterRasterRequest['prims']): { drop: number[]; maxLive: number } {
   const refsOf = (e: FilterRasterRequest['prims'][number]) =>
-    (e.name === 'femerge' ? e.children.map((c) => c.attr('in')) : [e.attr('in'), e.attr('in2')]).map((v) => (v ?? '').trim()).filter((v) => v && !STANDARD_INPUTS.test(v));
+    (e.name === 'femerge' ? e.children.map((c) => c.attr('in')) : [e.attr('in'), e.attr('in2')]).map((v) => trimXml(v ?? '')).filter((v) => v && !STANDARD_INPUTS.test(v));
   const drop = new Array<number>(prims.length).fill(-1);
   const lastRef = new Map<string, number>();
   for (let i = prims.length - 1; i >= 0; i--) {
-    const name = (prims[i].attr('result') ?? '').trim();
+    const name = trimXml(prims[i].attr('result') ?? '');
     if (name) {
       drop[i] = lastRef.get(name) ?? -1;
       lastRef.delete(name);
@@ -1040,13 +1041,13 @@ function rasterFilter0(req: FilterRasterRequest): FilterRasterResult | null {
   const obb = req.primitiveUnits === 'objectBoundingBox' && !!bb;
   const lenX = (v: number) => (obb ? v * bb!.w : v) * kx;
   const lenY = (v: number) => (obb ? v * bb!.h : v) * ky;
-  const nums = (v: string | undefined) => (v ?? '').split(/[\s,]+/).filter(Boolean).map(Number).filter(Number.isFinite);
+  const nums = (v: string | undefined) => (v ?? '').split(/[\t\n\f\r ,]+/).filter(Boolean).map(Number).filter(Number.isFinite);
   const num = (v: string | undefined, d: number) => {
     const n = parseFloat(v ?? '');
     return Number.isFinite(n) ? n : d;
   };
   const input = (name: string | undefined): Res => {
-    const v = (name ?? '').trim();
+    const v = trimXml(name ?? '');
     if (v === 'SourceGraphic') return { img: sourceGraphic(), sub: full };
     if (v === 'SourceAlpha') {
       const s = sourceGraphic();
@@ -1150,7 +1151,7 @@ function rasterFilter0(req: FilterRasterRequest): FilterRasterResult | null {
       case 'feblend': {
         const A = get('in');
         const B = get('in2');
-        const mode = (a('mode') ?? 'normal').trim() as SvgBlend | 'normal';
+        const mode = trimXml(a('mode') ?? 'normal') as SvgBlend | 'normal';
         charge(meter, W * H * (mode === 'normal' ? 3 : 30));
         out = { ...B, d: new Float32Array(B.d) };
         for (let i = 0; i < W * H * 4; i += 4) compositeOver(out.d, i, A.d[i], A.d[i + 1], A.d[i + 2], A.d[i + 3], mode);
@@ -1332,7 +1333,7 @@ function rasterFilter0(req: FilterRasterRequest): FilterRasterResult | null {
     prev = r;
     // 後で参照される結果だけを持つ (参照の無い結果も持ち続けて、result を付けた要素 200 個で 7GB を使っていた)
     for (const nm of drops.get(pi) ?? []) if (results.get(nm)?.at !== undefined && results.get(nm)!.at < pi && drop[results.get(nm)!.at] === pi) results.delete(nm);
-    const name = (a('result') ?? '').trim();
+    const name = trimXml(a('result') ?? '');
     if (name) {
       if (drop[pi] > pi) {
         results.set(name, { r, at: pi });
@@ -1353,7 +1354,7 @@ function rasterFilter0(req: FilterRasterRequest): FilterRasterResult | null {
 
 /** kernelUnitLength などの 1〜2 つの数 (無い・読めない所は 0) */
 function nums2(v: string | undefined): [number, number] {
-  const p = (v ?? '').trim().split(/[\s,]+/).map(Number).filter((x) => Number.isFinite(x));
+  const p = trimCss(v ?? '').split(/[\t\n\f\r ,]+/).map(Number).filter((x) => Number.isFinite(x));
   return [p[0] ?? 0, p[1] ?? p[0] ?? 0];
 }
 

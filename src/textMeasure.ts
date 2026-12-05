@@ -11,6 +11,7 @@
 import { childrenOf, type AreaNode } from './areaTree';
 import { KumioriOptionError } from './errors';
 import { msg } from './messages';
+import { trimCss } from './whitespace';
 
 /**
  * 測る文字列のスタイル (CSS のプロパティの一部。名前は CSS のプロパティを camelCase にしたもの)。値は CSS の値の文字列で、
@@ -165,7 +166,7 @@ export function checkMeasureArgs(text: unknown, style: unknown, width?: unknown)
     }
     if (typeof v !== 'string') throw bad(`style.${k} は文字列${LENGTHS.has(k) || k === 'lineHeight' || k === 'fontWeight' ? 'か数' : ''}にしてください`, `style.${k} must be a string${LENGTHS.has(k) || k === 'lineHeight' || k === 'fontWeight' ? ' or a number' : ''}`, `style.${k}`);
     // CSS の宣言の外に出る文字 (; { } < >・\)・コメント・url() は使えない (ほかのプロパティや規則を書き足せないように)
-    if (k === 'lang' ? !/^[A-Za-z0-9-]{1,64}$/.test(v) : /[;{}<>\\]|\/\*|url\s*\(|@import/i.test(v) || v.length > 1000)
+    if (k === 'lang' ? !/^[A-Za-z0-9-]{1,64}$/.test(v) : /[;{}<>\\]|\/\*|url[\t\n\f\r ]*\(|@import/i.test(v) || v.length > 1000)
       throw bad(`style.${k} の値 ${JSON.stringify(v.slice(0, 100))} は使えません`, `style.${k} cannot be ${JSON.stringify(v.slice(0, 100))}`, `style.${k}`);
   }
   // 型で決まった値だけを受ける (writingMode の sideways-rl・大文字などを、黙って横書きとして読まない)
@@ -196,7 +197,7 @@ export function measureDocument(text: string, style: TextStyle, width?: number):
     // 行を分けない (measureText): 空白をまとめる指定は nowrap に、改行を残して行も分ける指定は、改行を残して行を分けない pre にする
     // white-space のキーワードは、大文字・小文字を区別しない (CSS Values 4 §6.1)。
     // pre-line は、空白をまとめて改行を残し、行の長さで折り返さない指定 (text-wrap-mode: nowrap。CSS Text 4 §3・§5.1) にする
-    if (k === 'whiteSpace') value = value.trim().toLowerCase();
+    if (k === 'whiteSpace') value = trimCss(value).toLowerCase();
     if (k === 'whiteSpace' && width === undefined && WHITE_SPACES.has(value)) {
       value = /^(pre-wrap|break-spaces|pre)$/.test(value) ? 'pre' : value === 'pre-line' ? 'pre-line; text-wrap-mode: nowrap' : 'nowrap';
     }

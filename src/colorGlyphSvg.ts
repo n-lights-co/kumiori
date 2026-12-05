@@ -18,6 +18,10 @@ import { inflateBytes } from './psFilters';
 import { firstSvgTag, glyphElementRanges, glyphOnlyText, hideGlyphElements, replacePaletteVars } from './linearText';
 import { clipRuns, flattenGroups, parseSvg, shapeSegs, type SvgGradient, type SvgShape, type XmlNode } from './svg';
 import type { ColorFill, ColorOp, ColorRef, ColorStop, SvgGlyphReader } from './colorGlyph';
+import { trimCss } from './whitespace';
+
+/** 値が無い (undefined・null) ときは undefined、あれば CSS の空白を前後から除く (無いこともある属性・プロパティの値に使う) */
+const trimCssOpt = (s: string | null | undefined): string | undefined => (s == null ? undefined : trimCss(s));
 
 /** currentColor (前景色) の目印にする色。根の要素の color に入れておき、図形の色がこれなら前景色とする */
 const FOREGROUND = '#fe01fd';
@@ -142,7 +146,7 @@ export function svgGlyphReader(parseXml: (xml: string) => XmlNode): SvgGlyphRead
       try {
         const text = new TextDecoder().decode(gunzip(doc));
         // 字形の範囲を読むのは、2 つ以上の字形の要素のありうる文書だけ
-        const many = (text.match(/\bid\s*=\s*["']glyph\d+["']/g)?.length ?? 0) > 1;
+        const many = (text.match(/\bid[\t\n\r ]*=[\t\n\r ]*["']glyph\d+["']/g)?.length ?? 0) > 1;
         p = { text, ...(many ? { split: glyphElementRanges(text) } : {}) };
       } catch {
         p = null;
@@ -164,7 +168,7 @@ export function svgGlyphReader(parseXml: (xml: string) => XmlNode): SvgGlyphRead
     // CPAL のパレットの色: var(--colorN, 代わりの色) を、パレットの N 番の色 (無ければ代わりの色) に置き換える
     text = replacePaletteVars(text, (n, fallback) => {
       const c = palette[Number(n)];
-      return c ? `#${hex2(c[0])}${hex2(c[1])}${hex2(c[2])}` : (fallback?.trim() ?? 'black');
+      return c ? `#${hex2(c[0])}${hex2(c[1])}${hex2(c[2])}` : (trimCssOpt(fallback) ?? 'black');
     });
     const tag = firstSvgTag(text);
     if (tag === undefined) return undefined;
@@ -173,8 +177,8 @@ export function svgGlyphReader(parseXml: (xml: string) => XmlNode): SvgGlyphRead
     text = hideGlyphElements(text, (name, n) => `glyph${n}` === own || name === 'svg');
     // 根の要素: viewBox を読んでおき、svg.ts には、利用者座標のまま (viewBox の変換を掛けない) の図形を作らせる。
     // currentColor の目印に、根の color を入れる
-    const vb = /\bviewBox\s*=\s*["']([^"']*)["']/.exec(tag)?.[1].split(/[\s,]+/).filter(Boolean).map(Number);
-    const cleaned = tag.replace(/\s(?:viewBox|width|height|color|overflow|clip|preserveAspectRatio)\s*=\s*(?:"[^"]*"|'[^']*')/g, '').replace(/^<svg\b/, `<svg width="${unitsPerEm}" height="${unitsPerEm}" color="${FOREGROUND}"`);
+    const vb = /\bviewBox[\t\n\r ]*=[\t\n\r ]*["']([^"']*)["']/.exec(tag)?.[1].split(/[\t\n\r ,]+/).filter(Boolean).map(Number);
+    const cleaned = tag.replace(/[\t\n\r ](?:viewBox|width|height|color|overflow|clip|preserveAspectRatio)[\t\n\r ]*=[\t\n\r ]*(?:"[^"]*"|'[^']*')/g, '').replace(/^<svg\b/, `<svg width="${unitsPerEm}" height="${unitsPerEm}" color="${FOREGROUND}"`);
     text = text.replace(tag, cleaned);
     let parsed: ReturnType<typeof parseSvg>;
     try {

@@ -9,6 +9,10 @@ import { normBorder } from './geometry';
 import type { XEl } from './foDom';
 import { WS_INITIAL, type Ctx } from './foContext';
 import { msg } from './messages';
+import { trimXml } from './whitespace';
+
+/** 値が無い (undefined・null) ときは undefined、あれば XML の空白を前後から除く (無いこともある属性・プロパティの値に使う) */
+const trimXmlOpt = (s: string | null | undefined): string | undefined => (s == null ? undefined : trimXml(s));
 
 export interface RegionProps {
   wm?: WritingMode;
@@ -100,7 +104,7 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
   const fsOf = (el: XEl | null | undefined, base: number): number => {
     const v = el ? fo.attr(el, 'font-size') : undefined;
     if (!v) return base;
-    const pct = /^([\d.]+)%$/.exec(v.trim());
+    const pct = /^([\d.]+)%$/.exec(trimXml(v));
     return pct ? (base * parseFloat(pct[1])) / 100 : (fo.len(v, base) ?? base);
   };
   const fs = fsOf(m, fsOf(lms, fsOf(root, fo.defaultFontSize)));
@@ -109,7 +113,7 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
   const indefinite: { width?: true; height?: true } = {};
   const pageLen = (k: 'page-width' | 'page-height', dflt: number) => {
     // indefinite: 中身で決める (bounded-in-one-dimension のときだけ。組版の前に、既定の大きさで組んで測る: LayoutEngine の fitBoundedPages)
-    if (fo.attr(m, k)?.trim() === 'indefinite') {
+    if (trimXmlOpt(fo.attr(m, k)) === 'indefinite') {
       indefinite[k === 'page-width' ? 'width' : 'height'] = true;
       return dflt;
     }
@@ -120,7 +124,7 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
     return dflt;
   };
   const isSet = (k: string) => {
-    const v = fo.attr(m, k)?.trim();
+    const v = trimXmlOpt(fo.attr(m, k));
     return v !== undefined && v !== 'auto' && v !== 'indefinite';
   };
   const W = pageLen('page-width', DEFAULT_PAGE_WIDTH);
@@ -174,7 +178,7 @@ export function readPageMaster(fo: FoPageHost, m: XEl, root?: XEl, lms?: XEl): M
       columnGapPt = gapR === undefined ? undefined : Math.max(gapR, 0);
       if (fo.attr(r, 'axf:footnote-position') === 'column') footPos = 'column';
       if (fo.attr(r, 'axf:footnote-position') === 'outside') sideNotes = true;
-      footStacking = fo.attr(r, 'axf:footnote-stacking')?.trim();
+      footStacking = trimXmlOpt(fo.attr(r, 'axf:footnote-stacking'));
       // 末尾の段の釣り合わせ (アンテナハウスの拡張 axf:column-fill。値は CSS Multi-column 1 §7.1 の column-fill と同じ)。
       // 接頭辞の無い column-fill は XSL 1.1 に無い名前だが、互換の指定に関わらず読む (CLAUDE.md の「接頭辞の無い名前の拡張は互換の指定のときだけ」の例外)。
       // 最初の公開から対応仕様説明書 (docs/conformance/fo の region-body の段組) と開発の計画の表に、どのモードでも効く書き方として書いてきたため
@@ -478,7 +482,7 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
   const lw = fo.attr(m, 'axf:printer-marks-line-width');
   const out: Partial<PageMaster> = {};
   const lenMm = (v: string | undefined) => {
-    const pt = v !== undefined ? fo.len(v.trim(), fs) : undefined;
+    const pt = v !== undefined ? fo.len(trimXml(v), fs) : undefined;
     return pt !== undefined && pt >= 0 ? pt / PT_PER_MM : undefined;
   };
   const SIDES = ['top', 'right', 'bottom', 'left'] as const;
@@ -494,7 +498,7 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
     // 値の形 (製品の公開の説明 ahf-ext.html の axf:printer-marks): [crop | crop-trim] || [cross | cross-circle | cross-registration] || <uri>+。
     // crop は仕上がりと塗り足しの位置の角のトンボ (日本式の内トンボと外トンボ)、crop-trim は仕上がりの位置だけ。cross はセンタートンボ、
     // cross-circle はそれに円を重ねたもの、cross-registration は西洋式のレジスターマーク (十字に円を重ねた形で描く)
-    const toks = marks.replace(/url\([^)]*(?:\)|$)/g, ' ').split(/\s+/).filter(Boolean);
+    const toks = marks.replace(/url\([^)]*(?:\)|$)/g, ' ').split(/[\t\n\r ]+/).filter(Boolean);
     const crop = toks.includes('crop') || toks.includes('crop-trim');
     const cross = toks.includes('cross') || toks.includes('cross-circle') || toks.includes('cross-registration');
     if (crop || cross) {
@@ -510,7 +514,7 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
   // 紙の端から仕上がりまで (axf:crop-offset と辺ごとの axf:crop-offset-top など。辺ごとの名前が優先)
   let offs: Array<number | undefined> = [undefined, undefined, undefined, undefined];
   if (off) {
-    const v = off.trim().split(/\s+/).map((t) => fo.len(t, fs));
+    const v = trimXml(off).split(/[\t\n\r ]+/).map((t) => fo.len(t, fs));
     if (v.every((x) => x !== undefined)) {
       const [t, r = t, b = t, l = r] = v as number[];
       offs = [t, r, b, l];
@@ -518,7 +522,7 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
   }
   const offSide = SIDES.map((k) => {
     const v = fo.attr(m, `axf:crop-offset-${k}`);
-    return v !== undefined ? fo.len(v.trim(), fs) : undefined;
+    return v !== undefined ? fo.len(trimXml(v), fs) : undefined;
   });
   offs = offs.map((x, i) => offSide[i] ?? x);
   if (offs.some((x) => x !== undefined)) {
@@ -541,7 +545,7 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
     if (w !== undefined && w > 0) out.trimMarkLineWidth = w;
   }
   // トンボの線の色 (auto はレジストレーションの色 = 既定の黒)
-  const lc = fo.attr(m, 'axf:printer-marks-line-color')?.trim();
+  const lc = trimXmlOpt(fo.attr(m, 'axf:printer-marks-line-color'));
   if (lc && lc !== 'auto') {
     const c = fo.color(lc);
     if (c) out.trimMarkColor = c;
@@ -550,9 +554,9 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
   // トンボの線の長さ (auto は既定の 10mm)。2 つ目の値は、仕上がりの線のトンボを塗り足しの中へはみ出させる長さ (製品の公開の説明 ahf-ext.html の
   // axf:printer-marks-line-length: 塗り足しの幅を超える値はその幅に切り詰め、省けば 0。見本 axf-printer-marks-over-content-1 の
   // 35mm 40mm (塗り足し 5mm) では、角とセンタートンボの仕上がりの線が、塗り足しの端から仕上がりの位置まで伸びる)
-  const ll = fo.attr(m, 'axf:printer-marks-line-length')?.trim();
+  const ll = trimXmlOpt(fo.attr(m, 'axf:printer-marks-line-length'));
   if (ll && ll !== 'auto') {
-    const parts = ll.split(/\s+/);
+    const parts = ll.split(/[\t\n\r ]+/);
     const v = lenMm(parts[0]);
     if (v !== undefined && v > 0) out.trimMarkLength = v;
     else fo.miss(`axf:printer-marks-line-length="${ll.slice(0, 20)}"`);
@@ -564,7 +568,7 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
     }
   }
   // 塗り足しの無い辺の、仕上がりとトンボの間のマージン (auto は既定)
-  const zm = fo.attr(m, 'axf:printer-marks-zero-margin')?.trim();
+  const zm = trimXmlOpt(fo.attr(m, 'axf:printer-marks-zero-margin'));
   if (zm && zm !== 'auto') {
     const v = lenMm(zm);
     if (v !== undefined) out.trimMarkZeroMargin = v;
@@ -574,14 +578,14 @@ function printerMarks(fo: FoPageHost, m: XEl, fs: number): Partial<PageMaster> {
   fo.attr(m, 'axf:printer-marks-over-content');
   // 見開きの背表紙の幅 (製品の公開の説明 ahf-ext.html の axf:printer-marks-spine-width: 0pt より大きければ、版面を左右の見開きと見て、
   // 背表紙の部分のセンタートンボを背幅トンボとして出す)。上下のセンタートンボを、背の両端 (中央 ± 幅の半分) の 2 本にする (paint.ts)
-  const sw = fo.attr(m, 'axf:printer-marks-spine-width')?.trim();
+  const sw = trimXmlOpt(fo.attr(m, 'axf:printer-marks-spine-width'));
   if (sw) {
     const v = lenMm(sw);
     if (v === undefined) fo.miss(`axf:printer-marks-spine-width="${sw.slice(0, 20)}"`);
     else if (v > 0) out.trimMarkSpineWidth = v;
   }
   // 仕上がり (塗り足し) の外にはみ出した内容を描く (visible)。hidden (初期値) は塗り足しの端で切る
-  const cav = fo.attr(m, 'axf:crop-area-visibility')?.trim();
+  const cav = trimXmlOpt(fo.attr(m, 'axf:crop-area-visibility'));
   if (cav === 'visible') out.cropAreaVisible = true;
   else if (cav && cav !== 'hidden') fo.miss(`axf:crop-area-visibility="${cav.slice(0, 20)}"`);
   return out;

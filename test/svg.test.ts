@@ -11,6 +11,13 @@ import { FAMILY, doc, makeEngine, pageOps, pageXObjectsBesidesVectors } from './
 const parse = (s: string) => new DOMParser().parseFromString(s, 'image/svg+xml') as never;
 const svg = (body: string, attrs = 'width="100" height="50" viewBox="0 0 100 50"') => `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${body}</svg>`;
 
+  it('SVG 2 の属性の値の並び (viewBox・points・preserveAspectRatio) の区切りは、FF (U+000C) も空白 (SVG 2 §9.3.9 の wsp。HTML の中の svg には書ける)', () => {
+    const d = parseSvg(svg('<polygon points="0,0\f10,0\f10\f10" fill="#000"/>', 'width="100" height="50" viewBox="0\f0\f200\f100" preserveAspectRatio="xMinYMin\fslice"'), parse)!;
+    expect(d.viewBox).toEqual([0, 0, 200, 100]);
+    // 点の並び: 3 点 (M と L 2 つ)
+    expect(d.shapes[0].segs.filter((g) => g.op === 'M' || g.op === 'L').length).toBe(3);
+  });
+
 describe('SVG → ベクタ', () => {
   it('単位の付いた長さは利用者座標 (px) に直す。viewBox の無い根の svg は、width・height を px にして viewBox にする (SVG 1.1 §7.10)', () => {
     const d = parseSvg(svg('<rect x="1cm" y="0" width="1in" height="12pt"/>', 'width="4.5cm" height="2in"'), parse)!;

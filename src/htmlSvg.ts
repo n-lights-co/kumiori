@@ -9,6 +9,8 @@
  * 「adjust SVG attributes」の表。viewbox → viewBox など)。解析器は書いたとおりの綴りを残すので、HTML の構文で読んだ文書
  * で、小文字で書いた属性名にだけ当てる (XML として読んだ文書 (XHTML) は、綴りのとおり)
  */
+import { trimCss } from './whitespace';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
 
@@ -172,7 +174,7 @@ export function serializeInlineSvg(root: Element, styleOf?: InlineSvgStyle): str
       if (a.name.includes(':') && !usable(a.name, scope)) continue;
       let value = a.value;
       if (added && a.name === 'style' && !styled) {
-        const own = value.trim().replace(/;\s*$/, '');
+        const own = trimCss(value).replace(/;[\t\n\f\r ]*$/, '');
         value = own ? `${own}; ${added}` : added;
         styled = true;
       }

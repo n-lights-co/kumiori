@@ -10,6 +10,7 @@
  *   cm = [ sx·cosφ, sx·sinφ, −sinφ, cosφ, P.x, H−P.y ]   (φ = −θ : y 上向きでは時計回り = 負の回転)
  * を求め、その内側で原点 (0,0) に drawText する。縦書きの横倒し字・縦中横の圧縮が同じ式で表現できる。
  */
+import { trimCss } from './whitespace';
 import { featureMap } from './featureValues';
 import { limits, type LimitName } from './limits';
 import { formatPageNumber } from './pageNumber';
@@ -767,7 +768,7 @@ function solidOf(shapes: SvgShape[], toCmyk: CmykConverter, css?: string): FlatI
   if (sh.fill === undefined || sh.fillPaint || sh.fillPattern || sh.image || sh.group || sh.masks?.length || sh.blend || sh.fillOpacity < 1) return undefined;
   if (sh.stroke !== undefined && sh.strokeWidth > 0) return undefined;
   const color = css ?? sh.fill;
-  if (alphaOf(color) < 1 || /^\s*(transparent|none)\s*$/i.test(color)) return undefined;
+  if (alphaOf(color) < 1 || /^[\t\n\f\r ]*(transparent|none)[\t\n\f\r ]*$/i.test(color)) return undefined;
   // 輪郭の覆う凸の多角形と、切り抜きの覆う凸の多角形 (どれかが凸の形でなければ使わない)。下の色は、そのすべての中にある所
   const regions: number[][] = [];
   for (const segs of [shapeSegs(sh), ...(sh.clips ?? []).map((c) => c.segs)]) {
@@ -2144,7 +2145,7 @@ class PdfPainter implements Painter {
     if (!s || !st || s.v || !s.join || !this.chainable(prev) || r.fakeBold || r.stroke || alphaOf(r.css) < 1) return false;
     // 同じ行の字だけ (表の別のセル・ルビの字は、別の行)
     if (!this.curLine || s.line !== this.curLine) return false;
-    if (text === undefined || st.text === undefined || !text || /^\s/.test(text) || endsWs(st)) return false;
+    if (text === undefined || st.text === undefined || !text || /^\s/.test(text) || endsWs(st)) return false; // Unicode の空白: 空白の字 (U+3000 も) で始まる並びはつなげない
     if (s.a !== m[0] || s.b !== m[1] || s.c !== m[2] || s.d !== m[3]) return false;
     const det = s.a * s.d - s.b * s.c;
     if (Math.abs(det) < 1e-9) return false;
@@ -2234,7 +2235,7 @@ class PdfPainter implements Painter {
           // 前の字と、空白の字でない広い空きでつながるか (TextSeg.st)
           const st = s.st;
           const sameLine = !!this.curLine && s.line === this.curLine;
-          const connect = sameLine && wide && !!text && !/^\s/.test(text) && st?.text !== undefined && !endsWs(st);
+          const connect = sameLine && wide && !!text && !/^\s/.test(text) && st?.text !== undefined && !endsWs(st); // Unicode の空白: 取り出す字の空白 (U+3000 も)
           // フォントの変わる所をまたいだ囲み (joinAcross) は、つながらない字の前で閉じる (この字は新しい字の並びに置く)
           if (r.span && !connect) this.closeSpan(r);
           else {
@@ -2270,13 +2271,13 @@ class PdfPainter implements Painter {
     if (Math.abs(ox - s.ox) > 1e-6 || Math.abs(oy - s.oy) > 1e-6) {
       s.ox = ox;
       s.oy = oy;
-      if (!(sameLine && wide && text && c.text !== undefined && !endsWs(c) && !/^\s/.test(text))) {
+      if (!(sameLine && wide && text && c.text !== undefined && !endsWs(c) && !/^\s/.test(text))) { // Unicode の空白: 取り出す字の空白 (U+3000 も)
         s.chains.push({ at: s.parts.length, text });
         return;
       }
     }
     // ほんものの空白の字の前後の空き (語の間を広げた両端揃え) は数えない: 空白の字が、そのまま取り出される
-    if (wide && c.text !== undefined && text !== undefined && !endsWs(c) && !/^\s/.test(text)) c.wide = true;
+    if (wide && c.text !== undefined && text !== undefined && !endsWs(c) && !/^\s/.test(text)) c.wide = true; // Unicode の空白: 取り出す字の空白 (U+3000 も)
     if (c.text === undefined || text === undefined) c.text = undefined;
     else appendText(c, text);
   }
@@ -2332,8 +2333,8 @@ class PdfPainter implements Painter {
       let to = end;
       while (to > from && (!isGlyph(to - 1) || isWs(to - 1))) to--;
       let text = c.text!;
-      if (from > c.at) text = text.replace(/^\s+/, '');
-      if (to < end) text = text.replace(/\s+$/, '');
+      if (from > c.at) text = text.replace(/^\s+/, ''); // Unicode の空白: 囲みの外に出す空白の字 (U+3000 も)
+      if (to < end) text = text.replace(/\s+$/, ''); // Unicode の空白: 囲みの外に出す空白の字 (U+3000 も)
       if (from >= to || !text) {
         show(s.parts.slice(c.at, end), i === 0);
         return;
@@ -2547,7 +2548,7 @@ class PdfPainter implements Painter {
   private flatPaint(make: (css: string, k: number) => FlatItem | undefined, css: string, opacity: number, emit: (css: string) => void): boolean {
     const f = this.fl;
     if (!f || f.direct) return false;
-    if (/^\s*(transparent|none)\s*$/i.test(css)) return false;
+    if (/^[\t\n\f\r ]*(transparent|none)[\t\n\f\r ]*$/i.test(css)) return false;
     const own = opacity * alphaOf(css);
     if (f.recording) {
       const it = make(css, opacity);
@@ -3108,7 +3109,7 @@ function setDocumentInfo(pdf: PDFDocument, tree: Pick<AreaTree, 'title' | 'info'
   if (tree.info?.subject) pdf.setSubject(tree.info.subject);
   // 区切りだけ (",") のキーワードは、空の Keywords を書かない (pdf-lib が空の文字列を書くと、XMP の pdf:Keywords が無いので、PDF/A・X-4 の
   // Info と XMP の一致の検査に落ちる)
-  const keywords = tree.info?.keywords?.split(/[,、]\s*/).filter(Boolean);
+  const keywords = tree.info?.keywords?.split(/[,、][\t\n\f\r ]*/).filter(Boolean);
   if (keywords?.length) pdf.setKeywords(keywords);
   pdf.setProducer('Kumiori (組み織り) typesetting engine');
   pdf.setCreator('Kumiori');
@@ -3324,7 +3325,7 @@ async function embedImages(
       const a = opts.assets?.get(src);
       if (!a?.bytes || a.mime !== 'image/svg+xml') continue;
       const text = new TextDecoder().decode(a.bytes);
-      if (/foreignObject/i.test(text) || /<(?:[\w-]+:)?use\b[^>]*\shref\s*=\s*["'][^#"']/i.test(text) || /<(?:[\w-]+:)?use\b[^>]*xlink:href\s*=\s*["'][^#"']/i.test(text)) {
+      if (/foreignObject/i.test(text) || /<(?:[\w-]+:)?use\b[^>]*[\t\n\r ]href[\t\n\r ]*=[\t\n\r ]*["'][^#"']/i.test(text) || /<(?:[\w-]+:)?use\b[^>]*xlink:href[\t\n\r ]*=[\t\n\r ]*["'][^#"']/i.test(text)) {
         keepAll = true;
         break;
       }
@@ -4477,7 +4478,7 @@ export async function renderPdfPages(src: PdfPageSource, fonts: FontManager, opt
   }
   // FreeText の表示 (appearance stream) に使う書体: 注釈の文字をすべて持つ、埋め込み済みの書体
   const textFont = (text: string): PdfFont | undefined => {
-    const cps = [...text.replace(/\s/g, '')].map((c) => c.codePointAt(0)!);
+    const cps = [...text.replace(/\s/g, '')].map((c) => c.codePointAt(0)!); // Unicode の空白: 空白の字 (U+3000 も) は、書体に字形が無くてもよい
     for (const f of fonts.all()) {
       const e = embedded.get(f.key);
       if (e && cps.every((cp) => f.fk.hasGlyphForCodePoint(cp))) return e;
@@ -4691,16 +4692,16 @@ const SVG_FACES = new WeakMap<FontManager, Set<string>>();
 export async function registerSvgFonts(fonts: FontManager, svg: string) {
   let done = SVG_FACES.get(fonts);
   if (!done) SVG_FACES.set(fonts, (done = new Set()));
-  for (const m of svg.matchAll(/@font-face\s*\{([^{}]*)\}/gi)) {
+  for (const m of svg.matchAll(/@font-face[\t\n\f\r ]*\{([^{}]*)\}/gi)) {
     // CSS の文字列の中の「\ + 改行」は、行の続き (改行を取り除く)
     const body = m[1].replace(/\\\r?\n/g, '');
-    const fam = /font-family\s*:\s*(['"]?)([^;'"]+)\1/i.exec(body)?.[2]?.trim();
-    const data = /url\(\s*(['"]?)data:[^;,]*(?:;[^;,]*)*;base64,([A-Za-z0-9+/=\s]+)\1\s*\)/i.exec(body)?.[2];
+    const fam = trimCss(/font-family[\t\n\f\r ]*:[\t\n\f\r ]*(['"]?)([^;'"]+)\1/i.exec(body)?.[2] ?? '') || undefined;
+    const data = /url\([\t\n\f\r ]*(['"]?)data:[^;,]*(?:;[^;,]*)*;base64,([A-Za-z0-9+/=\t\n\f\r ]+)\1[\t\n\f\r ]*\)/i.exec(body)?.[2];
     if (!fam || !data) continue;
     // font-weight・font-style の記述子 (CSS Fonts 4 §4.4・§4.3): 太さ (bold は 700。範囲は最初の値) と、斜体・斜めの書体
-    const fw = /font-weight\s*:\s*([^;]+)/i.exec(body)?.[1].trim().split(/\s+/)[0];
+    const fw = trimCss(/font-weight[\t\n\f\r ]*:[\t\n\f\r ]*([^;]+)/i.exec(body)?.[1] ?? '').split(/[\t\n\f\r ]+/)[0];
     const weight = fw === 'bold' ? 700 : fw && /^\d+$/.test(fw) ? Math.min(1000, Math.max(1, parseInt(fw, 10))) : 400;
-    const fs = /font-style\s*:\s*([^;]+)/i.exec(body)?.[1].trim();
+    const fs = trimCss(/font-style[\t\n\f\r ]*:[\t\n\f\r ]*([^;]+)/i.exec(body)?.[1] ?? '');
     const style = fs === 'italic' ? ('italic' as const) : fs && /^oblique\b/.test(fs) ? ('oblique' as const) : undefined;
     const key = `${fam}\0${weight}\0${style ?? ''}`;
     if (done.has(key) || (fonts.has(fam) && ![...done].some((k) => k.startsWith(`${fam}\0`)))) continue;
@@ -4719,7 +4720,7 @@ export async function registerSvgFonts(fonts: FontManager, svg: string) {
  * XSL-FO の language は ISO 639-2 の 3 字でもよいので、3 字の符号を 2 字に直す (languageTag.ts の primaryLanguage)
  */
 export function svgLanguageTag(lang: string): string {
-  const [base, ...rest] = lang.trim().replace(/_/g, '-').split('-');
+  const [base, ...rest] = trimCss(lang).replace(/_/g, '-').split('-');
   return [primaryLanguage(base), ...rest].join('-');
 }
 
@@ -4763,7 +4764,7 @@ async function typesetForeignObjects(
     c.ancestors.forEach((a, k) => {
       const name = FOREIGN_WRAPPERS.has(a.name) ? a.name : 'div';
       const last = k === c.ancestors.length - 1;
-      const style = [a.style?.trim().replace(/;?\s*$/, ''), last ? c.inherited : '', 'display:contents!important'].filter(Boolean).join(';');
+      const style = [(a.style === undefined ? undefined : trimCss(a.style).replace(/;?[\t\n\f\r ]*$/, '')), last ? c.inherited : '', 'display:contents!important'].filter(Boolean).join(';');
       open += `<${name}${a.id ? ` id="${attr(a.id)}"` : ''}${a.className ? ` class="${attr(a.className)}"` : ''} style="${attr(style)}">`;
       close = `</${name}>${close}`;
     });
@@ -4773,7 +4774,7 @@ async function typesetForeignObjects(
       // 中身に字があるのに、組んだ結果が枠の中に何も描かない (枠の外に出た・組めずに落ちた) ときは、黙って消さずに知らせて、
       // 文字だけの近似にする (Mermaid のラベルの <span><p>…</p></span> の形など)。
       // 下のタグを外す置き換えは、空白でない文字が残るかを見るだけで、結果を HTML として出さない (サニタイズではない)
-      if (shapes && !shapesMeet(shapes, c.width, c.height) && /\S/.test(c.content.replace(/<style[^>]*>[\s\S]*?<\/style>|<script[^>]*>[\s\S]*?<\/script>|<[^>]*>/gi, ''))) {
+      if (shapes && !shapesMeet(shapes, c.width, c.height) && /[^\t\n\f\r ]/.test(stripTagsForTextCheck(c.content))) {
         warn(
           diag('pdf/foreign-object-approximated', msg(
             `SVG の foreignObject の中身を組んだものが、枠 (幅 ${+c.width.toFixed(2)}・高さ ${+c.height.toFixed(2)}) の中に何も描画されないので、文字だけを近似して描画します`,
@@ -5104,7 +5105,7 @@ function outlineVertical(fonts: FontManager, text: string, family: string | unde
   // 輪郭の線分にメモリと時間を使い切らない)
   let one: { chars: TextChars; outline?: () => Seg[]; glyphMatrix: Matrix } | undefined;
   for (const ch of drawn) {
-    const font = fonts.getForChar(family?.split(',')[0]?.replace(/['"]/g, '').trim(), weight, ch);
+    const font = fonts.getForChar(family === undefined ? undefined : trimCss(family.split(',')[0].replace(/['"]/g, '')), weight, ch);
     const has = (c: string) => {
       try {
         return font.fk.hasGlyphForCodePoint(c.codePointAt(0)!);
@@ -5248,7 +5249,7 @@ export function outlineText(
   lazy = false,
 ): { segs: Seg[]; advance: number; chars?: TextChars; glyphMatrix?: Matrix; outline?: () => Seg[]; ascent?: number; descent?: number } | null {
   if (vertical) return outlineVertical(fonts, text, family, weight, size, uniqueNames, style, vertical, lazy);
-  const names = family?.split(',').map((f) => f.replace(/['"]/g, '').trim()) ?? [];
+  const names = family?.split(',').map((f) => trimCss(f.replace(/['"]/g, ''))) ?? [];
   // アンテナハウス互換: ファミリー名の前に、PostScript 名・完全な名前で探す (見つかれば、その書体の太さで描く)
   const unique = uniqueNames ? names.map((f) => (fonts.has(f) ? undefined : fonts.uniqueName(f))).find(Boolean) : undefined;
   if (unique && !names.some((f) => fonts.has(f))) return outlineText(fonts, text, unique.family, unique.weight, size, false, style, undefined, features, lazy);
@@ -5619,7 +5620,7 @@ function autoFontSize(field: { dict: PDFDict; getWidgets(): Array<{ dict: PDFDic
   for (const d of [field.dict, ...field.getWidgets().map((w) => w.dict)]) {
     const da = d.lookup(PDFName.of('DA'));
     if (!(da instanceof PDFString) && !(da instanceof PDFHexString)) continue;
-    d.set(PDFName.of('DA'), PDFString.of(da.decodeText().replace(/(\/[^\s/]+\s+)[\d.]+(\s+Tf)/g, '$10$2')));
+    d.set(PDFName.of('DA'), PDFString.of(da.decodeText().replace(/(\/[^\0\t\n\f\r /]+[\0\t\n\f\r ]+)[\d.]+([\0\t\n\f\r ]+Tf)/g, '$10$2')));
   }
 }
 
@@ -6148,16 +6149,30 @@ const wsEnd = new WeakMap<object, boolean>();
 const INVISIBLE_ONLY = /^[\u200B-\u200D\u2060\uFEFF]+$/;
 /** 空白の字だけの字か (字形の位置を、置き換えの文字列の囲みの外に出す空白。flushSeg) */
 function isWsText(text: string): boolean {
-  return /^\s+$/.test(text);
+  return /^\s+$/.test(text); // Unicode の空白: 字形の無い空白の字 (U+3000 も)
 }
 function endsWs(o: { text?: string }): boolean {
   let v = wsEnd.get(o);
-  if (v === undefined) wsEnd.set(o, (v = o.text !== undefined && /\s$/.test(o.text)));
+  if (v === undefined) wsEnd.set(o, (v = o.text !== undefined && /\s$/.test(o.text))); // Unicode の空白: 取り出す字の空白 (U+3000 も)
   return v;
 }
 /** o.text に add を足す (空白の字で終わるかも覚える) */
 function appendText(o: { text?: string }, add: string): void {
-  const ws = add ? /\s$/.test(add) : endsWs(o);
+  const ws = add ? /\s$/.test(add) : endsWs(o); // Unicode の空白: 取り出す字の空白 (U+3000 も)
   o.text = (o.text ?? '') + add;
   wsEnd.set(o, ws);
+}
+
+/**
+ * 字が残るかを見るために、HTML の文字列から style・script の要素とタグを外したもの (結果は HTML として出さない。サニタイズではない)。
+ * 外した後にタグの形が新しくできることがある (<scr<script></script>ipt> など) ので、変わらなくなるまで繰り返す
+ */
+function stripTagsForTextCheck(html: string): string {
+  let prev: string;
+  let s = html;
+  do {
+    prev = s;
+    s = s.replace(/<style[^>]*>[\s\S]*?<\/style>|<script[^>]*>[\s\S]*?<\/script>|<[^>]*>/gi, '');
+  } while (s !== prev);
+  return s;
 }

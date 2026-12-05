@@ -12,6 +12,7 @@ import type { PdfRenderOptions } from './pdfRenderer';
 import { loadHyphenator } from './hyphenation';
 import { countryToRegion } from './languageTag';
 import { rejoin, thisCall } from './callContext';
+import { trimCss, trimXml } from './whitespace';
 
 /** 文書の種類 (XSL-FO・HTML) */
 export type DocKind = 'fo' | 'html';
@@ -78,7 +79,7 @@ export function ahCascadeOptions(
  */
 function ahRelativeWeight(faces: Map<string, number[]>): (family: string, parentWeight: number, kind: 'bolder' | 'lighter') => number | undefined {
   return (family, pw, kind) => {
-    const first = family.split(',')[0]?.trim().replace(/^["']|["']$/g, '').toLowerCase();
+    const first = trimCss(family.split(',')[0]).replace(/^["']|["']$/g, '').toLowerCase();
     const ws = first ? faces.get(first) : undefined;
     return ws?.length ? relativeWeightCss21(ws, pw, kind) : undefined;
   };
@@ -139,8 +140,8 @@ export function compatWidthMatch(kind: DocKind, ah: boolean): boolean {
 /** XSL-FO の文書に出てくる言語 (xml:lang・language 属性。none は除く) */
 export function foLanguages(text: string): string[] {
   const langs = new Set<string>();
-  for (const m of text.matchAll(/(?:xml:lang|\blanguage)\s*=\s*["']([^"']+)["']/gi)) {
-    const v = m[1].trim();
+  for (const m of text.matchAll(/(?:xml:lang|\blanguage)[\t\n\r ]*=[\t\n\r ]*["']([^"']+)["']/gi)) {
+    const v = trimXml(m[1]);
     if (v && v.toLowerCase() !== 'none') langs.add(v);
   }
   return [...langs];
@@ -151,12 +152,12 @@ export function foLanguages(text: string): string[] {
  * 言語の指定の無い所は英語 (en) で分綴するので、en は常に読み込む。対応していない言語は読み飛ばす
  */
 export async function loadFoHyphenators(text: string): Promise<void> {
-  if (!/hyphenate\s*=\s*["']true/.test(text)) return;
+  if (!/hyphenate[\t\n\r ]*=[\t\n\r ]*["']true/.test(text)) return;
   const langs = ['en', ...foLanguages(text)];
   // country (XSL 1.1 §7.10.1) を足した言語 (language="en" country="GB" → en-GB) の規則も読み込む
   const countries = new Set<string>();
   // (取り込みと同じく、ISO 3166 の 3 字・3 桁の数字の符号は 2 字に直す)
-  for (const m of text.matchAll(/\bcountry\s*=\s*["']\s*([A-Za-z]{2,3}|\d{3})\s*["']/g)) {
+  for (const m of text.matchAll(/\bcountry[\t\n\r ]*=[\t\n\r ]*["'][\t\n\r ]*([A-Za-z]{2,3}|\d{3})[\t\n\r ]*["']/g)) {
     const c = countryToRegion(m[1]);
     if (c) countries.add(c);
   }
@@ -184,22 +185,26 @@ export function foFontFaceCss(text: string): string | undefined {
   const out: string[] = [];
   for (const m of text.matchAll(/<axf:font-face\b([^>]*?)\/?>/g)) {
     const attrs = new Map<string, string>();
-    for (const a of m[1].matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs.set(a[1], unescape(a[2] ?? a[3] ?? ''));
-    const family = attrs.get('font-family')?.trim();
-    let src = attrs.get('src')?.trim();
+    for (const a of m[1].matchAll(/([\w:-]+)[\t\n\r ]*=[\t\n\r ]*(?:"([^"]*)"|'([^']*)')/g)) attrs.set(a[1], unescape(a[2] ?? a[3] ?? ''));
+    const familyAttr = attrs.get('font-family');
+    const family = familyAttr === undefined ? undefined : trimXml(familyAttr);
+    const srcAttr = attrs.get('src');
+    let src = srcAttr === undefined ? undefined : trimXml(srcAttr);
     if (!family || !src) continue;
     // url()・local() の無いファイルの名前は url() に包む (製品の説明: <uri-specification> はファイルの名前でもよい)
     src = src
       .split(/,(?![^(]*\))/)
-      .map((s) => s.trim())
-      .map((s) => (/^(url|local)\(/i.test(s) ? s : `url(${JSON.stringify(s.replace(/\s+format\(.*\)$/i, ''))})${(/\s+(format\(.*\))$/i.exec(s) ?? [])[1] ? ' ' + /\s+(format\(.*\))$/i.exec(s)![1] : ''}`))
+      .map((s) => trimCss(s))
+      .map((s) => (/^(url|local)\(/i.test(s) ? s : `url(${JSON.stringify(s.replace(/[\t\n\r ]+format\(.*\)$/i, ''))})${(/[\t\n\r ]+(format\(.*\))$/i.exec(s) ?? [])[1] ? ' ' + /[\t\n\r ]+(format\(.*\))$/i.exec(s)![1] : ''}`))
       .join(', ');
     const decl = [`font-family: ${JSON.stringify(family.replace(/^["']|["']$/g, ''))}`, `src: ${src}`];
     for (const k of ['font-style', 'font-weight', 'font-stretch', 'size-adjust']) {
-      const v = attrs.get(k)?.trim();
+      const attr = attrs.get(k);
+      const v = attr === undefined ? undefined : trimXml(attr);
       if (v) decl.push(`${k}: ${v}`);
     }
-    const ur = attrs.get('unicode-range')?.trim();
+    const urAttr = attrs.get('unicode-range');
+    const ur = urAttr === undefined ? undefined : trimXml(urAttr);
     if (ur && ur.toLowerCase() !== 'all') decl.push(`unicode-range: ${ur}`);
     out.push(`@font-face { ${decl.join('; ')} }`);
   }

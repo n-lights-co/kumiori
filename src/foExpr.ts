@@ -49,7 +49,7 @@ function tokenize(s: string): Tok[] | undefined {
   let i = 0;
   while (i < s.length) {
     const c = s[i];
-    if (/\s/.test(c)) {
+    if (/[\t\n\r ]/.test(c)) {
       i++;
       continue;
     }

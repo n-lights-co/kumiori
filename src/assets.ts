@@ -1,3 +1,4 @@
+import { trimCss, trimXmlStart } from './whitespace';
 import { limits } from './limits';
 import { exifOrientation } from './exifOrientation';
 import { epsPreview, imageInfo, isPdf, pixelDensity } from './imageInfo';
@@ -88,7 +89,7 @@ export interface ImageAsset {
  * (PDF でない画像は page= の範囲を読まないので、書き換えても変わらない)
  */
 export function backgroundPdfSrc(src: string): string {
-  if (/^data:application\/pdf/i.test(src)) return src.replace(/^(data:[^,]*?;\s*page=)(\d+)-\d*|^(data:[^,]*?;\s*page=)all\b/i, (_, a?: string, n?: string, b?: string) => (a ? `${a}${n}` : `${b}1`));
+  if (/^data:application\/pdf/i.test(src)) return src.replace(/^(data:[^,]*?;[\t\n\f\r ]*page=)(\d+)-\d*|^(data:[^,]*?;[\t\n\f\r ]*page=)all\b/i, (_, a?: string, n?: string, b?: string) => (a ? `${a}${n}` : `${b}1`));
   const hash = src.indexOf('#');
   if (hash < 0 || /^data:/i.test(src)) return src;
   const path = src.slice(0, hash).replace(/\?.*$/s, '');
@@ -99,10 +100,10 @@ export function backgroundPdfSrc(src: string): string {
 }
 
 export function normalizeSrc(src: string): string {
-  let s = src.trim();
+  let s = trimCss(src);
   // url(…) の中身 (/^url\(\s*(['"]?)(.*?)\1\s*\)$/i と同じ結果を、空白の長い並びでも長さに比例した手間で。urlFunctionBody)
   s = urlFunctionBody(s, 'match', false) ?? s;
-  s = s.replace(/^['"]|['"]$/g, '').trim();
+  s = trimCss(s.replace(/^['"]|['"]$/g, ''));
   if (/^data:/i.test(s)) return s;
   s = s.replace(/^\.\//, '').replace(/\\/g, '/');
   try {
@@ -115,7 +116,7 @@ export function normalizeSrc(src: string): string {
 
 /** 参照の fragment (# の後ろ。RFC 3986 §3.5)。data: の URL と、# の無い参照は undefined */
 export function fragmentOf(src: string): string | undefined {
-  const s = src.trim();
+  const s = trimCss(src);
   const k = s.indexOf('#');
   return k < 0 || /^data:/i.test(s) ? undefined : s.slice(k + 1);
 }
@@ -167,7 +168,7 @@ export function mentionedFiles(texts: string[], formats: readonly ImageFormat[] 
   // 引用符の外の名前は、拡張子を先に探して、そこから前へ、区切りの字 (か、前の名前の終わり) までたどる。名前の先頭から拡張子を探す形
   // (区切りでない字の並び + 拡張子) は、区切りの無い長い並び (data: の URL の base64 など) で、並びの長さの 2 乗の手間になり、
   // 書体を data: で埋め込んだ 700KB ほどの文書 (細工の無いもの) で 1 分を超えていた
-  const isDelim = (c: string) => /[\s"'()<>=,;\\]/.test(c);
+  const isDelim = (c: string) => /[\t\n\f\r "'()<>=,;\\]/.test(c);
   for (const t of texts) {
     for (const m of t.matchAll(quoted)) add(m[1]);
     let prevEnd = 0;
@@ -703,7 +704,7 @@ export class AssetStore {
     if (!mime) {
       // MathML の文字のファイル (.mml / .xml) は、画像ではなく文字として登録する
       const text = new TextDecoder().decode(bytes);
-      if (/<([\w-]+:)?math[\s>]/.test(text)) this.registerText(name, text);
+      if (/<([\w-]+:)?math[\t\n\r >]/.test(text)) this.registerText(name, text);
       return undefined;
     }
     const dpi = pixelDensity(bytes);
@@ -836,7 +837,7 @@ export class AssetStore {
     const shown = name.slice(0, 200);
     // data: の URI の種類の引数 page=N (data:application/pdf;page=3;base64,…) は、アンテナハウスの拡張 (公開の説明書の「PDF の埋め込み」の節)。
     // application/pdf に page という引数は無い (RFC 3778) ので、互換の指定のときだけ読む (CLAUDE.md の「仕様の根拠」)
-    const dataPage = /^data:/i.test(name) ? /^data:[^,]*?;\s*page=([^;,]*)/i.exec(name)?.[1] : undefined;
+    const dataPage = /^data:/i.test(name) ? /^data:[^,]*?;[\t\n\f\r ]*page=([^;,]*)/i.exec(name)?.[1] : undefined;
     if (dataPage !== undefined && !this.opts.pdfCompat) {
       const detail = msg(`data: の URI の page= は、互換の指定 (--compat antenna・--style ah) のときだけ読みます。1 ページ目を貼ります`, `page= in a data: URI is read only in compatibility mode (--compat antenna, --style ah); the first page is used`);
       this.warn(diag('image/pdf-fragment', msg(`PDF の画像 ${shown}: ${detail}`, `PDF image ${shown}: ${detail}`), { src: shown, detail }));
@@ -957,8 +958,8 @@ function sniffMime(b: Uint8Array, hint: string): string {
   if (s(0, 'GIF8')) return 'image/gif';
   if (s(0, 'BM')) return 'image/bmp';
   if (s(0, 'RIFF') && s(8, 'WEBP')) return 'image/webp';
-  const head = new TextDecoder().decode(b.subarray(0, 512)).trimStart();
-  if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg')) || /<svg[\s>]/.test(head)) return 'image/svg+xml';
+  const head = trimXmlStart(new TextDecoder().decode(b.subarray(0, 512)));
+  if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg')) || /<svg[\t\n\r >]/.test(head)) return 'image/svg+xml';
   return hint.startsWith('image/') ? hint : '';
 }
 
@@ -1355,8 +1356,8 @@ async function decode(bytes: Uint8Array, mime: string): Promise<{ element: Canva
     let text = new TextDecoder().decode(bytes);
     // <foreignObject> を含む SVG を描いた Canvas は、ブラウザが書き出しを拒む (PDF 用の PNG に変換できない)。
     // 取り除いて描く (Illustrator の SVG は <switch> の中の代わりの図形が使われる)
-    if (/<foreignObject[\s>]/.test(text)) {
-      text = text.replace(/<foreignObject[\s>][\s\S]*?<\/foreignObject>/g, '');
+    if (/<foreignObject[\t\n\r >]/.test(text)) {
+      text = text.replace(/<foreignObject[\t\n\r >][\s\S]*?<\/foreignObject>/g, '');
       blob = new Blob([text], { type: mime });
     }
     const url = URL.createObjectURL(blob);
@@ -1369,7 +1370,7 @@ async function decode(bytes: Uint8Array, mime: string): Promise<{ element: Canva
     let w = img.naturalWidth;
     let h = img.naturalHeight;
     if (!w || !h) {
-      const vb = /viewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(text);
+      const vb = /viewBox[\t\n\r ]*=[\t\n\r ]*["'][\t\n\r ]*[-\d.]+[\t\n\r ,]+[-\d.]+[\t\n\r ,]+([\d.]+)[\t\n\r ,]+([\d.]+)/.exec(text);
       w = vb ? parseFloat(vb[1]) : 300;
       h = vb ? parseFloat(vb[2]) : 150;
     }
@@ -1387,7 +1388,7 @@ async function decode(bytes: Uint8Array, mime: string): Promise<{ element: Canva
  */
 export function svgStartTag(t: string): string | undefined {
   // svg の開始タグ (名前空間の接頭辞の付いた svg:svg も)
-  const svgTag = /<(?:[\w.-]+:)?svg[\s/>]/iy;
+  const svgTag = /<(?:[\w.-]+:)?svg[\t\n\r />]/iy;
   /**
    * from から、引用符の外の > の次の位置 (無ければ -1)。brackets なら、[ ] の中の > も飛ばす (DOCTYPE の内部の宣言)。
    * 内部の宣言の中の注釈・処理命令は、まるごと飛ばす (XML 1.0 §2.8 の intSubset: markupdecl のほかに PI・Comment も書ける。
@@ -1467,12 +1468,12 @@ export function headerSize(b: Uint8Array, mime: string): { width: number; height
     // 空白を読む所 (\s*) を続けて並べない: 単位が無く引用符の前に別の字があると、空白の分け方を全部試して長さの 2 乗の時間になる
     // (開始タグはファイル全体から探すので、長さに上限が無い)
     const len = (n: string) => {
-      const m = new RegExp(`\\b${n}\\s*=\\s*["']\\s*([\\d.]+)\\s*(?:(px|pt|pc|mm|cm|in|q|em|ex|rem)\\s*)?["']`, 'i').exec(svg);
+      const m = new RegExp(`\\b${n}[\\t\\n\\r ]*=[\\t\\n\\r ]*["'][\\t\\n\\r ]*([\\d.]+)[\\t\\n\\r ]*(?:(px|pt|pc|mm|cm|in|q|em|ex|rem)[\\t\\n\\r ]*)?["']`, 'i').exec(svg);
       if (!m) return undefined;
       const k = { px: 1, pt: 4 / 3, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96, q: 96 / 101.6, em: 16, ex: 8, rem: 16 }[(m[2] ?? 'px').toLowerCase() as 'px'];
       return parseFloat(m[1]) * k;
     };
-    const vb = /\bviewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(svg);
+    const vb = /\bviewBox[\t\n\r ]*=[\t\n\r ]*["'][\t\n\r ]*[-\d.]+[\t\n\r ,]+[-\d.]+[\t\n\r ,]+([\d.]+)[\t\n\r ,]+([\d.]+)/i.exec(svg);
     const [vw, vh] = vb ? [parseFloat(vb[1]), parseFloat(vb[2])] : [undefined, undefined];
     // 幅・高さの指定が無ければ viewBox の大きさ。片方だけなら viewBox の縦横比で。どちらも無ければ 300×150 (ブラウザと同じ)
     const w = len('width') ?? (vw !== undefined && vh !== undefined && len('height') !== undefined ? (len('height')! * vw) / vh : vw);

@@ -13,6 +13,7 @@
  */
 import { cssNestLimit } from './limits';
 import { splitTop } from './cssText';
+import { trimCss, trimCssStart } from './whitespace';
 
 type AttrOp = '' | '=' | '~=' | '|=' | '^=' | '$=' | '*=';
 
@@ -100,7 +101,7 @@ export function parseSelectorList(text: string, forgiving = false, ns: Namespace
   try {
     const out: Selector[] = [];
     for (const part of splitComma(text)) {
-      const s = parseComplex(part.trim());
+      const s = parseComplex(trimCss(part));
       if (s) out.push(s);
       else if (!forgiving) return [];
     }
@@ -147,7 +148,7 @@ const splitComma = (s: string): string[] => splitTop(s, ',', { brackets: true })
  * セレクタの並びの、カンマで分けた 1 つずつの字 (前後の空白を除く)。parseSelectorList (forgiving でないもの) が読めた並びでは、
  * 返す Selector と同じ数・同じ順 (1 つの部分から 1 つの Selector を作るので)
  */
-export const selectorListParts = (s: string): string[] => splitComma(s).map((p) => p.trim());
+export const selectorListParts = (s: string): string[] => splitComma(s).map((p) => trimCss(p));
 
 /** 16 進の逃がしの字。0・サロゲート・0x10FFFF を超える値は U+FFFD (CSS Syntax 3 §4.3.7) */
 const cssCodePoint = (hex: string) => {
@@ -199,12 +200,12 @@ function parseComplex1(text: string): Selector | undefined {
   };
   while (i < s.length) {
     const ch = s[i];
-    if (/\s/.test(ch) || ch === '>' || ch === '+' || ch === '~') {
+    if (/[\t\n\f\r ]/.test(ch) || ch === '>' || ch === '+' || ch === '~') {
       // 結合子 (空白だけなら子孫)
       let j = i;
       let comb = ' ';
-      while (j < s.length && /[\s>+~]/.test(s[j])) {
-        if (s[j] !== ' ' && !/\s/.test(s[j])) comb = s[j];
+      while (j < s.length && /[\t\n\f\r >+~]/.test(s[j])) {
+        if (s[j] !== ' ' && !/[\t\n\f\r ]/.test(s[j])) comb = s[j];
         j++;
       }
       // 末尾の結合子 (div >) は不正なセレクタ (Selectors 4 §16。空白だけなら末尾の空白)
@@ -258,8 +259,8 @@ function parseComplex1(text: string): Selector | undefined {
     } else if (ch === '[') {
       const close = findClose(s, i, '[', ']');
       if (close < 0) return undefined;
-      const body = s.slice(i + 1, close).trim();
-      const m = /^((?:[-\w*]*\|(?!=))?[-\w]+)\s*(?:([~|^$*]?=)\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s\]]+))\s*([iIsS])?)?$/.exec(body);
+      const body = trimCss(s.slice(i + 1, close));
+      const m = /^((?:[-\w*]*\|(?!=))?[-\w]+)[\t\n\f\r ]*(?:([~|^$*]?=)[\t\n\f\r ]*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\t\n\f\r \]]+))[\t\n\f\r ]*([iIsS])?)?$/.exec(body);
       if (!m) return undefined;
       const flag = (m[6] ?? '').toLowerCase();
       // 属性の名前空間 (Selectors 4 §6.4): ns|att はその名前空間、*|att はどれでも、|att と接頭辞の無い att は名前空間の無い属性
@@ -281,7 +282,7 @@ function parseComplex1(text: string): Selector | undefined {
       if (s[j] === '(') {
         const close = findClose(s, j, '(', ')');
         if (close < 0) return undefined;
-        arg = s.slice(j + 1, close).trim();
+        arg = trimCss(s.slice(j + 1, close));
         j = close + 1;
       }
       i = j;
@@ -303,11 +304,11 @@ function parseComplex1(text: string): Selector | undefined {
           p.sub = [];
           p.subSiblings = [];
           for (const rel of splitComma(arg ?? '')) {
-            const sub = parseComplex(`:scope ${rel.trim()}`);
+            const sub = parseComplex(`:scope ${trimCss(rel)}`);
             if (!sub || sub.pseudoElement) return undefined;
             sub.specificity -= spec(0, 1, 0);
             p.sub.push(sub);
-            p.subSiblings.push(/^[+~]/.test(rel.trim()));
+            p.subSiblings.push(/^[+~]/.test(trimCss(rel)));
           }
           heavy = true;
           if (p.sub.some((x) => x.tooComplex)) tooComplex = true;
@@ -412,11 +413,11 @@ function parseComplex1(text: string): Selector | undefined {
  * 元の正規表現は、空白の長い並びのある引数 (:nth-child(a + 改行 10 万個) で、空白の並びの長さの 2 乗の時間がかかった
  */
 function splitNthOf(arg: string): [string, string, string] | undefined {
-  const m = /\sof\s/.exec(arg);
+  const m = /[\t\n\f\r ]of[\t\n\f\r ]/.exec(arg);
   if (!m) return undefined;
   let start = m.index;
-  while (start > 0 && /\s/.test(arg[start - 1])) start--;
-  return [arg, arg.slice(0, start), arg.slice(m.index + 3).trimStart()];
+  while (start > 0 && /[\t\n\f\r ]/.test(arg[start - 1])) start--;
+  return [arg, arg.slice(0, start), trimCssStart(arg.slice(m.index + 3))];
 }
 
 function findClose(s: string, from: number, open: string, close: string): number {
@@ -439,11 +440,11 @@ function findClose(s: string, from: number, open: string, close: string): number
 /** an+b (odd・even を含む) → [a, b] */
 export function parseNth(t: string): [number, number] | undefined {
   // 空白は、前後と、B の符号の前後 (2n + 1・2n- 1・2n -1) だけに書ける (CSS Syntax 3 §6.2 の An+B の文法。2 n+1・- n+1・+ 5 は読めない)
-  const s = t.trim().toLowerCase();
+  const s = trimCss(t).toLowerCase();
   if (s === 'odd') return [2, 1];
   if (s === 'even') return [2, 0];
   if (/^[+-]?\d+$/.test(s)) return [0, parseInt(s, 10)];
-  const m = /^([+-]?\d*)n(?:\s*([+-])\s*(\d+))?$/.exec(s);
+  const m = /^([+-]?\d*)n(?:[\t\n\f\r ]*([+-])[\t\n\f\r ]*(\d+))?$/.exec(s);
   if (!m) return undefined;
   const a = m[1] === '' || m[1] === '+' ? 1 : m[1] === '-' ? -1 : parseInt(m[1], 10);
   return [a, m[3] ? parseInt(m[2] + m[3], 10) : 0];
@@ -926,7 +927,7 @@ function matchCompound(el: Element, c: Compound, scope: Element | undefined, mem
   const norm = q ? asciiLower : (s: string) => s;
   for (const id of c.ids) if (norm(el.getAttribute('id') ?? '') !== norm(id)) return false;
   if (c.classes.length) {
-    const cls = norm(el.getAttribute('class') ?? '').split(/\s+/);
+    const cls = norm(el.getAttribute('class') ?? '').split(/[\t\n\f\r ]+/);
     for (const k of c.classes) if (!cls.includes(norm(k))) return false;
   }
   for (const a of c.attrs) {
@@ -937,7 +938,7 @@ function matchCompound(el: Element, c: Compound, scope: Element | undefined, mem
     const v = ci ? v0.toLowerCase() : v0;
     const w = ci ? a.value.toLowerCase() : a.value;
     const ok =
-      a.op === '=' ? v === w : a.op === '~=' ? v.split(/\s+/).includes(w) : a.op === '|=' ? v === w || v.startsWith(w + '-') : a.op === '^=' ? !!w && v.startsWith(w) : a.op === '$=' ? !!w && v.endsWith(w) : !!w && v.includes(w);
+      a.op === '=' ? v === w : a.op === '~=' ? v.split(/[\t\n\f\r ]+/).includes(w) : a.op === '|=' ? v === w || v.startsWith(w + '-') : a.op === '^=' ? !!w && v.startsWith(w) : a.op === '$=' ? !!w && v.endsWith(w) : !!w && v.includes(w);
     if (!ok) return false;
   }
   for (const p of c.pseudos) if (!matchPseudo(el, p, scope, memo)) return false;
@@ -1002,7 +1003,7 @@ function matchPseudo(el: Element, p: Compound['pseudos'][number], scope: Element
       return true;
     case 'lang': {
       // 言語の範囲の並び。拡張した絞り込み (RFC 4647 §3.3.2) で比べる (Selectors 4 §7.2)。lang="" は言語が分からない (どれにも合わない)
-      const ranges = (p.arg ?? '').split(',').map((x) => x.trim().replace(/^["']|["']$/g, '').toLowerCase()).filter(Boolean);
+      const ranges = (p.arg ?? '').split(',').map((x) => trimCss(x).replace(/^["']|["']$/g, '').toLowerCase()).filter(Boolean);
       // HTML の文書 (text/html) では lang だけを見る (xml:lang は XML の文書だけ。ブラウザと同じ)
       const xml = ((el.ownerDocument as Document | null)?.contentType ?? 'text/html') !== 'text/html';
       for (let e: Element | null = el; e; e = parentEl(e)) {
@@ -1015,7 +1016,7 @@ function matchPseudo(el: Element, p: Compound['pseudos'][number], scope: Element
       return false;
     }
     case 'dir': {
-      const want = (p.arg ?? '').trim().toLowerCase();
+      const want = trimCss(p.arg ?? '').toLowerCase();
       return (want === 'ltr' || want === 'rtl') && directionality(el) === want;
     }
     case 'heading': {
@@ -1023,7 +1024,7 @@ function matchPseudo(el: Element, p: Compound['pseudos'][number], scope: Element
       const lv = headingLevel(el);
       if (lv === undefined) return false;
       if (p.arg === undefined) return true;
-      return p.arg.split(',').some((x) => /^\s*[+]?\d+\s*$/.test(x) && parseInt(x, 10) === lv);
+      return p.arg.split(',').some((x) => /^[\t\n\f\r ]*[+]?\d+[\t\n\f\r ]*$/.test(x) && parseInt(x, 10) === lv);
     }
     case 'link':
     case 'any-link':
@@ -1248,7 +1249,7 @@ export function selectorIndex(doc: Document): (text: string, ns?: NamespaceMap) 
   };
   for (const e of all) {
     add(byTag, nameOf(e), e);
-    for (const c of (e.getAttribute('class') ?? '').split(/\s+/)) if (c) add(byClass, norm(c), e);
+    for (const c of (e.getAttribute('class') ?? '').split(/[\t\n\f\r ]+/)) if (c) add(byClass, norm(c), e);
   }
   const pool = (s: Selector): Element[] => {
     // compounds は右端 (要素自身に当てる複合セレクタ) から順

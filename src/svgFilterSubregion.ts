@@ -1,3 +1,5 @@
+
+import { trimXml } from './whitespace';
 /**
  * svgFilterSubregion — SVG の filter の要素 (primitive) の部分領域 (Filter Effects 1 §9.4 filter primitive subregion) の読み方。
  * 画素で計算する所 (svgFilterRaster.ts) と、図形で近似する所 (svg.ts の filterOf) が同じ決まりで読むように、ここにまとめる。
@@ -7,7 +9,7 @@
 type Box = { x: number; y: number; w: number; h: number };
 
 /** 標準の入力 (§9.2 の in の値のうち、結果の名前でないもの)。部分領域は filter の領域 */
-export const isStandardInput = (r: string) => /^(SourceGraphic|SourceAlpha|BackgroundImage|BackgroundAlpha|FillPaint|StrokePaint)$/.test(r.trim());
+export const isStandardInput = (r: string) => /^(SourceGraphic|SourceAlpha|BackgroundImage|BackgroundAlpha|FillPaint|StrokePaint)$/.test(trimXml(r));
 
 /**
  * 部分領域の既定を決める、参照する結果 (§9.4: 既定は、参照する結果の部分領域の和)。参照の無い要素 (feImage・feTurbulence・feFlood) と、
@@ -28,7 +30,7 @@ export function subregionRefs(name: string, attr: (k: string) => string | undefi
  * 座標は、和が座標の変換で変わらないので、要素の座標でも画素でもよい (full・lookup・prev が同じ座標なら)
  */
 export function defaultSubregion(refs: Array<string | undefined>, lookup: (name: string) => Box | undefined, prev: Box | undefined, full: Box): Box {
-  const subs = refs.map((r) => (r && isStandardInput(r) ? undefined : r && r.trim() ? lookup(r.trim()) : prev));
+  const subs = refs.map((r) => (r && isStandardInput(r) ? undefined : r && trimXml(r) ? lookup(trimXml(r)) : prev));
   if (!refs.length || subs.some((s) => !s)) return full;
   return subs.reduce((u, s) => {
     const x = Math.min(u!.x, s!.x);
@@ -50,7 +52,7 @@ export function subregionAttrs(attr: (k: string) => string | undefined, u: Subre
   const bb = u.bbox;
   const vw = obb ? 1 : (u.viewport?.w ?? 0);
   const vh = obb ? 1 : (u.viewport?.h ?? 0);
-  const pct = (v: string, ref: number) => (/%$/.test(v.trim()) ? (parseFloat(v) / 100) * ref : parseFloat(v));
+  const pct = (v: string, ref: number) => (/%$/.test(trimXml(v)) ? (parseFloat(v) / 100) * ref : parseFloat(v));
   const out: { x?: number; y?: number; w?: number; h?: number } = {};
   const sx = attr('x');
   const sy = attr('y');

@@ -1,3 +1,5 @@
+
+import { trimXml } from '../whitespace';
 /**
  * drawioXml — draw.io の図 (drawio.ts) と図形ライブラリ (drawioStencil.ts) の XML を読む、小さな XML の読み取り (Kumiori で書いたもの)。
  * 本体の XML のパーサ (Node は @xmldom/xmldom、ブラウザは DOMParser) を使わずにここで読むのは:
@@ -59,7 +61,7 @@ export function parseXml(src: string, maxNodes = MAX_NODES, maxDepth = MAX_DEPTH
   // 開いている要素の名前ごとの数 (閉じのタグが、開いていない名前なら、並びをたどらずに飛ばす)。
   // 前は、閉じのタグごとに開いている要素の並びを後ろから探した: 開きのタグ 10 万段と、対応しない閉じのタグ 17 万個 (980KB) で 75 秒
   const open = new Map<string, number>();
-  const attrRe = /\s*([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+  const attrRe = /[\t\n\r ]*([^\t\n\r =/>]+)[\t\n\r ]*=[\t\n\r ]*(?:"([^"]*)"|'([^']*)')/y;
   let count = 0;
   // 読み飛ばした宣言・処理命令・コメントの数 (要素の数と同じ上限。<!x> を 400 万個並べたものを読ませない)
   let skipped = 0;
@@ -97,7 +99,7 @@ export function parseXml(src: string, maxNodes = MAX_NODES, maxDepth = MAX_DEPTH
       i = e < 0 ? src.length : e + (br >= 0 ? 2 : 1);
     } else if (src[lt + 1] === '/') {
       const gt = src.indexOf('>', lt);
-      const name = src.slice(lt + 2, gt < 0 ? src.length : gt).trim();
+      const name = trimXml(src.slice(lt + 2, gt < 0 ? src.length : gt));
       // 対応する開きの要素まで閉じる (閉じの無い要素は、そこで閉じたとみなす)。開いていない名前の閉じのタグは飛ばす
       if (open.get(name))
         for (let k = stack.length - 1; k > 0; k--) {
@@ -110,7 +112,7 @@ export function parseXml(src: string, maxNodes = MAX_NODES, maxDepth = MAX_DEPTH
         }
       i = gt < 0 ? src.length : gt + 1;
     } else {
-      const m = /^<([^\s/>]+)/.exec(src.slice(lt, lt + 256));
+      const m = /^<([^\t\n\r />]+)/.exec(src.slice(lt, lt + 256));
       if (!m) {
         top.text += '<';
         i = lt + 1;

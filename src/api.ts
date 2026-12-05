@@ -10,6 +10,7 @@
  * Node のコマンド (src/cli.ts) も、この関数で組む。
  */
 
+import { trimCss } from './whitespace';
 import * as fontkit from 'fontkit';
 import { estimateFontBytes, FontManager, FontPrepCache, type LoadedFont } from './fontManager';
 import { Measurer } from './measurer';
@@ -773,7 +774,7 @@ function kindOf(text: string, o: TypesetOptions): 'html' | 'xhtml' | 'fo' {
   if (o.name && /\.(fo|xml)$/i.test(o.name)) return 'fo';
   if (o.name && /\.(xhtml|xht)$/i.test(o.name)) return 'xhtml';
   const head = text.slice(0, 4000);
-  return /http:\/\/www\.w3\.org\/1999\/XSL\/Format/.test(head) && /<([\w-]+:)?root[\s>]/.test(head) ? 'fo' : 'html';
+  return /http:\/\/www\.w3\.org\/1999\/XSL\/Format/.test(head) && /<([\w-]+:)?root[\t\n\r >]/.test(head) ? 'fo' : 'html';
 }
 
 /**
@@ -1450,11 +1451,11 @@ function setupOnlyWarnings(options: DocumentOptions, method: string): Diagnostic
  * 字面で探す (コメントの中も当たることがある)。見つからなければ undefined
  */
 function locateCssItem(sources: Array<{ name?: string; text: string; lineStarts?: number[] }>, item: string): DiagnosticSource | undefined {
-  const head = /^(@?[-\w]+)(\(\))?(?::\s*([^()]*?))?(?:\s*\(.*\))?\s*$/.exec(item.trim());
+  const head = /^(@?[-\w]+)(\(\))?(?::[\t\n\f\r ]*([^()]*?))?(?:[\t\n\f\r ]*\(.*\))?[\t\n\f\r ]*$/.exec(trimCss(item));
   if (!head) return undefined;
   const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const name = esc(head[1]);
-  const re = head[2] ? new RegExp(`${name}\\(`, 'i') : head[1].startsWith('@') ? new RegExp(name, 'i') : new RegExp(`(?:^|[\\s;{"'])(${name}\\s*:${head[3] ? `\\s*${esc(head[3].trim())}` : ''})`, 'i');
+  const re = head[2] ? new RegExp(`${name}\\(`, 'i') : head[1].startsWith('@') ? new RegExp(name, 'i') : new RegExp(`(?:^|[\\t\\n\\f\\r ;{"'])(${name}[\\t\\n\\f\\r ]*:${head[3] ? `[\\t\\n\\f\\r ]*${esc(trimCss(head[3]))}` : ''})`, 'i');
   for (const s of sources) {
     const m = re.exec(s.text);
     if (!m) continue;
@@ -2236,13 +2237,13 @@ async function typesetDocumentBody(
   const drawioMonoRe = /fontFamily=[^;"&]*(courier|monospace)/i;
   const drawioMono = async (text: string): Promise<boolean> => {
     if (drawioMonoRe.test(text)) return true;
-    const pages = [...text.matchAll(/<diagram\b[^>]*>\s*([A-Za-z0-9+/=\s]+?)\s*<\/diagram>/g)];
+    const pages = [...text.matchAll(/<diagram\b[^>]*>[\t\n\r ]*([A-Za-z0-9+/=\t\n\r ]+?)[\t\n\r ]*<\/diagram>/g)];
     if (!pages.length) return false;
     const { inflateBytes } = rejoin(thisCall(), await import('./drawio/inflate'));
     for (const m of pages) {
       let bin: string;
       try {
-        bin = atob(m[1].replace(/\s+/g, ''));
+        bin = atob(m[1].replace(/[\t\n\r ]+/g, ''));
       } catch {
         continue;
       }
@@ -2259,7 +2260,7 @@ async function typesetDocumentBody(
     return false;
   };
   const svgMono = async () => {
-    for (const f of images.filter((x) => /\.svg$/i.test(x.name) && isMentioned(x))) if (/font-family\s*[=:]\s*["']?[^;>]*(courier|monospace)/i.test(rejoin(thisCall(), await f.text().catch(() => '')))) return true;
+    for (const f of images.filter((x) => /\.svg$/i.test(x.name) && isMentioned(x))) if (/font-family[\t\n\f\r ]*[=:][\t\n\f\r ]*["']?[^;>]*(courier|monospace)/i.test(rejoin(thisCall(), await f.text().catch(() => '')))) return true;
     for (const f of images.filter((x) => /\.(drawio|dio)$/i.test(x.name) && isMentioned(x))) if (rejoin(thisCall(), await drawioMono(rejoin(thisCall(), await f.text().catch(() => ''))))) return true;
     return false;
   };
@@ -2323,7 +2324,7 @@ async function typesetDocumentBody(
    */
   const typesetForeign = async (content: string, width: number, height: number, context?: { css?: string }) => {
     // ページは縦に長くして、中身を 1 ページに組む (foreignObject の枠の外は、描くときに切る。SVG 2 の UA スタイルシートの overflow)
-    const svgCss = context?.css?.trim() ? `<style>${context.css.replace(/<\/(style)/gi, '<\\/$1')}</style>` : '';
+    const svgCss = context?.css !== undefined && trimCss(context.css) ? `<style>${context.css.replace(/<\/(style)/gi, '<\\/$1')}</style>` : '';
     const html = `<!DOCTYPE html><html><head><style>@page{size:${width}px ${Math.max(height, 20000)}px;margin:0}html,body{margin:0;padding:0}</style>${svgCss}</head><body>${content}</body></html>`;
     // 中身に MathML があれば、数式の書体を読み込む (本文に数式が無くても)
     const math = rejoin(thisCall(), await mathOptionsFor(content, fonts, () => loadSpec(fonts, MATH_SPEC).catch(() => {})));
@@ -2790,8 +2791,8 @@ export function fixImplicitStructure(doc: Document) {
  * <!doctype> はそのまま前に残す。中身は fixImplicitStructure が head と body に分ける
  */
 export function wrapHtml(t: string): string {
-  if (/<html[\s>]/i.test(t)) return t;
-  const m = /^\s*(<!doctype[^>]*>)/i.exec(t);
+  if (/<html[\t\n\f\r >]/i.test(t)) return t;
+  const m = /^[\t\n\f\r ]*(<!doctype[^>]*>)/i.exec(t);
   return m ? `${m[1]}<html>${t.slice(m[0].length)}</html>` : `<html>${t}</html>`;
 }
 
@@ -2901,7 +2902,7 @@ function referencedImages(doc: object, store: AssetStore): (a: ImageAsset) => bo
   while (stack.length) {
     const v = stack.pop();
     if (typeof v === 'string') {
-      if (v.startsWith('data:') || (v.length <= 2048 && !/\s/.test(v) && /[./]/.test(v))) {
+      if (v.startsWith('data:') || (v.length <= 2048 && !/[\t\n\f\r ]/.test(v) && /[./]/.test(v))) {
         const a = store.peek(v);
         if (a) found.add(a);
       }

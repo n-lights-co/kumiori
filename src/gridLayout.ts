@@ -16,6 +16,7 @@ import { limits, noteLimitReached } from './limits';
 import { setGridItems } from './sourceRef';
 import type { BreakKind, GridItemFloor, LBlock, LBlockContainer, LBlockLevel, LTable, LTableCell, LTableColumn, LTableRow, SubgridOwnGroup } from './types';
 import { cssLen, gridMinmaxArgs } from './cssText';
+import { trimCss } from './whitespace';
 
 /**
  * 同じ区切りに当たる 2 つの強制の区切りの値を合わせる (CSS Fragmentation 3 §4.3: すべての種類の区切りを満たす。左右のページの指定は、
@@ -126,22 +127,22 @@ interface RowFn {
 /** 行の大きさの語 (<track-size>) を、行の表で表せる形にする (§7.2.1)。百分率は、容器の高さが決まっていればその割合、ほかは auto */
 function rowFn(t: string, H: number | undefined): RowFn {
   const len = (x: string): number | undefined => {
-    const s = x.trim();
+    const s = trimCss(x);
     if (/%$/.test(s)) return H === undefined ? undefined : (parseFloat(s) * H) / 100;
     if (/%/.test(s)) return undefined;
     const v = cssLen(s);
     return v === undefined || !Number.isFinite(v) ? undefined : Math.max(v, 0);
   };
-  const isFr = (x: string) => /fr$/i.test(x.trim());
+  const isFr = (x: string) => /fr$/i.test(trimCss(x));
   const mm = gridMinmaxArgs(t);
   if (mm) {
     const lo = len(mm[0]);
     const hi = isFr(mm[1]) ? undefined : len(mm[1]);
-    return { ...(lo !== undefined ? { min: lo } : {}), ...(hi !== undefined ? { max: Math.max(hi, lo ?? 0) } : {}), ...(isFr(mm[1]) ? { fr: Math.max(parseFloat(mm[1]) || 0, 0) } : {}), ...(/^auto$/i.test(mm[1].trim()) ? { auto: true } : {}) };
+    return { ...(lo !== undefined ? { min: lo } : {}), ...(hi !== undefined ? { max: Math.max(hi, lo ?? 0) } : {}), ...(isFr(mm[1]) ? { fr: Math.max(parseFloat(mm[1]) || 0, 0) } : {}), ...(/^auto$/i.test(trimCss(mm[1])) ? { auto: true } : {}) };
   }
   if (isFr(t)) return { fr: Math.max(parseFloat(t) || 0, 0) };
-  if (/^auto$/i.test(t.trim())) return { auto: true };
-  if (/^fit-content\(/i.test(t) || /^(min|max)-content$/i.test(t.trim())) return {};
+  if (/^auto$/i.test(trimCss(t))) return { auto: true };
+  if (/^fit-content\(/i.test(t) || /^(min|max)-content$/i.test(trimCss(t))) return {};
   const v = len(t);
   return v === undefined ? { auto: true } : { min: v, max: v };
 }
@@ -211,7 +212,7 @@ export function setFlexReflow(container: LBlock, r: Omit<FlexReflow, 'nodes'>): 
 
 /** 列 (行) の並びに repeat(auto-fill | auto-fit, …) があるか */
 export function hasAutoRepeat(v: string): boolean {
-  return /repeat\(\s*auto-(fill|fit)\s*,/i.test(v ?? '');
+  return /repeat\([\t\n\f\r ]*auto-(fill|fit)[\t\n\f\r ]*,/i.test(v ?? '');
 }
 
 /**
@@ -255,7 +256,7 @@ export function buildGrid(spec: GridBuildSpec, W: number, colTimes?: number): Gr
   const tracks = colSizes.join(' ');
   // auto-fit の、項目の無い繰り返しの列 (幅 0 にして、両側の間隔を畳む: §7.2.3.2)
   let collapse: number[] | undefined;
-  if (P.colAuto && /repeat\(\s*auto-fit/i.test(spec.columns)) {
+  if (P.colAuto && /repeat\([\t\n\f\r ]*auto-fit/i.test(spec.columns)) {
     const used = new Uint8Array(P.cols);
     for (const b of P.items) for (let c = b.c0; c < b.c1; c++) used[c] = 1;
     collapse = [];
@@ -603,7 +604,7 @@ function placeSubgridItems(spec: GridBuildSpec, P0: GridPlacement, max: number, 
       const nm = (i: number) => (names[i]?.length ? `[${names[i].join(' ')}] ` : '');
       let v = '';
       for (let i = 0; i < span; i++) v += `${nm(i)}auto `;
-      return (v + nm(span)).trim();
+      return trimCss(v + nm(span));
     };
     // subgrid の中の grid として置く (subgrid の書字方向の列・行。中の項目の grid-column・grid-row は、subgrid の軸のもの)
     // 自分の列 (行だけの subgrid で、列の軸が親の列の軸に当たるもの): 中の項目を、自分の列の中に置く

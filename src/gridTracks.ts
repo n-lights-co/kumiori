@@ -6,6 +6,7 @@
 import { limits, noteLimitReached } from './limits';
 import { lengthPx } from './cssCascade';
 import { cssLen, gridMinmaxArgs, GRID_REPEAT, gridTrackListInvalid, gridTrackTokens } from './cssText';
+import { trimCss } from './whitespace';
 
 const PT_PER_PX = 0.75;
 
@@ -31,7 +32,7 @@ function gridTrackLen(t: string, W: number): number | undefined {
   const abs = cssLen(t);
   if (abs !== undefined) return fit(abs);
   // 百分率だけの語 (10%): 容器の内容の幅 W に対する割合 (CSS Grid 1 §7.2.1)。W が 0 (中身の幅を測るとき) の 1e400% は 0 × Infinity = NaN なので 0
-  if (/^[+]?[\d.]+(e[+-]?\d+)?%$/i.test(t.trim())) return fit((parseFloat(t) * W) / 100);
+  if (/^[+]?[\d.]+(e[+-]?\d+)?%$/i.test(trimCss(t))) return fit((parseFloat(t) * W) / 100);
   if (!/^(calc|min|max|clamp)\(/i.test(t)) return undefined;
   const px = lengthPx(t, { fs: 16, rootFs: 16, vw: NaN, vh: NaN, pct: W / PT_PER_PX });
   return px !== undefined && Number.isFinite(px) ? fit(px * PT_PER_PX) : undefined;
@@ -92,7 +93,7 @@ export interface GridTrackOptions {
 
 /** 大きさの語 (<track-breadth>) を読む。fr は係数、百分率は、容器の幅が決まらなければ auto */
 function breadth(x: string, W: number, indefinite: boolean): MinFn | MaxFn {
-  const t = x.trim();
+  const t = trimCss(x);
   if (/^auto$/i.test(t)) return { k: 'auto' };
   if (/^min-content$/i.test(t)) return { k: 'min-content' };
   if (/^max-content$/i.test(t)) return { k: 'max-content' };
@@ -119,7 +120,7 @@ function trackFn(t: string, W: number, indefinite: boolean): TrackFn {
   }
   const fc = /^fit-content\(([\s\S]*)\)$/i.exec(t);
   if (fc) {
-    const arg = fc[1].trim();
+    const arg = trimCss(fc[1]);
     // fit-content(<length-percentage>): 最小は auto、最大は max-content を arg で抑えたもの。百分率の arg は、容器の幅が決まらなければ max-content
     const v = indefinite && /%/.test(arg) ? undefined : gridTrackLen(arg, W);
     return { min: { k: 'auto' }, max: v === undefined ? { k: 'max-content' } : { k: 'fit', v }, pct };
@@ -188,7 +189,7 @@ function noteCapped(plan: GridTrackPlan | undefined): GridTrackPlan | undefined 
 
 /** 列の並びを展開し、語ごとに読む (gridTrackPlan の中身)。none・無効な並びは undefined */
 function trackBase(v: string, W: number, gap: number, rep: { times?: number } | undefined, indefinite: boolean): GridTrackPlan | undefined {
-  const src = (v ?? '').trim();
+  const src = trimCss(v ?? '');
   if (!src || src === 'none') return undefined;
   // 列の並び (CSS Grid 1 §7.2: <track-list>) を、括弧の外の空白で語に分ける。線の名前 ([a b]。<line-names>) は列ではないので飛ばす。
   // repeat(n, a b) は展開する。回数は、中の列の数 × 回数が上限 (limits.gridTracks) に収まる数に切る (巨大な回数で配列・文字列を作らない)。

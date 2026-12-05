@@ -28,6 +28,7 @@
  *    Params の ModDate を持つ
  * 合わないものを、利用者に見せる文の並びにして返す (空なら合う)。
  */
+import { trimPdf } from './whitespace';
 import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, PDFBool, decodePDFRawStream, type PDFObject } from 'pdf-lib';
 import { msg } from './messages';
 import { contentStreams } from './pdfContentStreams';
@@ -69,7 +70,7 @@ export async function verifyPdfA(bytes: Uint8Array, part: 2 | 3): Promise<string
   else {
     const p = decodePDFRawStream(profile).decode();
     const sig = (o: number) => (p.length >= o + 4 ? String.fromCharCode(...p.subarray(o, o + 4)) : '');
-    space = sig(16).trim();
+    space = trimPdf(sig(16));
     if (p.length < 128 || p[8] > 4 || !['mntr', 'prtr'].includes(sig(12)) || !['RGB', 'CMYK', 'GRAY'].includes(space) || sig(36) !== 'acsp')
       add('出力インテントの ICC プロファイルが要件に合いません (ICC のバージョン 4 まで、機器の種類 prtr か mntr、色空間 RGB・CMYK・GRAY)', 'the ICC profile of the output intent does not meet the requirements (ICC version 4 or lower, device class prtr or mntr, color space RGB, CMYK or GRAY)');
     const n = profile.dict.get(PDFName.of('N'));
@@ -291,17 +292,17 @@ export async function verifyPdfA(bytes: Uint8Array, part: 2 | 3): Promise<string
         continue;
       }
       // 字の符号 (<…>・(…)) を除いてから、命令を探す
-      const ops = text.replace(/<[0-9A-Fa-f\s]*>|\((?:\\.|[^\\)])*\)/g, ' ');
-      for (const op of forbiddenOps) if (new RegExp(`(^|\\s)${op}(?=\\s|$)`).test(ops)) add(`出力インテントの色空間 (${space}) と違う、機器による色 (${op}) を使っています (${where})`, `uses device colors (${op}) that differ from the output intent color space (${space}) (${where})`);
+      const ops = text.replace(/<[0-9A-Fa-f\0\t\n\f\r ]*>|\((?:\\.|[^\\)])*\)/g, ' ');
+      for (const op of forbiddenOps) if (new RegExp(`(^|[\\0\\t\\n\\f\\r ])${op}(?=[\\0\\t\\n\\f\\r ]|$)`).test(ops)) add(`出力インテントの色空間 (${space}) と違う、機器による色 (${op}) を使っています (${where})`, `uses device colors (${op}) that differ from the output intent color space (${space}) (${where})`);
       for (const mm of ops.matchAll(/\/(DeviceRGB|DeviceCMYK|RGB|CMYK)(?![\w#.+-])/g)) {
         const full = mm[1] === 'RGB' ? 'DeviceRGB' : mm[1] === 'CMYK' ? 'DeviceCMYK' : mm[1];
         if (forbiddenDeviceSet.has(full)) add(`出力インテントの色空間 (${space}) と違う、機器による色空間 ${full} を使っています (${where})`, `uses the device color space ${full}, which differs from the output intent color space (${space}) (${where})`);
       }
-      for (const mm of ops.matchAll(/\/([^\s/[\]()<>{}%]+)\s+ri(?=\s|$)/g)) if (!INTENTS.has(mm[1])) add(`要件に無いレンダリングインテント (${mm[1]}) があります (${where})`, `contains a rendering intent that is not defined (${mm[1]}) (${where})`);
+      for (const mm of ops.matchAll(/\/([^\0\t\n\f\r /[\]()<>{}%]+)[\0\t\n\f\r ]+ri(?=[\0\t\n\f\r ]|$)/g)) if (!INTENTS.has(mm[1])) add(`要件に無いレンダリングインテント (${mm[1]}) があります (${where})`, `contains a rendering intent that is not defined (${mm[1]}) (${where})`);
       // q と Q の入れ子の深さ (§6.1.13: 28 段まで)
       let depth = 0;
       let max = 0;
-      for (const t of ops.matchAll(/(?:^|\s)(q|Q)(?=\s|$)/g)) {
+      for (const t of ops.matchAll(/(?:^|[\0\t\n\f\r ])(q|Q)(?=[\0\t\n\f\r ]|$)/g)) {
         depth += t[1] === 'q' ? 1 : -1;
         max = Math.max(max, depth);
       }

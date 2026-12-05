@@ -15,6 +15,7 @@ import { rebaseFontFaceUrls, rebaseUrls, resolveRef } from './resources';
 import { ALL_AH } from './cssCascade';
 import { diag, type Diagnostic } from './diagnostics';
 import { rejoin, thisCall } from './callContext';
+import { trimCss } from './whitespace';
 
 /**
  * 本の組版向けの既定のスタイル (作成者スタイルシート で上書きできる)。
@@ -278,7 +279,7 @@ export function limitTreeDepth(doc: Document, max = nestLimit(MAX_TREE_DEPTH)): 
 }
 
 /** link の rel の語 (空白で区切り、大文字小文字を区別せずに比べる。HTML Living Standard §4.6.8) */
-export const linkRelTokens = (l: Element): string[] => (l.getAttribute('rel') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+export const linkRelTokens = (l: Element): string[] => (l.getAttribute('rel') ?? '').toLowerCase().split(/[\t\n\f\r ]+/).filter(Boolean);
 
 /**
  * 文書の link が、無効な代わりのスタイルシートかを答える関数を作る (HTML の文書と、EPUB の章の文書で共用する)。
@@ -306,20 +307,20 @@ export function disabledAlternateStylesheet(doc: Document): (l: Element) => bool
  */
 export function prefixedForeignToHtml(html: string): string {
   const prefixes = new Set<string>();
-  for (const m of html.matchAll(/\sxmlns:([A-Za-z_][\w.-]*)\s*=\s*(["'])http:\/\/www\.w3\.org\/(?:1998\/Math\/MathML|2000\/svg)\2/g)) prefixes.add(m[1]);
+  for (const m of html.matchAll(/[\t\n\f\r ]xmlns:([A-Za-z_][\w.-]*)[\t\n\f\r ]*=[\t\n\f\r ]*(["'])http:\/\/www\.w3\.org\/(?:1998\/Math\/MathML|2000\/svg)\2/g)) prefixes.add(m[1]);
   let out = html;
   for (const p of prefixes) {
     // 正規表現の特別な文字をエスケープする (接頭辞は上の [A-Za-z_][\w.-]* なので、実際に出るのは . だけ)
     const q = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // 書き直すのはタグだけ (本文の文字の &lt;m:math …&gt; は変えない)。タグの中の、その接頭辞の宣言は取り除く
-    const decl = new RegExp(`\\sxmlns:${q}\\s*=\\s*(["'])[^"']*\\1`, 'g');
+    const decl = new RegExp(`[\\t\\n\\f\\r ]xmlns:${q}[\\t\\n\\f\\r ]*=[\\t\\n\\f\\r ]*(["'])[^"']*\\1`, 'g');
     out = out.replace(new RegExp(`<(/?)${q}:([A-Za-z][\\w.-]*)([^<>]*)>`, 'g'), (_t, slash: string, name: string, rest: string) => `<${slash}${name}${rest.replace(decl, '')}>`);
   }
   return out;
 }
 
 /** @import の規則 (参照と、その後ろの条件)。「;」で終わる */
-const IMPORT_RULE = /@import\s+(?:url\(\s*)?["']?([^"')\s;]+)["']?\s*\)?([^;]*);/gi;
+const IMPORT_RULE = /@import[\t\n\f\r ]+(?:url\([\t\n\f\r ]*)?["']?([^"')\t\n\f\r ;]+)["']?[\t\n\f\r ]*\)?([^;]*);/gi;
 
 export async function prepareHtml(
   html: string,
@@ -357,7 +358,7 @@ export async function prepareHtml(
   }
   /** 参照 href (base: それを書いた CSS の場所) に当たる CSS の鍵: URL の全体が同じもの、無ければファイル名が同じもの */
   const cssKey = (href: string, base?: string) => {
-    const full = resolveRef(href.trim(), base);
+    const full = resolveRef(trimCss(href), base);
     if (cssFiles.has(full)) return full;
     const name = basename(href);
     return cssFiles.has(name) ? name : (cssByName.get(name) ?? name);
@@ -375,10 +376,10 @@ export async function prepareHtml(
   // screen and (max-width: 600px) は条件ごと not all にする (not all and (…) だと、not が条件にも掛かり、印刷で真になりうる)
   const screenOnly = (m: string | null) => !!m && /\bscreen\b/i.test(m) && !/\b(print|all)\b/i.test(m);
   const forPrint = (css: string) =>
-    css.replace(/@media\s+([^{;]+)/gi, (_m, list: string) => {
+    css.replace(/@media[\t\n\f\r ]+([^{;]+)/gi, (_m, list: string) => {
       const qs = list.split(',').map((q) => {
-        const s = q.trim();
-        const m = /^(?:(only|not)\s+)?(print|screen)\b([\s\S]*)$/i.exec(s);
+        const s = trimCss(q);
+        const m = /^(?:(only|not)[\t\n\f\r ]+)?(print|screen)\b([\s\S]*)$/i.exec(s);
         if (!m) return s;
         const not = m[1]?.toLowerCase() === 'not';
         if (m[2].toLowerCase() === 'print') return `${not ? 'not ' : ''}all${m[3]}`;
@@ -388,7 +389,7 @@ export async function prepareHtml(
     });
   // media 属性 (<link>・<style>): print・all はそのまま、ほかの条件 ((orientation: landscape) など) は @media で包んで、印刷の条件として評価する
   const withMedia = (m: string | null, css: string) => {
-    const q = (m ?? '').trim();
+    const q = trimCss(m ?? '');
     return forPrint(!q || /^(all|print)$/i.test(q) ? css : `@media ${q} {\n${css}\n}`);
   };
   // @import は、一緒に選んだ CSS ファイルの中身に置き換える (入れ子もたどる。読み込まれた CSS は、参照された CSS として扱う)。
@@ -413,7 +414,7 @@ export async function prepareHtml(
           if (cssFiles.has(name)) linked.add(name);
           const sup = /supports\(((?:[^()]|\([^()]*\))*)\)/i.exec(cond);
           if (sup && !matchSupports(sup[1], ah)) return '';
-          const media = cond.replace(/layer(\([^)]*\))?/i, '').replace(/supports\((?:[^()]|\([^()]*\))*\)/i, '').trim();
+          const media = trimCss(cond.replace(/layer(\([^)]*\))?/i, '').replace(/supports\((?:[^()]|\([^()]*\))*\)/i, ''));
           if (media && !matchMedia(media, mediaPage)) return '';
           const t = cssFiles.get(name);
           if (t === undefined) return '';
@@ -525,7 +526,7 @@ export async function prepareHtml(
   // (既定の用紙。pageSize で変える) と違えば、1 度だけ知らせる (CSS Paged Media 3 §7.1: media query は @page の size を見ない。仕様どおりに
   // 評価するが、作成者は size の用紙で評価されると思いがちなので)。@media を使わない文書や、用紙が同じときは知らせない
   const mmText = (w: number, h: number) => `${Math.round(w * 10) / 10}mm × ${Math.round(h * 10) / 10}mm`;
-  if ((Math.abs(page.width - defaultPage.width) > 0.5 || Math.abs(page.height - defaultPage.height) > 0.5) && [...authorCss.matchAll(/@media\s+([^{;]+)\{/gi)].some((m) => mediaDependsOnPageSize(m[1]))) {
+  if ((Math.abs(page.width - defaultPage.width) > 0.5 || Math.abs(page.height - defaultPage.height) > 0.5) && [...authorCss.matchAll(/@media[\t\n\f\r ]+([^{;]+)\{/gi)].some((m) => mediaDependsOnPageSize(m[1]))) {
     const used = mmText(defaultPage.width, defaultPage.height);
     const size = mmText(page.width, page.height);
     warnings.push(
