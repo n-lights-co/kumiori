@@ -13,7 +13,7 @@ import { runInCall } from '../src/callContext';
 import { GLYPH_UNION_BUDGET } from '../src/outlineUnion';
 import { expectWithin } from './timing';
 import { buildCff2Font, charString } from './cff2TestFont';
-import { cffCharStrings } from '../src/cff';
+import { cffCharStrings, cffGidToCid } from '../src/cff';
 import { fillDifference, type Contour, type Pt } from '../src/outlineUnion';
 import { DEFAULT_FONTS, typeset } from '../src/index';
 import { ensureFonts, extraTestFont, loadCachedFont } from './helpers';
@@ -234,7 +234,8 @@ describe('CFF2 の可変フォントの実体の、輪郭の重なりの除去',
       }
     }
     expect(programs).toHaveLength(2);
-    for (const p of programs) expect(moves(cffCharStrings(p)[3])).toBe(1);
+    // CID 方式の部分フォントは字の番号を詰めるので、字 C (CID 3) の字形は charset で引く
+    for (const p of programs) expect(moves(cffCharStrings(p)[[...cffGidToCid(p)!].indexOf(3)])).toBe(1);
     expect(r.warnings).toEqual([]);
   }, 120_000);
 });

@@ -12,12 +12,41 @@
  * (Adobe Type 1 Font Format 第 6 章。CFF の中では暗号を掛けない) として実行する (type1Charstring.ts の runType1Charstring)。
  */
 import type { Seg } from './matrix';
-import { readDict as readDictEntries, readIndex } from './cff';
+import { readDict as readDictEntries, readIndex, type Index } from './cff';
 import { runType1Charstring, type Glyph } from './type1Charstring';
 import { CFF_EXPERT_CHARSET, CFF_EXPERT_ENCODING, CFF_EXPERT_SUBSET_CHARSET, CFF_STANDARD_STRINGS, STANDARD_ENCODING } from './psEncodings';
 
+/**
+ * INDEX の項目の並び (CharStrings・Subrs など)。項目 k は at(k) で引く (範囲の外の番号は itemAt で除く)。
+ * 配列でもよい (試験で作る書体)。CFF から読んだものは IndexItems (項目を引いたときに、その項目のビューを作る)
+ */
+export interface CffItems {
+  readonly length: number;
+  at(k: number): Uint8Array | undefined;
+}
+
+/** 項目 k (整数で 0 以上 length 未満のときだけ。配列の at は負の番号を後ろから数え、小数を切り捨てるので、ここで除く) */
+export const itemAt = (xs: CffItems, k: number): Uint8Array | undefined => (Number.isInteger(k) && k >= 0 && k < xs.length ? xs.at(k) : undefined);
+
+/**
+ * CFF から読んだ INDEX (§5) の項目の並び。位置の表 (cff.ts の Index) だけを持ち、項目のビューは引いたときに作る
+ * (CJK のフォントの 6 万余りの字形と Subrs の、項目ごとのビューを前もって作らない)
+ */
+class IndexItems implements CffItems {
+  constructor(
+    private readonly b: Uint8Array,
+    private readonly ix: Index,
+  ) {}
+  get length(): number {
+    return this.ix.count;
+  }
+  at(k: number): Uint8Array | undefined {
+    return k >= 0 && k < this.ix.count ? this.b.subarray(this.ix.offsets[k], this.ix.offsets[k + 1]) : undefined;
+  }
+}
+
 export interface CffPrivate {
-  subrs: Uint8Array[];
+  subrs: CffItems;
   defaultWidthX: number;
   nominalWidthX: number;
 }
@@ -26,8 +55,8 @@ export interface CffFont {
   name: string;
   /** CID の書体 (Top DICT が ROS で始まる。§18) */
   cid: boolean;
-  charStrings: Uint8Array[];
-  gsubrs: Uint8Array[];
+  charStrings: CffItems;
+  gsubrs: CffItems;
   /** GID → SID (CID の書体では CID) */
   charset: number[];
   /** 符号 → GID (CID の書体では無い) */
@@ -62,9 +91,9 @@ class Reader {
     return v;
   }
   /** INDEX (§5): 中身の並びと、INDEX の次の位置 (cff.ts の readIndex。壊れた書体も読めるところまで読む) */
-  index(o: number): { items: Uint8Array[]; end: number } {
+  index(o: number): { items: CffItems; end: number } {
     const ix = readIndex(this.b, o, true);
-    return { items: ix.items.map(([s, e]) => this.b.subarray(s, e)), end: ix.end };
+    return { items: new IndexItems(this.b, ix), end: ix.end };
   }
 }
 
@@ -72,6 +101,9 @@ class Reader {
 function readDict(b: Uint8Array): Map<number, number[]> {
   return new Map(readDictEntries(b, 0, b.length, true).map((e) => [e.op, e.nums]));
 }
+
+/** 項目の無い並び */
+const NO_ITEMS: CffItems = [];
 
 const bias = (n: number, type: number) => (type === 1 ? 0 : n < 1240 ? 107 : n < 33900 ? 1131 : 32768);
 
@@ -84,11 +116,12 @@ export function parseCff(data: Uint8Array, cost?: (glyphs: number) => void): Cff
   const tops = r.index(names.end);
   const strs = r.index(tops.end);
   const gsubrs = r.index(strs.end).items;
-  const strings = (sid: number) => (sid < CFF_STANDARD_STRINGS.length ? CFF_STANDARD_STRINGS[sid] : new TextDecoder('latin1').decode(strs.items[sid - CFF_STANDARD_STRINGS.length] ?? new Uint8Array(0)));
+  const strings = (sid: number) => (sid < CFF_STANDARD_STRINGS.length ? CFF_STANDARD_STRINGS[sid] : new TextDecoder('latin1').decode(itemAt(strs.items, sid - CFF_STANDARD_STRINGS.length) ?? new Uint8Array(0)));
   const fonts: CffFont[] = [];
-  names.items.forEach((nb, k) => {
-    if (!nb.length || nb[0] === 0) return; // 消した書体 (§7)
-    const top = readDict(tops.items[k] ?? new Uint8Array(0));
+  for (let k = 0; k < names.items.length; k++) {
+    const nb = names.items.at(k)!;
+    if (!nb.length || nb[0] === 0) continue; // 消した書体 (§7)
+    const top = readDict(tops.items.at(k) ?? new Uint8Array(0));
     const g = (key: number, def: number[]) => top.get(key) ?? def;
     const csType = g(1206, [2])[0];
     const cs = r.index(g(17, [0])[0]).items;
@@ -167,14 +200,15 @@ export function parseCff(data: Uint8Array, cost?: (glyphs: number) => void): Cff
       const [size, off] = pd;
       const p = readDict(data.subarray(off, off + size));
       const so = p.get(19)?.[0];
-      return { subrs: so ? r.index(off + so).items : [], defaultWidthX: p.get(20)?.[0] ?? 0, nominalWidthX: p.get(21)?.[0] ?? 0 };
+      return { subrs: so ? r.index(off + so).items : NO_ITEMS, defaultWidthX: p.get(20)?.[0] ?? 0, nominalWidthX: p.get(21)?.[0] ?? 0 };
     };
     const privates: CffPrivate[] = [];
     const fdMatrices: Array<number[] | undefined> = [];
     let fdSelect = (_gid: number) => 0;
     if (cid) {
-      for (const fdb of r.index(g(1236, [0])[0]).items) {
-        const fd = readDict(fdb);
+      const fdArray = r.index(g(1236, [0])[0]).items;
+      for (let k = 0; k < fdArray.length; k++) {
+        const fd = readDict(fdArray.at(k)!);
         privates.push(readPrivate(fd.get(18)));
         fdMatrices.push(fd.get(1207));
       }
@@ -213,7 +247,7 @@ export function parseCff(data: Uint8Array, cost?: (glyphs: number) => void): Cff
       strings,
       charstringType: csType,
     });
-  });
+  }
   return fonts;
 }
 
@@ -232,17 +266,17 @@ export interface Type2Info {
 
 /** Type 2 の字形の命令を実行する (T2 第 3・4 章。CharstringType が 1 の書体は Type 1 の字形の命令)。GID の字の輪郭と送り */
 export function cffGlyph(f: CffFont, gid: number, info?: Type2Info): Glyph | undefined {
-  const cs = f.charStrings[gid];
+  const cs = itemAt(f.charStrings, gid);
   if (!cs) return undefined;
   const priv = f.privates[f.cid ? f.fdSelect(gid) : 0] ?? f.privates[0];
   if (f.charstringType === 1) {
     // Type 1 の字形の命令 (#5176 §9 の表 9 の CharstringType 1)。CFF の中の字形と Subrs は暗号を掛けずに置く (Type 1 の lenIV -1 と同じ)。
     // Subrs の番号は偏りを足さない (§16 は偏りを Type 2 の字形だけに決めている)。seac の部品は、StandardEncoding の符号の字の名前で引く
     return runType1Charstring(cs, {
-      subr: (i) => priv.subrs[i],
+      subr: (i) => itemAt(priv.subrs, i),
       standardGlyph: (code) => {
         const g = f.byName.get(STANDARD_ENCODING[code] ?? '');
-        return g === undefined ? undefined : f.charStrings[g];
+        return g === undefined ? undefined : itemAt(f.charStrings, g);
       },
     });
   }
@@ -425,14 +459,14 @@ function runType2(cs: Uint8Array, f: CffFont, priv: CffPrivate, seacDepth: numbe
         case 10: {
           // callsubr
           const n = (st.pop() ?? 0) + lbias;
-          const s = priv.subrs[n];
+          const s = itemAt(priv.subrs, n);
           if (!s || depth >= 10 || !exec(s, depth + 1)) return false;
           break;
         }
         case 29: {
           // callgsubr
           const n = (st.pop() ?? 0) + gbias;
-          const s = f.gsubrs[n];
+          const s = itemAt(f.gsubrs, n);
           if (!s || depth >= 10 || !exec(s, depth + 1)) return false;
           break;
         }
@@ -446,8 +480,10 @@ function runType2(cs: Uint8Array, f: CffFont, priv: CffPrivate, seacDepth: numbe
             if (info) info.seac = true;
             const gb = f.byName.get(STANDARD_ENCODING[bchar] ?? '');
             const ga = f.byName.get(STANDARD_ENCODING[achar] ?? '');
-            const base = gb !== undefined ? runType2(f.charStrings[gb], f, priv, 1) : undefined;
-            const acc = ga !== undefined ? runType2(f.charStrings[ga], f, priv, 1) : undefined;
+            const csb = gb !== undefined ? itemAt(f.charStrings, gb) : undefined;
+            const csa = ga !== undefined ? itemAt(f.charStrings, ga) : undefined;
+            const base = csb ? runType2(csb, f, priv, 1) : undefined;
+            const acc = csa ? runType2(csa, f, priv, 1) : undefined;
             if (base) segs.push(...base.segs);
             if (acc)
               for (const s of acc.segs) {
