@@ -4,7 +4,7 @@
 
 Version numbers follow [Semantic Versioning](https://semver.org/). During 0.x, incompatible changes may also be released in a minor version (such as 0.2.0).
 
-## 0.9.1 (2026-12-04)
+## 0.9.1 (2026-12-05)
 
 A fix release for 0.9.0. It fixes line breaking and line-end punctuation in Japanese and Chinese, text and images in SVG, and the size of `display: block` images with a percentage width or limit; makes PDFs smaller with leaner CFF font subsets; and reduces the memory used by TTC fonts. It also adds a Kumiori CSS extension that selects the line adjustment method (`-kumiori-line-adjust`). Entries that can change the typeset result say so.
 
