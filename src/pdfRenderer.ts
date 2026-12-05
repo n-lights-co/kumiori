@@ -4774,7 +4774,7 @@ async function typesetForeignObjects(
       // 中身に字があるのに、組んだ結果が枠の中に何も描かない (枠の外に出た・組めずに落ちた) ときは、黙って消さずに知らせて、
       // 文字だけの近似にする (Mermaid のラベルの <span><p>…</p></span> の形など)。
       // 下のタグを外す置き換えは、空白でない文字が残るかを見るだけで、結果を HTML として出さない (サニタイズではない)
-      if (shapes && !shapesMeet(shapes, c.width, c.height) && /[^\t\n\f\r ]/.test(c.content.replace(/<style[^>]*>[\s\S]*?<\/style>|<script[^>]*>[\s\S]*?<\/script>|<[^>]*>/gi, ''))) {
+      if (shapes && !shapesMeet(shapes, c.width, c.height) && /[^\t\n\f\r ]/.test(stripTagsForTextCheck(c.content))) {
         warn(
           diag('pdf/foreign-object-approximated', msg(
             `SVG の foreignObject の中身を組んだものが、枠 (幅 ${+c.width.toFixed(2)}・高さ ${+c.height.toFixed(2)}) の中に何も描画されないので、文字だけを近似して描画します`,
@@ -6161,4 +6161,18 @@ function appendText(o: { text?: string }, add: string): void {
   const ws = add ? /\s$/.test(add) : endsWs(o); // Unicode の空白: 取り出す字の空白 (U+3000 も)
   o.text = (o.text ?? '') + add;
   wsEnd.set(o, ws);
+}
+
+/**
+ * 字が残るかを見るために、HTML の文字列から style・script の要素とタグを外したもの (結果は HTML として出さない。サニタイズではない)。
+ * 外した後にタグの形が新しくできることがある (<scr<script></script>ipt> など) ので、変わらなくなるまで繰り返す
+ */
+function stripTagsForTextCheck(html: string): string {
+  let prev: string;
+  let s = html;
+  do {
+    prev = s;
+    s = s.replace(/<style[^>]*>[\s\S]*?<\/style>|<script[^>]*>[\s\S]*?<\/script>|<[^>]*>/gi, '');
+  } while (s !== prev);
+  return s;
 }
