@@ -1,9 +1,4 @@
 {
   "$comment": "意図した変化の一覧。組版の結果を変えるコミットは、変わる文書とページを changes に書き足す (書き方は docs/development.md の「意図した変化の一覧」)。npm run ci:local の compare のジョブは、この一覧を空にした、いちばん新しいコミットと組み比べ、一覧に無い変化があれば落とす。一覧を空にするのは、組版の結果を変えないコミットで行う。",
-  "changes": [
- {"commit": "D-253: -kumiori-line-adjust: push-out でも text-spacing-trim の allow-end をする (対応仕様説明書 (HTML・CSS 編、日英) の 6.11 節の push-out の説明の文を直したページ。ほかの 46 文書はバイトも同じ)", "docs": [{"doc": "conformance/kumiori-html-css.html", "pages": ["79-80"]}, {"doc": "conformance/kumiori-html-css.en.html", "pages": [82]}]},
- {"commit": "0.9.2: 構文と文書の文字の空白を、それぞれの仕様の空白で扱う (対応仕様説明書 (XSL-FO 編) のしおりの題名の全角の空白を U+3000 のまま残す。PDF のバイトだけが変わる)", "docs": [{"doc": "conformance/kumiori-xsl-fo.fo", "kind": "bytes"}]},
- {"commit": "D-263 の 1: push-out と -ah-text-justify-trim: none の組で行末の約物を詰めない (対応仕様説明書 (HTML・CSS 編、日英) の 6.11 節の追出しの説明に、その文を足したページ)", "docs": [{"doc": "conformance/kumiori-html-css.html", "pages": ["79-80"]}, {"doc": "conformance/kumiori-html-css.en.html", "pages": [82]}]},
- {"commit": "D-259: 確認の文書 samples/check/eval/mixed-ja.html (外の評価に似せた通しの試験の文書) を足す (後の版にだけある文書)", "docs": [{"doc": "samples/check/eval/mixed-ja.html"}]}
-]
+  "changes": []
 }
