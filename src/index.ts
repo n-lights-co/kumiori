@@ -51,7 +51,7 @@ export type { SnapshotOptions, DocumentSnapshot } from './snapshot';
 export { DRAWIO_MIME, isDrawio, createDrawioStencilRegistry } from './drawio/index';
 export type { DrawioOptions, DrawioFile, DrawioFileData, DrawioStencilFetcher, DrawioStencilRegistry } from './drawio/index';
 
-import { EMOJI_SPEC, FONT_SPECS, LATIN_ITALIC_SPECS, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, REGIONAL_FONT_SPECS, SYMBOL_SPEC } from './fontMapping';
+import { EMOJI_SPEC, FONT_SPECS, LATIN_ITALIC_SPECS, LATIN_SPECS, MATH_SPEC, MATH_SYMBOL_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, REGIONAL_FONT_SPECS, SYMBOL_SPEC } from './fontMapping';
 import type { FontSpec } from './types';
 /** 内部の表のフォントの指定の、凍結した写し (使う側が DEFAULT_FONTS を書き換えても、内部の既定のフォントは変わらない) */
 function frozenSpec(spec: FontSpec): FontSpec {
@@ -60,13 +60,14 @@ function frozenSpec(spec: FontSpec): FontSpec {
 const frozenSpecs = (specs: readonly FontSpec[]): readonly FontSpec[] => Object.freeze(specs.map(frozenSpec));
 /**
  * 既定で使うフォント (TypesetOptions.loadFont に渡される spec)。base は毎回使う本文のフォント、ほかは文書に必要なときだけ読む
- * (math: MathML、mono: 等幅の指定、italic: 斜体の文字 (mono の斜体は、等幅の指定もあるとき)、symbol: 本文のフォントに無い記号、emoji: 記号のフォントにも無い絵文字、
+ * (math: MathML と、数学の記号のフォントにも無い記号 (⎋ など) の後備、mono: 等幅の指定、italic: 斜体の文字 (mono の斜体は、等幅の指定もあるとき)、symbol: 本文のフォントに無い記号、emoji: 記号のフォントにも無い絵文字、
+ * mathSymbol: 記号・絵文字のフォントにも無い数学の記号・矢印、
  * regional: フォントを指定していない (総称だけの) 中国語・韓国語の文字)。どれも凍結したコピー (書き換えても、組版の既定のフォントは変わらない)
  */
 export const DEFAULT_FONTS: {
   /** 本文のフォント (和文と欧文。毎回使う) */
   base: readonly FontSpec[];
-  /** 数式 (MathML) のフォント */
+  /** 数式 (MathML) のフォント。数学の記号のフォント (mathSymbol) にも無い記号・矢印 (⎋・⌃ など) の後備にも使う */
   math: FontSpec;
   /** 等幅のフォント */
   mono: readonly FontSpec[];
@@ -76,6 +77,8 @@ export const DEFAULT_FONTS: {
   symbol: FontSpec;
   /** 記号のフォントにも無い絵文字のフォント */
   emoji: FontSpec;
+  /** 記号・絵文字のフォントにも無い数学の記号・矢印 (⋮ など) のフォント */
+  mathSymbol: FontSpec;
   /**
    * 地域のフォント (Noto Serif・Noto Sans の SC・TC・HK・KR の Regular と Bold)。フォントを指定していない (総称だけを指定した) 文字のうち、
    * 言語 (lang・xml:lang) が中国語・韓国語の文字を、和文のフォントの代わりに、その地域のフォントで組む。その言語の文字があるときだけ、使う太さと
@@ -89,6 +92,7 @@ export const DEFAULT_FONTS: {
   italic: frozenSpecs([...LATIN_ITALIC_SPECS, ...MONO_ITALIC_SPECS]),
   symbol: frozenSpec(SYMBOL_SPEC),
   emoji: frozenSpec(EMOJI_SPEC),
+  mathSymbol: frozenSpec(MATH_SYMBOL_SPEC),
   regional: frozenSpecs(Object.values(REGIONAL_FONT_SPECS).flatMap((r) => [...r.serif, ...r.sans])),
 });
 

@@ -72,7 +72,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `walkAreaTree(tree, fn)` | 組んだ結果 (Area Tree) をたどる ([`docs/area-tree.md`](area-tree.md)) |
 | `snapshotDocument(document, options)` | ブラウザーの画面で、JS が組み上げた後の文書を、`typeset` に渡せる形にする ([下](#js-が組み上げたページを組む-snapshotdocument)) |
 | `isKumioriError(e)` | Kumiori の投げたエラーかを見分ける ([エラーと診断](#エラーと診断)) |
-| `DEFAULT_FONTS` | 既定で使うフォントの一覧。`{ base, math, mono, italic, symbol, emoji, regional }` で、`base` (本文の和文と欧文。毎回使う)・`mono` (等幅)・`italic` (欧文と等幅の斜体。斜体の文字があるときだけ読む)・`regional` (中国語・韓国語の地域のフォント。フォントを指定していない中国語・韓国語の文字があるときだけ、使う分を読む) は `FontSpec` の配列、`math` (数式)・`symbol` (本文のフォントに無い記号)・`emoji` (記号のフォントにも無い絵文字) は 1 つの `FontSpec`。`FontSpec` は `{ family, weight?, style?, urls }` (`style` は斜体の `'italic'`) で、`loadFont` に渡される `spec` と同じ |
+| `DEFAULT_FONTS` | 既定で使うフォントの一覧。`{ base, math, mono, italic, symbol, emoji, mathSymbol, regional }` で、`base` (本文の和文と欧文。毎回使う)・`mono` (等幅)・`italic` (欧文と等幅の斜体。斜体の文字があるときだけ読む)・`regional` (中国語・韓国語の地域のフォント。フォントを指定していない中国語・韓国語の文字があるときだけ、使う分を読む) は `FontSpec` の配列、`math` (数式。数学の記号のフォントにも無い記号 (⎋・⌃ など) の後備にも使う)・`symbol` (本文のフォントに無い記号)・`emoji` (記号のフォントにも無い絵文字)・`mathSymbol` (記号・絵文字のフォントにも無い数学の記号・矢印。⋮ など) は 1 つの `FontSpec`。`FontSpec` は `{ family, weight?, style?, urls }` (`style` は斜体の `'italic'`) で、`loadFont` に渡される `spec` と同じ |
 
 ほかに出すもの:
 
@@ -122,7 +122,7 @@ const png = await result.renderPageToPng(0, { dpi: 150 });     // 1 ページ目
 | `compat` | XSL-FO の既定値の流儀 | `--compat` |
 | `fonts` | 追加するフォント | `--font` |
 | `genericFonts` | 総称ファミリーに使うフォント。名前は `serif`・`sans-serif`・`monospace`・`serif-cjk`・`sans-serif-cjk` | `--generic-font` |
-| `systemFonts` | 読み込んだどのフォントにも字形の無い文字を、OS のフォントで組むコンポーネント。既定は使わない。Node では `kumiori/node` の `createSystemFonts()` を渡す ([Node のモジュール](#node-のモジュール-kumiorinode))。既定のフォント・記号と絵文字のフォントのどれにも無い文字だけを、その文字に限って OS のフォントで組み (ほかの文字のフォントは変わらない)、組むのに使ったフォントを、そのフォントで組んだ文字と一緒に `font/system-fallback` で通知する (組んだ後に、使ったフォントごとに 1 件)。明朝の文脈 (指定の書体が明朝・セリフ体) の文字は明朝の OS のフォント、ゴシックの文脈の文字はゴシックの OS のフォントを先に使い (書体の種類は OS/2 の PANOSE・sFamilyClass と名前で決める。種類の分からない指定の書体は明朝の側)、種類の合うフォントが無い文字は、種類の分からないフォント・ほかの種類のフォントで補う。読み込むのは、文書で要る種類のフォントだけ (明朝の文脈にしか無い文字に、ゴシックのフォントを読まない)。文書の `font-family` からは OS のフォントを名前で指定できない。組んだ結果が組む機械のフォントで変わり、組んだ PDF から機械に入っているフォントが分かるので、他人の書いた文書を組むときは渡さない。`createTypesetter` の設定 (`SystemFontSource` を自分で作る受け口は実験的) | `--system-fonts` |
+| `systemFonts` | 読み込んだどのフォントにも字形の無い文字を、OS のフォントで組むコンポーネント。既定は使わない。Node では `kumiori/node` の `createSystemFonts()` を渡す ([Node のモジュール](#node-のモジュール-kumiorinode))。既定のフォント・記号と絵文字と数学の記号のフォントのどれにも無い文字だけを、その文字に限って OS のフォントで組み (ほかの文字のフォントは変わらない)、組むのに使ったフォントを、そのフォントで組んだ文字と一緒に `font/system-fallback` で通知する (組んだ後に、使ったフォントごとに 1 件)。明朝の文脈 (指定の書体が明朝・セリフ体) の文字は明朝の OS のフォント、ゴシックの文脈の文字はゴシックの OS のフォントを先に使い (書体の種類は OS/2 の PANOSE・sFamilyClass と名前で決める。種類の分からない指定の書体は明朝の側)、種類の合うフォントが無い文字は、種類の分からないフォント・ほかの種類のフォントで補う。読み込むのは、文書で要る種類のフォントだけ (明朝の文脈にしか無い文字に、ゴシックのフォントを読まない)。文書の `font-family` からは OS のフォントを名前で指定できない。組んだ結果が組む機械のフォントで変わり、組んだ PDF から機械に入っているフォントが分かるので、他人の書いた文書を組むときは渡さない。`createTypesetter` の設定 (`SystemFontSource` を自分で作る受け口は実験的) | `--system-fonts` |
 | `loadFont` | 既定のフォントの読み方。省略すれば Google Fonts から取得する (`https:` の URL だけを試す)。関数が `undefined` を返せば、そのフォントは既定の取得 (Google Fonts) へ進み、`null` を返せば取得しない (ネットワークに出ない。本文のフォントなら `KumioriFontError`、数式・記号などの必要なときだけ読むフォントは警告を出して無しで組む) | |
 | `svgLanguages` | SVG の `systemLanguage` を照合する言語タグの配列 | `--svg-lang` |
 | `perspectiveDpi` | (実験的) 透視の入る変換のボックス (perspective) を画像にする解像度 (dpi。既定 300。PNG の書き出しでは PNG の解像度と大きい方) | `--perspective-dpi` |
@@ -1023,7 +1023,7 @@ npm に公開したものは、jsDelivr や unpkg の CDN からそのまま読�
 
 ```html
 <script type="module">
-  import { typesetHtml } from 'https://cdn.jsdelivr.net/npm/kumiori@0.9.2/dist-browser/kumiori.js';
+  import { typesetHtml } from 'https://cdn.jsdelivr.net/npm/kumiori@0.9.3/dist-browser/kumiori.js';
   const result = await typesetHtml(html, { name: 'a.html' });
   await result.renderPage(document.querySelector('canvas'), 0);
 </script>
@@ -1189,7 +1189,7 @@ worker.postMessage({ type: 'typeset', html: snap.html, options: snap.options }, 
 
 ```js
 // worker.js (new Worker('worker.js', { type: 'module' }) で作る)
-import { createTypesetter } from 'https://cdn.jsdelivr.net/npm/kumiori@0.9.2/dist-browser/kumiori.js';
+import { createTypesetter } from 'https://cdn.jsdelivr.net/npm/kumiori@0.9.3/dist-browser/kumiori.js';
 const typesetter = createTypesetter();                          // Promise<Typesetter>。フォントを読み込むのは 1 度だけ
 let result;
 self.onmessage = async ({ data }) => {
@@ -1285,7 +1285,7 @@ Worker の中のメッセージの処理 (`onmessage`) が走るのは、組版�
 | エラーと診断 | エラーの型 (`KumioriError` とその下の型)・`ERROR_CODES`・`DIAGNOSTIC_CODES` の名前・診断の形 (`code`・`severity`・`message`・`args`・`source`・`count`) と `args` の名前 ([`docs/diagnostics.md`](diagnostics.md) の「約束」)。診断の重大度は minor のバージョンで変えることがあります (変えたら、変更履歴に名前を書きます) |
 | Area Tree | たどる・読み書きする関数 (`walkAreaTree`・`walkAreas`・`childrenOf`・`serializeAreaTree`・`parseAreaTree`)・`AreaTreeFormatError` と、木の主な形: `AreaTree.sheets` のシートとページの並び、領域の種類 (`type`)・位置と大きさ (`x`・`y`・`width`・`height`)・子の持ち方 (`childrenOf` でたどれる子)、`GlyphArea` の文字 (`text`)。ほかのフィールドは `AREA_TREE_SCHEMA_VERSION` で示します (下) |
 | `kumiori/node` | `createFontLoader`・`createFileResolver`・`createSystemFonts`・`defaultFontCacheDir`・`systemFontDirs`・`looksLikeFont`・`FontLoaderOptions`・`SystemFontOptions` |
-| `DEFAULT_FONTS` | 形 (`base`・`math`・`mono`・`italic`・`symbol`・`emoji`・`regional` と、`FontSpec` のフィールド)。どのフォントを使うかは変わりうる |
+| `DEFAULT_FONTS` | 形 (`base`・`math`・`mono`・`italic`・`symbol`・`emoji`・`mathSymbol`・`regional` と、`FontSpec` のフィールド)。どのフォントを使うかは変わりうる |
 | パッケージ | `exports` の 3 つの入口 (`kumiori`・`kumiori/node`・`kumiori/browser`)、ES モジュールであること、コマンドの名前 `kumiori` |
 | コマンド | 「(実験的)」の付かないオプション、終了ステータス、環境変数 (`KUMIORI_LANG`・`KUMIORI_FONT_CACHE`・`SOURCE_DATE_EPOCH`)、`--diagnostics json` の 1 行の JSON のキー、出力のファイルの名前の決め方 ([`docs/cli.md`](cli.md)) |
 | 動く Node | 下限を上げるのは、Node の保守が終わった版を外すときだけです。そのときは minor のバージョンでも出し、変更履歴に「**互換が変わる**」と書きます |

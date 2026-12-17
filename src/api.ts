@@ -57,7 +57,7 @@ export type { TypesetProgress } from './callContext';
 import { DEFAULT_LIMITS, isStackExhausted, limits, noteLimitReached, raisedLimits, resolveLimits, stackExhaustedError, type KumioriLimits, type LimitName, type Limits } from './limits';
 import { tooComplexTotal } from './htmlPaged';
 import { FO_COMPATS, HTML_STYLES, styleCascadeOptions, compatLayoutOptions, compatPdfOptions, compatWidthMatch, htmlImportCompatOptions, isAhCompat, foFontFaceCss, loadFoHyphenators, type FoCompat } from './compat';
-import { FONT_SPECS, FontNameTable, GENERIC_FONT_KEYS, LATIN_ITALIC_SPECS, applyRegionalFonts, planRegionalFonts, regionalSpecsFor, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, faceFileWeights, hasMissingEmoji, hasMissingGlyphs, missingCharKinds, missingGlyphChars, setGenericFont, setupDefaultFonts, usedItalicWeights, type FontFile, type GenericFontKey } from './fontMapping';
+import { FONT_SPECS, FontNameTable, GENERIC_FONT_KEYS, LATIN_ITALIC_SPECS, applyRegionalFonts, planRegionalFonts, regionalSpecsFor, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, MATH_SYMBOL_SPEC, createFontMapping, faceFileWeights, hasMissingEmoji, hasMissingGlyphs, hasMissingMathSymbols, missingCharKinds, missingGlyphChars, setGenericFont, setupDefaultFonts, usedItalicWeights, type FontFile, type GenericFontKey } from './fontMapping';
 import { hyphenationExceptionTable, hyphenPositions, loadDocumentHyphenators, withHyphenationExceptions } from './hyphenation';
 import { xhtmlToHtml } from './xhtml';
 import { collectResources, documentChars, fetchGuarded, refBasename } from './resources';
@@ -2284,8 +2284,13 @@ async function typesetDocumentBody(
   if (hasMissingGlyphs(fonts, res.document)) rejoin(thisCall(), await loadSpec(fonts, SYMBOL_SPEC).catch(fontLoadFailed(SYMBOL_SPEC)));
   // 記号の書体にも無い絵文字があれば、絵文字の書体を読み込む (記号の書体の後に読むので、記号の書体が持つ字はこれまでどおり記号の書体で組む)
   if (hasMissingEmoji(fonts, res.document)) rejoin(thisCall(), await loadSpec(fonts, EMOJI_SPEC).catch(fontLoadFailed(EMOJI_SPEC)));
+  // 記号・絵文字の書体にも無い数学の記号・矢印 (⋮ など) があれば、数学の記号の書体を読み込む (それらの後に読むので、それらが持つ字はこれまでどおり)
+  if (hasMissingMathSymbols(fonts, res.document)) rejoin(thisCall(), await loadSpec(fonts, MATH_SYMBOL_SPEC).catch(fontLoadFailed(MATH_SYMBOL_SPEC)));
+  // それでも残る字 (⎋・⌃ などの技術用の記号) があれば、数式の書体 (STIX Two Math) を後備に読み込む (MathML の文書で読み込み済みなら、もう読まない。
+  // Noto Sans Math の後に読むので、Noto Sans Math が持つ字はこれまでどおり Noto Sans Math で組む)
+  if (!fonts.has(MATH_SPEC.family) && hasMissingMathSymbols(fonts, res.document)) rejoin(thisCall(), await loadSpec(fonts, MATH_SPEC).catch(fontLoadFailed(MATH_SPEC)));
   // それでも字形の無い字は、OS の書体で組む (systemFonts を渡したときだけ。CSS Fonts 4 §5.2 の処理系の後備の書体)。
-  // 記号・絵文字の書体の後に探すので、それらが持つ字の形は変わらない。OS の書体は、この文書で欠けていた字だけに限って写しに入れる
+  // 記号・絵文字・数学の記号・数式の書体の後に探すので、それらが持つ字の形は変わらない。OS の書体は、この文書で欠けていた字だけに限って写しに入れる
   // (FontManager.adopt の onlyChars。ほかの字の書体の選び方は変わらない)。明朝・ゴシックの両方の種類で探し、組版は、指定の書体と同じ種類の
   // OS の書体を先に使う (FontManager.fallbackOrder。PDF に埋め込むのは、組版で使った書体だけ)
   const systemUse = options.systemFonts && loadSystem ? rejoin(thisCall(), await useSystemFonts(options.systemFonts, loadSystem, fonts, res.document, res.document.structure?.[0]?.lang ?? options.documentLang, report)) : undefined;

@@ -358,7 +358,24 @@ export const EMOJI_SPEC: FontSpec = {
 };
 
 /**
- * 数式の書体 (OpenType の MATH 表を持つ書体。SIL Open Font License 1.1)。MathML のある文書のときだけ読み込む。
+ * 数学の記号の書体 (Noto Sans Math。SIL Open Font License 1.1。約 780KB)。記号の書体 (SYMBOL_SPEC)・絵文字の書体 (EMOJI_SPEC) を読んだ後も、
+ * 読み込み済みのどの書体も持たない数学の記号・矢印などが文書にあるときだけ読み込む (hasMissingMathSymbols)。
+ * 数学の演算子 (U+2200–22FF。⋮ U+22EE など)・補助の数学の演算子・矢印・補助の矢印・その他の数学の記号・その他の技術用の記号の多く・数学の英数字の記号を持つ。
+ * 字のデザインはサンセリフで、既定のゴシック (Noto Sans JP) と並べて違和感が無い (STIX Two Math はセリフで、⋮ の点の間も広い)。
+ * 記号・絵文字の書体の後に読むので、それらが持つ字 (✈・↩ など) は、これまでどおりそれらの書体で組む (読み込みの順が後備の順。FontManager.fallbackOrder)。
+ * CSS Fonts 4 §5.2 (Matching font styles) の手順の最後: どの書体にも字形が無い字は、処理系の後備の書体 (system font fallback) で組んでよい。
+ * URL は Google Fonts の CSS (family=Noto+Sans+Math) が返したもの (2026-12-17 に取得できることを確認)
+ */
+export const MATH_SYMBOL_SPEC: FontSpec = {
+  family: 'Noto Sans Math',
+  weight: 400,
+  urls: ['https://fonts.gstatic.com/s/notosansmath/v19/7Aump_cpkSecTWaHRlH2hyV5UHkG.ttf', '/fonts/NotoSansMath-Regular.ttf'],
+};
+
+/**
+ * 数式の書体 (OpenType の MATH 表を持つ書体。SIL Open Font License 1.1。約 1.09MB)。MathML のある文書のときと、数学の記号の書体
+ * (MATH_SYMBOL_SPEC) を読んだ後も、どの書体にも無い字 (⎋・⌃ などの技術用の記号・⛭ などのその他の記号) が MATH_SYMBOL_CHAR の範囲に
+ * 残るとき (hasMissingMathSymbols。後備の最後の段) だけ読み込む。
  * MathML の組版 (mathLayout) が、この書体の MATH 表の値と字の輪郭を使う。
  * URL は Google Fonts の CSS (family=STIX+Two+Math) が返したもの (2026-11-01 に確認)
  */
@@ -447,6 +464,21 @@ const EMOJI_CHAR = /[\p{Emoji}\u20E3]/u;
  */
 export function hasMissingEmoji(fonts: FontManager, doc: LDocument): boolean {
   for (const ch of missingGlyphChars(fonts, doc, 0x2000).keys()) if (EMOJI_CHAR.test(ch)) return true;
+  return false;
+}
+
+/**
+ * 数学の記号の書体 (MATH_SYMBOL_SPEC) と、その後の後備の数式の書体 (MATH_SPEC) が字を持ちうる範囲: 一般の句読点から補助の記号と矢印まで (U+2000–2BFF。数学の演算子・矢印・
+ * その他の技術用の記号・その他の数学の記号 A・B・補助の数学の演算子などを含む) と、数学の英数字の記号 (U+1D400–1D7FF)、アラビア文字の数学の英字の記号 (U+1EE00–1EEFF)
+ */
+const MATH_SYMBOL_CHAR = /[\u2000-\u2BFF\u{1D400}-\u{1D7FF}\u{1EE00}-\u{1EEFF}]/u;
+
+/**
+ * 文書の文字に、読み込み済みのどの書体も持たない数学の記号・矢印など (MATH_SYMBOL_CHAR の範囲の字) があるか。あれば数学の記号の書体
+ * (MATH_SYMBOL_SPEC) を読み込み、その後も残れば数式の書体 (MATH_SPEC) を読み込む。範囲の外の字 (私用領域・漢字の拡張など) だけなら、この書体でも補えないので読まない
+ */
+export function hasMissingMathSymbols(fonts: FontManager, doc: LDocument): boolean {
+  for (const ch of missingGlyphChars(fonts, doc, 0x2000).keys()) if (MATH_SYMBOL_CHAR.test(ch)) return true;
   return false;
 }
 

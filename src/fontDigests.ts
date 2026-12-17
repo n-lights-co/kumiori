@@ -3,7 +3,7 @@
  * Node のフォントの読み込み (nodeFonts.ts の localFont) が、キャッシュのファイルと取得したものを、この値と照らす
  * (ほかの利用者も書けるディレクトリをキャッシュにしたとき、先に置かれた別のファイルを既定のフォントとして使わないように)。
  * URL はバージョンの付いた Google Fonts の配信の URL で、中身は変わらない。URL を変えたら、取得し直してこの表も直す
- * (test/fontDigests.test.ts が、表に無い URL を落とす)。2026-11-30 に取得して数えた
+ * (test/fontDigests.test.ts が、表に無い URL を落とす)。2026-11-30 に取得して数えた (Noto Sans Math は 2026-12-17)
  */
 export const FONT_SHA256: Readonly<Record<string, string>> = {
   'https://fonts.gstatic.com/s/arimo/v36/P5sdzZCDf9_T_10c3i9MeUcyat4iJY-ERBrE.ttf': 'a442dfa53860966c8a895ada31313f0bc3e0e3a821b1e0ec032e8cfe6524fc1c',
@@ -21,6 +21,7 @@ export const FONT_SHA256: Readonly<Record<string, string>> = {
   'https://fonts.gstatic.com/s/notosansjp/v57/-F6jfjtqLzI2JPCgQBnw7HFyzSD-AsregP8VFPYk75s.ttf': '59bb5d2915bba3a256950116e7a48a810bd8cde63793d5111b9e5726eec1e799',
   'https://fonts.gstatic.com/s/notosanskr/v40/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzg01eLQ.ttf': '7c81aeacbc15d1a18de6928dddf66cf272fa1dcc401715cfd8325def9390533f',
   'https://fonts.gstatic.com/s/notosanskr/v40/PbyxFmXiEBPT4ITbgNA5Cgms3VYcOA-vvnIzzuoyeLQ.ttf': '84e2b8acadd0a01af9f0de6b0a2d29117fb5b0eabd7c2f8353d9d2da0461d5fa',
+  'https://fonts.gstatic.com/s/notosansmath/v19/7Aump_cpkSecTWaHRlH2hyV5UHkG.ttf': '3cbaf44af13f592bc7f7172a50edab4c73ac2f3d19af2d697a01ebd3288e322d',
   'https://fonts.gstatic.com/s/notosanssc/v41/k3kCo84MPvpLmixcA63oeAL7Iqp5IZJF9bmaG9_FnYw.ttf': '450625c8d46ab3df97b7904ded955ec2746d17ec76740cb1e91d1ba63a0f89af',
   'https://fonts.gstatic.com/s/notosanssc/v41/k3kCo84MPvpLmixcA63oeAL7Iqp5IZJF9bmaGzjCnYw.ttf': '0066a522a1ac007c1d72bc4fccb114f80ff7294641c78cead9715bd14d43b9ea',
   'https://fonts.gstatic.com/s/notosanssymbols2/v25/I_uyMoGduATTei9eI8daxVHDyfisHr71ypM.ttf': 'f56f4b90e7653ee69d88593c337bd9bb3cad6e4c0d1b4ef55bf0424ec8cc7c95',
