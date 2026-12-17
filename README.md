@@ -40,6 +40,7 @@ const pdf = await result.toPdf();    // Uint8Array
 ```
 
 既定のフォント (Noto Serif JP など) はパッケージに入れておらず、初回に Google Fonts から取得します (Node のコマンドは手元のキャッシュに保存して再利用する。[フォント](docs/fonts.md))。
+本文のフォントに無い記号・絵文字・数学の記号 (⋮ など) は、文書にあるときだけ、それぞれ Noto Sans Symbols 2・Noto Emoji・Noto Sans Math で組みます (Noto Sans Math にも無い ⎋・⌃ などは STIX Two Math)。インターネットに出られない環境では、`--font-dir` のディレクトリに同じ名前の TTF (`NotoSansSymbols2-Regular.ttf`・`NotoEmoji-Regular.ttf`・`NotoSansMath-Regular.ttf`・`STIXTwoMath-Regular.ttf` など。一覧は [コマンドのドキュメント](docs/cli.md) の `--font-dir`) を置きます。
 
 ## できること
 

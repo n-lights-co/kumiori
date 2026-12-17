@@ -25,7 +25,7 @@ import { countedDiagnostics, diag, type Diagnostic } from './diagnostics';
 import { walkAreas } from './areaTree';
 import { loadHtml } from './htmlFrame';
 import { readEpub } from './epub';
-import { FONT_SPECS, FontNameTable, LATIN_ITALIC_SPECS, applyRegionalFonts, planRegionalFonts, regionalSpecsFor, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, createFontMapping, hasMissingEmoji, hasMissingGlyphs, setupDefaultFonts, usedItalicWeights } from './fontMapping';
+import { FONT_SPECS, FontNameTable, LATIN_ITALIC_SPECS, applyRegionalFonts, planRegionalFonts, regionalSpecsFor, LATIN_SPECS, MATH_SPEC, MONO_ITALIC_SPECS, MONO_SPECS, SYMBOL_SPEC, EMOJI_SPEC, MATH_SYMBOL_SPEC, createFontMapping, hasMissingEmoji, hasMissingGlyphs, hasMissingMathSymbols, setupDefaultFonts, usedItalicWeights } from './fontMapping';
 import { fetchGuarded } from './resources';
 import { fetchLimits } from './imageLimits';
 import { formatsOf } from './imageFormats';
@@ -39,6 +39,8 @@ setMessageLang('ja');
 
 let symbolsTried = false;
 let emojiTried = false;
+let mathSymbolsTried = false;
+let mathFallbackTried = false;
 let monoTried = false;
 /** 読み込みを試した斜体の書体 (「ファミリー|太さ」) */
 const italicTried = new Set<string>();
@@ -82,6 +84,16 @@ async function ensureSymbolFont(doc: LDocument) {
   if (!emojiTried && hasMissingEmoji(fonts, doc)) {
     emojiTried = true;
     await fonts.load(EMOJI_SPEC, setStatus).catch(noteError);
+  }
+  // 記号・絵文字の書体にも無い数学の記号・矢印 (⋮ など) があれば、数学の記号の書体を読み込む (1 度だけ。それらの後に読む)
+  if (!mathSymbolsTried && hasMissingMathSymbols(fonts, doc)) {
+    mathSymbolsTried = true;
+    await fonts.load(MATH_SYMBOL_SPEC, setStatus).catch(noteError);
+  }
+  // それでも残る字 (⎋・⌃ など) があれば、数式の書体 (STIX Two Math) を後備に読み込む (1 度だけ。MathML の文書で読み込み済みなら読まない)
+  if (!mathFallbackTried && !fonts.has(MATH_SPEC.family) && hasMissingMathSymbols(fonts, doc)) {
+    mathFallbackTried = true;
+    await fonts.load(MATH_SPEC, setStatus).catch(noteError);
   }
 }
 

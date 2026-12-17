@@ -40,6 +40,7 @@ const pdf = await result.toPdf();    // Uint8Array
 ```
 
 The default fonts (Noto Serif JP and others) are not included in the package; they are fetched from Google Fonts on first run (the Node CLI saves them to a local cache and reuses them; see [Fonts](docs/en/fonts.md)).
+Symbols, emoji and mathematical symbols (such as ⋮) that the body fonts lack are set in Noto Sans Symbols 2, Noto Emoji and Noto Sans Math respectively (and those Noto Sans Math lacks too, such as ⎋ and ⌃, in STIX Two Math), loaded only when the document has them. Where the machine cannot reach the internet, place TTF files with the same names (`NotoSansSymbols2-Regular.ttf`, `NotoEmoji-Regular.ttf`, `NotoSansMath-Regular.ttf`, `STIXTwoMath-Regular.ttf` and so on; see `--font-dir` in the [command reference](docs/en/cli.md) for the full list) in the `--font-dir` directory.
 
 ## Features
 

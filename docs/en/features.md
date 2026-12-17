@@ -47,6 +47,7 @@ About fonts:
 - Fonts for Arabic, Thai, Devanagari, color emoji and other scripts are not among the default fonts; pass them with `--font` or `fonts`.
 - Chinese and Korean text with no font specified (or only a generic family) is typeset in the regional font (SC, TC, HK or KR of Noto Serif and Noto Sans), fetched as needed, when it has a language (`lang` or `xml:lang`) ([`docs/en/fonts.md`](fonts.md)). Chinese text without a language is typeset in the Japanese glyph shapes of the Japanese fonts, and Hangul cannot be typeset as the Japanese fonts lack it.
 - Monochrome emoji can be set with the default Noto Emoji.
+- Mathematical symbols and arrows found in neither the body fonts nor the symbol and emoji fonts (⋮, ↵, ⟳ and so on) can be set with the default Noto Sans Math (those it lacks too, such as ⎋ and ⌃, with STIX Two Math).
 - Color emoji fonts are typeset in color.
 - Hebrew, Greek, Cyrillic and Vietnamese letters can be set with the default Latin fonts.
 

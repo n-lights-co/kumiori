@@ -12,7 +12,8 @@
  *  - HTML と同じディレクトリ (と下のディレクトリ) の CSS・画像・書体を、画面の「開く」で一緒に選んだのと同じに使う。
  *    画像は、文書と CSS (と、そこから参照された SVG) に名前が出てくるものだけを読む。
  *    --css は使う CSS ファイルを選ぶ (HTML から参照されていない CSS は、利用者のスタイルシートとして足す)
- *  - 既定の書体 (Noto Serif JP・Noto Sans JP・Tinos・Arimo。等幅の指定があれば Cousine、MathML があれば STIX Two Math、どの書体にも無い記号があれば Noto Sans Symbols 2、それにも無い絵文字があれば Noto Emoji) は、
+ *  - 既定の書体 (Noto Serif JP・Noto Sans JP・Tinos・Arimo。等幅の指定があれば Cousine、MathML があれば STIX Two Math、どの書体にも無い記号があれば Noto Sans Symbols 2、それにも無い絵文字があれば Noto Emoji、
+ *    それらにも無い数学の記号・矢印があれば Noto Sans Math、それにも無い記号があれば STIX Two Math) は、
  *    --font-dir に同じ名前のファイル (NotoSerifJP-Regular.ttf など) があれば
  *    そこから、無ければ Google Fonts から読む
  *  - XSL-FO (.fo・.xml、または --fo) は xmldom で読み、画面の XSL-FO の読み込みと同じに組む。--compat は既定値の流儀
